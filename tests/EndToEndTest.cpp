@@ -12,7 +12,9 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <cstdlib>
+#include <regex>
 #include <sstream>
 
 namespace
@@ -93,7 +95,7 @@ TEST_F(EndToEnd, PreparedTrackVerifiesAndStemDecksReaderAcceptsIt)
     std::ostringstream progress, errors;
     const auto exitCode = prepare(options, environment, runner, progress, errors);
     unsetenv("A3T_FAKE_STEM");
-    ASSERT_EQ(exitCode, 0) << errors.str();
+    ASSERT_EQ(exitCode, 0) << progress.str() << errors.str();
 
     const auto output = options.out.getChildFile("E2E Track.a3mkv");
     EXPECT_TRUE(a3t::verifyTrack(output).ok) << a3t::verifyTrack(output).error;
@@ -119,6 +121,10 @@ TEST_F(EndToEnd, PreparedTrackVerifiesAndStemDecksReaderAcceptsIt)
     EXPECT_EQ(opened.data.stemSource->method, "a3-stem-separator");
     ASSERT_TRUE(opened.data.analysis.grid.has_value());
     EXPECT_NEAR(opened.data.analysis.grid->bpm, 120.0, 0.5);
+    ASSERT_TRUE(opened.data.stemSource->createdAt.has_value());
+    EXPECT_TRUE(std::regex_match(opened.data.stemSource->createdAt->toStdString(),
+                                 std::regex(R"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)")));
+    EXPECT_FALSE(opened.data.events.empty()) << "the real event tool produced no events";
     EXPECT_TRUE(a3t::readWaveform(output).has_value());
     EXPECT_TRUE(a3t::readSectionFeatures(output).has_value());
 }
