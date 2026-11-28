@@ -335,6 +335,47 @@ TEST_F(SetupFixture, AnUndescribableCheckoutLeavesNoStaleVersion)
     EXPECT_EQ(readSeparatorVersion(setup.venv), "");
 }
 
+TEST_F(SetupFixture, AFailedDeployLeavesNoStaleVersion)
+{
+    ASSERT_TRUE(setup.venv.createDirectory().wasOk());
+    ASSERT_TRUE(separatorVersionFile(setup.venv).replaceWithText("old\n"));
+    FakeToolRunner fake;
+    fake.scripted.push_back(ToolResult{0, {}, {}, false});
+    fake.scripted.push_back(ToolResult{1, {}, "deploy refused", false});
+    juce::String problem;
+    EXPECT_FALSE(setupSeparator(setup, token, fake, problem));
+    EXPECT_FALSE(separatorVersionFile(setup.venv).exists());
+}
+
+TEST_F(SetupFixture, AMalformedVersionIsNotRecorded)
+{
+    ASSERT_TRUE(setup.checkout.getChildFile(".git").createDirectory().wasOk());
+    for (const auto& said : {juce::String("v1\ninjected: yes\n"), juce::String::repeatedString("a", 65)})
+    {
+        FakeToolRunner fake;
+        fake.scripted.push_back(ToolResult{0, {}, {}, false});
+        fake.scripted.push_back(ToolResult{0, {}, {}, false});
+        fake.scripted.push_back(ToolResult{0, said, {}, false});
+        juce::String problem;
+        ASSERT_TRUE(setupSeparator(setup, token, fake, problem)) << problem;
+        EXPECT_FALSE(separatorVersionFile(setup.venv).exists()) << said;
+    }
+}
+
+TEST_F(SetupFixture, AMalformedVersionRecordReadsAsNone)
+{
+    ASSERT_TRUE(setup.venv.createDirectory().wasOk());
+    auto record = separatorVersionFile(setup.venv);
+    ASSERT_TRUE(record.replaceWithText("v1\ninjected"));
+    EXPECT_EQ(readSeparatorVersion(setup.venv), "");
+    ASSERT_TRUE(record.replaceWithText(juce::String::repeatedString("a", 65)));
+    EXPECT_EQ(readSeparatorVersion(setup.venv), "");
+    ASSERT_TRUE(record.replaceWithText("v1\tx"));
+    EXPECT_EQ(readSeparatorVersion(setup.venv), "");
+    ASSERT_TRUE(record.replaceWithText(juce::String::repeatedString("a", 64) + "\n"));
+    EXPECT_EQ(readSeparatorVersion(setup.venv), juce::String::repeatedString("a", 64));
+}
+
 TEST_F(SetupFixture, AFailedInstallStopsBeforeTheDeploy)
 {
     FakeToolRunner fake;

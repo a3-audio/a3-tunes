@@ -98,6 +98,16 @@ std::optional<juce::String> collectStems(const juce::File& staging, const juce::
     return std::nullopt;
 }
 
+// One trailing "\n" or "\r\n" removed; anything else stays, for validSeparatorVersion to judge.
+juce::String withoutLineEnd(juce::String text)
+{
+    if (text.endsWith("\r\n"))
+        return text.dropLastCharacters(2);
+    if (text.endsWithChar('\n'))
+        return text.dropLastCharacters(1);
+    return text;
+}
+
 // `git describe --always --dirty` of the checkout, or empty: no .git, no git, or git failed.
 juce::String describeCheckout(const juce::File& checkout, ToolRunner& runner)
 {
@@ -108,17 +118,31 @@ juce::String describeCheckout(const juce::File& checkout, ToolRunner& runner)
         return {};
     auto result = runner.run(*git, {"-C", checkout.getFullPathName(), "describe", "--always", "--dirty"}, {},
                              gitTimeoutMs);
-    return result.exitCode == 0 ? result.out.trim() : juce::String();
+    return result.exitCode == 0 ? withoutLineEnd(result.out) : juce::String();
+}
+
+constexpr int longestSeparatorVersion = 64;
+
+// A describe output fit for a3t.json: one short line, no control characters; else empty.
+juce::String validSeparatorVersion(const juce::String& value)
+{
+    if (value.isEmpty() || value.length() > longestSeparatorVersion)
+        return {};
+    for (auto c : value)
+        if (c < 0x20 || c == 0x7f)
+            return {};
+    return value;
 }
 
 // The record beside the venv, or none: a stale one would name another checkout.
-void recordSeparatorVersion(const juce::File& venv, const juce::String& version)
+void recordSeparatorVersion(const juce::File& venv, const juce::String& described)
 {
     auto file = separatorVersionFile(venv);
+    const auto version = validSeparatorVersion(described);
     if (version.isEmpty())
         file.deleteFile();
     else if (file.getParentDirectory().createDirectory())
-        file.replaceWithText(version + "\n");
+        file.replaceWithText(version + "\n", false, false, "\n");
 }
 } // namespace
 
@@ -224,6 +248,9 @@ bool setupSeparator(const SetupJob& job, const ModalToken& token, ToolRunner& ru
         return false;
     }
 
+    // A failed install or deploy must not leave the record of an earlier checkout behind.
+    separatorVersionFile(job.venv).deleteFile();
+
     auto installed = runner.run(job.script, {job.checkout.getFullPathName(), job.venv.getFullPathName()}, {},
                                 installTimeoutMs);
     if (installed.exitCode != 0 || installed.timedOut)
@@ -260,5 +287,5 @@ juce::File separatorVersionFile(const juce::File& venv)
 
 juce::String readSeparatorVersion(const juce::File& venv)
 {
-    return separatorVersionFile(venv).loadFileAsString().trim();
+    return validSeparatorVersion(withoutLineEnd(separatorVersionFile(venv).loadFileAsString()));
 }
