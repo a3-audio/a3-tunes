@@ -44,6 +44,10 @@ ToolResult runTool(const juce::File& exe,
                    const juce::StringPairArray& extraEnvironment,
                    int timeoutMs);
 
+// Replaces every non-empty value of `values` in `text` by "***", the longest value first, so a
+// value that contains another is never left half visible.
+juce::String redactValues(juce::String text, const juce::StringPairArray& values);
+
 // Search order: `toolsDir` (the explicit --tools-dir, if it is a directory), then PATH,
 // then /usr/lib/stemdeck.
 std::optional<juce::File> findTool(const juce::String& name, const juce::File& toolsDir);

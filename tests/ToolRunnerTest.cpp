@@ -229,3 +229,31 @@ TEST(FindTool, RelativePathEntriesAreSkipped)
     }
     previous.setAsCurrentWorkingDirectory();
 }
+
+TEST(ToolRunner, RedactionReplacesTheLongestValueFirst)
+{
+    juce::StringPairArray env;
+    env.set("SHORT", "abc");
+    env.set("LONG", "abcdef");
+    EXPECT_EQ(redactValues("x abcdef y abc", env), "x *** y ***");
+}
+
+TEST(ToolRunner, AChildReapedElsewhereHasAnUnknownExitCode)
+{
+    // With SIGCHLD ignored the kernel reaps the child itself, so waitpid ends in ECHILD and the
+    // real status is lost: that must not read as success.
+    auto previous = signal(SIGCHLD, SIG_IGN);
+    auto r = runTool(fakeTool("fail.sh"), {}, {}, 5000);
+    signal(SIGCHLD, previous);
+    EXPECT_EQ(r.exitCode, -1);
+}
+
+TEST(ToolRunner, TimeoutKillsAChildThatLeftItsProcessGroup)
+{
+    auto start = std::chrono::steady_clock::now();
+    auto r = runTool(fakeTool("leave-group-and-sleep.sh"), {}, {}, 1000);
+    auto elapsed = std::chrono::steady_clock::now() - start;
+    EXPECT_TRUE(r.timedOut);
+    EXPECT_EQ(r.exitCode, -1);
+    EXPECT_LT(elapsed, std::chrono::seconds(10));
+}

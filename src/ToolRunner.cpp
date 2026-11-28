@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ToolRunner.h"
 
+#include <algorithm>
 #include <cerrno>
 #include <chrono>
 #include <csignal>
@@ -76,14 +77,8 @@ std::vector<std::string> buildEnvironment(const juce::StringPairArray& extra)
     return result;
 }
 
-// Replaces every non-empty extra value, so a tool that echoes its environment cannot leak it.
-juce::String redacted(juce::String text, const juce::StringPairArray& extra)
-{
-    for (const auto& key : extra.getAllKeys())
-        if (usableKey(key) && extra[key].isNotEmpty())
-            text = text.replace(extra[key], "***");
-    return text;
-}
+// Status value meaning "the exit status is unknown": someone else reaped the child (ECHILD).
+constexpr int statusUnknown = -1;
 
 bool reapIfExited(pid_t pid, int& status)
 {
@@ -91,7 +86,21 @@ bool reapIfExited(pid_t pid, int& status)
     do
         r = waitpid(pid, &status, WNOHANG);
     while (r < 0 && errno == EINTR);
-    return r == pid || r < 0; // r < 0 (ECHILD): nothing left to wait for
+    if (r < 0)
+        status = statusUnknown; // ECHILD: nothing left to wait for, and no status to report
+    return r == pid || r < 0;
+}
+
+// Polls for the child's exit for up to `limitMs`.
+bool reapWithin(pid_t pid, int& status, int limitMs)
+{
+    for (int waited = 0; waited <= limitMs; waited += 5)
+    {
+        if (reapIfExited(pid, status))
+            return true;
+        usleep(5000);
+    }
+    return false;
 }
 
 std::vector<char*> pointersTo(std::vector<std::string>& strings)
@@ -121,7 +130,19 @@ bool drain(int fd, juce::MemoryOutputStream& sink)
 
 int exitCodeOf(int status)
 {
-    return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+    return status != statusUnknown && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+
+// Kills the tool's process group, which also takes the descendants that stayed in it; a tool
+// that moved itself into another group is killed on its own after a grace period.
+// Returns whether the tool was reaped.
+bool killAndReap(pid_t pid, int& status)
+{
+    kill(-pid, SIGKILL);
+    if (reapWithin(pid, status, 1000))
+        return true;
+    kill(pid, SIGKILL);
+    return reapWithin(pid, status, 5000);
 }
 
 ToolResult startFailure(const juce::File& exe)
@@ -194,20 +215,32 @@ ToolResult ProcessToolRunner::run(const juce::File& exe,
         exited = reapIfExited(pid, status);
     }
 
-    // The group scope also covers descendants that outlive a tool which exited on its own.
+    // Only a timed-out tool is killed. One that exited on its own may leave descendants running;
+    // they are not ours to kill.
     if (result.timedOut)
-        kill(-pid, SIGKILL);
-    while (!exited)
-        exited = reapIfExited(pid, status) || (usleep(5000), false);
+        killAndReap(pid, status); // a tool that cannot be reaped even then stays a zombie
     // The tool is gone; take what it wrote last. Descendants that outlive it and keep the pipes
     // open must not hold us here, so this reads once without waiting.
     drain(outPipe.readEnd, out);
     drain(errPipe.readEnd, err);
 
     result.exitCode = result.timedOut ? -1 : exitCodeOf(status);
-    result.out = redacted(out.toUTF8(), extraEnvironment);
-    result.err = redacted(err.toUTF8(), extraEnvironment);
+    result.out = redactValues(out.toUTF8(), extraEnvironment);
+    result.err = redactValues(err.toUTF8(), extraEnvironment);
     return result;
+}
+
+juce::String redactValues(juce::String text, const juce::StringPairArray& values)
+{
+    std::vector<juce::String> secrets;
+    for (const auto& key : values.getAllKeys())
+        if (values[key].isNotEmpty())
+            secrets.push_back(values[key]);
+    std::sort(secrets.begin(), secrets.end(),
+              [](const juce::String& a, const juce::String& b) { return a.length() > b.length(); });
+    for (const auto& secret : secrets)
+        text = text.replace(secret, "***");
+    return text;
 }
 
 ToolResult runTool(const juce::File& exe,
