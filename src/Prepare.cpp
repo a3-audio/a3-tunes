@@ -40,8 +40,9 @@ public:
         if (!released)
             dir.deleteRecursively();
     }
-    // Paid stems that could not be kept elsewhere are still in here: leave it.
+    // Paid stems may be in here: leave it until they are safely kept elsewhere.
     void release() { released = true; }
+    void rearm() { released = false; }
     WorkDirGuard(const WorkDirGuard&) = delete;
     WorkDirGuard& operator=(const WorkDirGuard&) = delete;
 
@@ -294,10 +295,31 @@ private:
         stages.labels = labelsOf(stages.separation.stems);
 
         // From here on the stems are paid for: a failure keeps them instead of throwing them away.
+        // The work dir now holds paid stems: nothing that throws or fails from here on may delete
+        // it. It goes again only after a success, or once every stem is kept elsewhere.
+        leaveWorkDir();
         const auto result = afterSeparationGuarded(tools, work, output, stages);
-        if (result != exitOk)
-            keepStems(stages, work);
+        if (result == exitOk || keepStemsSafely(stages, work))
+            removeWorkDirAgain();
         return result;
+    }
+
+    // keepStems, with anything it throws turned into an INCOMPLETE message; the work dir stays.
+    bool keepStemsSafely(const Stages& stages, const juce::File& work)
+    {
+        try
+        {
+            return keepStems(stages, work);
+        }
+        catch (...)
+        {
+            err << "a3tunes prepare: INCOMPLETE: keeping the separated stems (already paid for) failed with an "
+                << "unexpected error; the stems not yet moved are still in " << work.getFullPathName() << "\n";
+            if (keptFolder != juce::File())
+                err << "  the stems moved before that are in " << keptFolder.getFullPathName() << "\n";
+            err << "  move them somewhere safe; a3tunes leaves both folders alone.\n";
+            return false;
+        }
     }
 
     // An exception from a stage (a library, an allocation) must still end in keepStems.
@@ -388,19 +410,22 @@ private:
     // Moves the separated stems into a kept folder of their own, named so StemDeck groups them as
     // one set, with a note on what failed. Paid work is never deleted: a stem that cannot be moved,
     // or no kept folder at all, leaves the work dir in place. Kept folders are never removed.
-    void keepStems(const Stages& stages, const juce::File& work)
+    // true when every stem was moved and kept.txt written: only then may the work dir go.
+    bool keepStems(const Stages& stages, const juce::File& work)
     {
+        if (environment.seams.onStage)
+            environment.seams.onStage("keep");
         const auto title = truncateUtf8(juce::File::createLegalFileName(options.input.getFileNameWithoutExtension()),
                                         longestTitleBytes);
         const auto folder = makeKeptDir(environment.home, environment.tempRoot, title);
         if (!folder)
         {
-            leaveWorkDir();
             err << "a3tunes prepare: INCOMPLETE: no folder could be made to keep the separated stems (already paid for); "
                 << "they are still in " << work.getFullPathName() << "\n"
                 << "  move them somewhere safe; a3tunes leaves that folder alone.\n";
-            return;
+            return false;
         }
+        keptFolder = *folder;
 
         const auto& move = environment.seams.moveFile ? environment.seams.moveFile : moveStem;
         const auto& stems = stages.separation.stems;
@@ -414,7 +439,6 @@ private:
         juce::String incomplete;
         if (!notMoved.isEmpty())
         {
-            leaveWorkDir();
             incomplete = "INCOMPLETE: stems " + notMoved.joinIntoString(", ") + " were not moved, still in "
                        + work.getFullPathName();
         }
@@ -428,12 +452,19 @@ private:
         err << "  next step: fix the cause above and run a3tunes prepare again (it separates again, billed again),\n"
             << "  or copy that folder into StemDeck's library, where the four stems play as one set.\n"
             << "  a3tunes never deletes kept folders; remove it by hand when it is no longer needed.\n";
+        return notMoved.isEmpty() && noted;
     }
 
     void leaveWorkDir()
     {
         if (guard != nullptr)
             guard->release();
+    }
+
+    void removeWorkDirAgain()
+    {
+        if (guard != nullptr)
+            guard->rearm();
     }
 
     bool writeKeptNote(const juce::File& folder, const Stages& stages, const juce::String& incomplete) const
@@ -471,6 +502,7 @@ private:
     juce::String stage;     // the stage running after the separation, for the kept note
     juce::String lastError; // what fail() said last
     WorkDirGuard* guard = nullptr; // set while the stages run
+    juce::File keptFolder;         // once keepStems has made it
 };
 } // namespace
 
@@ -510,7 +542,8 @@ bool copySynced(const juce::File& from, const juce::File& to)
         ::close(in);
         return false;
     }
-    bool ok = true;
+    struct stat sourceInfo {};
+    bool ok = ::fstat(in, &sourceInfo) == 0 && ::fchmod(out, sourceInfo.st_mode & 0777) == 0;
     char buffer[1 << 16];
     for (;;)
     {
@@ -546,6 +579,16 @@ bool copySynced(const juce::File& from, const juce::File& to)
         ::unlink(to.getFullPathName().toRawUTF8());
     return ok;
 }
+// The new directory entry is on disk too, not only the file's data.
+bool syncDirectory(const juce::File& dir)
+{
+    const int fd = ::open(dir.getFullPathName().toRawUTF8(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0)
+        return false;
+    const bool ok = ::fsync(fd) == 0;
+    ::close(fd);
+    return ok;
+}
 } // namespace
 
 bool moveStem(const juce::File& from, const juce::File& to)
@@ -558,7 +601,7 @@ bool moveStem(const juce::File& from, const juce::File& to)
     // copy is on disk and as long as it.
     if (!copySynced(from, to))
         return false;
-    if (to.getSize() != from.getSize())
+    if (to.getSize() != from.getSize() || !syncDirectory(to.getParentDirectory()))
     {
         to.deleteFile();
         return false;

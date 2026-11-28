@@ -623,6 +623,40 @@ TEST_F(PrepareFixture, NoKeptFolderLeavesTheWorkDirAndSaysWhere)
     EXPECT_TRUE(errors.str().find(work[0].getFullPathName().toStdString()) != std::string::npos) << errors.str();
 }
 
+TEST_F(PrepareFixture, AMoveThatThrowsLeavesTheUnmovedStemsInTheWorkDir)
+{
+    stemKind = StemKind::silence;
+    environment.seams.moveFile = [](const juce::File& from, const juce::File& to) -> bool {
+        if (to.getFileName().contains(" - 2 - "))
+            throw std::runtime_error("disk gone");
+        return moveStem(from, to);
+    };
+    EXPECT_EQ(run(), 2);
+
+    const auto work = workDirsIn(environment.tempRoot);
+    ASSERT_EQ(work.size(), 1) << "unmoved paid stems were deleted: " << listing(environment.tempRoot);
+    for (const auto* name : {"2 - tops.flac", "3 - music.flac", "4 - vocals.flac"})
+        EXPECT_EQ(work[0].findChildFiles(juce::File::findFiles, true, name).size(), 1) << name << ": " << listing(work[0]);
+    EXPECT_TRUE(errors.str().find("INCOMPLETE") != std::string::npos) << errors.str();
+    EXPECT_TRUE(errors.str().find(work[0].getFullPathName().toStdString()) != std::string::npos) << errors.str();
+}
+
+TEST_F(PrepareFixture, AThrowWhileMakingTheKeptFolderLeavesTheWorkDir)
+{
+    stemKind = StemKind::silence;
+    environment.seams.onStage = [](const juce::String& stage) {
+        if (stage == "keep")
+            throw std::bad_alloc();
+    };
+    EXPECT_EQ(run(), 2);
+
+    const auto work = workDirsIn(environment.tempRoot);
+    ASSERT_EQ(work.size(), 1) << listing(environment.tempRoot);
+    EXPECT_EQ(work[0].findChildFiles(juce::File::findFiles, true, "? - *.flac").size(), 4) << listing(work[0]);
+    EXPECT_TRUE(errors.str().find("INCOMPLETE") != std::string::npos) << errors.str();
+    EXPECT_TRUE(errors.str().find(work[0].getFullPathName().toStdString()) != std::string::npos) << errors.str();
+}
+
 TEST_F(PrepareFixture, AnExceptionInAStageKeepsTheStems)
 {
     environment.seams.onStage = [](const juce::String& stage) {
