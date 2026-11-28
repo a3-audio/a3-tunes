@@ -43,8 +43,12 @@ target_link_libraries(a3tunes-core PUBLIC a3tunes-juce)
 
 add_executable(a3tunes src/Main.cpp)
 target_link_libraries(a3tunes PRIVATE a3tunes-core a3t-read)
-# Fallback place of tools/setup-separator-venv.sh while a3tunes runs from its build tree.
-target_compile_definitions(a3tunes PRIVATE A3TUNES_SOURCE_TOOLS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tools")
+# Fallback place of tools/setup-separator-venv.sh while a3tunes runs from its build tree; a package
+# build turns it off, so an installed binary never looks into the tree it was built from.
+option(A3TUNES_SOURCE_TOOLS "Let a3tunes fall back to this source tree's tools/ (dev builds)" ON)
+if(A3TUNES_SOURCE_TOOLS)
+    target_compile_definitions(a3tunes PRIVATE A3TUNES_SOURCE_TOOLS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tools")
+endif()
 
 enable_testing()
 add_executable(a3tunes-tests tests/OptionsTest.cpp tests/AnalysisSmokeTest.cpp tests/ModalTokenTest.cpp tests/ToolRunnerTest.cpp tests/SeparatorTest.cpp)

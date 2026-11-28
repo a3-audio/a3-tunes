@@ -202,6 +202,20 @@ TEST_F(SeparationFixture, SeparateLeavesTheFourStemsInTheWorkDir)
         << result.source.createdAt;
 }
 
+TEST_F(SeparationFixture, TheSeparatorsOriginalsFolderIsNotSearched)
+{
+    // The separator keeps a copy of its input in originals/; named like a stem, it must not count.
+    auto stemLike = root.getChildFile("music/track - 1 - low.flac");
+    ASSERT_TRUE(input.moveFileTo(stemLike));
+    auto j = job();
+    j.input = stemLike;
+    EnvGuard stemSource("A3T_FAKE_STEM", stem.getFullPathName());
+    ProcessToolRunner runner;
+    auto result = separate(j, token, runner);
+    ASSERT_TRUE(result.ok) << result.error;
+    EXPECT_NEAR(lengthInSeconds(result.stems[0]), 1.0, 0.001);
+}
+
 TEST_F(SeparationFixture, AFailingSeparatorLeavesNoFilesAndNoToken)
 {
     EnvGuard stemSource("A3T_FAKE_STEM", stem.getFullPathName());

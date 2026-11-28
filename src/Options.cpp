@@ -15,6 +15,12 @@ bool takeValue(const juce::StringArray& args, int& i, juce::String& value, juce:
     value = args[++i];
     return true;
 }
+
+// Relative paths are taken from the working directory; juce::File itself wants an absolute one.
+juce::File resolvePath(const juce::String& value)
+{
+    return juce::File::getCurrentWorkingDirectory().getChildFile(value);
+}
 }
 
 std::optional<PrepareOptions> parsePrepare(const juce::StringArray& args, juce::String& error)
@@ -39,9 +45,9 @@ std::optional<PrepareOptions> parsePrepare(const juce::StringArray& args, juce::
             if (arg == "--models")
                 options.models = value;
             else if (arg == "--out")
-                options.out = juce::File(value), haveOut = true;
+                options.out = resolvePath(value), haveOut = true;
             else
-                options.toolsDir = juce::File(value);
+                options.toolsDir = resolvePath(value);
         }
         else if (arg.startsWith("--"))
         {
@@ -55,7 +61,7 @@ std::optional<PrepareOptions> parsePrepare(const juce::StringArray& args, juce::
         }
         else
         {
-            options.input = juce::File(arg);
+            options.input = resolvePath(arg);
             haveInput = true;
         }
     }
@@ -88,11 +94,11 @@ std::optional<SetupOptions> parseSetup(const juce::StringArray& args, juce::Stri
         if (!takeValue(args, i, value, error))
             return std::nullopt;
         if (arg == "--separator")
-            options.checkout = juce::File(value);
+            options.checkout = resolvePath(value);
         else if (arg == "--venv")
-            options.venv = juce::File(value);
+            options.venv = resolvePath(value);
         else
-            options.toolsDir = juce::File(value);
+            options.toolsDir = resolvePath(value);
     }
     if (options.checkout == juce::File())
     {

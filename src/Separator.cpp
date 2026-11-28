@@ -46,11 +46,20 @@ SeparationResult failure(const juce::String& error)
     return result;
 }
 
+// Whether `file` lies in a folder called originals below `dir`: where the separator keeps a copy
+// of its input, which is no stem even when it is named like one.
+bool inOriginalsFolder(const juce::File& file, const juce::File& dir)
+{
+    auto folders = juce::StringArray::fromTokens(file.getParentDirectory().getRelativePathFrom(dir), "/", "");
+    return folders.contains("originals");
+}
+
 // The one file `<title> - <number> - <name>.flac` anywhere below `dir`, or nullopt.
 std::optional<juce::File> findStem(const juce::File& dir, int number)
 {
     auto pattern = stagingTitle + " - " + juce::String(number) + " - *.flac";
     auto found = dir.findChildFiles(juce::File::findFiles, true, pattern, juce::File::FollowSymlinks::no);
+    found.removeIf([&](const juce::File& f) { return inOriginalsFolder(f, dir); });
     if (found.size() != 1)
         return std::nullopt;
     return found[0];

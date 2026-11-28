@@ -59,15 +59,17 @@ int runPrepare(const juce::StringArray& args)
     return notImplemented("prepare");
 }
 
-// --tools-dir, PATH, /usr/lib/stemdeck, then this source tree's tools/.
+// --tools-dir, PATH, /usr/lib/stemdeck, then (dev builds only) this source tree's tools/.
 std::optional<juce::File> findSetupScript(const juce::File& toolsDir)
 {
     const juce::String name = "setup-separator-venv.sh";
     if (auto found = findTool(name, toolsDir))
         return found;
+#ifdef A3TUNES_SOURCE_TOOLS_DIR
     auto inSourceTree = juce::File(A3TUNES_SOURCE_TOOLS_DIR).getChildFile(name);
     if (inSourceTree.existsAsFile())
         return inSourceTree;
+#endif
     return std::nullopt;
 }
 

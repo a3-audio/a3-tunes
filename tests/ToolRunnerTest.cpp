@@ -257,3 +257,22 @@ TEST(ToolRunner, TimeoutKillsAChildThatLeftItsProcessGroup)
     EXPECT_EQ(r.exitCode, -1);
     EXPECT_LT(elapsed, std::chrono::seconds(10));
 }
+
+TEST(ToolRunner, ModalCredentialsAreNotInheritedUnlessPassed)
+{
+    setenv("MODAL_TOKEN_ID", "ak-inherited", 1);
+    setenv("MODAL_TOKEN_SECRET", "as-inherited", 1);
+    setenv("MODAL_PROFILE", "inherited", 1);
+
+    auto none = runTool(fakeTool("print-modal-env.sh"), {}, {}, 5000);
+    juce::StringPairArray token;
+    token.set("MODAL_TOKEN_ID", "ak-explicit");
+    token.set("MODAL_TOKEN_SECRET", "as-explicit");
+    auto passed = runTool(fakeTool("print-modal-env.sh"), {}, token, 5000);
+
+    unsetenv("MODAL_TOKEN_ID");
+    unsetenv("MODAL_TOKEN_SECRET");
+    unsetenv("MODAL_PROFILE");
+    EXPECT_EQ(none.out.trim(), "MODAL_TOKEN_ID=unset\nMODAL_TOKEN_SECRET=unset\nMODAL_PROFILE=unset");
+    EXPECT_EQ(passed.out.trim(), "MODAL_TOKEN_ID=set\nMODAL_TOKEN_SECRET=set\nMODAL_PROFILE=unset");
+}

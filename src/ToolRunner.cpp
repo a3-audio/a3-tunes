@@ -56,10 +56,11 @@ bool usableKey(const juce::String& key)
 }
 
 // The parent's environment with `extra` overriding same-named entries (keys compared exactly).
-// Entries with an empty key or a key containing '=' are ignored.
+// Entries with an empty key or a key containing '=' are ignored. Modal credentials are never
+// inherited: a child gets them only when the caller passes them in `extra`.
 std::vector<std::string> buildEnvironment(const juce::StringPairArray& extra)
 {
-    std::set<std::string> overridden;
+    std::set<std::string> overridden = {"MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET", "MODAL_PROFILE"};
     for (const auto& key : extra.getAllKeys())
         if (usableKey(key))
             overridden.insert(key.toStdString());
