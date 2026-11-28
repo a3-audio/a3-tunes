@@ -12,6 +12,7 @@
 #include "a3t/Writer.h"
 
 #include <cstdlib>
+#include <sys/stat.h>
 #include <unistd.h>
 
 namespace
@@ -177,6 +178,24 @@ a3t::WriteRequest writeRequestOf(const PrepareOptions& options, const juce::File
     return request;
 }
 
+juce::File keptRoot(const juce::File& home)
+{
+    return home.getChildFile(".local/share/a3-tunes/kept");
+}
+
+// <kept root>/<local time>-<title>-XXXXXX, made by mkdtemp: unique and owner-only, as the root.
+std::optional<juce::File> makeKeptDir(const juce::File& home, const juce::String& title)
+{
+    const auto root = keptRoot(home);
+    if (!root.createDirectory() || ::chmod(root.getFullPathName().toRawUTF8(), 0700) != 0)
+        return std::nullopt;
+    const auto stamp = juce::Time::getCurrentTime().formatted("%Y%m%d-%H%M%S");
+    auto pattern = root.getChildFile(stamp + "-" + title + "-XXXXXX").getFullPathName().toStdString();
+    if (::mkdtemp(pattern.data()) == nullptr)
+        return std::nullopt;
+    return juce::File(juce::String(pattern));
+}
+
 class Run
 {
 public:
@@ -241,12 +260,23 @@ private:
         stages.separation.source.separatorVersion = tools.separatorVersion;
         stages.labels = labelsOf(stages.separation.stems);
 
+        // From here on the stems are paid for: a failure keeps them instead of throwing them away.
+        const auto result = afterSeparation(tools, work, output, stages);
+        if (result != exitOk)
+            keepStems(stages);
+        return result;
+    }
+
+    int afterSeparation(const Tools& tools, const juce::File& work, const juce::File& output, Stages& stages)
+    {
+        stage = "analysis";
         out << "analysing tempo and sections\n" << std::flush;
         stages.analysis = runAnalysis(stages.separation.stems, stages.labels, [] { return interruptRequested(); });
         if (!stages.analysis.ok)
             return fail(stages.analysis.error);
         out << "grid: " << juce::String(stages.analysis.grid.bpm, 2) << " BPM\n";
 
+        stage = "waveform";
         juce::String problem;
         const auto& stems = stages.separation.stems;
         auto waveform = computeWaveform({options.input, stems[0], stems[1], stems[2], stems[3]},
@@ -255,12 +285,14 @@ private:
             return fail(problem);
         stages.waveform = std::move(*waveform);
 
+        stage = "events";
         out << "preparing events\n" << std::flush;
         auto events = prepareEvents({stems, stages.labels, stages.analysis.grid, work, tools.events, tools.ffmpeg}, runner);
         if (!events.ok)
             return fail(events.error);
         stages.events = std::move(events.events);
 
+        stage = "write";
         return write(output, stages);
     }
 
@@ -291,9 +323,49 @@ private:
     // After an interrupt the stage's own error (a killed tool, an aborted analysis) is a symptom.
     int fail(const juce::String& message)
     {
-        const auto said = interruptRequested() ? juce::String("interrupted; nothing written") : message;
-        err << "a3tunes prepare: " << redactValues(said, tokenValues) << "\n";
+        lastError = redactValues(interruptRequested() ? juce::String("interrupted") : message, tokenValues);
+        err << "a3tunes prepare: " << lastError << "\n";
         return exitFailure;
+    }
+
+    // Moves the separated stems into a kept folder of their own, named so StemDeck groups them as
+    // one set, with a note on what failed. Kept folders are never removed by a3tunes.
+    void keepStems(const Stages& stages)
+    {
+        const auto title = juce::File::createLegalFileName(options.input.getFileNameWithoutExtension());
+        const auto folder = makeKeptDir(environment.home, title);
+        if (!folder)
+        {
+            err << "a3tunes prepare: cannot create a folder in " << keptRoot(environment.home).getFullPathName()
+                << " to keep the separated stems; they are lost\n";
+            return;
+        }
+        const auto& stems = stages.separation.stems;
+        for (size_t s = 0; s < stems.size(); ++s)
+        {
+            auto target = folder->getChildFile(title + " - " + juce::String((int)s + 1) + " - " + stages.labels[s] + ".flac");
+            if (!stems[s].moveFileTo(target))
+                err << "a3tunes prepare: could not keep stem " << (int)s + 1 << " (" << stems[s].getFullPathName() << ")\n";
+        }
+        writeKeptNote(*folder, stages);
+        err << "a3tunes prepare: the separated stems (already paid for) are kept in " << folder->getFullPathName() << "\n"
+            << "  next step: fix the cause above and run a3tunes prepare again (it separates again, billed again),\n"
+            << "  or copy that folder into StemDeck's library, where the four stems play as one set.\n"
+            << "  a3tunes never deletes kept folders; remove it by hand when it is no longer needed.\n";
+    }
+
+    void writeKeptNote(const juce::File& folder, const Stages& stages) const
+    {
+        const auto& source = stages.separation.source;
+        juce::String note;
+        note << "Stems kept by a3tunes prepare after a failure; nothing deletes this folder.\n"
+             << "input: " << options.input.getFullPathName() << "\n"
+             << "model set: " << source.modelSet << "\n"
+             << "separator version: " << (source.separatorVersion.isNotEmpty() ? source.separatorVersion : "unknown") << "\n"
+             << "separated at: " << source.createdAt << "\n"
+             << "failed at stage: " << stage << "\n"
+             << "error: " << lastError << "\n";
+        folder.getChildFile("kept.txt").replaceWithText(note, false, false, "\n");
     }
 
     juce::File outputFile() const
@@ -312,6 +384,8 @@ private:
     std::ostream& out;
     std::ostream& err;
     juce::StringPairArray tokenValues;
+    juce::String stage;     // the stage running after the separation, for the kept note
+    juce::String lastError; // what fail() said last
 };
 } // namespace
 

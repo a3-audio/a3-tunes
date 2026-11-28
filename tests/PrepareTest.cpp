@@ -52,6 +52,7 @@ struct PrepareFixture : ::testing::Test
     bool eventToolFails = false;
     bool interruptDuringSeparation = false;
     bool outputAppearsDuringTheRun = false;
+    bool interruptAfterSeparation = false;
     juce::File eventLibrary;
     juce::StringPairArray separatorEnvironment;
 
@@ -123,6 +124,8 @@ struct PrepareFixture : ::testing::Test
         }
         ToolResult r;
         r.exitCode = separatorFails ? 1 : 0;
+        if (interruptAfterSeparation)
+            requestInterrupt(); // Ctrl-C just after the stems came back
         if (separatorFails)
             r.err = "Modal rejected the token " + call.environment["MODAL_TOKEN_SECRET"];
         return r;
@@ -176,9 +179,44 @@ struct PrepareFixture : ::testing::Test
         }
     }
 
+    juce::File keptRoot() const { return environment.home.getChildFile(".local/share/a3-tunes/kept"); }
+
+    juce::Array<juce::File> keptFolders() const
+    {
+        return keptRoot().findChildFiles(juce::File::findDirectories, false, "*", juce::File::FollowSymlinks::no);
+    }
+
+    // A failure after the paid separation: the stems survive in one kept folder, owner-only, with a
+    // note naming the stage, and the error names the folder. Nothing else is left.
+    void expectStemsKept(const juce::String& stage) const
+    {
+        EXPECT_TRUE(!out.exists() || filesBelow(out).isEmpty()) << listing(out);
+        EXPECT_TRUE(filesBelow(environment.tempRoot).isEmpty()) << listing(environment.tempRoot);
+        const auto kept = keptFolders();
+        ASSERT_EQ(kept.size(), 1) << listing(keptRoot());
+        const auto& folder = kept[0];
+        EXPECT_TRUE(folder.getFileName().contains("My Track")) << folder.getFileName();
+        struct stat info {};
+        ASSERT_EQ(stat(folder.getFullPathName().toRawUTF8(), &info), 0);
+        EXPECT_EQ(info.st_mode & 0777, 0700u);
+
+        auto stems = folder.findChildFiles(juce::File::findFiles, false, "*.flac");
+        stems.sort();
+        ASSERT_EQ(stems.size(), 4) << listing(folder);
+        EXPECT_EQ(stems[0].getFileName(), "My Track - 1 - low.flac");
+        EXPECT_EQ(stems[3].getFileName(), "My Track - 4 - vocals.flac");
+        const auto note = folder.getChildFile("kept.txt").loadFileAsString();
+        EXPECT_TRUE(note.contains(input.getFullPathName())) << note;
+        EXPECT_TRUE(note.contains("space4")) << note;
+        EXPECT_TRUE(note.contains(stage)) << note;
+        EXPECT_TRUE(errors.str().find(folder.getFullPathName().toStdString()) != std::string::npos) << errors.str();
+        expectNoToken();
+    }
+
     // A failed prepare leaves no file and no folder of its own in --out, and no work dir.
     void expectNothingLeft() const
     {
+        EXPECT_TRUE(keptFolders().isEmpty()) << "nothing was paid for, nothing to keep: " << listing(keptRoot());
         EXPECT_TRUE(!out.exists() || filesBelow(out).isEmpty()) << listing(out);
         EXPECT_TRUE(filesBelow(environment.tempRoot).isEmpty()) << listing(environment.tempRoot);
     }
@@ -349,27 +387,27 @@ TEST_F(PrepareFixture, AFailingSeparatorLeavesNothingAndNoToken)
     EXPECT_TRUE(errors.str().find("separator") != std::string::npos) << errors.str();
 }
 
-TEST_F(PrepareFixture, AFailingAnalysisLeavesNothing)
+TEST_F(PrepareFixture, AFailingAnalysisKeepsThePaidStems)
 {
     stemKind = StemKind::silence;
     EXPECT_EQ(run(), 2);
-    expectNothingLeft();
+    expectStemsKept("analysis");
     EXPECT_TRUE(errors.str().find("no beat grid") != std::string::npos) << errors.str();
 }
 
-TEST_F(PrepareFixture, AFailingWriterLeavesNothing)
+TEST_F(PrepareFixture, AFailingWriterKeepsThePaidStems)
 {
     stemKind = StemKind::tooShort; // the writer refuses stems shorter than the original
     EXPECT_EQ(run(), 2);
-    expectNothingLeft();
+    expectStemsKept("write");
     EXPECT_TRUE(errors.str().find("length") != std::string::npos) << errors.str();
 }
 
-TEST_F(PrepareFixture, AFailingEventToolLeavesNothing)
+TEST_F(PrepareFixture, AFailingEventToolKeepsThePaidStems)
 {
     eventToolFails = true;
     EXPECT_EQ(run(), 2);
-    expectNothingLeft();
+    expectStemsKept("events");
     EXPECT_TRUE(errors.str().find("stemdeck-prepare-events") != std::string::npos) << errors.str();
 }
 
@@ -486,6 +524,21 @@ TEST_F(PrepareFixture, AnOutputThatAppearsDuringTheRunIsKeptWithoutForce)
     EXPECT_EQ(output().loadFileAsString(), "someone else's track");
     EXPECT_TRUE(errors.str().find("--force") != std::string::npos) << errors.str();
     EXPECT_TRUE(filesBelow(environment.tempRoot).isEmpty()) << listing(environment.tempRoot);
+    EXPECT_EQ(keptFolders().size(), 1) << "the stems were paid for";
+}
+
+TEST_F(PrepareFixture, AnInterruptAfterTheSeparationKeepsThePaidStems)
+{
+    interruptAfterSeparation = true;
+    EXPECT_EQ(run(), 2);
+    expectStemsKept("analysis");
+    EXPECT_TRUE(errors.str().find("interrupted") != std::string::npos) << errors.str();
+}
+
+TEST_F(PrepareFixture, ASuccessKeepsNothingExtra)
+{
+    ASSERT_EQ(run(), 0) << errors.str();
+    EXPECT_TRUE(keptFolders().isEmpty()) << listing(keptRoot());
 }
 
 TEST_F(PrepareFixture, ADryRunWithAnExistingOutputStillPrintsTheCost)
