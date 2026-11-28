@@ -1,0 +1,6 @@
+[submodule "third_party/a3-mkv-format"]
+	path = third_party/a3-mkv-format
+	url = https://github.com/a3-audio/a3-mkv-format
+[submodule "third_party/a3-analysis"]
+	path = third_party/a3-analysis
+	url = https://github.com/a3-audio/a3-analysis
