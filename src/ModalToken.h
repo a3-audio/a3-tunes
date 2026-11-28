@@ -18,7 +18,8 @@ struct ModalToken
 
 // Read order: MODAL_TOKEN_ID/MODAL_TOKEN_SECRET in `environment`, then
 // <home>/.config/a3-tunes/modal.token (refused unless only the owner can read it),
-// then the [default] table of <home>/.modal.toml. On failure returns nullopt and sets
+// then <home>/.modal.toml: the profile named by MODAL_PROFILE, else the table marked
+// active = true, else [default]. On failure returns nullopt and sets
 // `problem`, which names files but never their content.
 std::optional<ModalToken> readToken(const juce::StringPairArray& environment,
                                     const juce::File& home,

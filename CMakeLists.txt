@@ -7,7 +7,6 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 find_package(JUCE CONFIG REQUIRED)
-find_package(PkgConfig REQUIRED)
 find_package(GTest REQUIRED)
 
 # One JUCE module library for the program; the format library and the analysis compile against it.
