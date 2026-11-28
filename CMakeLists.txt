@@ -1,23 +1,50 @@
 # SPDX-FileCopyrightText: 2026 Raphael Eismann
 # SPDX-License-Identifier: GPL-3.0-or-later
 cmake_minimum_required(VERSION 3.22)
-project(a3-tunes VERSION 0.1.0 LANGUAGES CXX)
+project(a3-tunes VERSION 0.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 find_package(JUCE CONFIG REQUIRED)
 find_package(PkgConfig REQUIRED)
-# libswresample: the 44.1 kHz / 24 bit conversion (same FFmpeg source package).
-pkg_check_modules(LIBAV REQUIRED IMPORTED_TARGET libavformat libavcodec libavutil libswresample)
 find_package(GTest REQUIRED)
 
-# Before add_subdirectory: add_test in a3t/ registers only when testing is already on.
-enable_testing()
-add_subdirectory(a3t)
+# One JUCE module library for the program; the format library and the analysis compile against it.
+# Modules are PRIVATE: a juce:: target would hand its module .cpp files to every consumer.
+add_library(a3tunes-juce STATIC)
+target_link_libraries(a3tunes-juce
+    PRIVATE juce::juce_core juce::juce_audio_basics juce::juce_audio_formats juce::juce_dsp
+            juce::juce_recommended_config_flags)
+target_compile_definitions(a3tunes-juce PUBLIC
+    JUCE_STANDALONE_APPLICATION=1 JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
+target_compile_definitions(a3tunes-juce INTERFACE $<TARGET_PROPERTY:a3tunes-juce,COMPILE_DEFINITIONS>)
+target_include_directories(a3tunes-juce INTERFACE $<TARGET_PROPERTY:a3tunes-juce,INCLUDE_DIRECTORIES>)
 
-add_executable(a3t-cli cli/main.cpp)
-# bin/ because build/a3t is the library's directory
-set_target_properties(a3t-cli PROPERTIES OUTPUT_NAME a3t
-    RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
-target_link_libraries(a3t-cli PRIVATE a3t)
+# Submodules, added in this order so the analysis links our a3t-read instead of building its own.
+foreach(sub a3-mkv-format a3-analysis)
+    if(NOT EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/third_party/${sub}/CMakeLists.txt)
+        message(FATAL_ERROR "third_party/${sub} is not initialised: git submodule update --init third_party/${sub} (not --recursive)")
+    endif()
+endforeach()
+set(A3T_LIBRARY_ONLY ON)
+set(A3T_JUCE_TARGET a3tunes-juce)
+add_subdirectory(third_party/a3-mkv-format a3-mkv-format EXCLUDE_FROM_ALL)
+
+# a3-analysis compiles a3-library's gain laws itself, so that submodule must be present
+# (its own IEM submodule is not needed).
+set(A3_ANALYSIS_ONLY ON)
+set(A3_ANALYSIS_JUCE_TARGET a3tunes-juce)
+add_subdirectory(third_party/a3-analysis a3-analysis EXCLUDE_FROM_ALL)
+
+add_library(a3tunes-core STATIC src/Options.cpp)
+target_include_directories(a3tunes-core PUBLIC src)
+target_link_libraries(a3tunes-core PUBLIC a3tunes-juce)
+
+add_executable(a3tunes src/Main.cpp)
+target_link_libraries(a3tunes PRIVATE a3tunes-core a3t-read)
+
+enable_testing()
+add_executable(a3tunes-tests tests/OptionsTest.cpp tests/AnalysisSmokeTest.cpp)
+target_link_libraries(a3tunes-tests PRIVATE a3tunes-core a3-analysis a3t-read GTest::gtest_main)
+add_test(NAME a3tunes-tests COMMAND a3tunes-tests)

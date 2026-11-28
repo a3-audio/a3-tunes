@@ -1,0 +1,74 @@
+// SPDX-FileCopyrightText: 2026 Raphael Eismann
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "Options.h"
+
+namespace
+{
+// Reads the value of an option that takes one; false (with `error` set) when it is missing.
+bool takeValue(const juce::StringArray& args, int& i, juce::String& value, juce::String& error)
+{
+    if (i + 1 >= args.size())
+    {
+        error = "option " + args[i] + " needs a value";
+        return false;
+    }
+    value = args[++i];
+    return true;
+}
+}
+
+std::optional<PrepareOptions> parsePrepare(const juce::StringArray& args, juce::String& error)
+{
+    PrepareOptions options;
+    bool haveInput = false;
+    bool haveOut = false;
+
+    for (int i = 0; i < args.size(); ++i)
+    {
+        const auto& arg = args[i];
+        juce::String value;
+
+        if (arg == "--dry-run")
+            options.dryRun = true;
+        else if (arg == "--force")
+            options.force = true;
+        else if (arg == "--models" || arg == "--out" || arg == "--tools-dir")
+        {
+            if (!takeValue(args, i, value, error))
+                return std::nullopt;
+            if (arg == "--models")
+                options.models = value;
+            else if (arg == "--out")
+                options.out = juce::File(value), haveOut = true;
+            else
+                options.toolsDir = juce::File(value);
+        }
+        else if (arg.startsWith("--"))
+        {
+            error = "unknown option " + arg;
+            return std::nullopt;
+        }
+        else if (haveInput)
+        {
+            error = "only one input file is allowed, got a second: " + arg;
+            return std::nullopt;
+        }
+        else
+        {
+            options.input = juce::File(arg);
+            haveInput = true;
+        }
+    }
+
+    if (!haveInput)
+    {
+        error = "missing input file";
+        return std::nullopt;
+    }
+    if (!haveOut)
+    {
+        error = "missing --out <dir>";
+        return std::nullopt;
+    }
+    return options;
+}
