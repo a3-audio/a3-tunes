@@ -20,9 +20,26 @@ juce::File fakeTool(const juce::String& name)
 
 const juce::String secretValue = "as-SecretShouldNeverAppear42";
 
+// A zombie counts as gone: it has exited and only waits to be reaped.
 bool processAlive(pid_t pid)
 {
-    return kill(pid, 0) == 0;
+    if (kill(pid, 0) != 0)
+        return false;
+    auto stat = juce::File("/proc/" + juce::String((int)pid) + "/stat").loadFileAsString();
+    auto afterName = stat.fromLastOccurrenceOf(")", false, false).trim();
+    return !afterName.startsWith("Z");
+}
+
+template <typename Condition>
+bool waitUntil(Condition condition, int limitMs = 2000)
+{
+    for (int waited = 0; waited <= limitMs; waited += 20)
+    {
+        if (condition())
+            return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    return false;
 }
 } // namespace
 
@@ -50,7 +67,7 @@ TEST(ToolRunner, ExtraEnvironmentReachesChildButNotArguments)
     EXPECT_FALSE(r.out.contains(secretValue));
 
     auto seen = runTool(fakeTool("print-env.sh"), {}, env, 5000);
-    EXPECT_EQ(seen.out.trim(), "var=" + secretValue);
+    EXPECT_EQ(seen.out.trim(), "var=***"); // arrived, and came back redacted
 }
 
 TEST(ToolRunner, EnvironmentIsNotLeftInTheParent)
@@ -62,18 +79,49 @@ TEST(ToolRunner, EnvironmentIsNotLeftInTheParent)
     EXPECT_EQ(runTool(fakeTool("print-env.sh"), {}, {}, 5000).out.trim(), "var=");
 }
 
-TEST(ToolRunner, ResultsOfAFailingChildDoNotEchoEnvironmentValues)
+TEST(ToolRunner, EnvironmentValuesAreRedactedFromOutput)
 {
     juce::StringPairArray env;
     env.set("A3T_TEST_VAR", secretValue);
 
-    auto failing = runTool(fakeTool("fail.sh"), {}, env, 5000);
-    EXPECT_EQ(failing.exitCode, 7);
+    auto failing = runTool(fakeTool("leak-env-stderr.sh"), {}, env, 5000);
+    EXPECT_EQ(failing.exitCode, 1);
     EXPECT_FALSE((failing.out + failing.err).contains(secretValue));
+    EXPECT_TRUE(failing.err.contains("***"));
+
+    auto leaking = runTool(fakeTool("print-env.sh"), {}, env, 5000);
+    EXPECT_FALSE(leaking.out.contains(secretValue));
 
     auto missing = runTool(fakeTool("does-not-exist"), {}, env, 5000);
-    EXPECT_NE(missing.exitCode, 0);
     EXPECT_FALSE(missing.err.contains(secretValue));
+}
+
+TEST(ToolRunner, TimeoutIsEnforcedAfterTheToolClosesItsOutput)
+{
+    auto start = std::chrono::steady_clock::now();
+    auto r = runTool(fakeTool("close-and-sleep.sh"), {}, {}, 500);
+    auto elapsed = std::chrono::steady_clock::now() - start;
+    EXPECT_TRUE(r.timedOut);
+    EXPECT_LT(elapsed, std::chrono::seconds(5));
+}
+
+TEST(ToolRunner, EnvironmentKeysAreComparedExactly)
+{
+    setenv("A3T_lower", "parent-value", 1);
+    juce::StringPairArray env;
+    env.set("A3T_LOWER", "extra");
+    auto r = runTool(fakeTool("print-env-case.sh"), {}, env, 5000);
+    unsetenv("A3T_lower");
+    EXPECT_EQ(r.out.trim(), "case=parent-value");
+}
+
+TEST(ToolRunner, MalformedEnvironmentKeysAreIgnored)
+{
+    juce::StringPairArray env;
+    env.set("A3T_TEST_VAR=x", "y");
+    env.set("", "z");
+    auto r = runTool(fakeTool("print-env.sh"), {}, env, 5000);
+    EXPECT_EQ(r.out.trim(), "var=");
 }
 
 TEST(ToolRunner, MissingExecutableIsAFailureWithAMessage)
@@ -95,10 +143,10 @@ TEST(ToolRunner, TimeoutKillsTheChildAndItsDescendants)
     EXPECT_NE(r.exitCode, 0);
     EXPECT_LT(elapsed, std::chrono::seconds(10));
 
+    ASSERT_TRUE(waitUntil([&] { return pidFile.getFile().loadFileAsString().trim().isNotEmpty(); }));
     auto grandchild = (pid_t)pidFile.getFile().loadFileAsString().trim().getIntValue();
     ASSERT_GT(grandchild, 1);
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
-    EXPECT_FALSE(processAlive(grandchild));
+    EXPECT_TRUE(waitUntil([&] { return !processAlive(grandchild); }));
 }
 
 TEST(ToolRunner, FakeRunnerRecordsCallsAndReturnsScriptedResults)
@@ -168,4 +216,16 @@ TEST(FindTool, NonExecutableFileIsSkipped)
     PathGuard guard("/nonexistent-dir");
     EXPECT_FALSE(findTool("plain", dir).has_value());
     dir.deleteRecursively();
+}
+
+TEST(FindTool, RelativePathEntriesAreSkipped)
+{
+    auto toolsDir = juce::File(A3T_FAKE_TOOLS_DIR);
+    auto previous = juce::File::getCurrentWorkingDirectory();
+    ASSERT_TRUE(toolsDir.getParentDirectory().setAsCurrentWorkingDirectory());
+    {
+        PathGuard guard("fake-tools");
+        EXPECT_FALSE(findTool("echo-args.sh", juce::File()).has_value());
+    }
+    previous.setAsCurrentWorkingDirectory();
 }

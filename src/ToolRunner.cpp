@@ -9,6 +9,7 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <spawn.h>
+#include <set>
 #include <string>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -48,19 +49,49 @@ struct Pipe
     }
 };
 
-// The parent's environment with `extra` overriding same-named entries.
+bool usableKey(const juce::String& key)
+{
+    return key.isNotEmpty() && !key.contains("=");
+}
+
+// The parent's environment with `extra` overriding same-named entries (keys compared exactly).
+// Entries with an empty key or a key containing '=' are ignored.
 std::vector<std::string> buildEnvironment(const juce::StringPairArray& extra)
 {
+    std::set<std::string> overridden;
+    for (const auto& key : extra.getAllKeys())
+        if (usableKey(key))
+            overridden.insert(key.toStdString());
+
     std::vector<std::string> result;
     for (char** e = environ; e != nullptr && *e != nullptr; ++e)
     {
-        const juce::String entry = juce::String::fromUTF8(*e);
-        if (!extra.containsKey(entry.upToFirstOccurrenceOf("=", false, false)))
-            result.emplace_back(*e);
+        std::string entry(*e);
+        if (overridden.count(entry.substr(0, entry.find('='))) == 0)
+            result.push_back(entry);
     }
     for (const auto& key : extra.getAllKeys())
-        result.push_back((key + "=" + extra[key]).toStdString());
+        if (usableKey(key))
+            result.push_back((key + "=" + extra[key]).toStdString());
     return result;
+}
+
+// Replaces every non-empty extra value, so a tool that echoes its environment cannot leak it.
+juce::String redacted(juce::String text, const juce::StringPairArray& extra)
+{
+    for (const auto& key : extra.getAllKeys())
+        if (usableKey(key) && extra[key].isNotEmpty())
+            text = text.replace(extra[key], "***");
+    return text;
+}
+
+bool reapIfExited(pid_t pid, int& status)
+{
+    pid_t r;
+    do
+        r = waitpid(pid, &status, WNOHANG);
+    while (r < 0 && errno == EINTR);
+    return r == pid || r < 0; // r < 0 (ECHILD): nothing left to wait for
 }
 
 std::vector<char*> pointersTo(std::vector<std::string>& strings)
@@ -146,7 +177,7 @@ ToolResult ProcessToolRunner::run(const juce::File& exe,
     bool outOpen = true, errOpen = true, exited = false;
     int status = 0;
 
-    while (!exited && (outOpen || errOpen))
+    while (!exited)
     {
         if (Clock::now() >= deadline)
         {
@@ -155,26 +186,27 @@ ToolResult ProcessToolRunner::run(const juce::File& exe,
         }
         pollfd fds[2] = {{outOpen ? outPipe.readEnd : -1, POLLIN, 0},
                          {errOpen ? errPipe.readEnd : -1, POLLIN, 0}};
-        poll(fds, 2, 20);
+        poll(fds, 2, 20); // with both pipes closed this is the short sleep between waitpid checks
         if (outOpen)
             outOpen = drain(outPipe.readEnd, out);
         if (errOpen)
             errOpen = drain(errPipe.readEnd, err);
-        exited = waitpid(pid, &status, WNOHANG) == pid;
+        exited = reapIfExited(pid, status);
     }
 
+    // The group scope also covers descendants that outlive a tool which exited on its own.
     if (result.timedOut)
         kill(-pid, SIGKILL);
-    if (!exited)
-        exited = waitpid(pid, &status, 0) == pid;
+    while (!exited)
+        exited = reapIfExited(pid, status) || (usleep(5000), false);
     // The tool is gone; take what it wrote last. Descendants that outlive it and keep the pipes
     // open must not hold us here, so this reads once without waiting.
     drain(outPipe.readEnd, out);
     drain(errPipe.readEnd, err);
 
     result.exitCode = result.timedOut ? -1 : exitCodeOf(status);
-    result.out = out.toUTF8();
-    result.err = err.toUTF8();
+    result.out = redacted(out.toUTF8(), extraEnvironment);
+    result.err = redacted(err.toUTF8(), extraEnvironment);
     return result;
 }
 
@@ -195,7 +227,7 @@ std::optional<juce::File> findTool(const juce::String& name, const juce::File& t
 
     auto path = juce::SystemStats::getEnvironmentVariable("PATH", {});
     for (const auto& dir : juce::StringArray::fromTokens(path, ":", ""))
-        if (dir.isNotEmpty() && usable(juce::File(dir).getChildFile(name)))
+        if (juce::File::isAbsolutePath(dir) && usable(juce::File(dir).getChildFile(name)))
             return juce::File(dir).getChildFile(name);
 
     if (usable(juce::File("/usr/lib/stemdeck").getChildFile(name)))
