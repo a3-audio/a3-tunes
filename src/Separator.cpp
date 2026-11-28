@@ -98,15 +98,27 @@ std::optional<juce::String> collectStems(const juce::File& staging, const juce::
     return std::nullopt;
 }
 
-juce::String separatorVersion(const juce::File& checkout, ToolRunner& runner)
+// `git describe --always --dirty` of the checkout, or empty: no .git, no git, or git failed.
+juce::String describeCheckout(const juce::File& checkout, ToolRunner& runner)
 {
-    if (checkout == juce::File() || !checkout.getChildFile(".git").exists())
+    if (!checkout.getChildFile(".git").exists())
         return {};
     auto git = findTool("git", {});
     if (!git)
         return {};
-    auto result = runner.run(*git, {"-C", checkout.getFullPathName(), "describe", "--always"}, {}, gitTimeoutMs);
+    auto result = runner.run(*git, {"-C", checkout.getFullPathName(), "describe", "--always", "--dirty"}, {},
+                             gitTimeoutMs);
     return result.exitCode == 0 ? result.out.trim() : juce::String();
+}
+
+// The record beside the venv, or none: a stale one would name another checkout.
+void recordSeparatorVersion(const juce::File& venv, const juce::String& version)
+{
+    auto file = separatorVersionFile(venv);
+    if (version.isEmpty())
+        file.deleteFile();
+    else if (file.getParentDirectory().createDirectory())
+        file.replaceWithText(version + "\n");
 }
 } // namespace
 
@@ -199,7 +211,6 @@ SeparationResult separate(const SeparationJob& job, const ModalToken& token, Too
 
     result.ok = true;
     result.source.modelSet = job.models;
-    result.source.separatorVersion = separatorVersion(job.separatorCheckout, runner);
     result.source.createdAt = utcTimestamp(juce::Time::getCurrentTime());
     return result;
 }
@@ -228,6 +239,7 @@ bool setupSeparator(const SetupJob& job, const ModalToken& token, ToolRunner& ru
         problem = toolFailure("modal deploy", deployed, token);
         return false;
     }
+    recordSeparatorVersion(job.venv, describeCheckout(job.checkout, runner));
     return true;
 }
 
@@ -239,4 +251,14 @@ juce::File defaultSeparatorVenv(const juce::File& home)
 juce::File separatorExecutable(const juce::File& venv)
 {
     return venv.getChildFile("bin/stemseparator");
+}
+
+juce::File separatorVersionFile(const juce::File& venv)
+{
+    return venv.getChildFile("a3tunes-separator-version");
+}
+
+juce::String readSeparatorVersion(const juce::File& venv)
+{
+    return separatorVersionFile(venv).loadFileAsString().trim();
 }

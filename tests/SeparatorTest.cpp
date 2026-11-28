@@ -101,22 +101,6 @@ struct SeparationFixture : ::testing::Test
     }
 };
 
-// The separator runs for real (the fake script); git answers from a script.
-struct GitFakingRunner : ToolRunner
-{
-    ProcessToolRunner real;
-    FakeToolRunner git;
-
-    ToolResult run(const juce::File& exe,
-                   const juce::StringArray& args,
-                   const juce::StringPairArray& env,
-                   int timeoutMs) override
-    {
-        if (exe.getFileName() == "git")
-            return git.run(exe, args, env, timeoutMs);
-        return real.run(exe, args, env, timeoutMs);
-    }
-};
 } // namespace
 
 TEST(Separator, CheckpointRunsPerModelSet)
@@ -274,26 +258,6 @@ TEST_F(SeparationFixture, AnUnknownSetOrAMissingSeparatorStartsNothing)
     EXPECT_TRUE(fake.calls.empty());
 }
 
-TEST_F(SeparationFixture, TheSeparatorVersionComesFromGitDescribe)
-{
-    auto checkout = root.getChildFile("a3-stem-separator");
-    ASSERT_TRUE(checkout.getChildFile(".git").createDirectory().wasOk());
-    EnvGuard stemSource("A3T_FAKE_STEM", stem.getFullPathName());
-
-    GitFakingRunner runner;
-    runner.git.scripted.push_back(ToolResult{0, "v03.3-2-gabc1234\n", {}, false});
-    auto j = job();
-    j.separatorCheckout = checkout;
-    auto result = separate(j, token, runner);
-    ASSERT_TRUE(result.ok) << result.error;
-
-    EXPECT_EQ(result.source.separatorVersion, "v03.3-2-gabc1234");
-    ASSERT_EQ(runner.git.calls.size(), 1u);
-    EXPECT_EQ(runner.git.calls[0].args.joinIntoString("|"),
-              "-C|" + checkout.getFullPathName() + "|describe|--always");
-    EXPECT_EQ(runner.git.calls[0].environment.size(), 0);
-}
-
 // ---- setup -------------------------------------------------------------------------------
 
 namespace
@@ -338,6 +302,37 @@ TEST_F(SetupFixture, InstallsWithoutTheTokenThenDeploysWithItInTheEnvironmentOnl
     EXPECT_EQ(fake.calls[1].environment, environmentFor(token));
     for (const auto& call : fake.calls)
         EXPECT_FALSE(mentionsToken(call.args.joinIntoString(" ")));
+}
+
+TEST_F(SetupFixture, RecordsTheCheckoutsVersionBesideTheVenv)
+{
+    ASSERT_TRUE(setup.checkout.getChildFile(".git").createDirectory().wasOk());
+    FakeToolRunner fake;
+    fake.scripted.push_back(ToolResult{0, {}, {}, false});
+    fake.scripted.push_back(ToolResult{0, {}, {}, false});
+    fake.scripted.push_back(ToolResult{0, "v03.3-2-gabc1234-dirty\n", {}, false});
+    juce::String problem;
+    ASSERT_TRUE(setupSeparator(setup, token, fake, problem)) << problem;
+
+    ASSERT_EQ(fake.calls.size(), 3u);
+    EXPECT_EQ(fake.calls[2].exe.getFileName(), "git");
+    EXPECT_EQ(fake.calls[2].args.joinIntoString("|"),
+              "-C|" + setup.checkout.getFullPathName() + "|describe|--always|--dirty");
+    EXPECT_EQ(fake.calls[2].environment.size(), 0);
+    EXPECT_EQ(readSeparatorVersion(setup.venv), "v03.3-2-gabc1234-dirty");
+}
+
+TEST_F(SetupFixture, AnUndescribableCheckoutLeavesNoStaleVersion)
+{
+    ASSERT_TRUE(setup.venv.createDirectory().wasOk());
+    ASSERT_TRUE(separatorVersionFile(setup.venv).replaceWithText("old\n"));
+    FakeToolRunner fake;
+    fake.scripted.push_back(ToolResult{0, {}, {}, false}); // no .git: git is not asked
+    juce::String problem;
+    ASSERT_TRUE(setupSeparator(setup, token, fake, problem)) << problem;
+    EXPECT_EQ(fake.calls.size(), 2u);
+    EXPECT_FALSE(separatorVersionFile(setup.venv).exists());
+    EXPECT_EQ(readSeparatorVersion(setup.venv), "");
 }
 
 TEST_F(SetupFixture, AFailedInstallStopsBeforeTheDeploy)

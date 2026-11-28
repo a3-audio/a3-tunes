@@ -38,7 +38,7 @@ struct StemSourceInfo
 {
     juce::String method = "a3-stem-separator";
     juce::String modelSet;
-    juce::String separatorVersion; // `git describe --always` of the checkout, empty if unknown
+    juce::String separatorVersion; // from setup's record (readSeparatorVersion); separate leaves it empty
     juce::String createdAt;        // UTC, YYYY-MM-DDTHH:MM:SSZ
 };
 
@@ -47,8 +47,7 @@ struct SeparationJob
     juce::File input;
     juce::File workDir;
     juce::String models = "space4";
-    juce::File separator;         // the stemseparator executable, normally <venv>/bin/stemseparator
-    juce::File separatorCheckout; // for the version; may be empty
+    juce::File separator; // the stemseparator executable, normally <venv>/bin/stemseparator
 };
 
 struct SeparationResult
@@ -75,8 +74,13 @@ struct SetupJob
 };
 
 // Runs the venv script (no token), then `<venv>/bin/modal deploy <checkout>/modal_app.py` with
-// the token in its environment only. On failure sets `problem`, which never contains the token.
+// the token in its environment only, then records the checkout's version (separatorVersionFile). On failure sets `problem`, which never contains the token.
 bool setupSeparator(const SetupJob& job, const ModalToken& token, ToolRunner& runner, juce::String& problem);
 
 juce::File defaultSeparatorVenv(const juce::File& home);
+
+// `git describe --always --dirty` of the checkout setup installed, recorded beside the venv by
+// setupSeparator; empty when there is none.
+juce::File separatorVersionFile(const juce::File& venv);
+juce::String readSeparatorVersion(const juce::File& venv);
 juce::File separatorExecutable(const juce::File& venv);
