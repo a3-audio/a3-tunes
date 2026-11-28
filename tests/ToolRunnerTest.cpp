@@ -276,3 +276,45 @@ TEST(ToolRunner, ModalCredentialsAreNotInheritedUnlessPassed)
     EXPECT_EQ(none.out.trim(), "MODAL_TOKEN_ID=unset\nMODAL_TOKEN_SECRET=unset\nMODAL_PROFILE=unset");
     EXPECT_EQ(passed.out.trim(), "MODAL_TOKEN_ID=set\nMODAL_TOKEN_SECRET=set\nMODAL_PROFILE=unset");
 }
+
+TEST(ToolRunner, AnInterruptStopsTheRunningToolAndItsDescendants)
+{
+    juce::TemporaryFile pidFile;
+    clearInterrupt();
+    std::thread interrupter([&] {
+        waitUntil([&] { return pidFile.getFile().loadFileAsString().trim().isNotEmpty(); }, 10000);
+        requestInterrupt();
+    });
+    auto start = std::chrono::steady_clock::now();
+    auto r = runTool(fakeTool("hang-with-child.sh"), {pidFile.getFile().getFullPathName()}, {}, 30000);
+    auto elapsed = std::chrono::steady_clock::now() - start;
+    interrupter.join();
+    clearInterrupt();
+
+    EXPECT_TRUE(r.interrupted);
+    EXPECT_FALSE(r.timedOut);
+    EXPECT_EQ(r.exitCode, -1);
+    EXPECT_LT(elapsed, std::chrono::seconds(10));
+    auto grandchild = (pid_t)pidFile.getFile().loadFileAsString().trim().getIntValue();
+    ASSERT_GT(grandchild, 1);
+    EXPECT_TRUE(waitUntil([&] { return !processAlive(grandchild); }));
+}
+
+TEST(ToolRunner, SigtermAndSigintSetTheInterruptFlag)
+{
+    struct sigaction oldInt {}, oldTerm {};
+    sigaction(SIGINT, nullptr, &oldInt);
+    sigaction(SIGTERM, nullptr, &oldTerm);
+    installInterruptHandlers();
+
+    clearInterrupt();
+    raise(SIGTERM);
+    EXPECT_TRUE(interruptRequested());
+    clearInterrupt();
+    raise(SIGINT);
+    EXPECT_TRUE(interruptRequested());
+    clearInterrupt();
+
+    sigaction(SIGINT, &oldInt, nullptr);
+    sigaction(SIGTERM, &oldTerm, nullptr);
+}

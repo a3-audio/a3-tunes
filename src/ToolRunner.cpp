@@ -201,6 +201,11 @@ ToolResult ProcessToolRunner::run(const juce::File& exe,
 
     while (!exited)
     {
+        if (interruptRequested())
+        {
+            result.interrupted = true;
+            break;
+        }
         if (Clock::now() >= deadline)
         {
             result.timedOut = true;
@@ -216,16 +221,16 @@ ToolResult ProcessToolRunner::run(const juce::File& exe,
         exited = reapIfExited(pid, status);
     }
 
-    // Only a timed-out tool is killed. One that exited on its own may leave descendants running;
-    // they are not ours to kill.
-    if (result.timedOut)
+    // Only a timed-out or interrupted tool is killed. One that exited on its own may leave
+    // descendants running; they are not ours to kill.
+    if (result.timedOut || result.interrupted)
         killAndReap(pid, status); // a tool that cannot be reaped even then stays a zombie
     // The tool is gone; take what it wrote last. Descendants that outlive it and keep the pipes
     // open must not hold us here, so this reads once without waiting.
     drain(outPipe.readEnd, out);
     drain(errPipe.readEnd, err);
 
-    result.exitCode = result.timedOut ? -1 : exitCodeOf(status);
+    result.exitCode = result.timedOut || result.interrupted ? -1 : exitCodeOf(status);
     result.out = redactValues(out.toUTF8(), extraEnvironment);
     result.err = redactValues(err.toUTF8(), extraEnvironment);
     return result;
@@ -274,4 +279,38 @@ juce::String lastLines(const juce::String& text, int count)
     auto lines = juce::StringArray::fromLines(text.trim());
     lines.removeRange(0, lines.size() - count);
     return lines.joinIntoString("\n");
+}
+
+namespace
+{
+volatile std::sig_atomic_t interruptFlag = 0;
+
+extern "C" void onInterruptSignal(int)
+{
+    interruptFlag = 1;
+}
+} // namespace
+
+void installInterruptHandlers()
+{
+    struct sigaction action {};
+    action.sa_handler = onInterruptSignal;
+    sigemptyset(&action.sa_mask);
+    sigaction(SIGINT, &action, nullptr);
+    sigaction(SIGTERM, &action, nullptr);
+}
+
+void requestInterrupt()
+{
+    interruptFlag = 1;
+}
+
+bool interruptRequested()
+{
+    return interruptFlag != 0;
+}
+
+void clearInterrupt()
+{
+    interruptFlag = 0;
 }

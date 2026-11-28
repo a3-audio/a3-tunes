@@ -11,7 +11,17 @@ struct ToolResult
     int exitCode = -1; // -1: the tool could not be started or was killed by a signal
     juce::String out, err;
     bool timedOut = false;
+    bool interrupted = false; // stopped because an interrupt was requested (exitCode -1)
 };
+
+// ---- interrupt ------------------------------------------------------------------------------
+// One process-wide flag. SIGINT and SIGTERM set it once the handlers are installed; a running
+// ProcessToolRunner call then kills its tool's process group, reaps it and returns, so the caller
+// unwinds normally and its clean-up runs.
+void installInterruptHandlers();
+void requestInterrupt(); // what the handlers do; async-signal-safe
+bool interruptRequested();
+void clearInterrupt();
 
 // Runs external tools. Later stages take a ToolRunner& so tests can script the results.
 class ToolRunner
