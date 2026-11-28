@@ -260,6 +260,12 @@ std::optional<ModalToken> readToken(const juce::StringPairArray& environment,
         return token;
     if (problem.isNotEmpty())
         return std::nullopt;
+    // No usable home (HOME unset or relative): no file is the user's, only the environment counts.
+    if (!home.getFullPathName().startsWithChar('/') || home.getFullPathName() == "/")
+    {
+        problem = notFoundHelp();
+        return std::nullopt;
+    }
 
     const auto ours = tokenFile(home);
     struct stat st {};

@@ -522,3 +522,24 @@ TEST_F(TempHome, TokenSetRestoresEchoWhenInterrupted)
     ::close(master);
     sigaction(SIGINT, &before, nullptr);
 }
+
+// HOME unset or relative: prepare passes an empty home. Token files in the working directory
+// must not be taken for the user's.
+TEST_F(TempHome, AnUnusableHomeReadsNoTokenFiles)
+{
+    writeTokenFile(ourFile());
+    writeModalToml(tomlFile());
+    const auto before = juce::File::getCurrentWorkingDirectory();
+    ASSERT_TRUE(home.setAsCurrentWorkingDirectory());
+
+    juce::String problem;
+    const auto none = readToken({}, juce::File(), problem);
+    const auto noneProblem = problem;
+    const auto fromEnv = readToken(environment(envId, envSecret), juce::File(), problem);
+    before.setAsCurrentWorkingDirectory();
+
+    EXPECT_FALSE(none.has_value()) << "a token file in the working directory was read";
+    EXPECT_TRUE(noneProblem.contains("no Modal token")) << noneProblem;
+    ASSERT_TRUE(fromEnv.has_value()) << problem;
+    EXPECT_EQ(fromEnv->id, envId);
+}
