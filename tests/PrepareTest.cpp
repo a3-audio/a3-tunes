@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Raphael Eismann
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "FakeToolRunner.h"
+#include "InputTags.h"
 #include "Prepare.h"
 #include "TestAudio.h"
 #include "a3t/Audio.h"
@@ -303,6 +304,26 @@ TEST_F(PrepareFixture, TheInputsTagsReachTheTrackBlock)
     EXPECT_EQ(track.discNo, 1);
     EXPECT_EQ(track.gainDb, 0.0);
     EXPECT_TRUE(track.comment.isEmpty() && track.sourceId.isEmpty());
+
+    // Everything the file carries stays verbatim in track.tags, in file order.
+    const auto expected = sourceTagsOf(readInputTags(tagged)).tags;
+    ASSERT_GE(expected.size(), 9u);
+    ASSERT_EQ(track.tags.size(), expected.size());
+    for (size_t i = 0; i < expected.size(); ++i)
+    {
+        EXPECT_EQ(track.tags[i].name, expected[i].name) << i;
+        EXPECT_EQ(track.tags[i].value, expected[i].value) << i;
+    }
+    const auto valueOfTag = [&](const juce::String& name) {
+        for (const auto& tag : track.tags)
+            if (tag.name == name)
+                return tag.value;
+        return juce::String("<missing>");
+    };
+    EXPECT_EQ(valueOfTag("copyright"), "Exit Strategy");
+    EXPECT_EQ(valueOfTag("REPLAYGAIN_TRACK_GAIN"), "-7.64");
+    EXPECT_EQ(valueOfTag("album_artist"), "Aera");
+    EXPECT_TRUE(errors.str().find("skipped") == std::string::npos) << errors.str();
 }
 
 TEST_F(PrepareFixture, AnInputWithoutTagsKeepsTheFileNameAsTitle)
@@ -312,6 +333,7 @@ TEST_F(PrepareFixture, AnInputWithoutTagsKeepsTheFileNameAsTitle)
     ASSERT_EQ(opened.status, a3t::Status::ok) << opened.error;
     EXPECT_EQ(opened.data.track.title, "My Track");
     EXPECT_TRUE(opened.data.track.artist.isEmpty());
+    EXPECT_TRUE(opened.data.track.tags.empty()) << "a file without tags gets no tags key";
 }
 
 TEST_F(PrepareFixture, WorkDirsAreUniqueAndOwnerOnly)

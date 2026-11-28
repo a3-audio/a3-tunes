@@ -195,22 +195,160 @@ TEST(InputTags, ReadingCapsEntriesAndValuesAndDropsContainerArtefacts)
     std::map<std::string, std::string> many;
     for (int i = 0; i < 300; ++i)
         many["k" + std::to_string(1000 + i)] = "v";
-    many["long"] = std::string(10000, 'y');
+    many["a-long"] = std::string(10000, 'y');
     many["title"] = "Kept";
     const auto tagged = root.getChildFile("tagged.flac");
     if (!testaudio::tagWithFfmpeg(plain, tagged, many))
         GTEST_SKIP() << "ffmpeg not available: cannot write tags to read back";
 
     const auto tags = readInputTags(tagged);
-    EXPECT_LE(tags.size(), 256u);
-    EXPECT_FALSE(tags.empty());
+    EXPECT_EQ(tags.size(), 256u);
+    bool sawLong = false;
     for (const auto& [key, value] : tags)
     {
-        EXPECT_LE(value.size(), 4096u) << key;
+        if (key == "a-long")
+        {
+            sawLong = true;
+            EXPECT_EQ(value.size(), 4096u);
+        }
         EXPECT_NE(key, "encoder");
         EXPECT_NE(key, "major_brand");
     }
+    EXPECT_TRUE(sawLong) << "'a-long' sorts before the 256th entry";
     root.deleteRecursively();
+}
+
+TEST(InputTags, ReadingKeepsCaseAndDropsArtefactsInAnyCase)
+{
+    juce::TemporaryFile temp;
+    const auto root = temp.getFile();
+    ASSERT_TRUE(root.createDirectory().wasOk());
+    const auto plain = root.getChildFile("plain.wav");
+    ASSERT_TRUE(testaudio::writeSine(plain, 0.2, 0.1f, {44100.0, 2, 16, false}));
+    const auto flac = root.getChildFile("dup.flac");
+    if (!testaudio::tagWithFfmpeg(plain, flac, {}) || !testaudio::runTool({"metaflac", "--remove-all-tags", flac.getFullPathName()})
+        || !testaudio::runTool({"metaflac", "--set-tag=ARTIST=First", "--set-tag=Title=Mixed", "--set-tag=ARTIST=Second",
+                                "--set-tag=ENCODER=mine", flac.getFullPathName()}))
+        GTEST_SKIP() << "ffmpeg or metaflac not available: cannot write duplicate tags";
+
+    const auto tags = readInputTags(flac);
+    // libav itself joins repeated Vorbis comments ("First;Second"), so duplicate names cannot reach
+    // us from a FLAC; the entries that do are kept in file order with their case.
+    ASSERT_EQ(tags.size(), 2u) << "ENCODER is an artefact in any case";
+    EXPECT_EQ(tags[0].first, "Title");
+    EXPECT_EQ(tags[1], (std::pair<std::string, std::string>{"ARTIST", "First;Second"}));
+    root.deleteRecursively();
+}
+
+TEST(InputTags, TagsOfTheAudioStreamAreReadWhenTheContainerHasNone)
+{
+    juce::TemporaryFile temp;
+    const auto root = temp.getFile();
+    ASSERT_TRUE(root.createDirectory().wasOk());
+    const auto plain = root.getChildFile("plain.wav");
+    ASSERT_TRUE(testaudio::writeSine(plain, 0.2, 0.1f, {44100.0, 2, 16, false}));
+    const auto ogg = root.getChildFile("stream.ogg");
+    if (!testaudio::tagWithFfmpeg(plain, ogg, {}, {{"title", "Stream Title"}}))
+        GTEST_SKIP() << "ffmpeg not available";
+    const auto tags = readInputTags(ogg);
+    EXPECT_EQ(applied(tags).title, "Stream Title");
+    root.deleteRecursively();
+}
+
+TEST(InputTags, ZeroRatingIsNotParsedSoALaterValueWins)
+{
+    EXPECT_EQ(applied({{"rating", "0"}, {"RATING", "3"}}).rating, 3);
+}
+
+TEST(InputTags, MoreInvisibleCharactersAreRemoved)
+{
+    const char* removed[] = {"\xD8\x9C", "\xE2\x81\xA0", "\xE2\x81\xA1", "\xE2\x81\xA2", "\xE2\x81\xA3",
+                             "\xE2\x81\xA4", "\xC2\xAD", "\xE2\x80\x8B", "\xF3\xA0\x80\x80", "\xF3\xA0\x81\xBF"};
+    for (const auto* character : removed)
+        EXPECT_EQ(applied({{"artist", std::string("Ae") + character + "ra"}}).artist, "Aera") << character;
+}
+
+TEST(SourceTags, TheAeraSetIsKeptVerbatimInOrder)
+{
+    const InputTags aera{{"title", "Turn It Up"}, {"artist", "Aera"}, {"album", "Turn It Up EP"}, {"track", "1/3"},
+                         {"disc", "1/1"}, {"date", "2025-06-06"}, {"URL", "https://tidal.com/browse/track/436205658"},
+                         {"REPLAYGAIN_TRACK_GAIN", "-7.64"}, {"UPC", "810458019918"}, {"rating", "0"},
+                         {"album_artist", "Aera"}, {"copyright", "Exit Strategy"}};
+    const auto result = sourceTagsOf(aera);
+    EXPECT_EQ(result.skipped, 0);
+    ASSERT_EQ(result.tags.size(), aera.size());
+    for (size_t i = 0; i < aera.size(); ++i)
+    {
+        EXPECT_EQ(result.tags[i].name.toStdString(), aera[i].first) << i;
+        EXPECT_EQ(result.tags[i].value.toStdString(), aera[i].second) << i;
+    }
+}
+
+TEST(SourceTags, DuplicatesAndCaseStay)
+{
+    const auto result = sourceTagsOf({{"ARTIST", "First"}, {"artist", "Second"}, {"ARTIST", "Third"}});
+    ASSERT_EQ(result.tags.size(), 3u);
+    EXPECT_EQ(result.tags[0].name, "ARTIST");
+    EXPECT_EQ(result.tags[1].name, "artist");
+    EXPECT_EQ(result.tags[2].value, "Third");
+}
+
+TEST(SourceTags, ControlsAndInvisibleCharactersInAValueBecomeOneSpace)
+{
+    const auto value = [](const std::string& raw) { return sourceTagsOf({{"comment", raw}}).tags.at(0).value; };
+    EXPECT_EQ(value("line one\nline two"), "line one line two");
+    EXPECT_EQ(value("a\r\n\t b"), "a b") << "a run is one space, spaces next to it are part of the run";
+    EXPECT_EQ(value("a\x01" "b\x7f" "c"), "a b c");
+    EXPECT_EQ(value("a\xC2\x85" "b"), "a b");
+    EXPECT_EQ(value("a\xE2\x80\xAE" "b"), "a b");
+    EXPECT_EQ(value("  \n lead and trail \n "), "lead and trail");
+    EXPECT_EQ(value("a  b"), "a  b") << "plain spaces stay";
+}
+
+TEST(SourceTags, AnEmptyValueIsAllowedAndANulEndsIt)
+{
+    EXPECT_EQ(sourceTagsOf({{"comment", ""}}).tags.size(), 1u);
+    EXPECT_EQ(sourceTagsOf({{"comment", "\n \t"}}).tags.at(0).value, "");
+    EXPECT_EQ(sourceTagsOf({{"comment", std::string("ab\0cd", 5)}}).tags.at(0).value, "ab");
+}
+
+TEST(SourceTags, ALongValueIsCutOnABoundary)
+{
+    std::string text;
+    for (int i = 0; i < 3000; ++i)
+        text += "\xC3\xA4";
+    const auto value = sourceTagsOf({{"comment", text}}).tags.at(0).value;
+    EXPECT_EQ((int)std::strlen(value.toRawUTF8()), 4096);
+    EXPECT_EQ((int)std::strlen(sourceTagsOf({{"comment", std::string(9000, 'x')}}).tags.at(0).value.toRawUTF8()), 4096);
+}
+
+TEST(SourceTags, EntriesTheLibraryWouldRefuseAreDroppedAndCounted)
+{
+    const auto result = sourceTagsOf({{"", "empty name"}, {"A=B", "equals"}, {"bad\x01name", "control"},
+                                      {std::string(257, 'n'), "long name"}, {"bad\xFFname", "utf8"},
+                                      {"bad\xC2\x85name", "c1"}, {"fine", "bad \xFF value"}, {"kept", "yes"},
+                                      {std::string(256, 'n'), "longest name"}});
+    EXPECT_EQ(result.skipped, 7);
+    ASSERT_EQ(result.tags.size(), 2u);
+    EXPECT_EQ(result.tags[0].name, "kept");
+    EXPECT_EQ(result.tags[1].name.length(), 256);
+}
+
+TEST(SourceTags, AtMost256EntriesAreKept)
+{
+    InputTags many;
+    for (int i = 0; i < 300; ++i)
+        many.emplace_back("k" + std::to_string(i), "v");
+    const auto result = sourceTagsOf(many);
+    EXPECT_EQ(result.tags.size(), 256u);
+    EXPECT_EQ(result.skipped, 44);
+}
+
+TEST(SourceTags, NoTagsGiveNoEntries)
+{
+    const auto result = sourceTagsOf({});
+    EXPECT_TRUE(result.tags.empty());
+    EXPECT_EQ(result.skipped, 0);
 }
 
 TEST(InputTags, InvalidUtf8IsAbsentNotRepaired)

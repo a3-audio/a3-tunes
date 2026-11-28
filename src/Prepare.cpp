@@ -179,7 +179,8 @@ struct Stages
     std::vector<a3t::Event> events;
 };
 
-a3t::WriteRequest writeRequestOf(const PrepareOptions& options, const juce::File& output, const Stages& stages)
+a3t::WriteRequest writeRequestOf(const PrepareOptions& options, const juce::File& output, const Stages& stages,
+                                 std::ostream& err)
 {
     a3t::WriteRequest request;
     request.original = options.input;
@@ -191,7 +192,12 @@ a3t::WriteRequest writeRequestOf(const PrepareOptions& options, const juce::File
 
     auto& data = request.data;
     data.track.title = options.input.getFileNameWithoutExtension();
-    applyInputTags(readInputTags(options.input), data.track);
+    const auto tags = readInputTags(options.input);
+    applyInputTags(tags, data.track);
+    auto kept = sourceTagsOf(tags);
+    data.track.tags = std::move(kept.tags);
+    if (kept.skipped > 0)
+        err << kept.skipped << " tags skipped\n";
     for (size_t s = 0; s < stages.labels.size(); ++s)
         data.stems[s].label = stages.labels[s];
     data.analysis.bpm = stages.analysis.grid.bpm;
@@ -383,7 +389,7 @@ private:
             return fail("cannot create " + options.out.getFullPathName());
 
         out << "writing " << output.getFullPathName() << "\n" << std::flush;
-        const auto written = a3t::writeTrack(writeRequestOf(options, output, stages));
+        const auto written = a3t::writeTrack(writeRequestOf(options, output, stages, err));
         if (!written.ok)
         {
             if (!outWasThere && options.out.getNumberOfChildFiles(juce::File::findFilesAndDirectories) == 0)

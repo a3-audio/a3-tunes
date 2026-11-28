@@ -34,16 +34,27 @@ its name. An existing file is only replaced with `--force`. A failure exits 2; C
 does the same at any point before the final write, and once that write has started it is
 finished, and prepare exits 0 with the file in place.
 
-The input's tags are carried into the file's track block: title (the file name stays the title
-when there is no title tag), artist, album, album artist, genre, label, composer, lyricist,
-remixer, comment, ISRC, year, track and disc number (the part before a `/`) and rating (only
-0 to 5). Names are matched without regard to case, Vorbis-comment and MP4/ID3 spellings alike
-(`album_artist`, `albumartist`, `album artist`, ...); the first non-empty value wins (for year, track, disc and rating the first one that parses). Values are
-cleaned (valid UTF-8; control, invisible and text-direction characters removed, a NUL ends the value; trimmed; at most 512 bytes), at most 256 tags of 4096 bytes are read, and a tag that cannot
-be read or parsed is skipped, never an error. **Not** carried: ReplayGain (what it means for
-the track's gain is a decision still to be made), copyright, URL and UPC. A format whose tags the
-reader cannot give, or a file without tags, just gets none. Only the new file is written this
-way: existing `.a3mkv` files are not changed, and a rerun needs `--force` to replace one.
+The input's tags are carried into the file's track block in two ways. The common fields get
+their own entries: title (the file name stays the title when there is no title tag), artist,
+album, album artist, genre, label, composer, lyricist, remixer, comment, ISRC, year, track and
+disc number (the part before a `/`) and rating (1 to 5). Names are matched without regard to
+case, Vorbis-comment and MP4/ID3 spellings alike (`album_artist`, `albumartist`, `album artist`,
+...); the first non-empty value wins (for year, track, disc and rating the first one that
+parses). These values are cleaned: valid UTF-8; control, invisible and text-direction characters
+removed; a NUL ends the value; trimmed; at most 512 bytes. In addition, **every** tag of the
+file is kept verbatim in `track.tags` (format v1.3; `a3t info` shows it in the track's JSON),
+in file order with its case: copyright, URL, UPC, ReplayGain and anything else too, with
+`track.title` and the fields above also appearing there. In those values a control, invisible or
+direction character (a line break too) becomes one space, a NUL ends the value, and a value is
+cut at 4096 bytes; at most 256 tags are read. A tag the format would refuse (an empty or
+over-long name, a name with `=` or a control character, invalid UTF-8) is left out, and prepare
+says `N tags skipped` on stderr; it never fails because of a tag. The container's own entries
+(`major_brand`, `minor_version`, `compatible_brands`, `encoder`) are not tags. ReplayGain is
+only kept as a tag; what it means for the track's gain is a decision still to be made. A format
+whose tags the reader cannot give, or a file without tags, just gets none and no `tags` key.
+Where a format repeats a name (several `ARTIST` comments), the reader library joins the
+values (`First;Second`) before a3tunes sees them. Only the new file is written this way:
+existing `.a3mkv` files are not changed, and a rerun needs `--force` to replace one.
 
 What a failure leaves depends on whether the stems were already paid for:
 - before the separator was started (bad input or `--out`, missing tool, no token): nothing;

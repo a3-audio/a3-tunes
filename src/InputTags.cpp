@@ -44,7 +44,10 @@ bool isRemoved(juce::juce_wchar c)
 {
     return c < 0x20 || (c >= 0x7f && c <= 0x9f)     // C0, DEL, C1
         || c == 0x2028 || c == 0x2029 || c == 0xFEFF // line and paragraph separators, BOM
-        || c == 0x200E || c == 0x200F                // direction marks
+        || c == 0x200E || c == 0x200F || c == 0x061C // direction marks
+        || c == 0x00AD || c == 0x200B                // soft hyphen, zero-width space
+        || (c >= 0x2060 && c <= 0x2064)              // word joiner and invisible operators
+        || (c >= 0xE0000 && c <= 0xE007F)            // Unicode tag block
         || (c >= 0x202A && c <= 0x202E)              // bidi embeddings and overrides
         || (c >= 0x2066 && c <= 0x2069);             // bidi isolates
 }
@@ -138,9 +141,10 @@ std::optional<int> yearOf(const juce::String& text)
     return head.getIntValue();
 }
 
+// 1..5; 0 is "not rated" and does not count as parsed.
 std::optional<int> ratingOf(const juce::String& text)
 {
-    if (!onlyDigits(text, 3) || text.getIntValue() > highestRating)
+    if (!onlyDigits(text, 3) || text.getIntValue() == 0 || text.getIntValue() > highestRating)
         return std::nullopt;
     return text.getIntValue();
 }
@@ -160,6 +164,21 @@ void setIfParsed(int& field, const std::optional<int>& value)
 struct FormatCloser
 {
     void operator()(AVFormatContext* c) const { avformat_close_input(&c); }
+};
+
+// Owns the options dictionary of avformat_open_input, freed on every path (avformat leaves what it
+// did not use in it).
+class OpenOptions
+{
+public:
+    OpenOptions() { av_dict_set(&dictionary, "protocol_whitelist", "file", 0); }
+    ~OpenOptions() { av_dict_free(&dictionary); }
+    OpenOptions(const OpenOptions&) = delete;
+    OpenOptions& operator=(const OpenOptions&) = delete;
+    AVDictionary** address() { return &dictionary; }
+
+private:
+    AVDictionary* dictionary = nullptr;
 };
 
 // What the container itself adds and the tags of the track do not say.
@@ -199,29 +218,111 @@ void applyInputTags(const InputTags& tags, a3t::TrackInfo& track)
     setIfParsed(track.rating, parsedValueOf(values, {"rating"}, ratingOf));
 }
 
+namespace
+{
+void appendBounded(const AVDictionary* dictionary, InputTags& tags)
+{
+    const AVDictionaryEntry* entry = nullptr;
+    while (tags.size() < mostEntries && (entry = av_dict_get(dictionary, "", entry, AV_DICT_IGNORE_SUFFIX)) != nullptr)
+        if (!isContainerArtefact(entry->key))
+            tags.emplace_back(entry->key, boundedValue(entry->value));
+}
+
+// Some containers (MP4, Ogg) keep their tags on the stream.
+const AVDictionary* firstAudioStreamMetadata(const AVFormatContext& format)
+{
+    for (unsigned i = 0; i < format.nb_streams; ++i)
+        if (format.streams[i]->codecpar->codec_type == AVMEDIA_TYPE_AUDIO)
+            return format.streams[i]->metadata;
+    return nullptr;
+}
+} // namespace
+
 InputTags readInputTags(const juce::File& file)
 {
     InputTags tags;
     try
     {
         // Local files only: a path that names a protocol is not followed.
-        AVDictionary* options = nullptr;
-        av_dict_set(&options, "protocol_whitelist", "file", 0);
+        OpenOptions options;
         AVFormatContext* opened = nullptr;
-        const auto result = avformat_open_input(&opened, file.getFullPathName().toRawUTF8(), nullptr, &options);
-        av_dict_free(&options);
-        if (result < 0)
+        if (avformat_open_input(&opened, file.getFullPathName().toRawUTF8(), nullptr, options.address()) < 0)
             return tags;
         std::unique_ptr<AVFormatContext, FormatCloser> format(opened);
-        const AVDictionaryEntry* entry = nullptr;
-        while (tags.size() < mostEntries
-               && (entry = av_dict_get(format->metadata, "", entry, AV_DICT_IGNORE_SUFFIX)) != nullptr)
-            if (!isContainerArtefact(entry->key))
-                tags.emplace_back(entry->key, boundedValue(entry->value));
+        appendBounded(format->metadata, tags);
+        if (tags.empty())
+            appendBounded(firstAudioStreamMetadata(*format), tags);
     }
     catch (...)
     {
         tags.clear();
     }
     return tags;
+}
+
+namespace
+{
+constexpr size_t longestNameBytes = 256;
+constexpr size_t longestTagValueBytes = 4096;
+
+bool isUsableName(const std::string& name)
+{
+    if (name.empty() || name.size() > longestNameBytes || name.find('\0') != std::string::npos
+        || name.find('=') != std::string::npos
+        || !juce::CharPointer_UTF8::isValidString(name.c_str(), (int)name.size()))
+        return false;
+    for (juce::CharPointer_UTF8 p(name.c_str()); !p.isEmpty();)
+    {
+        const auto c = p.getAndAdvance();
+        if (c < 0x20 || (c >= 0x7f && c <= 0x9f))
+            return false;
+    }
+    return true;
+}
+
+// A NUL ends the value; each run of removable characters becomes one space, trimmed at both ends.
+// nullopt for invalid UTF-8.
+std::optional<juce::String> tagValue(std::string raw)
+{
+    raw.resize(std::strlen(raw.c_str()));
+    cutOnBoundary(raw, longestRawValueBytes);
+    if (!juce::CharPointer_UTF8::isValidString(raw.c_str(), (int)raw.size()))
+        return std::nullopt;
+
+    std::string text;
+    text.reserve(raw.size());
+    bool inRun = false;
+    for (juce::CharPointer_UTF8 p(raw.c_str()); !p.isEmpty();)
+    {
+        const auto start = p;
+        const auto c = p.getAndAdvance();
+        if (isRemoved(c) || (inRun && c == ' '))
+        {
+            inRun = true;
+            continue;
+        }
+        if (inRun && !text.empty())
+            text.push_back(' ');
+        inRun = false;
+        text.append(start.getAddress(), (size_t)(p.getAddress() - start.getAddress()));
+    }
+    cutOnBoundary(text, longestTagValueBytes);
+    return juce::String::fromUTF8(text.c_str(), (int)text.size()).trim();
+}
+} // namespace
+
+SourceTags sourceTagsOf(const InputTags& tags)
+{
+    SourceTags result;
+    for (const auto& [name, rawValue] : tags)
+    {
+        const auto value = tagValue(rawValue);
+        if (result.tags.size() >= mostEntries || !value.has_value() || !isUsableName(name))
+        {
+            ++result.skipped;
+            continue;
+        }
+        result.tags.push_back({juce::String::fromUTF8(name.c_str(), (int)name.size()), *value, {}});
+    }
+    return result;
 }

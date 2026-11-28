@@ -121,6 +121,10 @@ TEST_F(EndToEnd, PreparedTrackVerifiesAndStemDecksReaderAcceptsIt)
     ASSERT_EQ(opened.status, a3t::Status::ok) << opened.error;
     EXPECT_EQ(opened.data.track.artist, "E2E Artist");
     EXPECT_EQ(opened.data.track.album, "E2E Album");
+    bool artistTag = false;
+    for (const auto& tag : opened.data.track.tags)
+        artistTag = artistTag || (tag.name.equalsIgnoreCase("artist") && tag.value == "E2E Artist");
+    EXPECT_TRUE(artistTag) << "the input's tags are kept in track.tags";
     EXPECT_EQ(opened.layout.audioTracks, 5);
     ASSERT_TRUE(opened.data.stemSource.has_value());
     EXPECT_EQ(opened.data.stemSource->method, "a3-stem-separator");

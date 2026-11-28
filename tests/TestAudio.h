@@ -13,11 +13,22 @@
 
 namespace testaudio
 {
+// Runs a tool to its end; false when it is absent, fails or times out. Callers skip, not fail.
+inline bool runTool(const juce::StringArray& command)
+{
+    juce::ChildProcess process;
+    if (!process.start(command))
+        return false;
+    process.readAllProcessOutput();
+    return process.waitForProcessToFinish(30000) && process.getExitCode() == 0;
+}
+
 // Copies `from` to `to` (same container as the extension of `to`) with the given tags, through
-// the ffmpeg binary. false when ffmpeg is absent or fails: callers skip, not fail. JUCE's own
-// writers cannot write Vorbis comments.
+// the ffmpeg binary. JUCE's own writers cannot write Vorbis comments. `streamTags` go to the first
+// audio stream instead of the container.
 inline bool tagWithFfmpeg(const juce::File& from, const juce::File& to,
-                          const std::map<std::string, std::string>& tags)
+                          const std::map<std::string, std::string>& tags,
+                          const std::map<std::string, std::string>& streamTags = {})
 {
     juce::StringArray command{"ffmpeg", "-v", "error", "-y", "-i", from.getFullPathName(), "-map_metadata", "-1"};
     for (const auto& [key, value] : tags)
@@ -25,12 +36,13 @@ inline bool tagWithFfmpeg(const juce::File& from, const juce::File& to,
         command.add("-metadata");
         command.add(juce::String(key) + "=" + juce::String::fromUTF8(value.c_str()));
     }
+    for (const auto& [key, value] : streamTags)
+    {
+        command.add("-metadata:s:a:0");
+        command.add(juce::String(key) + "=" + juce::String::fromUTF8(value.c_str()));
+    }
     command.add(to.getFullPathName());
-    juce::ChildProcess process;
-    if (!process.start(command))
-        return false;
-    process.readAllProcessOutput();
-    return process.waitForProcessToFinish(30000) && process.getExitCode() == 0 && to.existsAsFile();
+    return runTool(command) && to.existsAsFile();
 }
 
 constexpr double pi = 3.14159265358979323846;
