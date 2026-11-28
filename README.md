@@ -27,8 +27,8 @@ Exit codes: 0 ok, 2 failure or usage error. `--models` defaults to `space4`. `pr
 its options so far.
 
 The Modal token is read from `MODAL_TOKEN_ID`/`MODAL_TOKEN_SECRET`, then
-`~/.config/a3-tunes/modal.token` (mode 0600; refused if others can read it), then the `[default]`
-table of `~/.modal.toml`. It never appears on a command line, in output or in an error message.
+`~/.config/a3-tunes/modal.token` (mode 0600; refused if others can read it), then `~/.modal.toml`
+(the profile named by `MODAL_PROFILE`, else the one marked `active = true`, else `[default]`). It never appears on a command line, in output or in an error message.
 
 ## Build and test
 

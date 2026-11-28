@@ -4,6 +4,7 @@
 
 #include <cerrno>
 #include <cstring>
+#include <map>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -12,6 +13,7 @@ namespace
 {
 const char* envIdKey = "MODAL_TOKEN_ID";
 const char* envSecretKey = "MODAL_TOKEN_SECRET";
+const char* profileKey = "MODAL_PROFILE";
 
 juce::String quoted(const juce::File& f) { return "'" + f.getFullPathName() + "'"; }
 
@@ -115,35 +117,70 @@ std::optional<ModalToken> fromTokenFile(const juce::File& file, juce::String& pr
     return token;
 }
 
-// Minimal reader: the [default] table's token_id and token_secret, nothing else of TOML.
-std::optional<ModalToken> fromModalToml(const juce::File& file, juce::String& problem)
+struct ModalProfile
 {
-    ModalToken token;
-    bool inDefault = false;
+    juce::String id, secret;
+    bool active = false;
+};
+
+// Minimal reader: every table's token_id, token_secret and active, nothing else of TOML.
+std::map<juce::String, ModalProfile> readProfiles(const juce::File& file, juce::StringArray& order)
+{
+    std::map<juce::String, ModalProfile> profiles;
+    juce::String table;
     for (const auto& raw : juce::StringArray::fromLines(file.loadFileAsString()))
     {
         const auto line = raw.trim();
-        if (line.startsWithChar('['))
+        if (line.startsWithChar('[') && line.endsWithChar(']'))
         {
-            inDefault = line == "[default]";
+            table = cleanTokenValue(line.substring(1, line.length() - 1));
+            order.addIfNotAlreadyThere(table);
+            profiles[table];
             continue;
         }
-        if (!inDefault)
-            continue;
         const auto pair = splitAssignment(line);
-        if (!pair)
+        if (table.isEmpty() || !pair)
             continue;
+        auto& profile = profiles[table];
         if (pair->key == "token_id")
-            token.id = pair->value;
+            profile.id = pair->value;
         else if (pair->key == "token_secret")
-            token.secret = pair->value;
+            profile.secret = pair->value;
+        else if (pair->key == "active")
+            profile.active = pair->value == "true";
     }
-    if (token.id.isEmpty() || token.secret.isEmpty())
+    return profiles;
+}
+
+// Modal's own rule: MODAL_PROFILE, else the first table marked active, else "default".
+juce::String chooseProfile(const juce::StringPairArray& environment,
+                           const std::map<juce::String, ModalProfile>& profiles,
+                           const juce::StringArray& order)
+{
+    const auto requested = cleanTokenValue(environment[profileKey]);
+    if (requested.isNotEmpty())
+        return requested;
+    for (const auto& name : order)
+        if (profiles.at(name).active)
+            return name;
+    return "default";
+}
+
+std::optional<ModalToken> fromModalToml(const juce::File& file,
+                                        const juce::StringPairArray& environment,
+                                        juce::String& problem)
+{
+    juce::StringArray order;
+    const auto profiles = readProfiles(file, order);
+    const auto name = chooseProfile(environment, profiles, order);
+    const auto found = profiles.find(name);
+    if (found == profiles.end() || found->second.id.isEmpty() || found->second.secret.isEmpty())
     {
-        problem = quoted(file) + " has no [default] table with token_id and token_secret; " + notFoundHelp();
+        problem = quoted(file) + " has no profile [" + name + "] with token_id and token_secret; "
+                  + notFoundHelp();
         return std::nullopt;
     }
-    return token;
+    return ModalToken { found->second.id, found->second.secret };
 }
 
 bool ensureOwnerOnlyDirectory(const juce::File& dir, juce::String& problem)
@@ -160,6 +197,12 @@ bool ensureOwnerOnlyDirectory(const juce::File& dir, juce::String& problem)
         problem = "cannot create " + quoted(dir) + ": " + systemError();
         return false;
     }
+    struct stat st {};
+    if (::lstat(path, &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != ::getuid())
+    {
+        problem = "refusing " + quoted(dir) + ": it must be a real directory that belongs to you";
+        return false;
+    }
     if (::chmod(path, 0700) != 0)
     {
         problem = "cannot set mode 0700 on " + quoted(dir) + ": " + systemError();
@@ -167,6 +210,9 @@ bool ensureOwnerOnlyDirectory(const juce::File& dir, juce::String& problem)
     }
     return true;
 }
+
+// A value with a line break or '=' would not read back as the same token.
+bool isStorable(const juce::String& value) { return !value.containsAnyOf("\r\n="); }
 
 bool writeAll(int fd, const std::string& text)
 {
@@ -216,12 +262,20 @@ std::optional<ModalToken> readToken(const juce::StringPairArray& environment,
         return std::nullopt;
 
     const auto ours = tokenFile(home);
-    if (ours.exists())
+    struct stat st {};
+    if (::lstat(ours.getFullPathName().toRawUTF8(), &st) == 0)
+    {
+        if (S_ISLNK(st.st_mode))
+        {
+            problem = "refusing " + quoted(ours) + ": it is a symbolic link (run 'a3tunes token set')";
+            return std::nullopt;
+        }
         return fromTokenFile(ours, problem);
+    }
 
     const auto modalToml = home.getChildFile(".modal.toml");
     if (modalToml.existsAsFile())
-        return fromModalToml(modalToml, problem);
+        return fromModalToml(modalToml, environment, problem);
 
     problem = notFoundHelp();
     return std::nullopt;
@@ -231,6 +285,13 @@ std::optional<ModalToken> readToken(const juce::StringPairArray& environment,
 // never readable by others, not even for a moment, and a crash never leaves half a file.
 bool saveToken(const juce::File& home, const ModalToken& token, juce::String& problem)
 {
+    if (!isStorable(token.id) || !isStorable(token.secret))
+    {
+        problem = juce::String("the ") + (isStorable(token.id) ? "secret" : "id")
+                  + " contains a line break or '='; nothing saved";
+        return false;
+    }
+
     const auto file = tokenFile(home);
     if (!ensureOwnerOnlyDirectory(file.getParentDirectory(), problem))
         return false;

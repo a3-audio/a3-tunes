@@ -5,7 +5,12 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
+#include <fcntl.h>
+#include <future>
+#include <stdlib.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 namespace
 {
@@ -316,4 +321,152 @@ TEST_F(TempHome, TokenCheckReportsAbsent)
     const auto printed = readAll(out);
     std::fclose(out);
     EXPECT_TRUE(printed.contains("absent"));
+}
+
+namespace
+{
+juce::String profilesToml()
+{
+    return "[default]\ntoken_id = \"ak-defaultId\"\ntoken_secret = \"as-defaultSecret\"\n\n"
+           "[work]\ntoken_id = \"" + tomlId + "\"\ntoken_secret = \"" + tomlSecret + "\"\nactive = true\n\n"
+           "[chosen]\ntoken_id = \"" + fileId + "\"\ntoken_secret = \"" + fileSecret + "\"\n";
+}
+
+juce::StringPairArray profileEnvironment(const juce::String& profile)
+{
+    juce::StringPairArray env;
+    env.set("MODAL_PROFILE", profile);
+    return env;
+}
+}
+
+TEST_F(TempHome, ActiveProfileWinsOverDefault)
+{
+    writeModalToml(profilesToml());
+    juce::String problem;
+    const auto token = readToken({}, home, problem);
+    ASSERT_TRUE(token.has_value()) << problem;
+    EXPECT_EQ(token->id, tomlId);
+    EXPECT_EQ(token->secret, tomlSecret);
+}
+
+TEST_F(TempHome, ModalProfileWinsOverActive)
+{
+    writeModalToml(profilesToml());
+    juce::String problem;
+    const auto token = readToken(profileEnvironment("chosen"), home, problem);
+    ASSERT_TRUE(token.has_value()) << problem;
+    EXPECT_EQ(token->id, fileId);
+    EXPECT_EQ(token->secret, fileSecret);
+}
+
+TEST_F(TempHome, IncompleteChosenProfileIsNamedWithoutValues)
+{
+    writeModalToml("[default]\ntoken_id = \"" + tomlId + "\"\ntoken_secret = \"" + tomlSecret + "\"\n\n"
+                   "[half]\ntoken_id = \"" + fileId + "\"\n");
+    juce::String problem;
+    EXPECT_FALSE(readToken(profileEnvironment("half"), home, problem).has_value());
+    EXPECT_TRUE(problem.contains(".modal.toml"));
+    EXPECT_TRUE(problem.contains("half"));
+    expectNoTokenText(problem);
+}
+
+TEST_F(TempHome, MissingChosenProfileIsNamed)
+{
+    writeModalToml(tomlFile());
+    juce::String problem;
+    EXPECT_FALSE(readToken(profileEnvironment("nosuch"), home, problem).has_value());
+    EXPECT_TRUE(problem.contains(".modal.toml"));
+    EXPECT_TRUE(problem.contains("nosuch"));
+    expectNoTokenText(problem);
+}
+
+TEST_F(TempHome, DanglingSymlinkTokenFileIsRefused)
+{
+    auto dir = home.getChildFile(".config/a3-tunes");
+    ASSERT_TRUE(dir.createDirectory().wasOk());
+    const auto link = tokenFile(home);
+    ASSERT_EQ(::symlink("/nonexistent/modal.token", link.getFullPathName().toRawUTF8()), 0);
+    writeModalToml(tomlFile());
+    juce::String problem;
+    EXPECT_FALSE(readToken({}, home, problem).has_value());
+    EXPECT_TRUE(problem.contains(link.getFullPathName()));
+    EXPECT_TRUE(problem.contains("symbolic link"));
+}
+
+TEST_F(TempHome, SaveRejectsLineBreakOrEqualsWithoutEchoingTheValue)
+{
+    for (const ModalToken& bad : { ModalToken { fileId + "=x", fileSecret },
+                                   ModalToken { fileId, fileSecret + "\nid = evil" },
+                                   ModalToken { fileId, fileSecret + "\r" } })
+    {
+        juce::String problem;
+        EXPECT_FALSE(saveToken(home, bad, problem));
+        EXPECT_FALSE(problem.isEmpty());
+        expectNoTokenText(problem);
+        EXPECT_FALSE(tokenFile(home).exists());
+    }
+}
+
+TEST_F(TempHome, TokenSetRejectsEqualsWithoutEchoing)
+{
+    auto* in = inputWith(fileId + "\n" + fileSecret + "=\n");
+    auto* out = std::tmpfile();
+    EXPECT_NE(runTokenSet(in, out, home), 0);
+    const auto printed = readAll(out);
+    std::fclose(in);
+    std::fclose(out);
+    expectNoTokenText(printed);
+    EXPECT_FALSE(tokenFile(home).exists());
+}
+
+TEST_F(TempHome, SaveRefusesASymlinkedDirectory)
+{
+    const auto elsewhere = home.getChildFile("elsewhere");
+    ASSERT_TRUE(elsewhere.createDirectory().wasOk());
+    ASSERT_TRUE(home.getChildFile(".config").createDirectory().wasOk());
+    const auto dir = tokenFile(home).getParentDirectory();
+    ASSERT_EQ(::symlink(elsewhere.getFullPathName().toRawUTF8(), dir.getFullPathName().toRawUTF8()), 0);
+    juce::String problem;
+    EXPECT_FALSE(saveToken(home, { fileId, fileSecret }, problem));
+    EXPECT_TRUE(problem.contains(dir.getFullPathName()));
+    expectNoTokenText(problem);
+    EXPECT_FALSE(elsewhere.getChildFile("modal.token").exists());
+}
+
+// Pasting "id<newline>secret<newline>" at once: both lines are already queued on the terminal
+// before echo is switched off, and switching it must not discard them.
+TEST_F(TempHome, TokenSetOnATerminalKeepsPastedInput)
+{
+    const int master = ::posix_openpt(O_RDWR | O_NOCTTY);
+    ASSERT_GE(master, 0);
+    ASSERT_EQ(::grantpt(master), 0);
+    ASSERT_EQ(::unlockpt(master), 0);
+    const int slave = ::open(::ptsname(master), O_RDWR | O_NOCTTY);
+    ASSERT_GE(slave, 0);
+
+    const auto pasted = (fileId + "\n" + fileSecret + "\n").toStdString();
+    ASSERT_EQ(::write(master, pasted.data(), pasted.size()), static_cast<ssize_t>(pasted.size()));
+    ::usleep(50000); // let the line discipline queue the input
+
+    auto* in = ::fdopen(slave, "r");
+    auto* out = std::tmpfile();
+    auto run = std::async(std::launch::async, [&] { return runTokenSet(in, out, home); });
+    // If the pasted lines were discarded the reads block; empty lines release them so the
+    // test fails instead of hanging.
+    while (run.wait_for(std::chrono::seconds(2)) != std::future_status::ready)
+        ADD_FAILURE() << "token set is waiting for input that was already pasted",
+            (void) ::write(master, "\n", 1);
+    EXPECT_EQ(run.get(), 0);
+    const auto printed = readAll(out);
+    std::fclose(in);
+    std::fclose(out);
+    ::close(master);
+
+    expectNoTokenText(printed);
+    juce::String problem;
+    const auto token = readToken({}, home, problem);
+    ASSERT_TRUE(token.has_value()) << problem;
+    EXPECT_EQ(token->id, fileId);
+    EXPECT_EQ(token->secret, fileSecret);
 }

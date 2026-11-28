@@ -25,13 +25,13 @@ public:
             return;
         auto quiet = saved;
         quiet.c_lflag &= static_cast<tcflag_t>(~ECHO);
-        active = ::tcsetattr(fd, TCSAFLUSH, &quiet) == 0;
+        active = ::tcsetattr(fd, TCSANOW, &quiet) == 0;
     }
 
     ~EchoOff()
     {
         if (active)
-            ::tcsetattr(fd, TCSAFLUSH, &saved);
+            ::tcsetattr(fd, TCSANOW, &saved);
     }
 
     bool isActive() const { return active; }
@@ -45,18 +45,17 @@ private:
     bool active = false;
 };
 
-juce::String readHiddenLine(std::FILE* in, std::FILE* out, const char* prompt)
+juce::String readLine(std::FILE* in, std::FILE* out, bool echoIsOff, const char* prompt)
 {
     std::fputs(prompt, out);
     std::fflush(out);
 
-    const EchoOff echoOff(in);
     std::string line;
     int c;
     while ((c = std::fgetc(in)) != EOF && c != '\n')
         line.push_back(static_cast<char>(c));
 
-    if (echoOff.isActive())
+    if (echoIsOff)
         std::fputc('\n', out);
     return cleanTokenValue(juce::String::fromUTF8(line.c_str()));
 }
@@ -64,8 +63,14 @@ juce::String readHiddenLine(std::FILE* in, std::FILE* out, const char* prompt)
 
 int runTokenSet(std::FILE* in, std::FILE* out, const juce::File& home)
 {
-    const auto id = readHiddenLine(in, out, "Modal token id: ");
-    const auto secret = readHiddenLine(in, out, "Modal token secret: ");
+    // One switch for both reads, applied without flushing: a pasted "id<newline>secret<newline>"
+    // is already queued on the terminal and must survive it.
+    juce::String id, secret;
+    {
+        const EchoOff echoOff(in);
+        id = readLine(in, out, echoOff.isActive(), "Modal token id: ");
+        secret = readLine(in, out, echoOff.isActive(), "Modal token secret: ");
+    }
     if (id.isEmpty() || secret.isEmpty())
     {
         std::fprintf(out, "a3tunes token set: the %s is empty; nothing saved\n", id.isEmpty() ? "id" : "secret");
