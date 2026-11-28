@@ -44,7 +44,8 @@ What a failure leaves depends on whether the stems were already paid for:
   **kept** in `~/.local/share/a3-tunes/kept/<date>-<time>-<name>-XXXXXX/` (mode 0700; the name cut
   to 80 bytes) as `<name> - N - <label>.flac`, with `kept.txt` naming the input, the model set,
   the separator version and the stage that failed. Without an absolute `$HOME` the folder is
-  `$TMPDIR/a3tunes-kept-XXXXXX` instead. The error prints the folder. A rerun of `prepare`
+  `$TMPDIR/a3tunes-kept-XXXXXX` instead, which on a tmpfs `/tmp` is gone at the next reboot:
+  move it out. The error prints the folder. A rerun of `prepare`
   separates again (and is billed again); to use the kept stems without that, copy the folder into
   a StemDeck library, where they play as one set. a3tunes never deletes kept folders: remove them
   by hand.
