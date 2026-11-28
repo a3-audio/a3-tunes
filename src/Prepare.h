@@ -29,3 +29,7 @@ constexpr double longestTrackSeconds = 20 * 60;
 // token. 0 on success, 2 on any failure, which leaves nothing behind.
 int prepare(const PrepareOptions& options, const PrepareEnvironment& environment, ToolRunner& runner,
             std::ostream& out, std::ostream& err);
+
+// A fresh work dir below `tempRoot`: a3tunes-XXXXXX made by mkdtemp, so its name cannot be
+// guessed or taken over beforehand and only the owner can enter it. nullopt if it cannot be made.
+std::optional<juce::File> makeWorkDir(const juce::File& tempRoot);

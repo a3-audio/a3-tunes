@@ -10,6 +10,7 @@
 #include <gtest/gtest.h>
 
 #include <regex>
+#include <sys/stat.h>
 #include <sstream>
 
 namespace
@@ -236,6 +237,39 @@ TEST_F(PrepareFixture, WritesAVerifiedTrackWithStemsGridWaveformSectionsAndEvent
     EXPECT_TRUE(filesBelow(environment.tempRoot).isEmpty()) << listing(environment.tempRoot);
     EXPECT_EQ(separatorEnvironment["MODAL_TOKEN_SECRET"], tokenSecret) << "the token reaches the separator by environment";
     EXPECT_TRUE(progress.str().find("min of audio") != std::string::npos) << progress.str();
+}
+
+TEST_F(PrepareFixture, WorkDirsAreUniqueAndOwnerOnly)
+{
+    auto a = makeWorkDir(environment.tempRoot);
+    auto b = makeWorkDir(environment.tempRoot);
+    ASSERT_TRUE(a.has_value());
+    ASSERT_TRUE(b.has_value());
+    EXPECT_NE(*a, *b);
+    EXPECT_TRUE(a->isAChildOf(environment.tempRoot));
+    struct stat info {};
+    ASSERT_EQ(stat(a->getFullPathName().toRawUTF8(), &info), 0);
+    EXPECT_EQ(info.st_mode & 0777, 0700u);
+    EXPECT_FALSE(makeWorkDir(root.getChildFile("no-such-folder")).has_value());
+}
+
+TEST_F(PrepareFixture, APredictableWorkDirLyingAroundIsNeverUsed)
+{
+    auto planted = environment.tempRoot.getChildFile("a3tunes-work");
+    ASSERT_TRUE(planted.createDirectory().wasOk());
+    ASSERT_EQ(run(), 0) << errors.str();
+    EXPECT_FALSE(eventLibrary.isAChildOf(planted)) << eventLibrary.getFullPathName();
+    EXPECT_TRUE(std::regex_match(eventLibrary.getParentDirectory().getFileName().toStdString(),
+                                 std::regex("a3tunes-[A-Za-z0-9]{6}")))
+        << eventLibrary.getFullPathName();
+}
+
+TEST_F(PrepareFixture, NoWorkDirStopsBeforeTheSeparator)
+{
+    environment.tempRoot = root.getChildFile("no-such-folder");
+    EXPECT_EQ(run(), 2);
+    EXPECT_TRUE(runner.calls.empty());
+    EXPECT_TRUE(errors.str().find("work") != std::string::npos) << errors.str();
 }
 
 TEST_F(PrepareFixture, AnExistingOutputIsKeptWithoutForce)

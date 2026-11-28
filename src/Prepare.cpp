@@ -11,6 +11,8 @@
 #include "WaveformPeaks.h"
 #include "a3t/Writer.h"
 
+#include <cstdlib>
+
 namespace
 {
 constexpr int exitOk = 0;
@@ -27,7 +29,7 @@ struct Tools
 class WorkDirGuard
 {
 public:
-    explicit WorkDirGuard(const juce::File& tempRoot) : dir(tempRoot.getNonexistentChildFile("a3tunes-work", "")) {}
+    explicit WorkDirGuard(const juce::File& madeDir) : dir(madeDir) {}
     ~WorkDirGuard() { dir.deleteRecursively(); }
     WorkDirGuard(const WorkDirGuard&) = delete;
     WorkDirGuard& operator=(const WorkDirGuard&) = delete;
@@ -197,9 +199,10 @@ public:
             return fail(problem);
         tokenValues = environmentFor(*token);
 
-        WorkDirGuard work(environment.tempRoot);
-        if (!work.path().createDirectory())
-            return fail("cannot create " + work.path().getFullPathName());
+        const auto workDir = makeWorkDir(environment.tempRoot);
+        if (!workDir)
+            return fail("cannot create a work dir in " + environment.tempRoot.getFullPathName());
+        WorkDirGuard work(*workDir);
         return runStages(*tools, *token, work.path(), output);
     }
 
@@ -303,4 +306,12 @@ int prepare(const PrepareOptions& options, const PrepareEnvironment& environment
             std::ostream& out, std::ostream& err)
 {
     return Run(options, environment, runner, out, err)();
+}
+
+std::optional<juce::File> makeWorkDir(const juce::File& tempRoot)
+{
+    auto pattern = tempRoot.getChildFile("a3tunes-XXXXXX").getFullPathName().toStdString();
+    if (::mkdtemp(pattern.data()) == nullptr)
+        return std::nullopt;
+    return juce::File(juce::String(pattern));
 }
