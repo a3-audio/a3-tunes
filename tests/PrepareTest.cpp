@@ -12,6 +12,7 @@
 #include <regex>
 #include <sys/stat.h>
 #include <sstream>
+#include <unistd.h>
 
 namespace
 {
@@ -270,6 +271,52 @@ TEST_F(PrepareFixture, NoWorkDirStopsBeforeTheSeparator)
     EXPECT_EQ(run(), 2);
     EXPECT_TRUE(runner.calls.empty());
     EXPECT_TRUE(errors.str().find("work") != std::string::npos) << errors.str();
+}
+
+TEST_F(PrepareFixture, AnOutThatIsAFileIsRefusedBeforeTheCost)
+{
+    ASSERT_TRUE(out.replaceWithText("not a folder"));
+    for (const bool dryRun : {true, false})
+    {
+        options.dryRun = dryRun;
+        errors.str({});
+        progress.str({});
+        EXPECT_EQ(run(), 2);
+        EXPECT_TRUE(runner.calls.empty());
+        EXPECT_EQ(progress.str().find("min of audio"), std::string::npos) << progress.str();
+        EXPECT_TRUE(errors.str().find("not a directory") != std::string::npos) << errors.str();
+        EXPECT_EQ(out.loadFileAsString(), "not a folder");
+    }
+}
+
+TEST_F(PrepareFixture, AnOutBelowAReadOnlyFolderIsRefusedBeforeTheCost)
+{
+    if (::geteuid() == 0)
+        GTEST_SKIP() << "root writes anywhere";
+    auto locked = root.getChildFile("locked");
+    ASSERT_TRUE(locked.createDirectory().wasOk());
+    ASSERT_EQ(::chmod(locked.getFullPathName().toRawUTF8(), 0555), 0);
+    options.out = locked.getChildFile("new/out");
+    for (const bool dryRun : {true, false})
+    {
+        options.dryRun = dryRun;
+        errors.str({});
+        progress.str({});
+        EXPECT_EQ(run(), 2);
+        EXPECT_TRUE(runner.calls.empty());
+        EXPECT_EQ(progress.str().find("min of audio"), std::string::npos) << progress.str();
+        EXPECT_TRUE(errors.str().find(locked.getFullPathName().toStdString()) != std::string::npos) << errors.str();
+        EXPECT_TRUE(errors.str().find("not writable") != std::string::npos) << errors.str();
+    }
+    EXPECT_FALSE(locked.getChildFile("new").exists());
+    ::chmod(locked.getFullPathName().toRawUTF8(), 0755);
+}
+
+TEST_F(PrepareFixture, ANewOutSeveralLevelsBelowAWritableFolderWorks)
+{
+    options.out = root.getChildFile("a/b/out");
+    ASSERT_EQ(run(), 0) << errors.str();
+    EXPECT_TRUE(options.out.getChildFile("My Track.a3mkv").existsAsFile());
 }
 
 TEST_F(PrepareFixture, AnExistingOutputIsKeptWithoutForce)

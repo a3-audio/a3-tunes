@@ -12,6 +12,7 @@
 #include "a3t/Writer.h"
 
 #include <cstdlib>
+#include <unistd.h>
 
 namespace
 {
@@ -55,6 +56,22 @@ juce::String checkInputShape(const juce::File& input)
     if (reader->numChannels > 2)
         return input.getFullPathName() + ": " + juce::String((int)reader->numChannels)
              + " channels: give mono or stereo";
+    return {};
+}
+
+// --out must be creatable and writable, known before anything is paid for: it is made only at
+// the very end. Either it is a directory, or its nearest existing parent is one we may write.
+juce::String checkOutDir(const juce::File& out)
+{
+    if (out.exists() && !out.isDirectory())
+        return out.getFullPathName() + " is not a directory";
+    auto existing = out;
+    while (!existing.exists() && existing.getParentDirectory() != existing)
+        existing = existing.getParentDirectory();
+    if (!existing.isDirectory())
+        return existing.getFullPathName() + " is not a directory, so " + out.getFullPathName() + " cannot be made";
+    if (::access(existing.getFullPathName().toRawUTF8(), W_OK | X_OK) != 0)
+        return existing.getFullPathName() + " is not writable, so " + out.getFullPathName() + " cannot be written";
     return {};
 }
 
@@ -174,6 +191,8 @@ public:
         if (output.exists() && !options.force && !options.dryRun)
             return fail(existsMessage(output));
 
+        if (auto problem = checkOutDir(options.out); problem.isNotEmpty())
+            return fail(problem);
         if (auto problem = checkInputShape(options.input); problem.isNotEmpty())
             return fail(problem);
         juce::String problem;
