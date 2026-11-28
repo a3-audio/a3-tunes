@@ -4,6 +4,7 @@
 
 #include "ModalToken.h"
 
+#include <csignal>
 #include <string>
 #include <termios.h>
 #include <unistd.h>
@@ -15,7 +16,22 @@ namespace
 constexpr int exitOk = 0;
 constexpr int exitFailure = 2;
 
-// Turns terminal echo off for its lifetime when `in` is a terminal; a no-op otherwise.
+// What the signal handler needs to give the terminal its echo back (only one EchoOff at a time).
+int echoFd = -1;
+termios echoSaved {};
+struct sigaction beforeInt {}, beforeTerm {};
+
+// Ctrl-C or SIGTERM while echo is off: restore the terminal, put the earlier handling back and
+// send the signal on to it (blocked while this runs, so it is delivered on return).
+extern "C" void restoreEchoAndPassOn(int signal)
+{
+    ::tcsetattr(echoFd, TCSANOW, &echoSaved);
+    ::sigaction(signal, signal == SIGINT ? &beforeInt : &beforeTerm, nullptr);
+    ::raise(signal);
+}
+
+// Turns terminal echo off for its lifetime when `in` is a terminal; a no-op otherwise. A signal
+// that ends the program meanwhile still finds the echo restored.
 class EchoOff
 {
 public:
@@ -23,15 +39,27 @@ public:
     {
         if (!::isatty(fd) || ::tcgetattr(fd, &saved) != 0)
             return;
+        echoFd = fd;
+        echoSaved = saved;
+        struct sigaction restore {};
+        restore.sa_handler = restoreEchoAndPassOn;
+        sigemptyset(&restore.sa_mask);
+        ::sigaction(SIGINT, &restore, &beforeInt);
+        ::sigaction(SIGTERM, &restore, &beforeTerm);
+
         auto quiet = saved;
         quiet.c_lflag &= static_cast<tcflag_t>(~ECHO);
         active = ::tcsetattr(fd, TCSANOW, &quiet) == 0;
+        if (!active)
+            restoreHandlers();
     }
 
     ~EchoOff()
     {
-        if (active)
-            ::tcsetattr(fd, TCSANOW, &saved);
+        if (!active)
+            return;
+        ::tcsetattr(fd, TCSANOW, &saved);
+        restoreHandlers();
     }
 
     bool isActive() const { return active; }
@@ -40,6 +68,18 @@ public:
     EchoOff& operator=(const EchoOff&) = delete;
 
 private:
+    // The handlers as they were, unless the signal handler already put one back itself.
+    static void restoreHandlers()
+    {
+        struct sigaction current {};
+        ::sigaction(SIGINT, nullptr, &current);
+        if (current.sa_handler == restoreEchoAndPassOn)
+            ::sigaction(SIGINT, &beforeInt, nullptr);
+        ::sigaction(SIGTERM, nullptr, &current);
+        if (current.sa_handler == restoreEchoAndPassOn)
+            ::sigaction(SIGTERM, &beforeTerm, nullptr);
+    }
+
     int fd;
     termios saved {};
     bool active = false;

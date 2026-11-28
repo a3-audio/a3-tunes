@@ -6,6 +6,8 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <csignal>
+#include <termios.h>
 #include <fcntl.h>
 #include <future>
 #include <stdlib.h>
@@ -469,4 +471,54 @@ TEST_F(TempHome, TokenSetOnATerminalKeepsPastedInput)
     ASSERT_TRUE(token.has_value()) << problem;
     EXPECT_EQ(token->id, fileId);
     EXPECT_EQ(token->secret, fileSecret);
+}
+
+namespace
+{
+volatile std::sig_atomic_t sigintSeen = 0;
+extern "C" void noteSigint(int) { sigintSeen = 1; }
+
+bool echoIsOn(int fd)
+{
+    termios t {};
+    return ::tcgetattr(fd, &t) == 0 && (t.c_lflag & ECHO) != 0;
+}
+} // namespace
+
+// Ctrl-C while the secret is typed: the terminal gets its echo back before the signal goes on
+// to whatever handled it before (the default ends the program).
+TEST_F(TempHome, TokenSetRestoresEchoWhenInterrupted)
+{
+    struct sigaction note {}, before {};
+    note.sa_handler = noteSigint;
+    sigemptyset(&note.sa_mask);
+    sigaction(SIGINT, &note, &before);
+    sigintSeen = 0;
+
+    const int master = ::posix_openpt(O_RDWR | O_NOCTTY);
+    ASSERT_GE(master, 0);
+    ASSERT_EQ(::grantpt(master), 0);
+    ASSERT_EQ(::unlockpt(master), 0);
+    const int slave = ::open(::ptsname(master), O_RDWR | O_NOCTTY);
+    ASSERT_GE(slave, 0);
+    ASSERT_TRUE(echoIsOn(slave));
+
+    auto* in = ::fdopen(slave, "r");
+    auto* out = std::tmpfile();
+    auto run = std::async(std::launch::async, [&] { return runTokenSet(in, out, home); });
+    for (int waited = 0; echoIsOn(slave) && waited < 5000; waited += 10)
+        ::usleep(10000);
+    ASSERT_FALSE(echoIsOn(slave)) << "token set never switched echo off";
+
+    ::raise(SIGINT);
+    EXPECT_TRUE(echoIsOn(slave)) << "echo stays off after Ctrl-C";
+    EXPECT_EQ(sigintSeen, 1) << "the signal must reach the earlier handler";
+
+    const std::string lines = "\n\n";
+    (void) ::write(master, lines.data(), lines.size());
+    run.get();
+    std::fclose(in);
+    std::fclose(out);
+    ::close(master);
+    sigaction(SIGINT, &before, nullptr);
 }
