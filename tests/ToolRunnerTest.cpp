@@ -318,3 +318,15 @@ TEST(ToolRunner, SigtermAndSigintSetTheInterruptFlag)
     sigaction(SIGINT, &oldInt, nullptr);
     sigaction(SIGTERM, &oldTerm, nullptr);
 }
+
+TEST(ToolRunner, AnInterruptBeforeTheStartStartsNothing)
+{
+    // A missing executable shows which path was taken: a spawn attempt would report
+    // "cannot start", the interrupt check before it reports interrupted.
+    requestInterrupt();
+    auto r = runTool(juce::File("/nonexistent/a3tunes-no-such-tool"), {}, {}, 5000);
+    clearInterrupt();
+    EXPECT_TRUE(r.interrupted);
+    EXPECT_EQ(r.exitCode, -1);
+    EXPECT_FALSE(r.err.contains("cannot start")) << r.err;
+}

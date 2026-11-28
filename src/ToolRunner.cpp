@@ -159,6 +159,14 @@ ToolResult ProcessToolRunner::run(const juce::File& exe,
                                   const juce::StringPairArray& extraEnvironment,
                                   int timeoutMs)
 {
+    // Ctrl-C while the caller was still preparing (finding tools, reading the token) starts nothing.
+    if (interruptRequested())
+    {
+        ToolResult interrupted;
+        interrupted.interrupted = true;
+        return interrupted;
+    }
+
     Pipe outPipe, errPipe;
     if (!outPipe.open() || !errPipe.open())
         return startFailure(exe);
