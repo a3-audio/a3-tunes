@@ -55,7 +55,8 @@ add_executable(a3tunes-tests tests/OptionsTest.cpp tests/AnalysisSmokeTest.cpp t
     tests/WaveformPeaksTest.cpp tests/AnalysisTest.cpp tests/PreparedEventsTest.cpp tests/PrepareTest.cpp tests/EndToEndTest.cpp)
 target_link_libraries(a3tunes-tests PRIVATE a3tunes-core a3-analysis a3t-read GTest::gtest_main)
 target_compile_definitions(a3tunes-tests PRIVATE A3T_FAKE_TOOLS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fake-tools"
-    A3TUNES_PATH="$<TARGET_FILE:a3tunes>")
+    A3TUNES_PATH="$<TARGET_FILE:a3tunes>"
+    A3TUNES_TEST_DISK_DIR="${CMAKE_CURRENT_BINARY_DIR}")
 # The dry-run contract test runs the program itself.
 add_dependencies(a3tunes-tests a3tunes)
 add_test(NAME a3tunes-tests COMMAND a3tunes-tests)

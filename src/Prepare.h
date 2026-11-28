@@ -5,15 +5,25 @@
 #include "Options.h"
 #include "ToolRunner.h"
 
+#include <functional>
 #include <ostream>
 
 // Where prepare finds the token and the separator; the process's own in the program, a test's
 // own in the tests.
+// Seams for the tests: empty members mean the real behaviour.
+struct PrepareSeams
+{
+    std::function<bool(const juce::File& from, const juce::File& to)> moveFile; // default moveStem
+    std::function<void(const juce::String& stage)> onStage; // called as each stage after the separation starts
+};
+
 struct PrepareEnvironment
 {
     juce::StringPairArray variables; // read for MODAL_TOKEN_ID / MODAL_TOKEN_SECRET
-    juce::File home;                 // ~/.config/a3-tunes/modal.token, ~/.modal.toml, the separator venv
+    juce::File home;                 // ~/.config/a3-tunes/modal.token, ~/.modal.toml, the separator venv,
+                                     // kept stems; empty when HOME is unset or not absolute
     juce::File tempRoot;             // where the work dir is made
+    PrepareSeams seams;
 };
 
 PrepareEnvironment processPrepareEnvironment();
@@ -33,3 +43,10 @@ int prepare(const PrepareOptions& options, const PrepareEnvironment& environment
 // A fresh work dir below `tempRoot`: a3tunes-XXXXXX made by mkdtemp, so its name cannot be
 // guessed or taken over beforehand and only the owner can enter it. nullopt if it cannot be made.
 std::optional<juce::File> makeWorkDir(const juce::File& tempRoot);
+
+// Moves a file without ever losing it: a rename, or, across file systems, a copy that is synced
+// and checked for its size before the source is removed. false leaves the source in place.
+bool moveStem(const juce::File& from, const juce::File& to);
+
+// At most `maxBytes` bytes of UTF-8, cut on a character boundary.
+juce::String truncateUtf8(const juce::String& text, int maxBytes);

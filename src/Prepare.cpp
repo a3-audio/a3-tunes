@@ -11,7 +11,10 @@
 #include "WaveformPeaks.h"
 #include "a3t/Writer.h"
 
+#include <cerrno>
 #include <cstdlib>
+#include <exception>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -32,7 +35,13 @@ class WorkDirGuard
 {
 public:
     explicit WorkDirGuard(const juce::File& madeDir) : dir(madeDir) {}
-    ~WorkDirGuard() { dir.deleteRecursively(); }
+    ~WorkDirGuard()
+    {
+        if (!released)
+            dir.deleteRecursively();
+    }
+    // Paid stems that could not be kept elsewhere are still in here: leave it.
+    void release() { released = true; }
     WorkDirGuard(const WorkDirGuard&) = delete;
     WorkDirGuard& operator=(const WorkDirGuard&) = delete;
 
@@ -40,6 +49,7 @@ public:
 
 private:
     juce::File dir;
+    bool released = false;
 };
 
 // The separator returns 44.1 kHz stems whose length it rounds itself after resampling; the writer
@@ -81,8 +91,16 @@ juce::String notFound(const juce::String& tool, const juce::String& hint)
     return tool + " not found in --tools-dir, on PATH or in /usr/lib/stemdeck: " + hint;
 }
 
+// Only an absolute HOME counts; without one there is no venv to look in and the kept stems go to the temp dir.
+bool usableHome(const juce::File& home)
+{
+    return home.getFullPathName().startsWithChar('/');
+}
+
 std::optional<juce::File> findSeparator(const PrepareOptions& options, const PrepareEnvironment& environment)
 {
+    if (!usableHome(environment.home))
+        return findTool("stemseparator", options.toolsDir);
     auto inVenv = separatorExecutable(defaultSeparatorVenv(environment.home));
     if (inVenv.existsAsFile())
         return inVenv;
@@ -111,8 +129,10 @@ std::optional<Tools> findTools(const PrepareOptions& options, const PrepareEnvir
         problem = notFound("ffmpeg", "the event rules decode with it; install it or point --tools-dir at it");
         return std::nullopt;
     }
-    const auto venv = defaultSeparatorVenv(environment.home);
-    const auto version = *separator == separatorExecutable(venv) ? readSeparatorVersion(venv) : juce::String();
+    const auto venv = usableHome(environment.home) ? defaultSeparatorVenv(environment.home) : juce::File();
+    const auto version = usableHome(environment.home) && *separator == separatorExecutable(venv)
+                             ? readSeparatorVersion(venv)
+                             : juce::String();
     return Tools{*separator, *events, *ffmpeg, version};
 }
 
@@ -178,22 +198,32 @@ a3t::WriteRequest writeRequestOf(const PrepareOptions& options, const juce::File
     return request;
 }
 
+constexpr int longestTitleBytes = 80;
+
 juce::File keptRoot(const juce::File& home)
 {
     return home.getChildFile(".local/share/a3-tunes/kept");
 }
 
-// <kept root>/<local time>-<title>-XXXXXX, made by mkdtemp: unique and owner-only, as the root.
-std::optional<juce::File> makeKeptDir(const juce::File& home, const juce::String& title)
+std::optional<juce::File> makeUniqueDir(const juce::File& pattern)
 {
+    auto path = pattern.getFullPathName().toStdString();
+    if (::mkdtemp(path.data()) == nullptr)
+        return std::nullopt;
+    return juce::File(juce::String::fromUTF8(path.c_str()));
+}
+
+// <kept root>/<local time>-<title>-XXXXXX, or, without a usable HOME, <temp>/a3tunes-kept-XXXXXX;
+// made by mkdtemp: unique and owner-only, as the root.
+std::optional<juce::File> makeKeptDir(const juce::File& home, const juce::File& tempRoot, const juce::String& title)
+{
+    if (!usableHome(home))
+        return makeUniqueDir(tempRoot.getChildFile("a3tunes-kept-XXXXXX"));
     const auto root = keptRoot(home);
     if (!root.createDirectory() || ::chmod(root.getFullPathName().toRawUTF8(), 0700) != 0)
         return std::nullopt;
     const auto stamp = juce::Time::getCurrentTime().formatted("%Y%m%d-%H%M%S");
-    auto pattern = root.getChildFile(stamp + "-" + title + "-XXXXXX").getFullPathName().toStdString();
-    if (::mkdtemp(pattern.data()) == nullptr)
-        return std::nullopt;
-    return juce::File(juce::String(pattern));
+    return makeUniqueDir(root.getChildFile(stamp + "-" + title + "-XXXXXX"));
 }
 
 class Run
@@ -241,7 +271,10 @@ public:
         if (!workDir)
             return fail("cannot create a work dir in " + environment.tempRoot.getFullPathName());
         WorkDirGuard work(*workDir);
-        return runStages(*tools, *token, work.path(), output);
+        guard = &work;
+        const auto result = runStages(*tools, *token, work.path(), output);
+        guard = nullptr;
+        return result;
     }
 
 private:
@@ -261,22 +294,39 @@ private:
         stages.labels = labelsOf(stages.separation.stems);
 
         // From here on the stems are paid for: a failure keeps them instead of throwing them away.
-        const auto result = afterSeparation(tools, work, output, stages);
+        const auto result = afterSeparationGuarded(tools, work, output, stages);
         if (result != exitOk)
-            keepStems(stages);
+            keepStems(stages, work);
         return result;
+    }
+
+    // An exception from a stage (a library, an allocation) must still end in keepStems.
+    int afterSeparationGuarded(const Tools& tools, const juce::File& work, const juce::File& output, Stages& stages)
+    {
+        try
+        {
+            return afterSeparation(tools, work, output, stages);
+        }
+        catch (const std::exception& e)
+        {
+            return fail("unexpected error in the " + stage + " stage: " + juce::String(e.what()));
+        }
+        catch (...)
+        {
+            return fail("unexpected error in the " + stage + " stage");
+        }
     }
 
     int afterSeparation(const Tools& tools, const juce::File& work, const juce::File& output, Stages& stages)
     {
-        stage = "analysis";
+        enterStage("analysis");
         out << "analysing tempo and sections\n" << std::flush;
         stages.analysis = runAnalysis(stages.separation.stems, stages.labels, [] { return interruptRequested(); });
         if (!stages.analysis.ok)
             return fail(stages.analysis.error);
         out << "grid: " << juce::String(stages.analysis.grid.bpm, 2) << " BPM\n";
 
-        stage = "waveform";
+        enterStage("waveform");
         juce::String problem;
         const auto& stems = stages.separation.stems;
         auto waveform = computeWaveform({options.input, stems[0], stems[1], stems[2], stems[3]},
@@ -285,14 +335,14 @@ private:
             return fail(problem);
         stages.waveform = std::move(*waveform);
 
-        stage = "events";
+        enterStage("events");
         out << "preparing events\n" << std::flush;
         auto events = prepareEvents({stems, stages.labels, stages.analysis.grid, work, tools.events, tools.ffmpeg}, runner);
         if (!events.ok)
             return fail(events.error);
         stages.events = std::move(events.events);
 
-        stage = "write";
+        enterStage("write");
         return write(output, stages);
     }
 
@@ -328,44 +378,78 @@ private:
         return exitFailure;
     }
 
-    // Moves the separated stems into a kept folder of their own, named so StemDeck groups them as
-    // one set, with a note on what failed. Kept folders are never removed by a3tunes.
-    void keepStems(const Stages& stages)
+    void enterStage(const juce::String& name)
     {
-        const auto title = juce::File::createLegalFileName(options.input.getFileNameWithoutExtension());
-        const auto folder = makeKeptDir(environment.home, title);
+        stage = name;
+        if (environment.seams.onStage)
+            environment.seams.onStage(name);
+    }
+
+    // Moves the separated stems into a kept folder of their own, named so StemDeck groups them as
+    // one set, with a note on what failed. Paid work is never deleted: a stem that cannot be moved,
+    // or no kept folder at all, leaves the work dir in place. Kept folders are never removed.
+    void keepStems(const Stages& stages, const juce::File& work)
+    {
+        const auto title = truncateUtf8(juce::File::createLegalFileName(options.input.getFileNameWithoutExtension()),
+                                        longestTitleBytes);
+        const auto folder = makeKeptDir(environment.home, environment.tempRoot, title);
         if (!folder)
         {
-            err << "a3tunes prepare: cannot create a folder in " << keptRoot(environment.home).getFullPathName()
-                << " to keep the separated stems; they are lost\n";
+            leaveWorkDir();
+            err << "a3tunes prepare: INCOMPLETE: no folder could be made to keep the separated stems (already paid for); "
+                << "they are still in " << work.getFullPathName() << "\n"
+                << "  move them somewhere safe; a3tunes leaves that folder alone.\n";
             return;
         }
+
+        const auto& move = environment.seams.moveFile ? environment.seams.moveFile : moveStem;
         const auto& stems = stages.separation.stems;
+        juce::StringArray notMoved;
         for (size_t s = 0; s < stems.size(); ++s)
         {
             auto target = folder->getChildFile(title + " - " + juce::String((int)s + 1) + " - " + stages.labels[s] + ".flac");
-            if (!stems[s].moveFileTo(target))
-                err << "a3tunes prepare: could not keep stem " << (int)s + 1 << " (" << stems[s].getFullPathName() << ")\n";
+            if (!move(stems[s], target))
+                notMoved.add(juce::String((int)s + 1));
         }
-        writeKeptNote(*folder, stages);
-        err << "a3tunes prepare: the separated stems (already paid for) are kept in " << folder->getFullPathName() << "\n"
-            << "  next step: fix the cause above and run a3tunes prepare again (it separates again, billed again),\n"
+        juce::String incomplete;
+        if (!notMoved.isEmpty())
+        {
+            leaveWorkDir();
+            incomplete = "INCOMPLETE: stems " + notMoved.joinIntoString(", ") + " were not moved, still in "
+                       + work.getFullPathName();
+        }
+        const auto noted = writeKeptNote(*folder, stages, incomplete);
+
+        err << "a3tunes prepare: the separated stems (already paid for) are kept in " << folder->getFullPathName() << "\n";
+        if (incomplete.isNotEmpty())
+            err << "  " << incomplete << "\n";
+        if (!noted)
+            err << "  kept.txt could not be written there; this message is the only record\n";
+        err << "  next step: fix the cause above and run a3tunes prepare again (it separates again, billed again),\n"
             << "  or copy that folder into StemDeck's library, where the four stems play as one set.\n"
             << "  a3tunes never deletes kept folders; remove it by hand when it is no longer needed.\n";
     }
 
-    void writeKeptNote(const juce::File& folder, const Stages& stages) const
+    void leaveWorkDir()
+    {
+        if (guard != nullptr)
+            guard->release();
+    }
+
+    bool writeKeptNote(const juce::File& folder, const Stages& stages, const juce::String& incomplete) const
     {
         const auto& source = stages.separation.source;
         juce::String note;
-        note << "Stems kept by a3tunes prepare after a failure; nothing deletes this folder.\n"
-             << "input: " << options.input.getFullPathName() << "\n"
+        note << "Stems kept by a3tunes prepare after a failure; nothing deletes this folder.\n";
+        if (incomplete.isNotEmpty())
+            note << incomplete << "\n";
+        note << "input: " << options.input.getFullPathName() << "\n"
              << "model set: " << source.modelSet << "\n"
              << "separator version: " << (source.separatorVersion.isNotEmpty() ? source.separatorVersion : "unknown") << "\n"
              << "separated at: " << source.createdAt << "\n"
              << "failed at stage: " << stage << "\n"
              << "error: " << lastError << "\n";
-        folder.getChildFile("kept.txt").replaceWithText(note, false, false, "\n");
+        return folder.getChildFile("kept.txt").replaceWithText(note, false, false, "\n");
     }
 
     juce::File outputFile() const
@@ -386,12 +470,15 @@ private:
     juce::StringPairArray tokenValues;
     juce::String stage;     // the stage running after the separation, for the kept note
     juce::String lastError; // what fail() said last
+    WorkDirGuard* guard = nullptr; // set while the stages run
 };
 } // namespace
 
 PrepareEnvironment processPrepareEnvironment()
 {
-    return {processEnvironment(), juce::File::getSpecialLocation(juce::File::userHomeDirectory),
+    // An unset or relative HOME is no home: juce would make one up from the working directory.
+    const auto home = juce::SystemStats::getEnvironmentVariable("HOME", {});
+    return {processEnvironment(), home.startsWithChar('/') ? juce::File(home) : juce::File(),
             juce::File::getSpecialLocation(juce::File::tempDirectory)};
 }
 
@@ -407,4 +494,90 @@ std::optional<juce::File> makeWorkDir(const juce::File& tempRoot)
     if (::mkdtemp(pattern.data()) == nullptr)
         return std::nullopt;
     return juce::File(juce::String(pattern));
+}
+
+namespace
+{
+// Copies `from` to the new file `to` and syncs it; false (and `to` removed) on any short write.
+bool copySynced(const juce::File& from, const juce::File& to)
+{
+    const int in = ::open(from.getFullPathName().toRawUTF8(), O_RDONLY | O_CLOEXEC);
+    if (in < 0)
+        return false;
+    const int out = ::open(to.getFullPathName().toRawUTF8(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    if (out < 0)
+    {
+        ::close(in);
+        return false;
+    }
+    bool ok = true;
+    char buffer[1 << 16];
+    for (;;)
+    {
+        const auto n = ::read(in, buffer, sizeof buffer);
+        if (n == 0)
+            break;
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n < 0)
+        {
+            ok = false;
+            break;
+        }
+        for (ssize_t done = 0; done < n;)
+        {
+            const auto w = ::write(out, buffer + done, (size_t)(n - done));
+            if (w < 0 && errno == EINTR)
+                continue;
+            if (w <= 0)
+            {
+                ok = false;
+                break;
+            }
+            done += w;
+        }
+        if (!ok)
+            break;
+    }
+    ok = ok && ::fsync(out) == 0;
+    ok = ::close(out) == 0 && ok;
+    ::close(in);
+    if (!ok)
+        ::unlink(to.getFullPathName().toRawUTF8());
+    return ok;
+}
+} // namespace
+
+bool moveStem(const juce::File& from, const juce::File& to)
+{
+    if (::rename(from.getFullPathName().toRawUTF8(), to.getFullPathName().toRawUTF8()) == 0)
+        return true;
+    if (errno != EXDEV)
+        return false;
+    // Another file system (/tmp on tmpfs, the kept folder on disk): the source goes only once the
+    // copy is on disk and as long as it.
+    if (!copySynced(from, to))
+        return false;
+    if (to.getSize() != from.getSize())
+    {
+        to.deleteFile();
+        return false;
+    }
+    return ::unlink(from.getFullPathName().toRawUTF8()) == 0;
+}
+
+juce::String truncateUtf8(const juce::String& text, int maxBytes)
+{
+    juce::String result;
+    int bytes = 0;
+    for (auto p = text.getCharPointer(); !p.isEmpty(); ++p)
+    {
+        const auto c = *p;
+        const auto needed = (int)juce::CharPointer_UTF8::getBytesRequiredFor(c);
+        if (bytes + needed > maxBytes)
+            break;
+        bytes += needed;
+        result += juce::String::charToString(c);
+    }
+    return result;
 }

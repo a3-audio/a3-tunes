@@ -10,6 +10,7 @@
 #include <gtest/gtest.h>
 
 #include <regex>
+#include <stdexcept>
 #include <sys/stat.h>
 #include <sstream>
 #include <unistd.h>
@@ -575,4 +576,183 @@ TEST_F(PrepareFixture, DryRunContractOfTheProgram)
     EXPECT_EQ(result.exitCode, 0) << result.err;
     EXPECT_TRUE(result.out.contains("0.3 min of audio, set space4")) << result.out;
     EXPECT_FALSE(out.exists());
+}
+
+// ---- keeping the paid stems: the hard cases ------------------------------------------------
+
+namespace
+{
+juce::Array<juce::File> workDirsIn(const juce::File& tempRoot)
+{
+    return tempRoot.findChildFiles(juce::File::findDirectories, false, "a3tunes-*", juce::File::FollowSymlinks::no);
+}
+} // namespace
+
+TEST_F(PrepareFixture, AStemThatCannotBeMovedStaysInTheWorkDirAndIsNamed)
+{
+    stemKind = StemKind::silence; // the analysis fails after the separation
+    environment.seams.moveFile = [](const juce::File& from, const juce::File& to) {
+        return to.getFileName().contains(" - 3 - ") ? false : moveStem(from, to);
+    };
+    EXPECT_EQ(run(), 2);
+
+    const auto kept = keptFolders();
+    ASSERT_EQ(kept.size(), 1) << listing(keptRoot());
+    EXPECT_EQ(kept[0].findChildFiles(juce::File::findFiles, false, "*.flac").size(), 3) << listing(kept[0]);
+
+    const auto work = workDirsIn(environment.tempRoot);
+    ASSERT_EQ(work.size(), 1) << "the work dir must stay: " << listing(environment.tempRoot);
+    EXPECT_EQ(work[0].findChildFiles(juce::File::findFiles, true, "3 - music.flac").size(), 1) << listing(work[0]);
+
+    const auto incomplete = "INCOMPLETE: stems 3 were not moved, still in " + work[0].getFullPathName();
+    EXPECT_TRUE(errors.str().find(incomplete.toStdString()) != std::string::npos) << errors.str();
+    EXPECT_TRUE(kept[0].getChildFile("kept.txt").loadFileAsString().contains(incomplete));
+}
+
+TEST_F(PrepareFixture, NoKeptFolderLeavesTheWorkDirAndSaysWhere)
+{
+    stemKind = StemKind::silence;
+    ASSERT_TRUE(keptRoot().getParentDirectory().createDirectory().wasOk());
+    ASSERT_TRUE(keptRoot().replaceWithText("a file where the kept folder should be"));
+    EXPECT_EQ(run(), 2);
+
+    const auto work = workDirsIn(environment.tempRoot);
+    ASSERT_EQ(work.size(), 1) << listing(environment.tempRoot);
+    EXPECT_EQ(work[0].findChildFiles(juce::File::findFiles, true, "? - *.flac").size(), 4) << listing(work[0]);
+    EXPECT_TRUE(errors.str().find("INCOMPLETE") != std::string::npos) << errors.str();
+    EXPECT_TRUE(errors.str().find(work[0].getFullPathName().toStdString()) != std::string::npos) << errors.str();
+}
+
+TEST_F(PrepareFixture, AnExceptionInAStageKeepsTheStems)
+{
+    environment.seams.onStage = [](const juce::String& stage) {
+        if (stage == "events")
+            throw std::runtime_error("boom in the events stage");
+    };
+    EXPECT_EQ(run(), 2);
+    expectStemsKept("events");
+    EXPECT_TRUE(errors.str().find("boom in the events stage") != std::string::npos) << errors.str();
+}
+
+TEST_F(PrepareFixture, AnUnknownExceptionInAStageKeepsTheStems)
+{
+    environment.seams.onStage = [](const juce::String& stage) {
+        if (stage == "waveform")
+            throw 42;
+    };
+    EXPECT_EQ(run(), 2);
+    expectStemsKept("waveform");
+    EXPECT_TRUE(errors.str().find("unexpected error") != std::string::npos) << errors.str();
+}
+
+TEST_F(PrepareFixture, WithoutAUsableHomeTheStemsAreKeptInTheTempDir)
+{
+    stemKind = StemKind::silence;
+    ASSERT_TRUE(makeExecutable(toolsDir.getChildFile("stemseparator")));
+    environment.home = juce::File();
+    EXPECT_EQ(run(), 2);
+
+    const auto kept = environment.tempRoot.findChildFiles(juce::File::findDirectories, false, "a3tunes-kept-*");
+    ASSERT_EQ(kept.size(), 1) << listing(environment.tempRoot);
+    EXPECT_EQ(kept[0].findChildFiles(juce::File::findFiles, false, "*.flac").size(), 4) << listing(kept[0]);
+    struct stat info {};
+    ASSERT_EQ(stat(kept[0].getFullPathName().toRawUTF8(), &info), 0);
+    EXPECT_EQ(info.st_mode & 0777, 0700u);
+    EXPECT_EQ(workDirsIn(environment.tempRoot).size(), 1) << "only the kept folder: " << listing(environment.tempRoot);
+    EXPECT_TRUE(errors.str().find(kept[0].getFullPathName().toStdString()) != std::string::npos) << errors.str();
+}
+
+TEST_F(PrepareFixture, ALongTitleIsCutToEightyBytesInTheKeptFolderName)
+{
+    stemKind = StemKind::silence;
+    juce::String title;
+    for (int i = 0; i < 80; ++i)
+        title += juce::String::charToString((juce::juce_wchar)0x97f3); // 3 bytes each
+    options.input = root.getChildFile("music/" + title + ".wav");
+    ASSERT_TRUE(input.copyFileTo(options.input));
+    EXPECT_EQ(run(), 2);
+
+    const auto kept = keptFolders();
+    ASSERT_EQ(kept.size(), 1) << listing(keptRoot());
+    const auto name = kept[0].getFileName();
+    const auto titlePart = name.fromFirstOccurrenceOf("-", false, false).fromFirstOccurrenceOf("-", false, false)
+                               .upToLastOccurrenceOf("-", false, false);
+    EXPECT_LE((int)titlePart.getNumBytesAsUTF8(), 80) << name;
+    EXPECT_EQ(titlePart, title.substring(0, 26)) << name; // 26 x 3 = 78 bytes, cut on a character
+    EXPECT_EQ(kept[0].findChildFiles(juce::File::findFiles, false, "*.flac").size(), 4) << listing(kept[0]);
+}
+
+TEST_F(PrepareFixture, TwoFailedRunsOfOneTrackKeepTwoFolders)
+{
+    stemKind = StemKind::silence;
+    EXPECT_EQ(run(), 2);
+    EXPECT_EQ(run(), 2);
+    EXPECT_EQ(keptFolders().size(), 2) << listing(keptRoot());
+}
+
+TEST(TruncateUtf8, CutsOnACharacterBoundary)
+{
+    const auto text = juce::String::fromUTF8("ab\xc3\xa9\xe9\x9f\xb3"); // a b é 音: 1+1+2+3 bytes
+    EXPECT_EQ(truncateUtf8(text, 7), text);
+    EXPECT_EQ(truncateUtf8(text, 6), juce::String::fromUTF8("ab\xc3\xa9"));
+    EXPECT_EQ(truncateUtf8(text, 3), "ab");
+    EXPECT_EQ(truncateUtf8(text, 0), "");
+}
+
+namespace
+{
+struct MoveStemFixture : ::testing::Test
+{
+    juce::TemporaryFile temp;
+    juce::File root, source;
+    void SetUp() override
+    {
+        root = temp.getFile();
+        ASSERT_TRUE(root.createDirectory().wasOk());
+        source = root.getChildFile("1 - low.flac");
+        ASSERT_TRUE(source.replaceWithText(juce::String::repeatedString("stem data ", 100000)));
+    }
+    void TearDown() override { root.deleteRecursively(); }
+};
+
+dev_t deviceOf(const juce::File& f)
+{
+    struct stat info {};
+    return stat(f.getFullPathName().toRawUTF8(), &info) == 0 ? info.st_dev : 0;
+}
+} // namespace
+
+TEST_F(MoveStemFixture, MovesWithinOneFileSystem)
+{
+    const auto before = source.loadFileAsString();
+    auto target = root.getChildFile("kept/1 - low.flac");
+    ASSERT_TRUE(target.getParentDirectory().createDirectory().wasOk());
+    ASSERT_TRUE(moveStem(source, target));
+    EXPECT_FALSE(source.exists());
+    EXPECT_EQ(target.loadFileAsString(), before);
+}
+
+TEST_F(MoveStemFixture, MovesAcrossFileSystems)
+{
+    auto diskDir = juce::File(A3TUNES_TEST_DISK_DIR).getNonexistentChildFile("move-stem-test", "");
+    ASSERT_TRUE(diskDir.createDirectory().wasOk());
+    if (deviceOf(diskDir) == deviceOf(root))
+    {
+        diskDir.deleteRecursively();
+        GTEST_SKIP() << "the build dir and the temp dir share a file system here";
+    }
+    const auto before = source.loadFileAsString();
+    auto target = diskDir.getChildFile("1 - low.flac");
+    const auto moved = moveStem(source, target);
+    const auto after = target.loadFileAsString();
+    diskDir.deleteRecursively();
+    ASSERT_TRUE(moved);
+    EXPECT_FALSE(source.exists());
+    EXPECT_EQ(after, before);
+}
+
+TEST_F(MoveStemFixture, AFailedMoveLeavesTheSource)
+{
+    EXPECT_FALSE(moveStem(source, root.getChildFile("no-such-folder/1 - low.flac")));
+    EXPECT_TRUE(source.existsAsFile());
 }
