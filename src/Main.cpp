@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Raphael Eismann
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "Options.h"
+#include "TokenCommand.h"
 
 #include <cstdio>
 
@@ -15,7 +16,8 @@ const char* usage =
     "commands:\n"
     "  prepare <audio> --out <dir> [--models <set>] [--dry-run] [--force] [--tools-dir <dir>]\n"
     "  setup\n"
-    "  token\n"
+    "  token set       store the Modal token id and secret (typed, never echoed)\n"
+    "  token check     report whether a Modal token is present\n"
     "\n"
     "  a3tunes --help    show this text\n";
 
@@ -42,6 +44,17 @@ int runPrepare(const juce::StringArray& args)
     }
     return notImplemented("prepare");
 }
+
+int runToken(const juce::StringArray& args)
+{
+    const auto home = juce::File::getSpecialLocation(juce::File::userHomeDirectory);
+    if (args.size() == 1 && args[0] == "set")
+        return runTokenSet(stdin, stderr, home);
+    if (args.size() == 1 && args[0] == "check")
+        return runTokenCheck(processEnvironment(), home, stdout);
+    std::fputs("usage: a3tunes token set | a3tunes token check\n", stderr);
+    return exitFailure;
+}
 }
 
 int main(int argc, char** argv)
@@ -60,8 +73,10 @@ int main(int argc, char** argv)
         return printUsage(stdout, exitOk);
     if (command == "prepare")
         return runPrepare(args);
-    if (command == "setup" || command == "token")
-        return notImplemented(command.toRawUTF8());
+    if (command == "token")
+        return runToken(args);
+    if (command == "setup")
+        return notImplemented("setup");
 
     std::fprintf(stderr, "a3tunes: unknown command %s\n", command.toRawUTF8());
     return printUsage(stderr, exitFailure);

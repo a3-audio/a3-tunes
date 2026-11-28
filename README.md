@@ -18,12 +18,17 @@ stems and all metadata of a track. The file format lives in its own repository,
 ```sh
 a3tunes prepare <audio> --out <dir> [--models <set>] [--dry-run] [--force] [--tools-dir <dir>]
 a3tunes setup      # not implemented yet
-a3tunes token      # not implemented yet
+a3tunes token set  # store the Modal token id and secret, typed without echo
+a3tunes token check
 a3tunes --help
 ```
 
 Exit codes: 0 ok, 2 failure or usage error. `--models` defaults to `space4`. `prepare` only parses
 its options so far.
+
+The Modal token is read from `MODAL_TOKEN_ID`/`MODAL_TOKEN_SECRET`, then
+`~/.config/a3-tunes/modal.token` (mode 0600; refused if others can read it), then the `[default]`
+table of `~/.modal.toml`. It never appears on a command line, in output or in an error message.
 
 ## Build and test
 
