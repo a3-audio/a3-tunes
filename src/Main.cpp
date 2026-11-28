@@ -1,10 +1,12 @@
 // SPDX-FileCopyrightText: 2026 Raphael Eismann
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "Options.h"
+#include "Prepare.h"
 #include "Separator.h"
 #include "TokenCommand.h"
 
 #include <cstdio>
+#include <iostream>
 
 namespace
 {
@@ -29,12 +31,6 @@ int printUsage(std::FILE* stream, int code)
     return code;
 }
 
-int notImplemented(const char* command)
-{
-    std::fprintf(stderr, "a3tunes %s: not implemented yet\n", command);
-    return exitFailure;
-}
-
 int runPrepare(const juce::StringArray& args)
 {
     juce::String error;
@@ -44,19 +40,8 @@ int runPrepare(const juce::StringArray& args)
         std::fprintf(stderr, "a3tunes prepare: %s\n", error.toRawUTF8());
         return exitFailure;
     }
-
-    // Printed before anything is uploaded; a dry run ends here, before any token is read or any
-    // tool is started.
-    const auto cost = estimateCost(options->input, options->models, error);
-    if (!cost)
-    {
-        std::fprintf(stderr, "a3tunes prepare: %s\n", error.toRawUTF8());
-        return exitFailure;
-    }
-    std::printf("%s\n", describeCost(*cost).toRawUTF8());
-    if (options->dryRun)
-        return exitOk;
-    return notImplemented("prepare");
+    ProcessToolRunner runner;
+    return prepare(*options, processPrepareEnvironment(), runner, std::cout, std::cerr);
 }
 
 // --tools-dir, PATH, /usr/lib/stemdeck, then (dev builds only) this source tree's tools/.

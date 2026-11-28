@@ -1,0 +1,355 @@
+// SPDX-FileCopyrightText: 2026 Raphael Eismann
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "FakeToolRunner.h"
+#include "Prepare.h"
+#include "TestAudio.h"
+#include "a3t/Audio.h"
+#include "a3t/Reader.h"
+#include "a3t/Writer.h"
+
+#include <gtest/gtest.h>
+
+#include <regex>
+#include <sstream>
+
+namespace
+{
+const juce::String tokenId = "ak-IdShouldNeverAppear17";
+const juce::String tokenSecret = "as-SecretShouldNeverAppear42";
+constexpr double trackSeconds = 20.0;
+
+const char* oneOrbit = R"({"version": 1, "events": [
+ {"stem": 1, "beat": 16.0, "shape": "orbit", "bars": 4, "reversed": false, "seed": 7, "active": true, "origin": "prepared"}
+]})";
+
+bool makeExecutable(const juce::File& file)
+{
+    return file.getParentDirectory().createDirectory().wasOk() && file.replaceWithText("#!/bin/sh\nexit 0\n")
+        && file.setExecutePermission(true);
+}
+
+juce::String argAfter(const juce::StringArray& args, const juce::String& option)
+{
+    return args[args.indexOf(option) + 1];
+}
+
+// What the fake separator writes per stem: the groove, silence, or a groove of the wrong length.
+enum class StemKind { groove, silence, tooShort };
+
+struct PrepareFixture : ::testing::Test
+{
+    juce::TemporaryFile temp;
+    juce::File root, input, out, toolsDir;
+    PrepareOptions options;
+    PrepareEnvironment environment;
+    FakeToolRunner runner;
+    std::ostringstream progress, errors;
+
+    StemKind stemKind = StemKind::groove;
+    bool separatorFails = false;
+    bool eventToolFails = false;
+    juce::StringPairArray separatorEnvironment;
+
+    void SetUp() override
+    {
+        root = temp.getFile();
+        ASSERT_TRUE(root.getChildFile("music").createDirectory().wasOk());
+        input = root.getChildFile("music/My Track.wav");
+        ASSERT_TRUE(testaudio::writeGrooveMix(input, trackSeconds, {44100.0, 2, 24, false}));
+        out = root.getChildFile("out");
+        toolsDir = root.getChildFile("tools");
+        ASSERT_TRUE(makeExecutable(toolsDir.getChildFile("stemdeck-prepare-events")));
+        ASSERT_TRUE(makeExecutable(toolsDir.getChildFile("ffmpeg")));
+
+        environment.home = root.getChildFile("home");
+        ASSERT_TRUE(makeExecutable(environment.home.getChildFile(".local/share/a3-tunes/separator/bin/stemseparator")));
+        environment.variables.set("MODAL_TOKEN_ID", tokenId);
+        environment.variables.set("MODAL_TOKEN_SECRET", tokenSecret);
+
+        options.input = input;
+        options.out = out;
+        options.toolsDir = toolsDir;
+
+        runner.handler = [this](const FakeToolRunner::Call& call) { return fakeTool(call); };
+    }
+
+    void TearDown() override { root.deleteRecursively(); }
+
+    ToolResult fakeTool(const FakeToolRunner::Call& call)
+    {
+        const auto name = call.exe.getFileName();
+        if (name == "stemseparator")
+            return fakeSeparator(call);
+        if (name == "stemdeck-prepare-events")
+            return fakeEventTool(call);
+        return {};
+    }
+
+    // Writes the set as the real separator does: <library>/<input's folder>/<title> - N - <name>.flac.
+    ToolResult fakeSeparator(const FakeToolRunner::Call& call)
+    {
+        separatorEnvironment = call.environment;
+        auto dir = juce::File(argAfter(call.args, "--library")).getChildFile("music");
+        dir.createDirectory();
+        const auto title = argAfter(call.args, "--title");
+        const char* names[] = {"low", "tops", "music", "vocals"};
+        const auto count = separatorFails ? 2 : 4;
+        for (int s = 0; s < count; ++s)
+        {
+            auto file = dir.getChildFile(title + " - " + juce::String(s + 1) + " - " + names[s] + ".flac");
+            if (stemKind == StemKind::silence)
+                testaudio::write(file, trackSeconds, {}, [](int, juce::int64) { return 0.0f; });
+            else
+                testaudio::writeGrooveStem(file, s, stemKind == StemKind::tooShort ? trackSeconds - 1.0 : trackSeconds);
+        }
+        ToolResult r;
+        r.exitCode = separatorFails ? 1 : 0;
+        if (separatorFails)
+            r.err = "Modal rejected the token " + call.environment["MODAL_TOKEN_SECRET"];
+        return r;
+    }
+
+    ToolResult fakeEventTool(const FakeToolRunner::Call& call)
+    {
+        ToolResult r;
+        r.exitCode = eventToolFails ? 1 : 0;
+        if (eventToolFails)
+        {
+            r.err = "ffmpeg: cannot decode";
+            return r;
+        }
+        auto stems = juce::File(call.args[0]).findChildFiles(juce::File::findFiles, false, "* - 1 - *.flac");
+        if (stems.size() == 1)
+            stems[0].withFileExtension("a3events.json").replaceWithText(oneOrbit);
+        return r;
+    }
+
+    int run() { return prepare(options, environment, runner, progress, errors); }
+
+    juce::File output() const { return out.getChildFile("My Track.a3mkv"); }
+
+    juce::Array<juce::File> filesBelow(const juce::File& dir) const
+    {
+        return dir.findChildFiles(juce::File::findFiles | juce::File::findDirectories, true, "*",
+                                  juce::File::FollowSymlinks::no);
+    }
+
+    juce::String listing(const juce::File& dir) const
+    {
+        juce::StringArray names;
+        for (const auto& f : filesBelow(dir))
+            names.add(f.getRelativePathFrom(dir));
+        return names.joinIntoString(", ");
+    }
+
+    void expectNoToken() const
+    {
+        for (const auto& text : {progress.str(), errors.str()})
+        {
+            EXPECT_EQ(text.find(tokenId.toStdString()), std::string::npos) << text;
+            EXPECT_EQ(text.find(tokenSecret.toStdString()), std::string::npos) << text;
+        }
+    }
+
+    // A failed prepare leaves no file and no folder of its own in --out.
+    void expectNothingLeft() const
+    {
+        EXPECT_TRUE(!out.exists() || filesBelow(out).isEmpty()) << listing(out);
+    }
+};
+} // namespace
+
+TEST_F(PrepareFixture, WritesAVerifiedTrackWithStemsGridWaveformSectionsAndEvents)
+{
+    ASSERT_EQ(run(), 0) << errors.str();
+    expectNoToken();
+
+    EXPECT_TRUE(a3t::verifyTrack(output()).ok) << a3t::verifyTrack(output()).error;
+    auto opened = a3t::openTrack(output());
+    ASSERT_EQ(opened.status, a3t::Status::ok) << opened.error;
+    EXPECT_EQ(opened.layout.audioTracks, 5);
+    EXPECT_EQ(opened.layout.stemCount(), 4);
+
+    const auto& data = opened.data;
+    EXPECT_EQ(data.track.title, "My Track");
+    auto track0 = a3t::probeAudio(output(), 0);
+    ASSERT_TRUE(track0.has_value());
+    EXPECT_EQ(track0->codecName, "flac");
+    EXPECT_EQ(track0->sampleRate, 44100);
+    EXPECT_EQ(track0->bitDepth, 24);
+    EXPECT_EQ(data.stems[0].label, "low");
+    EXPECT_EQ(data.stems[3].label, "vocals");
+
+    ASSERT_TRUE(data.analysis.grid.has_value());
+    EXPECT_NEAR(data.analysis.grid->bpm, 120.0, 0.5);
+    EXPECT_EQ(data.analysis.grid->method, juce::String("unknown"));
+    ASSERT_TRUE(data.analysis.bpm.has_value());
+    EXPECT_NEAR(*data.analysis.bpm, 120.0, 0.5);
+
+    ASSERT_TRUE(data.stemSource.has_value());
+    EXPECT_EQ(data.stemSource->method, "a3-stem-separator");
+    EXPECT_EQ(data.stemSource->modelSet, juce::String("space4"));
+    ASSERT_TRUE(data.stemSource->createdAt.has_value());
+    EXPECT_TRUE(std::regex_match(data.stemSource->createdAt->toStdString(),
+                                 std::regex(R"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)")));
+
+    ASSERT_EQ(data.events.size(), 1u);
+    EXPECT_EQ(data.events[0].beat, 16.0);
+    EXPECT_EQ(data.events[0].origin, a3t::Origin::prepared);
+
+    auto waveform = a3t::readWaveform(output());
+    ASSERT_TRUE(waveform.has_value());
+    EXPECT_EQ(waveform->tracks, 5);
+    EXPECT_EQ(waveform->columnsPerSecond, 150);
+    EXPECT_TRUE(a3t::readSectionFeatures(output()).has_value());
+
+    EXPECT_EQ(filesBelow(out).size(), 1) << "only the track: " << listing(out);
+    EXPECT_EQ(separatorEnvironment["MODAL_TOKEN_SECRET"], tokenSecret) << "the token reaches the separator by environment";
+    EXPECT_TRUE(progress.str().find("min of audio") != std::string::npos) << progress.str();
+}
+
+TEST_F(PrepareFixture, AnExistingOutputIsKeptWithoutForce)
+{
+    ASSERT_TRUE(out.createDirectory().wasOk());
+    ASSERT_TRUE(output().replaceWithText("the old track"));
+
+    EXPECT_EQ(run(), 2);
+    EXPECT_EQ(output().loadFileAsString(), "the old track");
+    EXPECT_TRUE(runner.calls.empty());
+    EXPECT_TRUE(errors.str().find("--force") != std::string::npos) << errors.str();
+}
+
+TEST_F(PrepareFixture, ForceReplacesAnExistingOutput)
+{
+    ASSERT_TRUE(out.createDirectory().wasOk());
+    ASSERT_TRUE(output().replaceWithText("the old track"));
+    options.force = true;
+
+    ASSERT_EQ(run(), 0) << errors.str();
+    EXPECT_TRUE(a3t::verifyTrack(output()).ok);
+}
+
+TEST_F(PrepareFixture, AFailingSeparatorLeavesNothingAndNoToken)
+{
+    separatorFails = true;
+    EXPECT_EQ(run(), 2);
+    expectNothingLeft();
+    expectNoToken();
+    EXPECT_TRUE(errors.str().find("separator") != std::string::npos) << errors.str();
+}
+
+TEST_F(PrepareFixture, AFailingAnalysisLeavesNothing)
+{
+    stemKind = StemKind::silence;
+    EXPECT_EQ(run(), 2);
+    expectNothingLeft();
+    EXPECT_TRUE(errors.str().find("no beat grid") != std::string::npos) << errors.str();
+}
+
+TEST_F(PrepareFixture, AFailingWriterLeavesNothing)
+{
+    stemKind = StemKind::tooShort; // the writer refuses stems shorter than the original
+    EXPECT_EQ(run(), 2);
+    expectNothingLeft();
+    EXPECT_TRUE(errors.str().find("length") != std::string::npos) << errors.str();
+}
+
+TEST_F(PrepareFixture, AFailingEventToolLeavesNothing)
+{
+    eventToolFails = true;
+    EXPECT_EQ(run(), 2);
+    expectNothingLeft();
+    EXPECT_TRUE(errors.str().find("stemdeck-prepare-events") != std::string::npos) << errors.str();
+}
+
+TEST_F(PrepareFixture, AMissingEventToolStopsBeforeTheSeparator)
+{
+    ASSERT_TRUE(toolsDir.getChildFile("stemdeck-prepare-events").deleteFile());
+    EXPECT_EQ(run(), 2);
+    EXPECT_TRUE(runner.calls.empty());
+    EXPECT_TRUE(errors.str().find("stemdeck-prepare-events") != std::string::npos) << errors.str();
+    EXPECT_TRUE(errors.str().find("--tools-dir") != std::string::npos) << errors.str();
+    expectNothingLeft();
+}
+
+TEST_F(PrepareFixture, AMissingSeparatorStopsBeforeAnything)
+{
+    ASSERT_TRUE(environment.home.getChildFile(".local").deleteRecursively());
+    EXPECT_EQ(run(), 2);
+    EXPECT_TRUE(runner.calls.empty());
+    EXPECT_TRUE(errors.str().find("stemseparator") != std::string::npos) << errors.str();
+    EXPECT_TRUE(errors.str().find("a3tunes setup") != std::string::npos) << errors.str();
+}
+
+TEST_F(PrepareFixture, NoTokenStopsBeforeAnything)
+{
+    environment.variables.clear();
+    EXPECT_EQ(run(), 2);
+    EXPECT_TRUE(runner.calls.empty());
+    EXPECT_TRUE(errors.str().find("token") != std::string::npos) << errors.str();
+    expectNothingLeft();
+}
+
+TEST_F(PrepareFixture, ADryRunPrintsTheCostAndTouchesNothing)
+{
+    options.dryRun = true;
+    environment.variables.clear();
+    ASSERT_TRUE(toolsDir.deleteRecursively());
+
+    EXPECT_EQ(run(), 0) << errors.str();
+    EXPECT_TRUE(runner.calls.empty());
+    EXPECT_FALSE(out.exists());
+    EXPECT_TRUE(progress.str().find("0.3 min of audio, set space4") != std::string::npos) << progress.str();
+}
+
+TEST_F(PrepareFixture, ATrackOverTwentyMinutesIsRefusedBeforeAnyUpload)
+{
+    // 8 kHz mono keeps the file small; the length is what counts.
+    ASSERT_TRUE(testaudio::write(input, longestTrackSeconds + 1.0, {8000.0, 1, 16, false},
+                                 [](int, juce::int64) { return 0.0f; }));
+    EXPECT_EQ(run(), 2);
+    EXPECT_TRUE(runner.calls.empty());
+    EXPECT_TRUE(errors.str().find("20 min") != std::string::npos) << errors.str();
+}
+
+TEST_F(PrepareFixture, AnUnsupportedFormatIsRefusedByName)
+{
+    options.input = root.getChildFile("music/My Track.mp3");
+    ASSERT_TRUE(options.input.replaceWithText("ID3"));
+    EXPECT_EQ(run(), 2);
+    EXPECT_TRUE(runner.calls.empty());
+    EXPECT_TRUE(errors.str().find(".mp3") != std::string::npos) << errors.str();
+}
+
+TEST_F(PrepareFixture, A48kMono16BitOriginalBecomes44k24Bit)
+{
+    ASSERT_TRUE(testaudio::writeGrooveMix(input, trackSeconds, {48000.0, 1, 16, false}));
+    ASSERT_EQ(run(), 0) << errors.str();
+    auto opened = a3t::openTrack(output());
+    ASSERT_EQ(opened.status, a3t::Status::ok) << opened.error;
+    auto track0 = a3t::probeAudio(output(), 0);
+    ASSERT_TRUE(track0.has_value());
+    EXPECT_EQ(track0->codecName, "flac");
+    EXPECT_EQ(track0->sampleRate, 44100);
+    EXPECT_EQ(track0->bitDepth, 24);
+    EXPECT_EQ(track0->channels, 1);
+    EXPECT_EQ(opened.layout.lengthFrames, (juce::int64)(trackSeconds * 44100));
+    // a3t.json records the original as it came in.
+    EXPECT_EQ(opened.data.track.audio.sampleRate, 48000);
+    EXPECT_EQ(opened.data.track.audio.bitDepth, 16);
+}
+
+// The program itself, as a user would run it: no token anywhere, no tool on PATH.
+TEST_F(PrepareFixture, DryRunContractOfTheProgram)
+{
+    auto emptyHome = root.getChildFile("empty-home");
+    ASSERT_TRUE(emptyHome.createDirectory().wasOk());
+    ProcessToolRunner process;
+    auto result = process.run(juce::File("/usr/bin/env"),
+                              {"-i", "HOME=" + emptyHome.getFullPathName(), "PATH=/nonexistent", A3TUNES_PATH,
+                               "prepare", input.getFullPathName(), "--out", out.getFullPathName(), "--dry-run"},
+                              {}, 30000);
+    EXPECT_EQ(result.exitCode, 0) << result.err;
+    EXPECT_TRUE(result.out.contains("0.3 min of audio, set space4")) << result.out;
+    EXPECT_FALSE(out.exists());
+}
