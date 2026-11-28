@@ -25,12 +25,13 @@ a3tunes --help
 
 Exit codes: 0 ok, 2 failure or usage error. `--models` defaults to `space4`.
 
-`prepare` turns one track (WAV, AIFF or FLAC, at most 20 minutes) into `<dir>/<name>.a3mkv`:
-the original as track 0 (FLAC 44.1 kHz / 24 bit, converted if it comes in otherwise), four stems
+`prepare` turns one track (WAV, AIFF or FLAC at 44.1 kHz, mono or stereo, at most 20 minutes;
+anything else is refused before the upload, so convert other rates first) into
+`<dir>/<name>.a3mkv`: the original as track 0 (FLAC 44.1 kHz / 24 bit), four stems
 separated on your Modal account, the beat grid and section features (a3-analysis, in process),
 the waveform, and A³ Motion events from StemDeck's rules. The file is verified before it takes
-its name. An existing file is only replaced with `--force`; a failure exits 2 and leaves nothing
-behind.
+its name. An existing file is only replaced with `--force`; a failure or Ctrl-C exits 2 and leaves
+nothing behind (the work folder is in the system temp folder, never in `<dir>`).
 
 It prints the cost estimate first, e.g. `4.0 min of audio, set space4, about 216 GPU s,
 about $0.07, estimate` (the separator's own rough figure: 0.3 GPU seconds per second of audio and
