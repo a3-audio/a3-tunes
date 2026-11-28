@@ -1,0 +1,49 @@
+// SPDX-FileCopyrightText: 2026 Raphael Eismann
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <juce_core/juce_core.h>
+
+#include <optional>
+
+struct ToolResult
+{
+    int exitCode = -1; // -1: the tool could not be started or was killed by a signal
+    juce::String out, err;
+    bool timedOut = false;
+};
+
+// Runs external tools. Later stages take a ToolRunner& so tests can script the results.
+class ToolRunner
+{
+public:
+    virtual ~ToolRunner() = default;
+
+    // `extraEnvironment` is added to the child's environment only. Its values never appear in
+    // the argument list, in `err`, or in any message of the runner.
+    virtual ToolResult run(const juce::File& exe,
+                           const juce::StringArray& args,
+                           const juce::StringPairArray& extraEnvironment,
+                           int timeoutMs) = 0;
+};
+
+// Real implementation over posix_spawn (not juce::ChildProcess: that cannot give the child its
+// own environment or process group). On timeout the whole process group is killed, so
+// descendants of the tool go with it.
+class ProcessToolRunner : public ToolRunner
+{
+public:
+    ToolResult run(const juce::File& exe,
+                   const juce::StringArray& args,
+                   const juce::StringPairArray& extraEnvironment,
+                   int timeoutMs) override;
+};
+
+ToolResult runTool(const juce::File& exe,
+                   const juce::StringArray& args,
+                   const juce::StringPairArray& extraEnvironment,
+                   int timeoutMs);
+
+// Search order: `toolsDir` (the explicit --tools-dir, if it is a directory), then PATH,
+// then /usr/lib/stemdeck.
+std::optional<juce::File> findTool(const juce::String& name, const juce::File& toolsDir);
