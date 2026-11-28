@@ -72,3 +72,32 @@ std::optional<PrepareOptions> parsePrepare(const juce::StringArray& args, juce::
     }
     return options;
 }
+
+std::optional<SetupOptions> parseSetup(const juce::StringArray& args, juce::String& error)
+{
+    SetupOptions options;
+    for (int i = 0; i < args.size(); ++i)
+    {
+        const auto& arg = args[i];
+        juce::String value;
+        if (arg != "--separator" && arg != "--venv" && arg != "--tools-dir")
+        {
+            error = arg.startsWith("--") ? "unknown option " + arg : "unexpected argument " + arg;
+            return std::nullopt;
+        }
+        if (!takeValue(args, i, value, error))
+            return std::nullopt;
+        if (arg == "--separator")
+            options.checkout = juce::File(value);
+        else if (arg == "--venv")
+            options.venv = juce::File(value);
+        else
+            options.toolsDir = juce::File(value);
+    }
+    if (options.checkout == juce::File())
+    {
+        error = "missing --separator <a3-stem-separator checkout>";
+        return std::nullopt;
+    }
+    return options;
+}

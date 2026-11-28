@@ -73,3 +73,47 @@ TEST(ParsePrepare, SecondInputIsAnError)
     EXPECT_FALSE(parsePrepare(args({"/tmp/a.flac", "/tmp/b.flac", "--out", "/tmp/o"}), error).has_value());
     EXPECT_FALSE(error.isEmpty());
 }
+
+TEST(ParseSetup, SeparatorCheckoutIsRequired)
+{
+    juce::String error;
+    EXPECT_FALSE(parseSetup(args({}), error).has_value());
+    EXPECT_TRUE(error.contains("--separator"));
+}
+
+TEST(ParseSetup, ValuesAreParsedAndTheVenvDefaultsToEmpty)
+{
+    juce::String error;
+    auto plain = parseSetup(args({"--separator", "/src/sep"}), error);
+    ASSERT_TRUE(plain.has_value()) << error;
+    EXPECT_EQ(plain->checkout.getFullPathName(), "/src/sep");
+    EXPECT_EQ(plain->venv, juce::File());
+
+    auto full = parseSetup(args({"--separator", "/src/sep", "--venv", "/v", "--tools-dir", "/t"}), error);
+    ASSERT_TRUE(full.has_value()) << error;
+    EXPECT_EQ(full->venv.getFullPathName(), "/v");
+    EXPECT_EQ(full->toolsDir.getFullPathName(), "/t");
+}
+
+TEST(ParseSetup, UnknownOptionsAndStrayWordsAreErrors)
+{
+    juce::String error;
+    EXPECT_FALSE(parseSetup(args({"--separator", "/s", "--bogus"}), error).has_value());
+    EXPECT_TRUE(error.contains("--bogus"));
+    EXPECT_FALSE(parseSetup(args({"--separator", "/s", "stray"}), error).has_value());
+    EXPECT_TRUE(error.contains("stray"));
+    EXPECT_FALSE(parseSetup(args({"--separator"}), error).has_value());
+}
+
+TEST(ParseOptions, RelativePathsResolveAgainstTheWorkingDirectory)
+{
+    juce::String error;
+    auto cwd = juce::File::getCurrentWorkingDirectory();
+    auto prepare = parsePrepare(args({"music/a.flac", "--out", "out"}), error);
+    ASSERT_TRUE(prepare.has_value()) << error;
+    EXPECT_EQ(prepare->input, cwd.getChildFile("music/a.flac"));
+    EXPECT_EQ(prepare->out, cwd.getChildFile("out"));
+    auto setup = parseSetup(args({"--separator", "sep"}), error);
+    ASSERT_TRUE(setup.has_value()) << error;
+    EXPECT_EQ(setup->checkout, cwd.getChildFile("sep"));
+}

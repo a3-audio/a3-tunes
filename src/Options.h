@@ -18,3 +18,13 @@ struct PrepareOptions
 
 // Arguments after the "prepare" word. On failure returns nullopt and sets `error`.
 std::optional<PrepareOptions> parsePrepare(const juce::StringArray& args, juce::String& error);
+
+struct SetupOptions
+{
+    juce::File checkout; // the a3-stem-separator checkout (--separator)
+    juce::File venv;     // empty: the default place
+    juce::File toolsDir;
+};
+
+// Arguments after the "setup" word. On failure returns nullopt and sets `error`.
+std::optional<SetupOptions> parseSetup(const juce::StringArray& args, juce::String& error);

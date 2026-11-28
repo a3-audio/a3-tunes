@@ -37,15 +37,17 @@ set(A3_ANALYSIS_ONLY ON)
 set(A3_ANALYSIS_JUCE_TARGET a3tunes-juce)
 add_subdirectory(third_party/a3-analysis a3-analysis EXCLUDE_FROM_ALL)
 
-add_library(a3tunes-core STATIC src/Options.cpp src/ModalToken.cpp src/TokenCommand.cpp src/ToolRunner.cpp)
+add_library(a3tunes-core STATIC src/Options.cpp src/ModalToken.cpp src/TokenCommand.cpp src/ToolRunner.cpp src/Separator.cpp)
 target_include_directories(a3tunes-core PUBLIC src)
 target_link_libraries(a3tunes-core PUBLIC a3tunes-juce)
 
 add_executable(a3tunes src/Main.cpp)
 target_link_libraries(a3tunes PRIVATE a3tunes-core a3t-read)
+# Fallback place of tools/setup-separator-venv.sh while a3tunes runs from its build tree.
+target_compile_definitions(a3tunes PRIVATE A3TUNES_SOURCE_TOOLS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tools")
 
 enable_testing()
-add_executable(a3tunes-tests tests/OptionsTest.cpp tests/AnalysisSmokeTest.cpp tests/ModalTokenTest.cpp tests/ToolRunnerTest.cpp)
+add_executable(a3tunes-tests tests/OptionsTest.cpp tests/AnalysisSmokeTest.cpp tests/ModalTokenTest.cpp tests/ToolRunnerTest.cpp tests/SeparatorTest.cpp)
 target_link_libraries(a3tunes-tests PRIVATE a3tunes-core a3-analysis a3t-read GTest::gtest_main)
 target_compile_definitions(a3tunes-tests PRIVATE A3T_FAKE_TOOLS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fake-tools")
 add_test(NAME a3tunes-tests COMMAND a3tunes-tests)

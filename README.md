@@ -17,14 +17,22 @@ stems and all metadata of a track. The file format lives in its own repository,
 
 ```sh
 a3tunes prepare <audio> --out <dir> [--models <set>] [--dry-run] [--force] [--tools-dir <dir>]
-a3tunes setup      # not implemented yet
+a3tunes setup --separator <a3-stem-separator checkout> [--venv <dir>] [--tools-dir <dir>]
 a3tunes token set  # store the Modal token id and secret, typed without echo
 a3tunes token check
 a3tunes --help
 ```
 
-Exit codes: 0 ok, 2 failure or usage error. `--models` defaults to `space4`. `prepare` only parses
-its options so far.
+Exit codes: 0 ok, 2 failure or usage error. `--models` defaults to `space4`.
+
+`prepare` prints the cost estimate first, e.g. `4.0 min of audio, set space4, about 216 GPU s,
+about $0.07, estimate` (the separator's own rough figure: 0.3 GPU seconds per second of audio and
+checkpoint run, at Modal's A10 price). `--dry-run` stops there: it uploads nothing, starts no tool
+and needs no token. Separation and writing the `.a3mkv` follow.
+
+`setup` installs the stem separator into a venv (default `~/.local/share/a3-tunes/separator`)
+with `tools/setup-separator-venv.sh` (Python 3.12 or newer; the script reads no credentials), then
+runs `modal deploy modal_app.py` from the checkout into your Modal account.
 
 The Modal token is read from `MODAL_TOKEN_ID`/`MODAL_TOKEN_SECRET`, then
 `~/.config/a3-tunes/modal.token` (mode 0600; refused if others can read it), then `~/.modal.toml`

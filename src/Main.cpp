@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Raphael Eismann
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "Options.h"
+#include "Separator.h"
 #include "TokenCommand.h"
 
 #include <cstdio>
@@ -15,7 +16,8 @@ const char* usage =
     "\n"
     "commands:\n"
     "  prepare <audio> --out <dir> [--models <set>] [--dry-run] [--force] [--tools-dir <dir>]\n"
-    "  setup\n"
+    "  setup --separator <checkout> [--venv <dir>] [--tools-dir <dir>]\n"
+    "                  install the stem separator and deploy it to your Modal account\n"
     "  token set       store the Modal token id and secret (typed, never echoed)\n"
     "  token check     report whether a Modal token is present\n"
     "\n"
@@ -42,7 +44,71 @@ int runPrepare(const juce::StringArray& args)
         std::fprintf(stderr, "a3tunes prepare: %s\n", error.toRawUTF8());
         return exitFailure;
     }
+
+    // Printed before anything is uploaded; a dry run ends here, before any token is read or any
+    // tool is started.
+    const auto cost = estimateCost(options->input, options->models, error);
+    if (!cost)
+    {
+        std::fprintf(stderr, "a3tunes prepare: %s\n", error.toRawUTF8());
+        return exitFailure;
+    }
+    std::printf("%s\n", describeCost(*cost).toRawUTF8());
+    if (options->dryRun)
+        return exitOk;
     return notImplemented("prepare");
+}
+
+// --tools-dir, PATH, /usr/lib/stemdeck, then this source tree's tools/.
+std::optional<juce::File> findSetupScript(const juce::File& toolsDir)
+{
+    const juce::String name = "setup-separator-venv.sh";
+    if (auto found = findTool(name, toolsDir))
+        return found;
+    auto inSourceTree = juce::File(A3TUNES_SOURCE_TOOLS_DIR).getChildFile(name);
+    if (inSourceTree.existsAsFile())
+        return inSourceTree;
+    return std::nullopt;
+}
+
+int runSetup(const juce::StringArray& args)
+{
+    juce::String error;
+    const auto options = parseSetup(args, error);
+    if (!options)
+    {
+        std::fprintf(stderr, "a3tunes setup: %s\n", error.toRawUTF8());
+        return exitFailure;
+    }
+
+    const auto home = juce::File::getSpecialLocation(juce::File::userHomeDirectory);
+    const auto token = readToken(processEnvironment(), home, error);
+    if (!token)
+    {
+        std::fprintf(stderr, "a3tunes setup: %s\n", error.toRawUTF8());
+        return exitFailure;
+    }
+    const auto script = findSetupScript(options->toolsDir);
+    if (!script)
+    {
+        std::fputs("a3tunes setup: setup-separator-venv.sh not found; point at it with --tools-dir\n", stderr);
+        return exitFailure;
+    }
+
+    SetupJob job;
+    job.checkout = options->checkout;
+    job.venv = options->venv != juce::File() ? options->venv : defaultSeparatorVenv(home);
+    job.script = *script;
+    std::printf("installing the separator into %s, then deploying it to Modal\n",
+                job.venv.getFullPathName().toRawUTF8());
+    ProcessToolRunner runner;
+    if (!setupSeparator(job, *token, runner, error))
+    {
+        std::fprintf(stderr, "a3tunes setup: %s\n", error.toRawUTF8());
+        return exitFailure;
+    }
+    std::printf("separator ready: %s\n", separatorExecutable(job.venv).getFullPathName().toRawUTF8());
+    return exitOk;
 }
 
 int runToken(const juce::StringArray& args)
@@ -76,7 +142,7 @@ int main(int argc, char** argv)
     if (command == "token")
         return runToken(args);
     if (command == "setup")
-        return notImplemented("setup");
+        return runSetup(args);
 
     std::fprintf(stderr, "a3tunes: unknown command %s\n", command.toRawUTF8());
     return printUsage(stderr, exitFailure);
