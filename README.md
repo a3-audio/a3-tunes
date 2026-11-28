@@ -35,15 +35,23 @@ does the same at any point before the final write, and once that write has start
 finished, and prepare exits 0 with the file in place.
 
 What a failure leaves depends on whether the stems were already paid for:
-- before the separation returned (bad input, missing tool, no token, the separator failed or was
-  stopped): nothing at all;
-- after it (analysis found no beat grid, the event rules failed, the write was refused, Ctrl-C):
-  no `.a3mkv`, but the four stems are **kept** in
-  `~/.local/share/a3-tunes/kept/<date>-<time>-<name>-XXXXXX/` (mode 0700) as
-  `<name> - N - <label>.flac`, with `kept.txt` naming the input, the model set, the separator
-  version and the stage that failed. The error prints the folder. A rerun of `prepare` separates
-  again (and is billed again); to use the kept stems without that, copy the folder into a StemDeck
-  library, where they play as one set. a3tunes never deletes kept folders: remove them by hand.
+- before the separator was started (bad input or `--out`, missing tool, no token): nothing;
+- inside the separation step: no `.a3mkv` and no kept stems. This includes failures after Modal
+  has run and billed, such as `the separator wrote no single file for stem N` or
+  `cannot move stem N`; that work is lost, and the keep rule below does not cover it;
+- after the separation returned its four stems (analysis found no beat grid, the event rules
+  failed, the write was refused, an unexpected error, Ctrl-C): no `.a3mkv`, but the four stems are
+  **kept** in `~/.local/share/a3-tunes/kept/<date>-<time>-<name>-XXXXXX/` (mode 0700; the name cut
+  to 80 bytes) as `<name> - N - <label>.flac`, with `kept.txt` naming the input, the model set,
+  the separator version and the stage that failed. Without an absolute `$HOME` the folder is
+  `$TMPDIR/a3tunes-kept-XXXXXX` instead. The error prints the folder. A rerun of `prepare`
+  separates again (and is billed again); to use the kept stems without that, copy the folder into
+  a StemDeck library, where they play as one set. a3tunes never deletes kept folders: remove them
+  by hand.
+- if a stem cannot be moved there, or no kept folder can be made (full disk, bad `$HOME`), the
+  message and `kept.txt` start with `INCOMPLETE:` and name the work folder, which is then left in
+  place with the remaining stems. Move them out by hand; on a tmpfs `/tmp` they are gone at the
+  next reboot.
 
 The work folder (`a3tunes-XXXXXX`, mode 0700) is made in `$TMPDIR`, else `/tmp`, never in `<dir>`.
 It holds the four stems as FLAC (a 20-minute track needs roughly 1 GB): where `/tmp` is a small
