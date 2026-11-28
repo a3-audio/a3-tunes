@@ -38,8 +38,8 @@ The input's tags are carried into the file's track block: title (the file name s
 when there is no title tag), artist, album, album artist, genre, label, composer, lyricist,
 remixer, comment, ISRC, year, track and disc number (the part before a `/`) and rating (only
 0 to 5). Names are matched without regard to case, Vorbis-comment and MP4/ID3 spellings alike
-(`album_artist`, `albumartist`, `album artist`, ...); the first non-empty value wins. Values are
-cleaned (valid UTF-8, no control characters, trimmed, at most 512 bytes), and a tag that cannot
+(`album_artist`, `albumartist`, `album artist`, ...); the first non-empty value wins (for year, track, disc and rating the first one that parses). Values are
+cleaned (valid UTF-8; control, invisible and text-direction characters removed, a NUL ends the value; trimmed; at most 512 bytes), at most 256 tags of 4096 bytes are read, and a tag that cannot
 be read or parsed is skipped, never an error. **Not** carried: ReplayGain (what it means for
 the track's gain is a decision still to be made), copyright, URL and UPC. A format whose tags the
 reader cannot give, or a file without tags, just gets none. Only the new file is written this

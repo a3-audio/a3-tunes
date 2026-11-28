@@ -5,6 +5,9 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
+#include <cstring>
+
 namespace
 {
 a3t::TrackInfo applied(const InputTags& tags, const juce::String& fallbackTitle = "From File Name")
@@ -105,8 +108,17 @@ TEST(InputTags, YearIsTheFirstFourDigitsWithinRange)
     EXPECT_EQ(applied({{"date", "garbage"}}).year, 0);
     EXPECT_EQ(applied({{"date", "0000"}}).year, 0);
     EXPECT_EQ(applied({{"date", "99"}}).year, 0);
-    EXPECT_EQ(applied({{"date", "garbage"}, {"year", "2001"}}).year, 0) << "the first non-empty name wins, even unparsable";
+    EXPECT_EQ(applied({{"date", "garbage"}, {"year", "2001"}}).year, 2001) << "the first parseable value wins";
     EXPECT_EQ(applied({{"date", ""}, {"year", "2001"}}).year, 2001);
+}
+
+TEST(InputTags, TheFirstParseableValueWinsForTheNumbers)
+{
+    EXPECT_EQ(applied({{"track", "x"}, {"tracknumber", "5/9"}}).trackNo, 5);
+    EXPECT_EQ(applied({{"track", "x"}, {"track", "6"}}).trackNo, 6);
+    EXPECT_EQ(applied({{"disc", ""}, {"discnumber", "2"}}).discNo, 2);
+    EXPECT_EQ(applied({{"rating", "99"}, {"RATING", "3"}}).rating, 3);
+    EXPECT_EQ(applied({{"date", "nope"}, {"date", "1990"}}).year, 1990);
 }
 
 TEST(InputTags, RatingOnlyWithinZeroToFive)
@@ -131,11 +143,74 @@ TEST(InputTags, OverLongValuesAreCutOnAUtf8Boundary)
     for (int i = 0; i < 400; ++i)
         text += "\xC3\xA4"; // 800 bytes
     const auto track = applied({{"comment", text}});
-    EXPECT_LE(track.comment.toRawUTF8() != nullptr ? (int)std::strlen(track.comment.toRawUTF8()) : 0, 512);
+    EXPECT_LE((int)std::strlen(track.comment.toRawUTF8()), 512);
     EXPECT_EQ(track.comment.length(), 256);
     EXPECT_TRUE(juce::CharPointer_UTF8::isValidString(track.comment.toRawUTF8(), 512));
 
     EXPECT_EQ((int)std::strlen(applied({{"comment", std::string(5000, 'x')}}).comment.toRawUTF8()), 512);
+}
+
+TEST(InputTags, InvisibleAndDirectionalCharactersAreRemoved)
+{
+    const char* removed[] = {"\xE2\x80\xA8", "\xE2\x80\xA9", "\xEF\xBB\xBF", "\xE2\x80\x8E", "\xE2\x80\x8F",
+                             "\xE2\x80\xAA", "\xE2\x80\xAB", "\xE2\x80\xAC", "\xE2\x80\xAD", "\xE2\x80\xAE",
+                             "\xE2\x81\xA6", "\xE2\x81\xA7", "\xE2\x81\xA8", "\xE2\x81\xA9"};
+    for (const auto* character : removed)
+        EXPECT_EQ(applied({{"artist", std::string("Ae") + character + "ra"}}).artist, "Aera") << character;
+    EXPECT_EQ(applied({{"artist", "Ae\xE2\x80\x8D" "ra"}}).artist.length(), 5) << "a joiner (U+200D) stays: emoji need it";
+}
+
+TEST(InputTags, ANulEndsTheValue)
+{
+    EXPECT_EQ(applied({{"artist", std::string("Aera\0Hidden", 11)}}).artist, "Aera");
+    EXPECT_EQ(applied({{"title", std::string("\0Hidden", 7)}}).title, "From File Name");
+}
+
+TEST(InputTags, HugeInputIsBoundedAndFast)
+{
+    const auto start = std::chrono::steady_clock::now();
+    const auto huge = applied({{"comment", std::string(2 * 1024 * 1024, 'x')}});
+    EXPECT_EQ((int)std::strlen(huge.comment.toRawUTF8()), 512);
+
+    std::string marks;
+    for (int i = 0; i < 400000; ++i)
+        marks += "\xE2\x80\x8E"; // 1.2 MB of removable characters
+    EXPECT_TRUE(applied({{"comment", marks}}).comment.isEmpty());
+
+    InputTags many;
+    for (int i = 0; i < 100000; ++i)
+        many.emplace_back(i % 2 ? "x" : "artist", "v");
+    EXPECT_EQ(applied(many).artist, "v");
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start);
+    EXPECT_LT(ms.count(), 2000);
+}
+
+TEST(InputTags, ReadingCapsEntriesAndValuesAndDropsContainerArtefacts)
+{
+    juce::TemporaryFile temp;
+    const auto root = temp.getFile();
+    ASSERT_TRUE(root.createDirectory().wasOk());
+    const auto plain = root.getChildFile("plain.wav");
+    ASSERT_TRUE(testaudio::writeSine(plain, 0.2, 0.1f, {44100.0, 2, 16, false}));
+    std::map<std::string, std::string> many;
+    for (int i = 0; i < 300; ++i)
+        many["k" + std::to_string(1000 + i)] = "v";
+    many["long"] = std::string(10000, 'y');
+    many["title"] = "Kept";
+    const auto tagged = root.getChildFile("tagged.flac");
+    if (!testaudio::tagWithFfmpeg(plain, tagged, many))
+        GTEST_SKIP() << "ffmpeg not available: cannot write tags to read back";
+
+    const auto tags = readInputTags(tagged);
+    EXPECT_LE(tags.size(), 256u);
+    EXPECT_FALSE(tags.empty());
+    for (const auto& [key, value] : tags)
+    {
+        EXPECT_LE(value.size(), 4096u) << key;
+        EXPECT_NE(key, "encoder");
+        EXPECT_NE(key, "major_brand");
+    }
+    root.deleteRecursively();
 }
 
 TEST(InputTags, InvalidUtf8IsAbsentNotRepaired)
