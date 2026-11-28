@@ -66,7 +66,10 @@ TEST_F(EndToEnd, PreparedTrackVerifiesAndStemDecksReaderAcceptsIt)
     ASSERT_TRUE(music.createDirectory().wasOk());
     const auto input = music.getChildFile("E2E Track.wav");
     const auto stem = root.getChildFile("stem.flac");
-    ASSERT_TRUE(testaudio::writeGrooveMix(input, clipSeconds, {44100.0, 2, 24, false}));
+    const auto untagged = root.getChildFile("untagged.wav");
+    ASSERT_TRUE(testaudio::writeGrooveMix(untagged, clipSeconds, {44100.0, 2, 24, false}));
+    // Tags where ffmpeg is there to write them (the event rules need it anyway).
+    ASSERT_TRUE(testaudio::tagWithFfmpeg(untagged, input, {{"artist", "E2E Artist"}, {"album", "E2E Album"}}));
     ASSERT_TRUE(testaudio::writeGrooveMix(stem, clipSeconds, {44100.0, 2, 24, true}));
 
     // A tools dir with the fake separator beside the real tools; symlinks keep the event tool's
@@ -116,6 +119,8 @@ TEST_F(EndToEnd, PreparedTrackVerifiesAndStemDecksReaderAcceptsIt)
     // What StemDeck needs so that no first-load analysis runs.
     auto opened = a3t::openTrack(output);
     ASSERT_EQ(opened.status, a3t::Status::ok) << opened.error;
+    EXPECT_EQ(opened.data.track.artist, "E2E Artist");
+    EXPECT_EQ(opened.data.track.album, "E2E Album");
     EXPECT_EQ(opened.layout.audioTracks, 5);
     ASSERT_TRUE(opened.data.stemSource.has_value());
     EXPECT_EQ(opened.data.stemSource->method, "a3-stem-separator");

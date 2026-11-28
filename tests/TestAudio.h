@@ -6,10 +6,31 @@
 #include <juce_audio_formats/juce_audio_formats.h>
 
 #include <cmath>
+#include <map>
 #include <functional>
 
 namespace testaudio
 {
+// Copies `from` to `to` (same container as the extension of `to`) with the given tags, through
+// the ffmpeg binary. false when ffmpeg is absent or fails: callers skip, not fail. JUCE's own
+// writers cannot write Vorbis comments.
+inline bool tagWithFfmpeg(const juce::File& from, const juce::File& to,
+                          const std::map<std::string, std::string>& tags)
+{
+    juce::StringArray command{"ffmpeg", "-v", "error", "-y", "-i", from.getFullPathName(), "-map_metadata", "-1"};
+    for (const auto& [key, value] : tags)
+    {
+        command.add("-metadata");
+        command.add(juce::String(key) + "=" + juce::String::fromUTF8(value.c_str()));
+    }
+    command.add(to.getFullPathName());
+    juce::ChildProcess process;
+    if (!process.start(command))
+        return false;
+    process.readAllProcessOutput();
+    return process.waitForProcessToFinish(30000) && process.getExitCode() == 0 && to.existsAsFile();
+}
+
 constexpr double pi = 3.14159265358979323846;
 
 struct Format

@@ -8,6 +8,7 @@
 #include "Separator.h"
 #include "TokenCommand.h"
 #include "InputAudio.h"
+#include "InputTags.h"
 #include "WaveformPeaks.h"
 #include "a3t/Writer.h"
 
@@ -190,6 +191,7 @@ a3t::WriteRequest writeRequestOf(const PrepareOptions& options, const juce::File
 
     auto& data = request.data;
     data.track.title = options.input.getFileNameWithoutExtension();
+    applyInputTags(readInputTags(options.input), data.track);
     for (size_t s = 0; s < stages.labels.size(); ++s)
         data.stems[s].label = stages.labels[s];
     data.analysis.bpm = stages.analysis.grid.bpm;

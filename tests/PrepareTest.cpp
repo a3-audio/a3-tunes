@@ -279,6 +279,41 @@ TEST_F(PrepareFixture, WritesAVerifiedTrackWithStemsGridWaveformSectionsAndEvent
     EXPECT_TRUE(progress.str().find("min of audio") != std::string::npos) << progress.str();
 }
 
+TEST_F(PrepareFixture, TheInputsTagsReachTheTrackBlock)
+{
+    const auto tagged = root.getChildFile("music/Aera - Turn It Up.flac");
+    if (!testaudio::tagWithFfmpeg(input, tagged,
+                                  {{"title", "Turn It Up"}, {"artist", "Aera"}, {"album", "Turn It Up EP"},
+                                   {"track", "1/3"}, {"disc", "1/1"}, {"date", "2025-06-06"},
+                                   {"album_artist", "Aera"}, {"REPLAYGAIN_TRACK_GAIN", "-7.64"},
+                                   {"copyright", "Exit Strategy"}}))
+        GTEST_SKIP() << "ffmpeg not available: cannot write a tagged FLAC";
+    options.input = tagged;
+    ASSERT_EQ(run(), 0) << errors.str();
+
+    auto opened = a3t::openTrack(out.getChildFile("Aera - Turn It Up.a3mkv"));
+    ASSERT_EQ(opened.status, a3t::Status::ok) << opened.error;
+    const auto& track = opened.data.track;
+    EXPECT_EQ(track.title, "Turn It Up") << "the tag wins over the file name";
+    EXPECT_EQ(track.artist, "Aera");
+    EXPECT_EQ(track.album, "Turn It Up EP");
+    EXPECT_EQ(track.albumArtist, "Aera");
+    EXPECT_EQ(track.year, 2025);
+    EXPECT_EQ(track.trackNo, 1);
+    EXPECT_EQ(track.discNo, 1);
+    EXPECT_EQ(track.gainDb, 0.0);
+    EXPECT_TRUE(track.comment.isEmpty() && track.sourceId.isEmpty());
+}
+
+TEST_F(PrepareFixture, AnInputWithoutTagsKeepsTheFileNameAsTitle)
+{
+    ASSERT_EQ(run(), 0) << errors.str();
+    auto opened = a3t::openTrack(output());
+    ASSERT_EQ(opened.status, a3t::Status::ok) << opened.error;
+    EXPECT_EQ(opened.data.track.title, "My Track");
+    EXPECT_TRUE(opened.data.track.artist.isEmpty());
+}
+
 TEST_F(PrepareFixture, WorkDirsAreUniqueAndOwnerOnly)
 {
     auto a = makeWorkDir(environment.tempRoot);

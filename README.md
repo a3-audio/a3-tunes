@@ -34,6 +34,17 @@ its name. An existing file is only replaced with `--force`. A failure exits 2; C
 does the same at any point before the final write, and once that write has started it is
 finished, and prepare exits 0 with the file in place.
 
+The input's tags are carried into the file's track block: title (the file name stays the title
+when there is no title tag), artist, album, album artist, genre, label, composer, lyricist,
+remixer, comment, ISRC, year, track and disc number (the part before a `/`) and rating (only
+0 to 5). Names are matched without regard to case, Vorbis-comment and MP4/ID3 spellings alike
+(`album_artist`, `albumartist`, `album artist`, ...); the first non-empty value wins. Values are
+cleaned (valid UTF-8, no control characters, trimmed, at most 512 bytes), and a tag that cannot
+be read or parsed is skipped, never an error. **Not** carried: ReplayGain (what it means for
+the track's gain is a decision still to be made), copyright, URL and UPC. A format whose tags the
+reader cannot give, or a file without tags, just gets none. Only the new file is written this
+way: existing `.a3mkv` files are not changed, and a rerun needs `--force` to replace one.
+
 What a failure leaves depends on whether the stems were already paid for:
 - before the separator was started (bad input or `--out`, missing tool, no token): nothing;
 - inside the separation step: no `.a3mkv` and no kept stems. This includes failures after Modal
