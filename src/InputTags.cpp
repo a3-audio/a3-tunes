@@ -188,6 +188,15 @@ bool isContainerArtefact(const std::string& key)
     return name == "major_brand" || name == "minor_version" || name == "compatible_brands" || name == "encoder";
 }
 
+// A name is cut one byte past the longest valid one: an over-long name must stay refusable, not
+// be shortened into a valid one.
+std::string boundedName(const char* key)
+{
+    std::string name(key);
+    name.resize(std::min(name.size(), (size_t)257));
+    return name;
+}
+
 // At most `maxBytes` of a C string, cut on a character boundary.
 std::string boundedValue(const char* value)
 {
@@ -225,7 +234,7 @@ void appendBounded(const AVDictionary* dictionary, InputTags& tags)
     const AVDictionaryEntry* entry = nullptr;
     while (tags.size() < mostEntries && (entry = av_dict_get(dictionary, "", entry, AV_DICT_IGNORE_SUFFIX)) != nullptr)
         if (!isContainerArtefact(entry->key))
-            tags.emplace_back(entry->key, boundedValue(entry->value));
+            tags.emplace_back(boundedName(entry->key), boundedValue(entry->value));
 }
 
 // Some containers (MP4, Ogg) keep their tags on the stream.

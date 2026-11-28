@@ -232,11 +232,12 @@ TEST(InputTags, ReadingKeepsCaseAndDropsArtefactsInAnyCase)
         GTEST_SKIP() << "ffmpeg or metaflac not available: cannot write duplicate tags";
 
     const auto tags = readInputTags(flac);
-    // libav itself joins repeated Vorbis comments ("First;Second"), so duplicate names cannot reach
-    // us from a FLAC; the entries that do are kept in file order with their case.
+    // libav joins repeated Vorbis comments, whatever the case of the name, with ';' and moves the
+    // merged entry to the end: the file order was ARTIST, Title, ARTIST. Order and duplicates of a
+    // FLAC therefore do not survive this reader (see the issue file); case of the surviving name does.
     ASSERT_EQ(tags.size(), 2u) << "ENCODER is an artefact in any case";
     EXPECT_EQ(tags[0].first, "Title");
-    EXPECT_EQ(tags[1], (std::pair<std::string, std::string>{"ARTIST", "First;Second"}));
+    EXPECT_EQ(tags[1], (std::pair<std::string, std::string>{"ARTIST", "First;Second"})) << "merged, and moved to the end";
     root.deleteRecursively();
 }
 
@@ -249,9 +250,28 @@ TEST(InputTags, TagsOfTheAudioStreamAreReadWhenTheContainerHasNone)
     ASSERT_TRUE(testaudio::writeSine(plain, 0.2, 0.1f, {44100.0, 2, 16, false}));
     const auto ogg = root.getChildFile("stream.ogg");
     if (!testaudio::tagWithFfmpeg(plain, ogg, {}, {{"title", "Stream Title"}}))
-        GTEST_SKIP() << "ffmpeg not available";
+        GTEST_SKIP() << "ffmpeg or its Vorbis encoder is not available: cannot write an Ogg file";
     const auto tags = readInputTags(ogg);
     EXPECT_EQ(applied(tags).title, "Stream Title");
+    root.deleteRecursively();
+}
+
+TEST(InputTags, AnOverLongNameIsStillSeenAsOverLong)
+{
+    juce::TemporaryFile temp;
+    const auto root = temp.getFile();
+    ASSERT_TRUE(root.createDirectory().wasOk());
+    const auto plain = root.getChildFile("plain.wav");
+    ASSERT_TRUE(testaudio::writeSine(plain, 0.2, 0.1f, {44100.0, 2, 16, false}));
+    const auto flac = root.getChildFile("name.flac");
+    const std::string longName(2000, 'n');
+    if (!testaudio::tagWithFfmpeg(plain, flac, {{longName, "v"}, {"title", "T"}}))
+        GTEST_SKIP() << "ffmpeg not available";
+    const auto tags = readInputTags(flac);
+    for (const auto& [name, value] : tags)
+        EXPECT_LE(name.size(), 257u);
+    const auto result = sourceTagsOf(tags);
+    EXPECT_EQ(result.skipped, 1) << "cut at 257 bytes, so still refused, never shortened into a valid name";
     root.deleteRecursively();
 }
 

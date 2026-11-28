@@ -10,6 +10,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <regex>
 #include <stdexcept>
 #include <sys/stat.h>
@@ -324,6 +325,33 @@ TEST_F(PrepareFixture, TheInputsTagsReachTheTrackBlock)
     EXPECT_EQ(valueOfTag("REPLAYGAIN_TRACK_GAIN"), "-7.64");
     EXPECT_EQ(valueOfTag("album_artist"), "Aera");
     EXPECT_TRUE(errors.str().find("skipped") == std::string::npos) << errors.str();
+}
+
+TEST_F(PrepareFixture, ATagTheFormatWouldRefuseIsSkippedAndCounted)
+{
+    const auto tagged = root.getChildFile("music/Bad Tag.flac");
+    if (!testaudio::tagWithFfmpeg(input, tagged, {}) || !testaudio::runTool({"metaflac", "--remove-all-tags", tagged.getFullPathName()})
+        || !testaudio::runTool({"metaflac", "--set-tag=COMMENT=bad Z value", "--set-tag=ARTIST=Aera", tagged.getFullPathName()}))
+        GTEST_SKIP() << "ffmpeg or metaflac not available: cannot write a tagged FLAC";
+    // metaflac refuses invalid UTF-8, so the Z is made one in the file itself.
+    juce::MemoryBlock bytes;
+    ASSERT_TRUE(tagged.loadFileAsData(bytes));
+    const juce::String needle("bad Z value");
+    const auto* data = static_cast<const char*>(bytes.getData());
+    const auto* at = std::search(data, data + bytes.getSize(), needle.toRawUTF8(), needle.toRawUTF8() + needle.length());
+    ASSERT_NE(at, data + bytes.getSize());
+    bytes[(size_t)(at - data) + 4] = (char)0xFF;
+    ASSERT_TRUE(tagged.replaceWithData(bytes.getData(), bytes.getSize()));
+
+    options.input = tagged;
+    EXPECT_EQ(run(), 0) << errors.str();
+    EXPECT_NE(errors.str().find("1 tags skipped"), std::string::npos) << errors.str();
+    auto opened = a3t::openTrack(out.getChildFile("Bad Tag.a3mkv"));
+    ASSERT_EQ(opened.status, a3t::Status::ok) << opened.error;
+    ASSERT_EQ(opened.data.track.tags.size(), 1u);
+    EXPECT_EQ(opened.data.track.tags[0].name, "ARTIST");
+    EXPECT_EQ(opened.data.track.artist, "Aera");
+    EXPECT_TRUE(opened.data.track.comment.isEmpty());
 }
 
 TEST_F(PrepareFixture, AnInputWithoutTagsKeepsTheFileNameAsTitle)
