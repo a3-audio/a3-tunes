@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "Separator.h"
 
+#include "InputAudio.h"
+
 #include <juce_audio_formats/juce_audio_formats.h>
 
 #include <ctime>
@@ -140,14 +142,9 @@ std::optional<Cost> estimateCost(const juce::File& input, const juce::String& mo
     // The readers take the length from the header (WAV/AIFF chunk sizes, FLAC STREAMINFO), so
     // nothing is decoded. Only a FLAC whose header says "length unknown" (encoded from a pipe)
     // makes JUCE's reader scan the file once.
-    juce::AudioFormatManager formats;
-    formats.registerBasicFormats();
-    std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(input));
-    if (reader == nullptr || reader->sampleRate <= 0)
-    {
-        problem = "cannot read the audio length of " + input.getFullPathName();
+    auto reader = openInputAudio(input, problem);
+    if (reader == nullptr)
         return std::nullopt;
-    }
     if (reader->lengthInSamples <= 0)
     {
         problem = input.getFullPathName() + " holds no audio";
