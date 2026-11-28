@@ -43,7 +43,8 @@ juce::String unreadableStem(const std::array<juce::File, 4>& stems, juce::AudioF
 }
 } // namespace
 
-AnalysisResult runAnalysis(const std::array<juce::File, 4>& stems, const std::array<juce::String, 4>& labels)
+AnalysisResult runAnalysis(const std::array<juce::File, 4>& stems, const std::array<juce::String, 4>& labels,
+                           const std::function<bool()>& shouldAbort)
 {
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();
@@ -51,11 +52,11 @@ AnalysisResult runAnalysis(const std::array<juce::File, 4>& stems, const std::ar
         return failure(problem);
 
     const auto set = stemSetOf(stems, labels, formats);
-    const auto grid = TempoAnalysis::analyse(set, formats);
+    const auto grid = TempoAnalysis::analyse(set, formats, shouldAbort);
     if (!grid.isValid())
         return failure("no beat grid found in the stems (nothing rhythmic?)");
 
-    const auto features = SectionAnalysis::analyse(set, formats, grid);
+    const auto features = SectionAnalysis::analyse(set, formats, grid, shouldAbort);
     if (!features)
         return failure("the section analysis failed on the stems");
 

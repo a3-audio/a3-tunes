@@ -40,6 +40,7 @@ int runPrepare(const juce::StringArray& args)
         std::fprintf(stderr, "a3tunes prepare: %s\n", error.toRawUTF8());
         return exitFailure;
     }
+    installInterruptHandlers();
     ProcessToolRunner runner;
     return prepare(*options, processPrepareEnvironment(), runner, std::cout, std::cerr);
 }

@@ -18,6 +18,8 @@ struct AnalysisResult
 // Tempo, downbeat and section features of the four stems, in process (a3-analysis, as StemDeck
 // computes them on load). Fails, with a message, when no beat grid is found (nothing rhythmic)
 // or a stem cannot be read.
-AnalysisResult runAnalysis(const std::array<juce::File, 4>& stems, const std::array<juce::String, 4>& labels);
+// `shouldAbort` is polled by the analysis; an aborted run is a failure.
+AnalysisResult runAnalysis(const std::array<juce::File, 4>& stems, const std::array<juce::String, 4>& labels,
+                           const std::function<bool()>& shouldAbort = [] { return false; });
 
 a3t::SectionFeatures toSectionFeatures(const sections::Features& features);

@@ -13,6 +13,7 @@ struct PrepareEnvironment
 {
     juce::StringPairArray variables; // read for MODAL_TOKEN_ID / MODAL_TOKEN_SECRET
     juce::File home;                 // ~/.config/a3-tunes/modal.token, ~/.modal.toml, the separator venv
+    juce::File tempRoot;             // where the work dir is made
 };
 
 PrepareEnvironment processPrepareEnvironment();

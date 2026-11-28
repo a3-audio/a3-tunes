@@ -7,6 +7,7 @@
 #include "PreparedEvents.h"
 #include "Separator.h"
 #include "TokenCommand.h"
+#include "InputAudio.h"
 #include "WaveformPeaks.h"
 #include "a3t/Writer.h"
 
@@ -18,32 +19,47 @@ constexpr int exitFailure = 2;
 struct Tools
 {
     juce::File separator, events, ffmpeg;
+    juce::String separatorVersion; // setup's record, for the venv separator only
 };
 
-// Removes the work dir on every path, and --out too when prepare made it and left it empty.
+// Removes the work dir on every path. It lives outside --out: a library scan of --out (StemDeck,
+// a3-analysis, the event rules) would otherwise see the stems in it as a set.
 class WorkDirGuard
 {
 public:
-    WorkDirGuard(const juce::File& outDir, bool outDirIsOurs)
-        : out(outDir), ownsOut(outDirIsOurs), dir(outDir.getNonexistentChildFile(".a3tunes-work", ""))
-    {
-    }
-    ~WorkDirGuard()
-    {
-        dir.deleteRecursively();
-        if (ownsOut && out.getNumberOfChildFiles(juce::File::findFilesAndDirectories) == 0)
-            out.deleteFile();
-    }
+    explicit WorkDirGuard(const juce::File& tempRoot) : dir(tempRoot.getNonexistentChildFile("a3tunes-work", "")) {}
+    ~WorkDirGuard() { dir.deleteRecursively(); }
     WorkDirGuard(const WorkDirGuard&) = delete;
     WorkDirGuard& operator=(const WorkDirGuard&) = delete;
 
     const juce::File& path() const { return dir; }
 
 private:
-    juce::File out;
-    bool ownsOut;
     juce::File dir;
 };
+
+// The separator returns 44.1 kHz stems whose length it rounds itself after resampling; the writer
+// needs them exactly as long as the original, so only 44.1 kHz input is taken. Its own mono or
+// stereo is kept on track 0.
+juce::String checkInputShape(const juce::File& input)
+{
+    juce::String problem;
+    auto reader = openInputAudio(input, problem);
+    if (reader == nullptr)
+        return problem;
+    if (reader->sampleRate != 44100.0)
+        return input.getFullPathName() + ": " + juce::String(juce::roundToInt(reader->sampleRate))
+             + " Hz: convert to 44.1 kHz first";
+    if (reader->numChannels > 2)
+        return input.getFullPathName() + ": " + juce::String((int)reader->numChannels)
+             + " channels: give mono or stereo";
+    return {};
+}
+
+juce::String notFound(const juce::String& tool, const juce::String& hint)
+{
+    return tool + " not found in --tools-dir, on PATH or in /usr/lib/stemdeck: " + hint;
+}
 
 std::optional<juce::File> findSeparator(const PrepareOptions& options, const PrepareEnvironment& environment)
 {
@@ -60,23 +76,24 @@ std::optional<Tools> findTools(const PrepareOptions& options, const PrepareEnvir
     auto separator = findSeparator(options, environment);
     if (!separator)
     {
-        problem = "stemseparator not found: run a3tunes setup first";
+        problem = notFound("stemseparator", "install it with a3tunes setup, or point at it with --tools-dir");
         return std::nullopt;
     }
     auto events = findTool("stemdeck-prepare-events", options.toolsDir);
     if (!events)
     {
-        problem = "stemdeck-prepare-events (StemDeck's event rules) not found: point at the folder that holds it "
-                  "with --tools-dir";
+        problem = notFound("stemdeck-prepare-events", "point --tools-dir at StemDeck's tools folder");
         return std::nullopt;
     }
     auto ffmpeg = findTool("ffmpeg", options.toolsDir);
     if (!ffmpeg)
     {
-        problem = "ffmpeg (needed by the event rules) not found on PATH or in --tools-dir";
+        problem = notFound("ffmpeg", "the event rules decode with it; install it or point --tools-dir at it");
         return std::nullopt;
     }
-    return Tools{*separator, *events, *ffmpeg};
+    const auto venv = defaultSeparatorVenv(environment.home);
+    const auto version = *separator == separatorExecutable(venv) ? readSeparatorVersion(venv) : juce::String();
+    return Tools{*separator, *events, *ffmpeg, version};
 }
 
 // "1 - low.flac" gives "low".
@@ -151,10 +168,12 @@ public:
 
     int operator()()
     {
-        const auto output = options.out.getChildFile(options.input.getFileNameWithoutExtension() + ".a3mkv");
-        if (output.exists() && !options.force)
-            return fail(output.getFullPathName() + " exists; use --force to replace it");
+        const auto output = outputFile();
+        if (output.exists() && !options.force && !options.dryRun)
+            return fail(existsMessage(output));
 
+        if (auto problem = checkInputShape(options.input); problem.isNotEmpty())
+            return fail(problem);
         juce::String problem;
         const auto cost = estimateCost(options.input, options.models, problem);
         if (!cost)
@@ -164,7 +183,11 @@ public:
             return fail("the track is " + juce::String(cost->audioSeconds / 60.0, 1)
                         + " min long; the separator takes 20 min at most");
         if (options.dryRun)
+        {
+            if (output.exists() && !options.force)
+                err << "a3tunes prepare: warning: " << existsMessage(output) << "\n";
             return exitOk;
+        }
 
         const auto tools = findTools(options, environment, problem);
         if (!tools)
@@ -174,13 +197,9 @@ public:
             return fail(problem);
         tokenValues = environmentFor(*token);
 
-        const auto outWasThere = options.out.isDirectory();
-        if (!options.out.createDirectory())
-            return fail("cannot create " + options.out.getFullPathName());
-        WorkDirGuard work(options.out, !outWasThere);
+        WorkDirGuard work(environment.tempRoot);
         if (!work.path().createDirectory())
             return fail("cannot create " + work.path().getFullPathName());
-
         return runStages(*tools, *token, work.path(), output);
     }
 
@@ -197,10 +216,11 @@ private:
         stages.separation = separate(job, token, runner);
         if (!stages.separation.ok)
             return fail(stages.separation.error);
+        stages.separation.source.separatorVersion = tools.separatorVersion;
         stages.labels = labelsOf(stages.separation.stems);
 
         out << "analysing tempo and sections\n" << std::flush;
-        stages.analysis = runAnalysis(stages.separation.stems, stages.labels);
+        stages.analysis = runAnalysis(stages.separation.stems, stages.labels, [] { return interruptRequested(); });
         if (!stages.analysis.ok)
             return fail(stages.analysis.error);
         out << "grid: " << juce::String(stages.analysis.grid.bpm, 2) << " BPM\n";
@@ -219,18 +239,49 @@ private:
             return fail(events.error);
         stages.events = std::move(events.events);
 
+        return write(output, stages);
+    }
+
+    // --out is made only now, so a run that fails earlier leaves no folder behind.
+    int write(const juce::File& output, const Stages& stages)
+    {
+        if (interruptRequested())
+            return fail("interrupted");
+        // Checked again: the run takes minutes, and someone may have written the file meanwhile.
+        if (output.exists() && !options.force)
+            return fail(existsMessage(output));
+        const auto outWasThere = options.out.isDirectory();
+        if (!options.out.createDirectory())
+            return fail("cannot create " + options.out.getFullPathName());
+
         out << "writing " << output.getFullPathName() << "\n" << std::flush;
         const auto written = a3t::writeTrack(writeRequestOf(options, output, stages));
         if (!written.ok)
+        {
+            if (!outWasThere && options.out.getNumberOfChildFiles(juce::File::findFilesAndDirectories) == 0)
+                options.out.deleteFile();
             return fail("writing " + output.getFullPathName() + " failed: " + written.error);
+        }
         out << "wrote " << output.getFullPathName() << " (4 stems, " << stages.events.size() << " events)\n";
         return exitOk;
     }
 
+    // After an interrupt the stage's own error (a killed tool, an aborted analysis) is a symptom.
     int fail(const juce::String& message)
     {
-        err << "a3tunes prepare: " << redactValues(message, tokenValues) << "\n";
+        const auto said = interruptRequested() ? juce::String("interrupted; nothing written") : message;
+        err << "a3tunes prepare: " << redactValues(said, tokenValues) << "\n";
         return exitFailure;
+    }
+
+    juce::File outputFile() const
+    {
+        return options.out.getChildFile(options.input.getFileNameWithoutExtension() + ".a3mkv");
+    }
+
+    static juce::String existsMessage(const juce::File& output)
+    {
+        return output.getFullPathName() + " exists; use --force to replace it";
     }
 
     const PrepareOptions& options;
@@ -244,7 +295,8 @@ private:
 
 PrepareEnvironment processPrepareEnvironment()
 {
-    return {processEnvironment(), juce::File::getSpecialLocation(juce::File::userHomeDirectory)};
+    return {processEnvironment(), juce::File::getSpecialLocation(juce::File::userHomeDirectory),
+            juce::File::getSpecialLocation(juce::File::tempDirectory)};
 }
 
 int prepare(const PrepareOptions& options, const PrepareEnvironment& environment, ToolRunner& runner,
