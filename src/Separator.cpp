@@ -23,13 +23,6 @@ constexpr int gitTimeoutMs = 10 * 1000;
 // how the separator would sanitise the track's own name.
 const juce::String stagingTitle = "track";
 
-juce::String lastLines(const juce::String& text, int count)
-{
-    auto lines = juce::StringArray::fromLines(text.trim());
-    lines.removeRange(0, lines.size() - count);
-    return lines.joinIntoString("\n");
-}
-
 // What a failed tool said, with the token removed even if the runner did not do it.
 juce::String toolFailure(const juce::String& what, const ToolResult& result, const ModalToken& token)
 {

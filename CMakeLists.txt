@@ -38,7 +38,7 @@ set(A3_ANALYSIS_JUCE_TARGET a3tunes-juce)
 add_subdirectory(third_party/a3-analysis a3-analysis EXCLUDE_FROM_ALL)
 
 add_library(a3tunes-core STATIC src/Options.cpp src/ModalToken.cpp src/TokenCommand.cpp src/ToolRunner.cpp src/Separator.cpp
-    src/InputAudio.cpp src/WaveformPeaks.cpp src/Analysis.cpp)
+    src/InputAudio.cpp src/WaveformPeaks.cpp src/Analysis.cpp src/PreparedEvents.cpp)
 target_include_directories(a3tunes-core PUBLIC src)
 target_link_libraries(a3tunes-core PUBLIC a3tunes-juce a3t a3-analysis)
 
@@ -53,7 +53,7 @@ endif()
 
 enable_testing()
 add_executable(a3tunes-tests tests/OptionsTest.cpp tests/AnalysisSmokeTest.cpp tests/ModalTokenTest.cpp tests/ToolRunnerTest.cpp tests/SeparatorTest.cpp
-    tests/WaveformPeaksTest.cpp tests/AnalysisTest.cpp)
+    tests/WaveformPeaksTest.cpp tests/AnalysisTest.cpp tests/PreparedEventsTest.cpp)
 target_link_libraries(a3tunes-tests PRIVATE a3tunes-core a3-analysis a3t-read GTest::gtest_main)
 target_compile_definitions(a3tunes-tests PRIVATE A3T_FAKE_TOOLS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fake-tools")
 add_test(NAME a3tunes-tests COMMAND a3tunes-tests)

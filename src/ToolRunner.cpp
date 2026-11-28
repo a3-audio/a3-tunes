@@ -268,3 +268,10 @@ std::optional<juce::File> findTool(const juce::String& name, const juce::File& t
         return juce::File("/usr/lib/stemdeck").getChildFile(name);
     return std::nullopt;
 }
+
+juce::String lastLines(const juce::String& text, int count)
+{
+    auto lines = juce::StringArray::fromLines(text.trim());
+    lines.removeRange(0, lines.size() - count);
+    return lines.joinIntoString("\n");
+}
