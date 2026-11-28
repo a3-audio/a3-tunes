@@ -30,9 +30,20 @@ anything else is refused before the upload, so convert other rates first) into
 `<dir>/<name>.a3mkv`: the original as track 0 (FLAC 44.1 kHz / 24 bit), four stems
 separated on your Modal account, the beat grid and section features (a3-analysis, in process),
 the waveform, and A³ Motion events from StemDeck's rules. The file is verified before it takes
-its name. An existing file is only replaced with `--force`; a failure exits 2 and leaves nothing
-behind. Ctrl-C (or SIGTERM) does the same at any point before the final write; once that write has
-started it is finished, and prepare exits 0 with the file in place.
+its name. An existing file is only replaced with `--force`. A failure exits 2; Ctrl-C (or SIGTERM)
+does the same at any point before the final write, and once that write has started it is
+finished, and prepare exits 0 with the file in place.
+
+What a failure leaves depends on whether the stems were already paid for:
+- before the separation returned (bad input, missing tool, no token, the separator failed or was
+  stopped): nothing at all;
+- after it (analysis found no beat grid, the event rules failed, the write was refused, Ctrl-C):
+  no `.a3mkv`, but the four stems are **kept** in
+  `~/.local/share/a3-tunes/kept/<date>-<time>-<name>-XXXXXX/` (mode 0700) as
+  `<name> - N - <label>.flac`, with `kept.txt` naming the input, the model set, the separator
+  version and the stage that failed. The error prints the folder. A rerun of `prepare` separates
+  again (and is billed again); to use the kept stems without that, copy the folder into a StemDeck
+  library, where they play as one set. a3tunes never deletes kept folders: remove them by hand.
 
 The work folder (`a3tunes-XXXXXX`, mode 0700) is made in `$TMPDIR`, else `/tmp`, never in `<dir>`.
 It holds the four stems as FLAC (a 20-minute track needs roughly 1 GB): where `/tmp` is a small
