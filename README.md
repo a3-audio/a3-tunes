@@ -8,43 +8,46 @@ A³ Motion events, rekordbox library import, streaming-service downloads, and
 ambisonic (all-round) and binaural encoding and decoding.
 
 Its file is the **`.a3mkv`**: a Matroska file holding the original stereo track, four
-stems and all metadata of a track. The format library `a3t/` (this repo) is the only reader
-and writer; a3-tunes and StemDeck both link it. `cli/` holds the `a3t` command-line tool.
+stems and all metadata of a track. The file format lives in its own repository,
+[a3-mkv-format](https://github.com/a3-audio/a3-mkv-format), which a3-tunes and StemDeck both link.
+
+## Commands
+
+`a3tunes` is a command-line orchestrator (a GUI follows later):
+
+```sh
+a3tunes prepare <audio> --out <dir> [--models <set>] [--dry-run] [--force] [--tools-dir <dir>]
+a3tunes setup      # not implemented yet
+a3tunes token      # not implemented yet
+a3tunes --help
+```
+
+Exit codes: 0 ok, 2 failure or usage error. `--models` defaults to `space4`. `prepare` only parses
+its options so far.
 
 ## Build and test
 
-Needs JUCE (core only) at `~/local/juce` (or `CMAKE_PREFIX_PATH`), the FFmpeg development
-libraries (libavformat, libavcodec, libavutil, libswresample) and GoogleTest.
+Needs JUCE 9 at `~/local/juce` (or `CMAKE_PREFIX_PATH`), the FFmpeg development libraries
+(libavformat, libavcodec, libavutil, libswresample), GoogleTest and the submodules.
 
 ```sh
-JOBS=2 ./test.sh          # builds the tests and the CLI, then runs the tests
-build/bin/a3t ...         # the CLI
+git submodule update --init third_party/a3-mkv-format third_party/a3-analysis   # not --recursive
+git -C third_party/a3-analysis submodule update --init third_party/a3-library    # its gain laws
+JOBS=2 ./test.sh        # builds the tests in build/, then runs them
 ```
 
-## The `a3t` tool
+## Submodules
 
-```sh
-a3t build --original o.flac --stem1 s1.flac --stem2 s2.flac --stem3 s3.flac --stem4 s4.flac \
-          --out song.a3mkv [--meta meta.json] [--cover c.jpg] [--convert 44100/24]
-a3t info song.a3mkv                      # a3t.json (sidecar applied), status, tracks, rate, frames
-a3t verify song.a3mkv                    # the writer's checks: names, FLAC stems, exact lengths, a3t.json
-a3t merge song.a3mkv --list              # what the rig changed in the sidecar
-a3t merge song.a3mkv --take all          # take it into the file (or none / KEY,KEY); removes the sidecar
-a3t seekbench song.a3mkv --seeks 100 --compare DIR   # hot-cue seek timing; DIR has stem1..4.flac
-```
+| Path | What |
+|---|---|
+| `third_party/a3-mkv-format` | the `.a3mkv` reader and writer (`a3t-read`, `a3t`) |
+| `third_party/a3-analysis` | tempo, bar phase, sections, waveform and the events file, shared with StemDeck |
 
-Exit codes: 0 ok, 1 usage error, 2 failure. Data goes to stdout, reasons to stderr.
-`seekbench` draws its random positions from a fixed seed (1), so runs are comparable.
-Its "bytes read per second of audio" is the process's `rchar` (from `/proc/self/io`, so page-cache
-hits count too) divided by the seconds stem 1 read; the four stems are read together, so it is bytes
-per second of music. The loose files given with `--compare` must share sample rate and channel count.
-
-## File layout
-
-Five audio tracks (Original, then Stem 1 to 4, FLAC), the `a3t.json` attachment (metadata,
-cues, loops, A³ Motion events), plus tags and chapters derived from it. What the rig edits
-goes beside the file in `<name>.a3events.json` (sidecar) until `a3t merge` takes it in.
+Initialise them one by one, never `--recursive`: a3-analysis carries a3-mkv-format and a3-library
+itself, but a3-tunes adds a3-mkv-format first and so shares one copy. a3-analysis still needs its
+own `third_party/a3-library` checked out for the gain laws; a3-library's IEM submodule is not needed.
+Both are pinned at the commits recorded in this repo.
 
 ## Status
 
-The library and the CLI are done. The StemDeck reader and the a3-tunes app are the next plans.
+Skeleton: the build, the option parser and the submodules. Separation, analysis and writing follow.
