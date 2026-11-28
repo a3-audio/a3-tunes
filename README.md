@@ -30,8 +30,17 @@ anything else is refused before the upload, so convert other rates first) into
 `<dir>/<name>.a3mkv`: the original as track 0 (FLAC 44.1 kHz / 24 bit), four stems
 separated on your Modal account, the beat grid and section features (a3-analysis, in process),
 the waveform, and A³ Motion events from StemDeck's rules. The file is verified before it takes
-its name. An existing file is only replaced with `--force`; a failure or Ctrl-C exits 2 and leaves
-nothing behind (the work folder is in the system temp folder, never in `<dir>`).
+its name. An existing file is only replaced with `--force`; a failure exits 2 and leaves nothing
+behind. Ctrl-C (or SIGTERM) does the same at any point before the final write; once that write has
+started it is finished, and prepare exits 0 with the file in place.
+
+The work folder (`a3tunes-XXXXXX`, mode 0700) is made in `$TMPDIR`, else `/tmp`, never in `<dir>`.
+It holds the four stems as FLAC (a 20-minute track needs roughly 1 GB): where `/tmp` is a small
+tmpfs, point `TMPDIR` at a disk folder.
+
+Stopping a run while the separator works ends the local `stemseparator` process; the job it
+started on Modal may keep running, and billing, until it finishes. Check the Modal dashboard if
+you stopped a long track.
 
 It prints the cost estimate first, e.g. `4.0 min of audio, set space4, about 216 GPU s,
 about $0.07, estimate` (the separator's own rough figure: 0.3 GPU seconds per second of audio and
