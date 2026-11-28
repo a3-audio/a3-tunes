@@ -25,10 +25,23 @@ a3tunes --help
 
 Exit codes: 0 ok, 2 failure or usage error. `--models` defaults to `space4`.
 
-`prepare` prints the cost estimate first, e.g. `4.0 min of audio, set space4, about 216 GPU s,
+`prepare` turns one track (WAV, AIFF or FLAC, at most 20 minutes) into `<dir>/<name>.a3mkv`:
+the original as track 0 (FLAC 44.1 kHz / 24 bit, converted if it comes in otherwise), four stems
+separated on your Modal account, the beat grid and section features (a3-analysis, in process),
+the waveform, and A³ Motion events from StemDeck's rules. The file is verified before it takes
+its name. An existing file is only replaced with `--force`; a failure exits 2 and leaves nothing
+behind.
+
+It prints the cost estimate first, e.g. `4.0 min of audio, set space4, about 216 GPU s,
 about $0.07, estimate` (the separator's own rough figure: 0.3 GPU seconds per second of audio and
 checkpoint run, at Modal's A10 price). `--dry-run` stops there: it uploads nothing, starts no tool
-and needs no token. Separation and writing the `.a3mkv` follow.
+and needs no token.
+
+A real run needs, all checked before anything is uploaded:
+- the separator, installed by `a3tunes setup` (or `stemseparator` on PATH / in `--tools-dir`);
+- a Modal token (see below);
+- StemDeck's `stemdeck-prepare-events` (with its Python modules beside it), found in `--tools-dir`,
+  on PATH or in `/usr/lib/stemdeck`, and `ffmpeg`, which its rules decode with.
 
 `setup` installs the stem separator into a venv (default `~/.local/share/a3-tunes/separator`)
 with `tools/setup-separator-venv.sh` (Python 3.12 or newer; the script reads no credentials), then
@@ -49,6 +62,9 @@ git -C third_party/a3-analysis submodule update --init third_party/a3-library   
 JOBS=2 ./test.sh        # builds the tests in build/, then runs them
 ```
 
+A package build passes `-DA3TUNES_SOURCE_TOOLS=OFF`, so the installed program never falls back to
+this source tree's `tools/`.
+
 ## Submodules
 
 | Path | What |
@@ -63,4 +79,5 @@ Both are pinned at the commits recorded in this repo.
 
 ## Status
 
-Skeleton: the build, the option parser and the submodules. Separation, analysis and writing follow.
+`prepare`, `setup` and `token` work. Not yet tried against a real Modal deployment (no network in
+the tests: the separator and the event tool are faked there).
