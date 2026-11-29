@@ -1,0 +1,16 @@
+// SPDX-FileCopyrightText: 2026 Raphael Eismann
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <juce_core/juce_core.h>
+
+#include <optional>
+
+struct GuiOptions
+{
+    juce::File library; // --library: the folder the window lists; empty: none yet
+    bool smoke = false; // --smoke: open the window, paint once, quit with 0
+};
+
+// The arguments of a3tunes-gui. On failure returns nullopt and sets `error`.
+std::optional<GuiOptions> parseGuiOptions(const juce::StringArray& args, juce::String& error);

@@ -9,6 +9,10 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 find_package(JUCE CONFIG REQUIRED)
 find_package(GTest REQUIRED)
 
+# The GUI (a3tunes-gui) shares the one JUCE module library with the CLI; OFF builds the CLI alone,
+# without the GUI modules and their system libraries.
+option(A3TUNES_GUI "Build the GUI a3tunes-gui and its tests" ON)
+
 # One JUCE module library for the program; the format library and the analysis compile against it.
 # Modules are PRIVATE: a juce:: target would hand its module .cpp files to every consumer.
 add_library(a3tunes-juce STATIC)
@@ -17,6 +21,12 @@ target_link_libraries(a3tunes-juce
             juce::juce_recommended_config_flags)
 target_compile_definitions(a3tunes-juce PUBLIC
     JUCE_STANDALONE_APPLICATION=1 JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
+if(A3TUNES_GUI)
+    target_link_libraries(a3tunes-juce
+        PRIVATE juce::juce_gui_basics juce::juce_graphics juce::juce_events juce::juce_audio_devices)
+    # Audio goes out through pipewire-jack (JUCE loads libjack at run time), never pipewire-pulse.
+    target_compile_definitions(a3tunes-juce PUBLIC JUCE_JACK=1)
+endif()
 target_compile_definitions(a3tunes-juce INTERFACE $<TARGET_PROPERTY:a3tunes-juce,COMPILE_DEFINITIONS>)
 target_include_directories(a3tunes-juce INTERFACE $<TARGET_PROPERTY:a3tunes-juce,INCLUDE_DIRECTORIES>)
 
@@ -60,3 +70,18 @@ target_compile_definitions(a3tunes-tests PRIVATE A3T_FAKE_TOOLS_DIR="${CMAKE_CUR
 # The dry-run contract test runs the program itself.
 add_dependencies(a3tunes-tests a3tunes)
 add_test(NAME a3tunes-tests COMMAND a3tunes-tests)
+
+if(A3TUNES_GUI)
+    add_library(a3tunes-ui STATIC src/ui/GuiOptions.cpp src/ui/MainWindow.cpp)
+    target_include_directories(a3tunes-ui PUBLIC src)
+    target_link_libraries(a3tunes-ui PUBLIC a3tunes-juce a3-analysis a3t-read)
+
+    add_executable(a3tunes-gui src/gui/GuiMain.cpp)
+    target_link_libraries(a3tunes-gui PRIVATE a3tunes-ui)
+
+    # Components need a display: test.sh points DISPLAY at the Xvfb when none is set.
+    add_executable(a3tunes-gui-tests tests/ui/UiTestMain.cpp tests/ui/GuiOptionsTest.cpp tests/ui/MainWindowTest.cpp)
+    target_include_directories(a3tunes-gui-tests PRIVATE tests/ui)
+    target_link_libraries(a3tunes-gui-tests PRIVATE a3tunes-ui GTest::gtest)
+    add_test(NAME a3tunes-gui-tests COMMAND a3tunes-gui-tests)
+endif()

@@ -1,17 +1,29 @@
 #!/bin/bash
 # SPDX-FileCopyrightText: 2026 Raphael Eismann
 # SPDX-License-Identifier: GPL-3.0-or-later
-# test.sh — build the unit-test runner, then run it; prints when it was built,
+# test.sh — build the unit-test runners, then run them; prints when each was built,
 # so a green claim can be checked (ctest runs, it does not build).
 #   ./test.sh [gtest args]
 # JUCE is found via CMAKE_PREFIX_PATH (default ~/local/juce); JOBS sets build parallelism.
+# The GUI runner (built unless the tree was configured with -DA3TUNES_GUI=OFF) needs an X
+# display: DISPLAY defaults to :2, the Xvfb of the build host.
 set -e
 HERE="$(cd "$(dirname "$0")" && pwd)"
 BUILD="${A3TUNES_BUILD:-$HERE/build}"
 RUNNER="$BUILD/a3tunes-tests"
+GUI_RUNNER="$BUILD/a3tunes-gui-tests"
 
 cmake -S "$HERE" -B "$BUILD" \
     -DCMAKE_PREFIX_PATH="${CMAKE_PREFIX_PATH:-$HOME/local/juce}"
-nice -n 19 cmake --build "$BUILD" --target a3tunes-tests -j"${JOBS:-2}"
+GUI=OFF
+grep -q '^A3TUNES_GUI:BOOL=ON' "$BUILD/CMakeCache.txt" && GUI=ON
+TARGETS=(a3tunes-tests)
+[ "$GUI" = ON ] && TARGETS+=(a3tunes-gui-tests a3tunes-gui)
+nice -n 19 cmake --build "$BUILD" --target "${TARGETS[@]}" -j"${JOBS:-2}"
+
 echo "=== a3tunes-tests built $(date -r "$RUNNER" '+%F %T') ==="
 "$RUNNER" "$@"
+if [ "$GUI" = ON ]; then
+    echo "=== a3tunes-gui-tests built $(date -r "$GUI_RUNNER" '+%F %T') ==="
+    DISPLAY="${DISPLAY:-:2}" "$GUI_RUNNER" "$@"
+fi
