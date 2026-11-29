@@ -192,8 +192,8 @@ double WaveformStrip::trackSeconds() const
 void WaveformStrip::setEvents(std::vector<a3t::Event> newEvents)
 {
     events = std::move(newEvents);
-    markers = track != nullptr ? stripMarkers(events, track->open.data, trackSeconds())
-                               : std::vector<StripMarker>(events.size());
+    static const a3t::A3tData noTrack;
+    markers.build(events, track != nullptr ? track->open.data : noTrack, trackSeconds());
     if (selected >= (int)events.size())
         selected = -1;
     repaint();
@@ -381,16 +381,17 @@ void WaveformStrip::paintMarkers(juce::Graphics& g) const
     g.reduceClipRegion(waveArea());
     g.setOrigin(waveArea().getTopLeft());
     const auto window = markerWindow();
-    paintRuns(g, markers, window);
+    paintRuns(g, markers.markers(), window);
 
     // The limit counts the markers in view, not the track's whole list.
-    const auto lettersFit = markersInView(markers, window) <= eventmarkers::maxLetteredMarkers;
+    const auto lettersFit = markersInView(markers.markers(), window) <= eventmarkers::maxLetteredMarkers;
+    const auto& list = markers.markers();
     for (const auto shots : {false, true})
-        for (size_t i = 0; i < markers.size(); ++i)
-            if (markers[i].shown && (int)i != selected && eventmarkers::isShot(markers[i].marker.kind) == shots)
-                paintMarker(g, markers[i], window, lettersFit, false);
-    if (selected >= 0 && markers[(size_t)selected].shown)
-        paintMarker(g, markers[(size_t)selected], window, lettersFit, true);
+        for (size_t i = 0; i < list.size(); ++i)
+            if (list[i].shown && (int)i != selected && eventmarkers::isShot(list[i].marker.kind) == shots)
+                paintMarker(g, list[i], window, lettersFit, false);
+    if (selected >= 0 && (size_t)selected < list.size() && list[(size_t)selected].shown)
+        paintMarker(g, list[(size_t)selected], window, lettersFit, true);
 }
 
 void WaveformStrip::resized()
@@ -404,7 +405,7 @@ void WaveformStrip::clickAt(juce::Point<float> point)
         return;
     if (stripMode == StripMode::stems)
     {
-        const auto hit = markerAt(markers, point.x - (float)waveArea().getX(), point.y, markerWindow());
+        const auto hit = markerAt(markers.markers(), point.x - (float)waveArea().getX(), point.y, markerWindow());
         if (hit >= 0)
         {
             setSelectedEvent(hit);

@@ -24,6 +24,12 @@ a3t::Event shot(int stem, double beat)
     return e;
 }
 
+std::vector<StripMarker> stripMarkers(const std::vector<a3t::Event>& events, const a3t::A3tData& data, double trackSeconds)
+{
+    StripMarkerBuilder builder;
+    return builder.build(events, data, trackSeconds);
+}
+
 a3t::Event of(a3t::EventType type, int stem, double beat)
 {
     auto e = shot(stem, beat);
@@ -235,4 +241,27 @@ TEST(StripModel, MarkerAtSkipsHiddenMarkers)
     const eventmarkers::Window window{0.0, 0.01, 800.0f, 400.0f};
     const auto markers = stripMarkers({shot(0, 1.0)}, a3t::A3tData{}, 60.0);
     EXPECT_EQ(markerAt(markers, 100.0f, 50.0f, window), -1);
+}
+
+// REC rebuilds the markers on every recorded point: the model's tables (about 0.28 MB each) and
+// the marker list are kept and filled again, not made anew.
+TEST(StripModel, TheBuilderReusesItsBuffers)
+{
+    const auto data = withGrid(120.0, 0.0);
+    StripMarkerBuilder builder;
+    const auto* positions = builder.positionTable();
+    const auto* widths = builder.widthTable();
+
+    std::vector<a3t::Event> events{of(a3t::EventType::setpos, 0, 1.0), shot(1, 2.0), of(a3t::EventType::setwidth, 2, 3.0)};
+    const auto* list = builder.build(events, data, 60.0).data();
+    events[0].beat = 1.5; // a recorded point moves an event; the count stays
+    const auto& again = builder.build(events, data, 60.0);
+
+    EXPECT_EQ(again.data(), list) << "the list keeps its storage";
+    EXPECT_EQ(builder.positionTable(), positions);
+    EXPECT_EQ(builder.widthTable(), widths);
+    ASSERT_EQ(again.size(), 3u);
+    EXPECT_DOUBLE_EQ(again[0].seconds, 0.75) << "and holds the new values";
+    events.pop_back();
+    EXPECT_EQ(builder.build(events, data, 60.0).size(), 2u) << "fewer events, fewer markers";
 }

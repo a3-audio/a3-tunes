@@ -8,6 +8,7 @@
 #include <a3t/Attachments.h>
 #include <a3t/Model.h>
 
+#include <memory>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -58,8 +59,27 @@ struct StripMarker
 
 // One marker per event, in the events' order, so a marker's index is its event's. A set event
 // runs to its stem's next event of its kind, a shot its bars (eventmarkers::markersFrom's rule);
-// an inactive event runs nothing, as the deck plays nothing of it. Once per load or edit.
-std::vector<StripMarker> stripMarkers(const std::vector<a3t::Event>&, const a3t::A3tData&, double trackSeconds);
+// an inactive event runs nothing, as the deck plays nothing of it. Runs once per load or edit, and
+// REC edits on every recorded point: so the builder keeps its buffers, the model's position and
+// width tables (about 0.28 MB each, made once) and the marker list (refilled in place).
+class StripMarkerBuilder
+{
+public:
+    StripMarkerBuilder();
+    ~StripMarkerBuilder();
+
+    const std::vector<StripMarker>& build(const std::vector<a3t::Event>&, const a3t::A3tData&, double trackSeconds);
+    const std::vector<StripMarker>& markers() const { return list; }
+
+    // The kept tables, for the test that they are kept.
+    const a3tadapter::PositionTable* positionTable() const { return positions.get(); }
+    const a3tadapter::WidthTable* widthTable() const { return widths.get(); }
+
+private:
+    std::unique_ptr<a3tadapter::PositionTable> positions;
+    std::unique_ptr<a3tadapter::WidthTable> widths;
+    std::vector<StripMarker> list;
+};
 
 // The shown marker nearest to (x, y) within a fingertip, of any kind: Tunes edits them all, while
 // eventmarkers::hitMarker (the deck's) finds shots only. -1 if none.

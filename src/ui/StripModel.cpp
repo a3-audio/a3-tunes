@@ -82,29 +82,10 @@ std::optional<eventmarkers::Kind> edgeKind(a3t::EventType type)
     }
 }
 
-// The active position and width events as the shared model sees them, with their runs and paths:
-// the deck's own rule (markersFrom over the tables the deck plays), looked up by slot below.
-std::vector<eventmarkers::Marker> edgeRuns(const std::vector<a3t::Event>& events)
-{
-    // On the heap: a table is about 0.28 MB.
-    auto positions = std::make_unique<a3tadapter::PositionTable>();
-    auto widths = std::make_unique<a3tadapter::WidthTable>();
-    a3tadapter::positionsFrom(events, *positions);
-    a3tadapter::widthsFrom(events, *widths);
-    return eventmarkers::markersFrom(stemevents::EventList{}, *positions, *widths);
-}
-
 // The tables hold active events only, so an inactive one keeps no run (nor does one the tables
-// refused).
-std::optional<eventmarkers::Marker> markerFor(const a3t::Event& event, const std::vector<eventmarkers::Marker>& runs)
+// refused). `runs` are the model's markers of the tables, looked up by slot.
+std::optional<eventmarkers::Marker> edgeMarkerFor(const a3t::Event& event, const std::vector<eventmarkers::Marker>& runs)
 {
-    if (event.type == a3t::EventType::shot)
-    {
-        const auto shots = a3tadapter::shotsFrom({event});
-        if (shots.empty())
-            return std::nullopt;
-        return eventmarkers::markerOf(shots.front());
-    }
     const auto kind = edgeKind(event.type);
     if (!kind)
         return std::nullopt;
@@ -125,21 +106,45 @@ std::optional<eventmarkers::Marker> markerFor(const a3t::Event& event, const std
     }
     return marker;
 }
+
+// A shot as the deck holds it (a3tadapter::shotsFrom over all of them, its slot rule and clamps),
+// looked up by its slot; none for a shot the deck would drop.
+std::optional<eventmarkers::Marker> shotMarkerFor(const a3t::Event& event, const std::vector<stemevents::Event>& shots)
+{
+    const auto shot = std::find_if(shots.begin(), shots.end(), [&event](const stemevents::Event& s) {
+        return s.stem == event.stem && s.beat == event.beat;
+    });
+    if (shot == shots.end())
+        return std::nullopt;
+    return eventmarkers::markerOf(*shot);
+}
 } // namespace
 
-std::vector<StripMarker> stripMarkers(const std::vector<a3t::Event>& events, const a3t::A3tData& data, double trackSeconds)
+StripMarkerBuilder::StripMarkerBuilder()
+    : positions(std::make_unique<a3tadapter::PositionTable>()), widths(std::make_unique<a3tadapter::WidthTable>())
 {
-    std::vector<StripMarker> out(events.size());
+}
+
+StripMarkerBuilder::~StripMarkerBuilder() = default;
+
+const std::vector<StripMarker>& StripMarkerBuilder::build(const std::vector<a3t::Event>& events, const a3t::A3tData& data,
+                                                          double trackSeconds)
+{
+    list.assign(events.size(), StripMarker{});
     const auto grid = a3tadapter::gridFrom(data.analysis);
     if (!grid)
-        return out;
-    const auto runs = edgeRuns(events);
+        return list;
+    a3tadapter::positionsFrom(events, *positions);
+    a3tadapter::widthsFrom(events, *widths);
+    const auto runs = eventmarkers::markersFrom(stemevents::EventList{}, *positions, *widths);
+    const auto shots = a3tadapter::shotsFrom(events);
     for (size_t i = 0; i < events.size(); ++i)
     {
-        const auto marker = markerFor(events[i], runs);
+        const auto marker = events[i].type == a3t::EventType::shot ? shotMarkerFor(events[i], shots)
+                                                                     : edgeMarkerFor(events[i], runs);
         if (!marker)
             continue;
-        auto& shown = out[i];
+        auto& shown = list[i];
         shown.marker = *marker;
         shown.shown = true;
         shown.seconds = eventmarkers::eventSeconds(*marker, grid->firstBeat, grid->bpm);
@@ -150,7 +155,7 @@ std::vector<StripMarker> stripMarkers(const std::vector<a3t::Event>& events, con
                                    ? eventmarkers::pathEndSeconds(*marker, grid->firstBeat, grid->bpm, trackSeconds)
                                    : shown.seconds;
     }
-    return out;
+    return list;
 }
 
 int markerAt(const std::vector<StripMarker>& markers, float x, float y, const eventmarkers::Window& window)

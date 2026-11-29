@@ -78,7 +78,7 @@ private:
     std::vector<int> rows;              // audio track per row
     std::vector<juce::String> rowNames; // label per row
     std::vector<a3t::Event> events;
-    std::vector<StripMarker> markers;   // per event
+    StripMarkerBuilder markers;         // per event; its buffers kept across setEvents
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(WaveformStrip)
 };
