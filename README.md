@@ -13,7 +13,7 @@ stems and all metadata of a track. The file format lives in its own repository,
 
 ## Commands
 
-`a3tunes` is a command-line orchestrator (a GUI follows later):
+`a3tunes` is a command-line orchestrator (the GUI, `a3tunes-gui`, is described below):
 
 ```sh
 a3tunes prepare <audio> --out <dir> [--models <set>] [--dry-run] [--force] [--tools-dir <dir>]
@@ -125,6 +125,55 @@ The Modal token is read from `MODAL_TOKEN_ID`/`MODAL_TOKEN_SECRET`, then
 `~/.config/a3-tunes/modal.token` (mode 0600; refused if others can read it), then `~/.modal.toml`
 (the profile named by `MODAL_PROFILE`, else the one marked `active = true`, else `[default]`). It never appears on a command line, in output or in an error message.
 
+## GUI
+
+`a3tunes-gui` is the editor's window, first version: the library, a track's waveform strip and
+playback. It is built with the CLI unless CMake gets `-DA3TUNES_GUI=OFF` (then only `a3tunes` and its
+tests are built, without JUCE's GUI and audio-device modules).
+
+```sh
+a3tunes-gui [--library <dir>] [--index <library.json>] [--open <file.a3mkv>] [--screenshot <out.png>] [--smoke]
+```
+
+- `--library <dir>` adds a folder to the library (it is remembered; later starts rescan it).
+- `--index <file>` is the library index; default `~/.local/share/a3-tunes/library.json`. Playlists are kept
+  as `playlists/<name>.m3u8` next to it. Tests and trial runs point it elsewhere so the real one is untouched.
+- `--open <file>` opens a track at start.
+- `--screenshot <out.png>` waits until the scan and the open are done, writes the window as PNG and quits;
+  `--smoke` paints once and quits. Neither opens the audio device. Exit 0 when it painted, 2 otherwise.
+
+The status line is also printed on stdout.
+
+**Library.** As rekordbox and Traktor keep a collection: a JSON index that caches what the files say,
+keyed by each track's uuid, so a moved file is found again and a vanished one stays listed as `missing`.
+A rescan reads only files whose path, size or modification time changed; it follows no symbolic links and
+stops at 20000 files. Playlists are standard extended M3U8 (any player reads them); A3 Tunes adds a
+`#A3UUID:` comment before each entry, and an M3U8 from another program loads by path. On the left: All
+tracks, the folders, the playlists; above the table a search over title, artist and tags; the columns sort;
+dragging rows onto a playlist adds them. A corrupt index is not overwritten: the run starts empty and says so.
+
+**Track.** Double click or Return opens it. The strip shows one row per stem with its events, or the
+original alone (the Stems/Original buttons). A file without a stored waveform gets one computed in memory
+when it opens (the code of `add-waveform`); the GUI never writes to an `.a3mkv`. Space plays and pauses, a
+click in the strip seeks, the mouse wheel zooms.
+
+**Sound.** Stems are summed to stereo (or the original plays alone) and go out through JACK, i.e.
+pipewire-jack, at 44.1 kHz. Without a JACK server the window works, silent, and the status line says why.
+
+Known limits of this version:
+- No event editing, no 3D (no sphere, no binaural or speaker output), no stem separation from the GUI
+  (use `a3tunes prepare`), no tag editing.
+- Memory: decoded tracks are held as float, only those of the active mode. A mode switch decodes the other
+  set while the first plays, so for a moment both are held. A track whose larger set would need more than
+  1.5 GiB (`previewBudgetBytes` in `src/ui/LoadedTrack.h`; about 19 minutes of four stereo stems) is refused
+  as "too long for the preview in this version".
+- The engine swaps its sources with `std::atomic_load`/`std::atomic_store` on a `shared_ptr`, which
+  libstdc++ implements with a small spin-lock pool: short, but not wait-free on the audio thread.
+- JACK is needed for sound; there is no device selection yet.
+- The first scan of a large library reads every file once (seconds per hundred files on a quiet disk, much
+  longer on a busy one); a file's waveform is computed again each time it is opened until
+  `a3tunes add-waveform` stores it.
+
 ## Build and test
 
 Needs JUCE 9 at `~/local/juce` (or `CMAKE_PREFIX_PATH`), the FFmpeg development libraries
@@ -135,6 +184,9 @@ git submodule update --init third_party/a3-mkv-format third_party/a3-analysis   
 git -C third_party/a3-analysis submodule update --init third_party/a3-library    # its gain laws
 JOBS=2 ./test.sh        # builds the tests in build/, then runs them
 ```
+
+The GUI runner (`a3tunes-gui-tests`) needs an X display; `test.sh` uses `DISPLAY` or else `:2` (the
+Xvfb of the build host). Its windows stay off the desktop: they paint into images.
 
 ### End-to-end test
 
@@ -168,5 +220,6 @@ Both are pinned at the commits recorded in this repo.
 
 ## Status
 
-`prepare`, `setup` and `token` work. Not yet tried against a real Modal deployment (no network in
-the tests: the separator and the event tool are faked there).
+`prepare`, `add-waveform`, `setup` and `token` work; `a3tunes-gui` lists, opens and plays (see GUI).
+`prepare` has not yet been tried against a real Modal deployment (no network in the tests: the
+separator and the event tool are faked there).
