@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Raphael Eismann
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "ui/EventDocument.h"
+#include "EventDocument.h"
 #include "ui/EventPanel.h"
 #include "ui/Palette.h"
 #include "UiTestImages.h"
