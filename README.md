@@ -170,11 +170,27 @@ edited (events are in beats), and the panel says so. On the right, the sphere sh
 playhead, from the top, the side or tilted; the selected stem is ringed, its path a dashed trail.
 **Edits are not saved yet**: closing the window or opening another track drops them.
 
+**3D REC.** The red "3D REC" key in the panel (or the R key) arms it. Then a press and drag in the
+sphere is the blob:
+- while the track plays, the blob's direction is recorded into the selected Pos set as its path, at the
+  playhead's beat (relative to the event); a held blob keeps its place in the path;
+- while the track stands, the blob sets the selected Pos set's start direction;
+- with no Pos set selected, a new one is put on the stem (the selected event's, else the one in the Stem
+  box) on the playhead's beat, starting where the blob is, and selected.
+
+A new recording replaces the event's path from where it began: the old rest of the path is removed, never
+mixed with the new one. The Width slider beside it does the same for a Width set and its width path. Points
+are kept free, thinned to one per 1/16 beat and degree of change, unless **Snap** is on: then they sit on
+the chosen grid (1/4 = a beat, 1/8, 1/16), the newest value of a step wins. Snap is off by default.
+Recording stops, with a message, at the format's limits (256 points, 4096 beats, 16384 points a file).
+One press-to-release is one undo step. The top view places the blob on the upper half; the side and tilt
+views keep it on the half the stem is on. Without REC the sphere only shows.
+
 **Sound.** Stems are summed to stereo (or the original plays alone) and go out through JACK, i.e.
 pipewire-jack, at 44.1 kHz. Without a JACK server the window works, silent, and the status line says why.
 
 Known limits of this version:
-- Event edits are not saved, there is no 3D REC and no binaural or speaker output, no stem separation from
+- Event edits are not saved, there is no binaural or speaker output, no stem separation from
   the GUI (use `a3tunes prepare`), no tag editing.
 - Memory: decoded tracks are held as float, only those of the active mode. A mode switch decodes the other
   set while the first plays, so for a moment both are held. A track whose larger set would need more than

@@ -18,6 +18,9 @@
 // changes. The values and steps are StemDeck's (motionlite, stemevents), and an edit makes the
 // event a hand one, as StemDeck's own edits do. Without a track or a beat grid nothing edits and the
 // panel says why: events are in beats, and there is no silent fallback to seconds.
+// The REC row arms 3D REC (red when armed), turns snapping of recorded points on the grid on or off
+// (1/4, 1/8, 1/16; off by default), and holds the width slider REC records a width path with. The
+// panel only says what was chosen; SphereRec in the window records.
 class EventPanel : public juce::Component
 {
 public:
@@ -82,6 +85,31 @@ public:
     void pressUndo();
     void pressRedo();
 
+    // 3D REC and its snap; the division in beats (1/4 note = 1 beat), nullopt: free.
+    bool recArmed() const { return recButton.getToggleState(); }
+    void pressRec();
+    void setRecArmed(bool);
+    std::optional<double> snapDivision() const;
+    void chooseSnap(std::optional<double> divisionBeats);
+    static std::vector<double> snapChoices(); // 1/4, 1/8, 1/16 in beats
+    juce::Rectangle<int> recArea() const { return recButton.getBounds(); }
+    std::function<void(bool armed)> onRecChanged;
+    std::function<void(std::optional<double>)> onSnapChanged;
+
+    // The width slider, a REC control: a drag is one gesture (begin, moves, end) of widths.
+    enum class Gesture
+    {
+        begin,
+        move,
+        end
+    };
+    std::function<void(Gesture, double width)> onWidthGesture;
+    // The shown stem's width at the playhead, while nobody drags the slider.
+    void setShownWidth(double);
+    void dragWidth(Gesture, double width); // what the slider does, callable from a test
+    // A message from elsewhere (REC stopped at a limit, a refused save), shown as a refusal is.
+    void showNotice(const juce::String&);
+
     // StemDeck's one-shot lengths (bars) and tempo steps, shortest first.
     static std::vector<double> lengthChoices();
     static std::vector<double> speedChoices();
@@ -99,6 +127,7 @@ private:
     void showDirection(const a3t::Event&);
     void showWidth(const a3t::Event&);
     void showAvailability();
+    void showWidthSliderEnabled(bool);
     std::optional<double> numberIn(const juce::String&);
     a3t::Event newEventAtPlayhead(a3t::EventType) const;
 
@@ -133,6 +162,14 @@ private:
     juce::TextButton deletePathButton{"Delete path"};
 
     juce::TextButton deleteEventButton{"Delete event"}, undoButton{"Undo"}, redoButton{"Redo"};
+
+    // REC row
+    juce::TextButton recButton{juce::String::fromUTF8("\xe2\x97\x8f 3D REC")};
+    juce::TextButton snapButton{"Snap"};
+    juce::ComboBox snapBox;
+    juce::Label recWidthCaption{{}, "Width"};
+    juce::Slider widthSlider{juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight};
+    bool draggingWidth = false;
     juce::TextButton addButtons[5];
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(EventPanel)

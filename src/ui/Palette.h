@@ -17,6 +17,11 @@ inline const juce::Colour playhead{0xffdcdcdc};
 inline const juce::Colour marker{0xff5fb0ff};   // StemDeck's loop blue
 inline const juce::Colour selected{0xffff8a3d}; // orange
 inline const juce::Colour original{0xffb7bac0};
+// Record: the armed REC key and the blob it moves; idle, the key keeps a dark red ground so it is
+// found by its colour before it is armed (the mockup's --rec).
+inline const juce::Colour rec{0xffe0566b};
+inline const juce::Colour recIdle{0xff3a1c26};
+inline const juce::Colour recIdleText{0xffffd0d6};
 
 // StemDeck's stem colours, repeated for files with more than four stems.
 inline juce::Colour stem(int slot)

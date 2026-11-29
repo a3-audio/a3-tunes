@@ -8,6 +8,7 @@
 #include "LibraryIndex.h"
 #include "LibraryList.h"
 #include "Palette.h"
+#include "SphereRec.h"
 #include "SphereView.h"
 #include "TransportBar.h"
 #include "WaveformStrip.h"
@@ -110,7 +111,10 @@ public:
     // A new document for the track's events; the last one's edits are dropped (saving is plan 6b).
     void showEvents(const LoadedTrack& track)
     {
+        rec.reset();
         document = std::make_unique<EventDocument>(track.events);
+        rec = std::make_unique<SphereRec>(*document);
+        rec->setSnap(panel.snapDivision());
         stemCount = track.stemCount();
         const auto& data = track.open.data;
         panel.setDocument(document.get(), beatToSeconds(data, 0.0).has_value());
@@ -126,6 +130,7 @@ public:
             return;
         const auto beat = playheadBeat.value_or(std::numeric_limits<double>::lowest());
         sphere.setPoses(stemPosesAt(document->events(), stemCount, beat));
+        panel.setShownWidth(a3t::poseAt(document->events(), panel.shownStem(), beat, {}).width);
         const auto index = document->selected();
         if (index < 0)
         {
@@ -174,6 +179,11 @@ public:
         strip.setPlayheadSeconds(seconds);
         playheadBeat = track != nullptr ? secondsToBeat(track->open.data, seconds) : std::nullopt;
         panel.setPlayheadBeat(playheadBeat);
+        if (rec != nullptr && rec->pressed() && engine.playing() && playheadBeat)
+        {
+            rec->tick(*playheadBeat);
+            afterRec();
+        }
         refreshEditor();
         transport.setPosition(seconds, length, track != nullptr ? barBeatText(track->open.data, seconds) : "-");
         transport.setPlaying(engine.playing());
@@ -182,10 +192,17 @@ public:
 
     bool keyPressed(const juce::KeyPress& key) override
     {
-        if (key != juce::KeyPress::spaceKey)
-            return false;
-        togglePlay();
-        return true;
+        if (key == juce::KeyPress::spaceKey)
+        {
+            togglePlay();
+            return true;
+        }
+        if (key.getTextCharacter() == 'r' || key.getTextCharacter() == 'R')
+        {
+            panel.pressRec();
+            return true;
+        }
+        return false;
     }
 
     void paint(juce::Graphics& g) override { g.fillAll(palette::background); }
@@ -216,6 +233,7 @@ public:
     TransportBar transport;
     WaveformStrip strip;
     std::unique_ptr<EventDocument> document;
+    std::unique_ptr<SphereRec> rec; // after the document: it goes first
     int stemCount = 0;
     std::optional<double> playheadBeat;
     EventPanel panel;
@@ -250,9 +268,58 @@ private:
             strip.setSelectedEvent(document->selected());
             refreshEditor();
         };
+        panel.onRecChanged = [this](bool armed) {
+            if (!armed && rec != nullptr)
+                rec->release();
+            sphere.setRecArmed(armed);
+        };
+        panel.onSnapChanged = [this](std::optional<double> division) {
+            if (rec != nullptr)
+                rec->setSnap(division);
+        };
+        sphere.onBlob = [this](SphereView::Blob phase, SphereView::Direction direction) {
+            SphereRec::Value value;
+            value.azimuth = direction.azimuth;
+            value.elevation = direction.elevation;
+            const auto step = phase == SphereView::Blob::down   ? EventPanel::Gesture::begin
+                              : phase == SphereView::Blob::move ? EventPanel::Gesture::move
+                                                                : EventPanel::Gesture::end;
+            recGesture(SphereRec::Target::position, step, value);
+        };
+        panel.onWidthGesture = [this](EventPanel::Gesture gesture, double width) {
+            SphereRec::Value value;
+            value.width = width;
+            recGesture(SphereRec::Target::width, gesture, value);
+        };
     }
 
     void timerCallback() override { refreshTransport(); }
+
+    // One step of a REC gesture at the playhead, then the views.
+    void recGesture(SphereRec::Target target, EventPanel::Gesture step, const SphereRec::Value& value)
+    {
+        if (rec == nullptr || !panel.canAdd())
+            return;
+        const auto beat = playheadBeat.value_or(std::numeric_limits<double>::quiet_NaN());
+        if (step == EventPanel::Gesture::begin)
+            rec->press(target, value, beat, session.engine().playing(), panel.shownStem());
+        else if (step == EventPanel::Gesture::move)
+            rec->move(value, beat);
+        else
+            rec->release();
+        afterRec();
+    }
+
+    void afterRec()
+    {
+        strip.setEvents(document->events());
+        strip.setSelectedEvent(document->selected());
+        if (rec->notice().isNotEmpty() && rec->notice() != panel.notice())
+            panel.showNotice(rec->notice());
+        else
+            panel.refresh();
+        refreshEditor();
+    }
 
     void togglePlay()
     {
