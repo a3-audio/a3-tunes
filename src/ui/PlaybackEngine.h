@@ -1,0 +1,59 @@
+// SPDX-FileCopyrightText: 2026 Raphael Eismann
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include "TrackAudio.h"
+
+#include <a3t/Model.h>
+#include <juce_audio_basics/juce_audio_basics.h>
+
+#include <array>
+#include <atomic>
+#include <memory>
+#include <vector>
+
+// Plays decoded tracks together: the stems summed, or the original alone, into a stereo output
+// (a mono source goes to both sides). The message thread sets sources, gains and the position;
+// the audio thread reads them without locks or allocation. Silence when paused or past the end;
+// at the end it stops by itself.
+class PlaybackEngine : public juce::AudioSource
+{
+public:
+    static constexpr int maxSources = a3t::maxAudioTracks;
+
+    PlaybackEngine();
+    ~PlaybackEngine() override;
+
+    // Replaces what plays; the position stays (the Stem/Original switch). At most maxSources.
+    void setSources(std::vector<std::shared_ptr<const TrackAudio>>);
+    void setGain(int source, float gain);
+
+    void play();
+    void pause();
+    bool playing() const { return isPlaying.load(); }
+    // Clamped to [0, the longest source].
+    void seekFrames(juce::int64);
+    juce::int64 positionFrames() const { return position.load(); }
+
+    void prepareToPlay(int samplesPerBlockExpected, double sampleRate) override;
+    void releaseResources() override;
+    void getNextAudioBlock(const juce::AudioSourceChannelInfo&) override;
+
+private:
+    struct SourceSet
+    {
+        std::vector<std::shared_ptr<const TrackAudio>> tracks;
+        juce::int64 frames = 0; // the longest
+    };
+
+    juce::int64 lengthFrames() const;
+
+    std::shared_ptr<const SourceSet> current; // std::atomic_load / std::atomic_store only
+    // Sets the audio thread may still hold: kept here so the last reference is never dropped there.
+    std::vector<std::shared_ptr<const SourceSet>> retired;
+    std::array<std::atomic<float>, maxSources> gains;
+    std::atomic<juce::int64> position{0};
+    std::atomic<bool> isPlaying{false};
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PlaybackEngine)
+};
