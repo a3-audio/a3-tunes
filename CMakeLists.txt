@@ -96,7 +96,7 @@ if(A3TUNES_GUI)
         tests/ui/TrackAudioTest.cpp tests/ui/PlaybackEngineTest.cpp
         tests/ui/LibraryIndexTest.cpp tests/ui/LibraryListTest.cpp
         tests/ui/EditorSessionTest.cpp tests/ui/TransportBarTest.cpp tests/ui/MainWindowFlowTest.cpp
-        tests/ui/EventDocumentTest.cpp)
+        tests/ui/EventDocumentTest.cpp tests/ui/EventDocumentUndoTest.cpp)
     target_include_directories(a3tunes-gui-tests PRIVATE tests/ui tests)
     target_link_libraries(a3tunes-gui-tests PRIVATE a3tunes-ui a3t GTest::gtest)
     add_test(NAME a3tunes-gui-tests COMMAND a3tunes-gui-tests)

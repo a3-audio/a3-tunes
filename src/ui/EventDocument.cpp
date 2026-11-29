@@ -28,6 +28,11 @@ bool sameSlot(const a3t::Event& a, const a3t::Event& b)
     return kind != unknownSlot && a.stem == b.stem && a.beat == b.beat && kind == a3t::EventList::slotKind(b);
 }
 
+EventDocument::Change inverseOf(const EventDocument::Change& change)
+{
+    return {change.after, change.before, change.toIndex, change.fromIndex};
+}
+
 size_t pathPoints(const a3t::Event& e)
 {
     return e.path.size() + e.widthPath.size();
@@ -123,7 +128,64 @@ void EventDocument::apply(const Change& change)
             ++moved;
         selection = moved;
     }
-    state = nextState++;
+}
+
+void EventDocument::record(const Change& change)
+{
+    history.erase(history.begin() + (std::ptrdiff_t)position, history.end());
+    if (groupDepth > 0 && groupHasStep)
+    {
+        history.back().changes.push_back(change);
+        return;
+    }
+    history.push_back({{change}, state, nextState++});
+    state = history.back().stateAfter;
+    groupHasStep = groupDepth > 0;
+    if ((int)history.size() > historyCap)
+        history.pop_front();
+    position = history.size();
+}
+
+void EventDocument::selectResultOf(const Change& change)
+{
+    if (change.after)
+        selection = change.toIndex;
+}
+
+bool EventDocument::undo()
+{
+    if (!canUndo())
+        return false;
+    const auto& step = history[--position];
+    for (auto it = step.changes.rbegin(); it != step.changes.rend(); ++it)
+        apply(inverseOf(*it));
+    selectResultOf(inverseOf(step.changes.front()));
+    state = step.stateBefore;
+    return true;
+}
+
+bool EventDocument::redo()
+{
+    if (!canRedo())
+        return false;
+    const auto& step = history[position++];
+    for (const auto& change : step.changes)
+        apply(change);
+    selectResultOf(step.changes.back());
+    state = step.stateAfter;
+    return true;
+}
+
+void EventDocument::beginGroup()
+{
+    if (groupDepth++ == 0)
+        groupHasStep = false;
+}
+
+void EventDocument::endGroup()
+{
+    if (groupDepth > 0 && --groupDepth == 0)
+        groupHasStep = false;
 }
 
 EventDocument::Edit EventDocument::insertEvent(a3t::Event event)
@@ -135,6 +197,7 @@ EventDocument::Edit EventDocument::insertEvent(a3t::Event event)
     edit.change.toIndex = sortedPosition(event);
     edit.change.after = std::move(event);
     apply(edit.change);
+    record(edit.change);
     edit.index = edit.change.toIndex;
     return edit;
 }
@@ -150,6 +213,7 @@ EventDocument::Edit EventDocument::eraseEvent(int index)
     edit.change.before = list[(size_t)index];
     edit.change.fromIndex = index;
     apply(edit.change);
+    record(edit.change);
     return edit;
 }
 
@@ -172,6 +236,7 @@ EventDocument::Edit EventDocument::replaceEvent(int index, a3t::Event event)
     edit.change.toIndex = (int)(std::upper_bound(without.begin(), without.end(), event, sortsBefore) - without.begin());
     edit.change.after = std::move(event);
     apply(edit.change);
+    record(edit.change);
     edit.index = edit.change.toIndex;
     return edit;
 }
