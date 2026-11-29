@@ -17,29 +17,16 @@ std::int8_t toPeak(float sample)
 void appendTrackPeaks(juce::AudioFormatReader& reader, int columns, int columnsPerSecond, std::vector<std::int8_t>& peaks)
 {
     const auto channels = (int)reader.numChannels;
-    const auto rate = reader.sampleRate;
+    ColumnPeaks accumulator(reader.sampleRate, columnsPerSecond, columns, peaks);
     juce::AudioBuffer<float> block(channels, 8192);
-    juce::int64 position = 0;
-
-    for (int column = 0; column < columns; ++column)
+    for (juce::int64 position = 0; position < reader.lengthInSamples;)
     {
-        const auto end = std::min(reader.lengthInSamples, (juce::int64)std::ceil((column + 1) * rate / columnsPerSecond));
-        float low = 0.0f, high = 0.0f;
-        while (position < end)
-        {
-            const auto count = (int)std::min<juce::int64>(block.getNumSamples(), end - position);
-            reader.read(&block, 0, count, position, true, true);
-            for (int c = 0; c < channels; ++c)
-            {
-                const auto range = juce::FloatVectorOperations::findMinAndMax(block.getReadPointer(c), count);
-                low = std::min(low, range.getStart());
-                high = std::max(high, range.getEnd());
-            }
-            position += count;
-        }
-        peaks.push_back(toPeak(low));
-        peaks.push_back(toPeak(high));
+        const auto count = (int)std::min<juce::int64>(block.getNumSamples(), reader.lengthInSamples - position);
+        reader.read(&block, 0, count, position, true, true);
+        accumulator.add(block.getArrayOfReadPointers(), channels, count);
+        position += count;
     }
+    accumulator.finish();
 }
 } // namespace
 
@@ -62,4 +49,53 @@ std::optional<a3t::Waveform> computeWaveform(const std::array<juce::File, 5>& or
     for (auto& reader : readers)
         appendTrackPeaks(*reader, columns, columnsPerSecond, waveform.peaks);
     return waveform;
+}
+
+ColumnPeaks::ColumnPeaks(double sampleRate, int columnsPerSecond, int columns, std::vector<std::int8_t>& peaks)
+    : rate(sampleRate), perSecond(columnsPerSecond), totalColumns(columns), out(peaks)
+{
+}
+
+juce::int64 ColumnPeaks::columnEnd() const
+{
+    return (juce::int64)std::ceil((column + 1) * rate / perSecond);
+}
+
+void ColumnPeaks::emitColumn()
+{
+    out.push_back(toPeak(low));
+    out.push_back(toPeak(high));
+    low = high = 0.0f;
+    ++column;
+}
+
+void ColumnPeaks::add(const float* const* channelData, int numChannels, int numFrames)
+{
+    int done = 0;
+    while (column < totalColumns && done < numFrames)
+    {
+        const auto end = columnEnd();
+        if (position >= end)
+        {
+            emitColumn();
+            continue;
+        }
+        const auto count = (int)std::min<juce::int64>(numFrames - done, end - position);
+        for (int c = 0; c < numChannels; ++c)
+        {
+            const auto range = juce::FloatVectorOperations::findMinAndMax(channelData[c] + done, count);
+            low = std::min(low, range.getStart());
+            high = std::max(high, range.getEnd());
+        }
+        position += count;
+        done += count;
+        if (position >= end)
+            emitColumn();
+    }
+}
+
+void ColumnPeaks::finish()
+{
+    while (column < totalColumns)
+        emitColumn();
 }
