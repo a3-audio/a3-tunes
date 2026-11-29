@@ -1,0 +1,422 @@
+// SPDX-FileCopyrightText: 2026 Raphael Eismann
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "ui/LibraryIndex.h"
+#include "TinyA3mkv.h"
+
+#include <gtest/gtest.h>
+
+#include <unistd.h>
+
+namespace
+{
+// The fake files these tests scan: "uuid|title|artist|tag,tag" as text, read by a counting reader,
+// so a scan test needs no real .a3mkv.
+struct FakeReader
+{
+    std::shared_ptr<int> calls = std::make_shared<int>(0);
+
+    LibraryIndex::Reader reader() const
+    {
+        auto counter = calls;
+        return [counter](const juce::File& file) {
+            ++*counter;
+            const auto fields = juce::StringArray::fromTokens(file.loadFileAsString(), "|", "");
+            IndexedTrack track;
+            track.uuid = fields[0];
+            track.info.title = fields[1].isNotEmpty() ? fields[1] : file.getFileNameWithoutExtension();
+            track.info.artist = fields[2];
+            track.info.status = a3t::Status::ok;
+            track.tags = juce::StringArray::fromTokens(fields[3], ",", "");
+            track.tags.removeEmptyStrings();
+            return track;
+        };
+    }
+};
+
+juce::File fake(const juce::File& file, const juce::String& uuid, const juce::String& title = {},
+                const juce::String& artist = {}, const juce::String& tags = {})
+{
+    file.getParentDirectory().createDirectory();
+    EXPECT_TRUE(file.replaceWithText(uuid + "|" + title + "|" + artist + "|" + tags));
+    return file;
+}
+
+juce::StringArray paths(const LibraryIndex& index)
+{
+    juce::StringArray out;
+    for (const auto& track : index.tracks())
+        out.add(track.file.getFullPathName());
+    return out;
+}
+
+const IndexedTrack* byUuid(const LibraryIndex& index, const juce::String& uuid)
+{
+    for (const auto& track : index.tracks())
+        if (track.uuid == uuid)
+            return &track;
+    return nullptr;
+}
+
+const std::atomic<bool> noCancel{false};
+} // namespace
+
+TEST(LibraryIndex, IndexScansNestedFoldersAndSorts)
+{
+    tiny::TempDir temp;
+    fake(temp.dir.getChildFile("b/deep/z.a3mkv"), "u3");
+    fake(temp.dir.getChildFile("a.a3mkv"), "u1");
+    fake(temp.dir.getChildFile("b/m.a3mkv"), "u2");
+    FakeReader fakeReader;
+    LibraryIndex index(fakeReader.reader());
+    index.addRoot(temp.dir);
+
+    ASSERT_TRUE(index.rescan(noCancel));
+    EXPECT_EQ(paths(index), (juce::StringArray{temp.dir.getChildFile("a.a3mkv").getFullPathName(),
+                                               temp.dir.getChildFile("b/deep/z.a3mkv").getFullPathName(),
+                                               temp.dir.getChildFile("b/m.a3mkv").getFullPathName()}));
+    EXPECT_EQ(index.tracks()[0].uuid, "u1");
+    EXPECT_GT(index.tracks()[0].size, 0);
+    EXPECT_GT(index.tracks()[0].mtimeMs, 0);
+}
+
+TEST(LibraryIndex, IgnoresOtherFiles)
+{
+    tiny::TempDir temp;
+    fake(temp.dir.getChildFile("track.a3mkv"), "u1");
+    fake(temp.dir.getChildFile("track.flac"), "x");
+    fake(temp.dir.getChildFile("notes.txt"), "x");
+    fake(temp.dir.getChildFile("track.a3mkv.part"), "x");
+    FakeReader fakeReader;
+    LibraryIndex index(fakeReader.reader());
+    index.addRoot(temp.dir);
+    ASSERT_TRUE(index.rescan(noCancel));
+    EXPECT_EQ(index.tracks().size(), 1u);
+    EXPECT_EQ(*fakeReader.calls, 1);
+}
+
+TEST(LibraryIndex, DoesNotFollowASymlinkLoop)
+{
+    tiny::TempDir temp;
+    fake(temp.dir.getChildFile("a/one.a3mkv"), "u1");
+    ASSERT_EQ(symlink(temp.dir.getFullPathName().toRawUTF8(),
+                      temp.dir.getChildFile("a/loop").getFullPathName().toRawUTF8()),
+              0);
+    ASSERT_EQ(symlink(temp.dir.getChildFile("a/one.a3mkv").getFullPathName().toRawUTF8(),
+                      temp.dir.getChildFile("link.a3mkv").getFullPathName().toRawUTF8()),
+              0);
+    FakeReader fakeReader;
+    LibraryIndex index(fakeReader.reader());
+    index.addRoot(temp.dir);
+    ASSERT_TRUE(index.rescan(noCancel));
+    EXPECT_EQ(paths(index), juce::StringArray{temp.dir.getChildFile("a/one.a3mkv").getFullPathName()});
+}
+
+TEST(LibraryIndex, StopsAtMaxFiles)
+{
+    tiny::TempDir temp;
+    for (int i = 0; i < 7; ++i)
+        fake(temp.dir.getChildFile("t" + juce::String(i) + ".a3mkv"), "u" + juce::String(i));
+    FakeReader fakeReader;
+    LibraryIndex index(fakeReader.reader());
+    index.setMaxFiles(5);
+    index.addRoot(temp.dir);
+    ASSERT_TRUE(index.rescan(noCancel));
+    EXPECT_EQ(index.tracks().size(), 5u);
+    EXPECT_TRUE(index.lastScanHitTheCap());
+    EXPECT_EQ(maxLibraryFiles, 20000);
+}
+
+TEST(LibraryIndex, CancelStopsTheScan)
+{
+    tiny::TempDir temp;
+    fake(temp.dir.getChildFile("one.a3mkv"), "u1");
+    FakeReader fakeReader;
+    LibraryIndex index(fakeReader.reader());
+    index.addRoot(temp.dir);
+    ASSERT_TRUE(index.rescan(noCancel));
+
+    fake(temp.dir.getChildFile("two.a3mkv"), "u2");
+    const std::atomic<bool> cancel{true};
+    EXPECT_FALSE(index.rescan(cancel));
+    EXPECT_EQ(index.tracks().size(), 1u) << "a cancelled scan changes nothing";
+}
+
+TEST(LibraryIndex, ZeroByteFileIsKeptAsUnreadable)
+{
+    tiny::TempDir temp;
+    ASSERT_TRUE(temp.dir.getChildFile("empty.a3mkv").create());
+    LibraryIndex index; // the real reader
+    index.addRoot(temp.dir);
+    ASSERT_TRUE(index.rescan(noCancel));
+    ASSERT_EQ(index.tracks().size(), 1u);
+    EXPECT_EQ(index.tracks()[0].info.status, a3t::Status::none);
+    EXPECT_EQ(statusText(index.tracks()[0]), "unreadable");
+    EXPECT_EQ(index.tracks()[0].info.title, "empty");
+}
+
+TEST(LibraryIndex, ReadsTitleArtistUuidAndTagsOfARealFile)
+{
+    tiny::TempDir temp;
+    tiny::Spec spec;
+    spec.stems = 1;
+    spec.seconds = 0.5;
+    spec.title = "Real";
+    const auto file = tiny::write(temp.dir, "real", spec);
+    const auto track = readIndexedTrack(file);
+    EXPECT_FALSE(track.uuid.isEmpty());
+    EXPECT_EQ(track.info.title, "Real");
+    EXPECT_EQ(track.info.artist, "Fixture");
+    EXPECT_EQ(track.info.status, a3t::Status::ok);
+    EXPECT_NEAR(track.info.lengthSeconds, 0.5, 0.01);
+    EXPECT_EQ(statusText(track), "ok");
+}
+
+TEST(LibraryIndex, UnchangedFileIsNotReadAgain)
+{
+    tiny::TempDir temp;
+    fake(temp.dir.getChildFile("one.a3mkv"), "u1");
+    const auto two = fake(temp.dir.getChildFile("two.a3mkv"), "u2");
+    FakeReader fakeReader;
+    LibraryIndex index(fakeReader.reader());
+    index.addRoot(temp.dir);
+    ASSERT_TRUE(index.rescan(noCancel));
+    EXPECT_EQ(*fakeReader.calls, 2);
+
+    ASSERT_TRUE(index.rescan(noCancel));
+    EXPECT_EQ(*fakeReader.calls, 2);
+
+    fake(two, "u2", "Changed title, so a new size");
+    ASSERT_TRUE(index.rescan(noCancel));
+    EXPECT_EQ(*fakeReader.calls, 3);
+    EXPECT_EQ(byUuid(index, "u2")->info.title, "Changed title, so a new size");
+}
+
+TEST(LibraryIndex, MovedFileIsFoundByUuid)
+{
+    tiny::TempDir temp;
+    const auto before = fake(temp.dir.getChildFile("old/place.a3mkv"), "moving", "Mover");
+    FakeReader fakeReader;
+    LibraryIndex index(fakeReader.reader());
+    index.addRoot(temp.dir);
+    ASSERT_TRUE(index.rescan(noCancel));
+
+    const auto after = temp.dir.getChildFile("new/place.a3mkv");
+    after.getParentDirectory().createDirectory();
+    ASSERT_TRUE(before.moveFileTo(after));
+    ASSERT_TRUE(index.rescan(noCancel));
+    ASSERT_EQ(index.tracks().size(), 1u) << "moved, not missing plus new";
+    EXPECT_EQ(index.tracks()[0].file, after);
+    EXPECT_FALSE(index.tracks()[0].missing);
+}
+
+TEST(LibraryIndex, DeletedFileIsMarkedMissingAndKept)
+{
+    tiny::TempDir temp;
+    fake(temp.dir.getChildFile("stays.a3mkv"), "u1");
+    const auto goes = fake(temp.dir.getChildFile("goes.a3mkv"), "u2", "Gone Title");
+    FakeReader fakeReader;
+    LibraryIndex index(fakeReader.reader());
+    index.addRoot(temp.dir);
+    ASSERT_TRUE(index.rescan(noCancel));
+    ASSERT_TRUE(goes.deleteFile());
+
+    ASSERT_TRUE(index.rescan(noCancel));
+    ASSERT_EQ(index.tracks().size(), 2u);
+    const auto* gone = byUuid(index, "u2");
+    ASSERT_NE(gone, nullptr);
+    EXPECT_TRUE(gone->missing);
+    EXPECT_EQ(gone->info.title, "Gone Title");
+    EXPECT_EQ(statusText(*gone), "missing");
+    EXPECT_FALSE(byUuid(index, "u1")->missing);
+}
+
+TEST(LibraryIndex, IndexSurvivesSaveAndLoad)
+{
+    tiny::TempDir temp;
+    const auto music = temp.dir.getChildFile("music");
+    fake(music.getChildFile("one.a3mkv"), "u1", juce::String::fromUTF8("Sch\xc3\xb6n"), "Artist", "deep,warm");
+    const auto gone = fake(music.getChildFile("two.a3mkv"), "u2", "Two");
+    FakeReader fakeReader;
+    LibraryIndex index(fakeReader.reader());
+    index.addRoot(music);
+    ASSERT_TRUE(index.rescan(noCancel));
+    ASSERT_TRUE(gone.deleteFile());
+    ASSERT_TRUE(index.rescan(noCancel));
+    Playlist playlist;
+    playlist.name = "Warmup";
+    playlist.entries.push_back(index.entryFor(0));
+    index.playlists.push_back(playlist);
+
+    const auto json = temp.dir.getChildFile("state/library.json");
+    juce::String error;
+    ASSERT_TRUE(index.save(json, error)) << error;
+    EXPECT_TRUE(json.getSiblingFile("playlists").getChildFile("Warmup.m3u8").existsAsFile());
+
+    LibraryIndex loaded(fakeReader.reader());
+    ASSERT_TRUE(loaded.load(json, error)) << error;
+    ASSERT_EQ(loaded.tracks().size(), index.tracks().size());
+    for (size_t i = 0; i < index.tracks().size(); ++i)
+    {
+        const auto& a = index.tracks()[i];
+        const auto& b = loaded.tracks()[i];
+        EXPECT_EQ(a.uuid, b.uuid);
+        EXPECT_EQ(a.file, b.file);
+        EXPECT_EQ(a.size, b.size);
+        EXPECT_EQ(a.mtimeMs, b.mtimeMs);
+        EXPECT_EQ(a.info.title, b.info.title);
+        EXPECT_EQ(a.info.artist, b.info.artist);
+        EXPECT_EQ(a.info.status, b.info.status);
+        EXPECT_EQ(a.tags, b.tags);
+        EXPECT_EQ(a.missing, b.missing);
+    }
+    EXPECT_EQ(loaded.roots(), juce::Array<juce::File>{music});
+    ASSERT_EQ(loaded.playlists.size(), 1u);
+    EXPECT_EQ(loaded.playlists[0].name, "Warmup");
+    EXPECT_EQ(loaded.playlists[0].entries[0].uuid, index.tracks()[0].uuid);
+
+    const auto calls = *fakeReader.calls;
+    ASSERT_TRUE(loaded.rescan(noCancel));
+    EXPECT_EQ(*fakeReader.calls, calls) << "a loaded index does not read unchanged files again";
+}
+
+TEST(LibraryIndex, AMissingIndexFileIsAnEmptyLibrary)
+{
+    tiny::TempDir temp;
+    LibraryIndex index;
+    juce::String error;
+    EXPECT_TRUE(index.load(temp.dir.getChildFile("none/library.json"), error)) << error;
+    EXPECT_TRUE(index.tracks().empty());
+}
+
+TEST(LibraryIndex, ACorruptIndexIsRefusedNotCrashed)
+{
+    tiny::TempDir temp;
+    const auto json = temp.dir.getChildFile("library.json");
+    const std::vector<std::string> bad{
+        "{\"version\":1,\"tracks\":[{\"path\":\"/a.a3mkv\"",                    // cut short
+        "[1,2,3]",                                                               // not an object
+        "{\"version\":2,\"tracks\":[]}",                                         // a newer index
+        "{\"version\":1,\"tracks\":[17]}",                                       // an entry that is no object
+        "{\"version\":1,\"tracks\":[{\"title\":\"no path\"}]}",                  // no path
+        "{\"version\":1,\"tracks\":[{\"path\":\"relative/x.a3mkv\"}]}",          // not absolute
+        "{\"version\":1,\"tracks\":\"many\"}",                                   // wrong type
+        "\xff\xfe garbage",
+    };
+    for (const auto& text : bad)
+    {
+        ASSERT_TRUE(json.replaceWithData(text.data(), text.size()));
+        LibraryIndex index;
+        juce::String error;
+        EXPECT_FALSE(index.load(json, error)) << text;
+        EXPECT_FALSE(error.isEmpty()) << text;
+        EXPECT_TRUE(index.tracks().empty()) << text;
+    }
+}
+
+TEST(LibraryIndex, AnIndexOverTheByteCapIsRefusedBeforeReading)
+{
+    tiny::TempDir temp;
+    const auto json = temp.dir.getChildFile("library.json");
+    {
+        juce::FileOutputStream out(json);
+        ASSERT_TRUE(out.openedOk());
+        out.setPosition(maxIndexBytes);
+        out.writeByte('}');
+    }
+    LibraryIndex index;
+    juce::String error;
+    EXPECT_FALSE(index.load(json, error));
+    EXPECT_TRUE(error.contains("large")) << error;
+}
+
+TEST(LibraryIndex, FindMatchesTitleArtistAndTags)
+{
+    tiny::TempDir temp;
+    fake(temp.dir.getChildFile("a.a3mkv"), "u1", "Humanoid", "Bec", "techno,dark");
+    fake(temp.dir.getChildFile("b.a3mkv"), "u2", "My Habit", "Aaron Hedges", "house");
+    fake(temp.dir.getChildFile("c.a3mkv"), "u3", "Damaio", "ENVY", "Dark Ambient");
+    FakeReader fakeReader;
+    LibraryIndex index(fakeReader.reader());
+    index.addRoot(temp.dir);
+    ASSERT_TRUE(index.rescan(noCancel));
+
+    EXPECT_EQ(index.find("humanoid"), std::vector<int>{0});
+    EXPECT_EQ(index.find("HEDGES"), std::vector<int>{1});
+    EXPECT_EQ(index.find("dark"), (std::vector<int>{0, 2}));
+    EXPECT_EQ(index.find("dark envy"), std::vector<int>{2}) << "every word must match";
+    EXPECT_EQ(index.find("  "), (std::vector<int>{0, 1, 2}));
+    EXPECT_TRUE(index.find("nothing like it").empty());
+}
+
+TEST(LibraryIndex, APlaylistKeepsOrderAndSurvivesAMove)
+{
+    tiny::TempDir temp;
+    const auto music = temp.dir.getChildFile("music");
+    const auto first = fake(music.getChildFile("a.a3mkv"), "ua", "A");
+    fake(music.getChildFile("b.a3mkv"), "ub", "B");
+    FakeReader fakeReader;
+    LibraryIndex index(fakeReader.reader());
+    index.addRoot(music);
+    ASSERT_TRUE(index.rescan(noCancel));
+
+    Playlist playlist;
+    playlist.name = "Set";
+    playlist.entries = {index.entryFor(1), index.entryFor(0)}; // B before A
+    index.playlists.push_back(playlist);
+    const auto json = temp.dir.getChildFile("library.json");
+    juce::String error;
+    ASSERT_TRUE(index.save(json, error)) << error;
+
+    const auto moved = music.getChildFile("sub/a-renamed.a3mkv");
+    moved.getParentDirectory().createDirectory();
+    ASSERT_TRUE(first.moveFileTo(moved));
+
+    LibraryIndex later(fakeReader.reader());
+    ASSERT_TRUE(later.load(json, error)) << error;
+    ASSERT_TRUE(later.rescan(noCancel));
+    ASSERT_EQ(later.playlists.size(), 1u);
+    const auto& entries = later.playlists[0].entries;
+    ASSERT_EQ(entries.size(), 2u);
+    EXPECT_EQ(later.tracks()[(size_t)later.resolve(entries[0])].uuid, "ub");
+    const auto a = later.resolve(entries[1]);
+    ASSERT_GE(a, 0);
+    EXPECT_EQ(later.tracks()[(size_t)a].file, moved) << "found by uuid at its new path";
+}
+
+TEST(LibraryIndex, AForeignEntryResolvesByPath)
+{
+    tiny::TempDir temp;
+    const auto file = fake(temp.dir.getChildFile("x.a3mkv"), "ux");
+    FakeReader fakeReader;
+    LibraryIndex index(fakeReader.reader());
+    index.addRoot(temp.dir);
+    ASSERT_TRUE(index.rescan(noCancel));
+    PlaylistEntry foreign;
+    foreign.path = file.getFullPathName();
+    EXPECT_EQ(index.resolve(foreign), 0);
+    foreign.path = temp.dir.getChildFile("y.a3mkv").getFullPathName();
+    EXPECT_EQ(index.resolve(foreign), -1);
+}
+
+TEST(LibraryIndex, PlaylistNamesThatAreNoFileNameAreRefused)
+{
+    EXPECT_TRUE(isValidPlaylistName("Warmup 2"));
+    EXPECT_FALSE(isValidPlaylistName(""));
+    EXPECT_FALSE(isValidPlaylistName("a/b"));
+    EXPECT_FALSE(isValidPlaylistName(".hidden"));
+    EXPECT_FALSE(isValidPlaylistName("line\nbreak"));
+
+    tiny::TempDir temp;
+    LibraryIndex index;
+    Playlist bad;
+    bad.name = "../escape";
+    index.playlists.push_back(bad);
+    juce::String error;
+    EXPECT_FALSE(index.save(temp.dir.getChildFile("library.json"), error));
+    EXPECT_FALSE(temp.dir.getChildFile("escape.m3u8").exists());
+}
+
+TEST(LibraryIndex, DefaultIndexFileIsInTheUsersShareFolder)
+{
+    EXPECT_TRUE(defaultIndexFile().getFullPathName().endsWith(".local/share/a3-tunes/library.json"));
+}
