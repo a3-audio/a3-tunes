@@ -4,6 +4,7 @@
 
 #include "EditorSession.h"
 #include "EventDocument.h"
+#include "EditorStyleFromPalette.h"
 #include "EventPanel.h"
 #include "LibraryIndex.h"
 #include "LibraryList.h"
@@ -11,6 +12,7 @@
 #include "SaveEvents.h"
 #include "SphereRec.h"
 #include "SphereView.h"
+#include "StemDirections.h"
 #include "TransportBar.h"
 #include "WaveformStrip.h"
 
@@ -173,7 +175,7 @@ public:
         if (document == nullptr)
             return;
         const auto beat = playheadBeat.value_or(std::numeric_limits<double>::lowest());
-        sphere.setPoses(stemPosesAt(document->events(), stemCount, beat));
+        sphere.setDirections(directionsAt(document->events(), stemCount, beat));
         panel.setShownWidth(a3t::poseAt(document->events(), panel.shownStem(), beat, {}).width);
         const auto index = document->selected();
         if (index < 0)
@@ -283,8 +285,9 @@ public:
     SaveBase saveBase;
     int stemCount = 0;
     std::optional<double> playheadBeat;
-    EventPanel panel;
-    SphereView sphere;
+    const EditorStyle editorStyle = editorStyleFromPalette(); // before the widgets that read it
+    EventPanel panel{editorStyle};
+    SphereView sphere{editorStyle};
     LibraryList library;
     juce::Label status;  // what happens now
     juce::Label problem; // the last thing that went wrong; a file's goes when the next track opens

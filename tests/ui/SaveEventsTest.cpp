@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/EditorSession.h"
 #include "EventDocument.h"
-#include "ui/EventPanel.h"
+#include "EventPanel.h"
 #include "ui/MainWindow.h"
 #include "ui/SaveEvents.h"
 #include "MessagePump.h"

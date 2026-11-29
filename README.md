@@ -253,7 +253,7 @@ this source tree's `tools/`.
 | Path | What |
 |---|---|
 | `third_party/a3-mkv-format` | the `.a3mkv` reader and writer (`a3t-read`, `a3t`) |
-| `third_party/a3-analysis` | tempo, bar phase, sections, waveform and the events file, shared with StemDeck |
+| `third_party/a3-analysis` | tempo, bar phase, sections, waveform and the events file, shared with StemDeck; the event editing core and the editor's panel (`a3-analysis-ui`); through it a3-library's sphere view (`SphereView`), which Tunes colours from its palette (`src/ui/EditorStyleFromPalette.h`) |
 
 Initialise them one by one, never `--recursive`: a3-analysis carries a3-mkv-format and a3-library
 itself, but a3-tunes adds a3-mkv-format first and so shares one copy. a3-analysis still needs its

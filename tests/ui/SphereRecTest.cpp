@@ -2,11 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "EventDocument.h"
 #include "ui/EditorSession.h"
-#include "ui/EventPanel.h"
+#include "EventPanel.h"
 #include "ui/MainWindow.h"
-#include "ui/Palette.h"
 #include "ui/SphereRec.h"
-#include "ui/SphereView.h"
+#include "SphereView.h"
 #include "ui/WaveformStrip.h"
 #include "MessagePump.h"
 #include "TinyA3mkv.h"
@@ -193,79 +192,9 @@ TEST(SphereRec, WidthWhilePausedWithoutAWidthSetCreatesOne)
     EXPECT_EQ(event.width, 200.0);
 }
 
-TEST(SphereRec, RecOffDoesNotEdit)
-{
-    SphereView view;
-    view.setBounds(0, 0, 400, 440);
-    int calls = 0;
-    view.onBlob = [&calls](SphereView::Blob, SphereView::Direction) { ++calls; };
-    const auto centre = view.sphereArea().getCentre();
-    view.dragBlob(SphereView::Blob::down, centre);
-    view.dragBlob(SphereView::Blob::move, centre.translated(10.0f, 0.0f));
-    view.dragBlob(SphereView::Blob::up, centre.translated(10.0f, 0.0f));
-    EXPECT_EQ(calls, 0);
-
-    view.setRecArmed(true);
-    view.dragBlob(SphereView::Blob::down, centre);
-    view.dragBlob(SphereView::Blob::move, centre.translated(10.0f, 0.0f));
-    view.dragBlob(SphereView::Blob::up, centre.translated(10.0f, 0.0f));
-    EXPECT_EQ(calls, 3);
-}
-
-TEST(SphereRec, TheBlobLandsWhereItIsDrawn)
-{
-    SphereView view;
-    view.setBounds(0, 0, 400, 440);
-    view.setPoses({{0.0, 0.0, 60.0}});
-    view.setSelectedStem(0);
-    for (const auto shown : {SphereView::View::top, SphereView::View::side, SphereView::View::tilt})
-    {
-        view.setView(shown);
-        for (const auto& [azimuth, elevation] : std::vector<std::pair<double, double>>{{30.0, 20.0}, {-120.0, 45.0}})
-        {
-            if (shown == SphereView::View::side && azimuth > 0.0)
-                continue; // a stem straight ahead counts as on the right, the near half
-            if (shown == SphereView::View::tilt && std::abs(azimuth) > 90.0)
-                continue; // the blob stays on the half the stem is on: the front
-            const auto found = view.directionAt(view.pointOf(azimuth, elevation));
-            EXPECT_NEAR(found.azimuth, azimuth, 0.5) << (int)shown;
-            EXPECT_NEAR(found.elevation, elevation, 0.5) << (int)shown;
-        }
-    }
-}
-
-TEST(SphereRec, PanelRecIsRedWhenArmedAndSnapDefaultsOff)
-{
-    EventDocument doc({});
-    EventPanel panel;
-    panel.setDocument(&doc, true);
-    panel.setBounds(0, 0, 640, 400);
-    EXPECT_FALSE(panel.recArmed());
-    EXPECT_FALSE(panel.snapDivision().has_value());
-
-    bool told = false;
-    panel.onRecChanged = [&told](bool armed) { told = armed; };
-    panel.pressRec();
-    EXPECT_TRUE(panel.recArmed());
-    EXPECT_TRUE(told);
-    const auto image = panel.createComponentSnapshot(panel.getLocalBounds(), false, 1.0f);
-    const auto area = panel.recArea();
-    ASSERT_FALSE(area.isEmpty());
-    const auto colour = image.getPixelAt(area.getX() + 3, area.getCentreY());
-    EXPECT_LT(std::abs(colour.getRed() - palette::rec.getRed()) + std::abs(colour.getGreen() - palette::rec.getGreen())
-                  + std::abs(colour.getBlue() - palette::rec.getBlue()),
-              40)
-        << colour.toDisplayString(false).toStdString();
-
-    std::optional<double> snap;
-    panel.onSnapChanged = [&snap](std::optional<double> division) { snap = division; };
-    panel.chooseSnap(0.5);
-    EXPECT_EQ(panel.snapDivision(), std::optional<double>(0.5));
-    EXPECT_EQ(snap, std::optional<double>(0.5));
-    EXPECT_EQ(EventPanel::snapChoices(), (std::vector<double>{1.0, 0.5, 0.25}));
-    panel.chooseSnap(std::nullopt);
-    EXPECT_FALSE(panel.snapDivision().has_value());
-}
+// RecOffDoesNotEdit and TheBlobLandsWhereItIsDrawn moved with SphereView to a3-library
+// (tests/spatial/SphereView.cpp), PanelRecIsRedWhenArmedAndSnapDefaultsOff with EventPanel to
+// a3-analysis (tests/ui/EventPanel.cpp).
 
 TEST(SphereRec, ArmedWindowDragWithoutSelectionAddsASetpos)
 {
