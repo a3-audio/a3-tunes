@@ -41,10 +41,18 @@ juce::String refusalFor(const a3t::OpenResult& open)
     return {};
 }
 
+FileStamp stampOf(const juce::File& file)
+{
+    if (!file.existsAsFile())
+        return {};
+    return {file.getSize(), file.getLastModificationTime().toMilliseconds()};
+}
+
 LoadResult loadTrack(const juce::File& file)
 {
     auto track = std::make_shared<LoadedTrack>();
     track->file = file;
+    track->stamp = stampOf(file);
     track->open = a3t::openTrackWithSidecar(file);
     if (auto refusal = refusalFor(track->open); refusal.isNotEmpty())
         return {nullptr, refusal};

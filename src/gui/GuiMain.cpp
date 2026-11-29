@@ -37,7 +37,7 @@ public:
         const auto index = options->index != juce::File() ? options->index : defaultIndexFile();
         window = std::make_unique<MainWindow>(options->library, index);
         window->onStatus = [](const juce::String& text) { std::cout << "a3tunes-gui: " << text << std::endl; };
-        window->onCloseRequested = [this] { systemRequestedQuit(); };
+        window->onCloseRequested = [] { quit(); };
         window->showOnDesktop();
 
         if (options->open != juce::File())
@@ -52,6 +52,14 @@ public:
             return startTimer(screenshotPollMs);
         }
         openAudio();
+    }
+
+    // A quit from the system (or the close button) asks about unsaved edits first.
+    void systemRequestedQuit() override
+    {
+        if (window == nullptr)
+            return quit();
+        window->closeButtonPressed();
     }
 
     void shutdown() override

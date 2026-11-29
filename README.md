@@ -156,7 +156,7 @@ dragging rows onto a playlist adds them. A corrupt index is not overwritten: the
 original alone (the Stems/Original buttons). Rows are named "Stem 1" to "Stem 4" and "Original", the titles
 the writer gives the file's tracks; stems have no fixed function, so the stem labels in `a3t.json` (which the
 conversion filled with names such as `low` or `vocals`) are not shown. Colours go by the stem's number. A file without a stored waveform gets one computed in memory
-when it opens (the code of `add-waveform`); the GUI never writes to an `.a3mkv`. Space plays and pauses, a
+when it opens (the code of `add-waveform`); the GUI writes to an `.a3mkv` only when you save its events (below). Space plays and pauses, a
 click in the strip seeks, the mouse wheel zooms.
 
 **Events (editor, first part).** Under the strip, on the left, the event panel edits the selected event
@@ -168,7 +168,15 @@ the playhead's nearest beat; Delete event, Undo and Redo (500 steps). The values
 and an edit makes a prepared event a hand one, as StemDeck does. A file without a beat grid cannot be
 edited (events are in beats), and the panel says so. On the right, the sphere shows every stem at the
 playhead, from the top, the side or tilted; the selected stem is ringed, its path a dashed trail.
-**Edits are not saved yet**: closing the window or opening another track drops them.
+**Saving.** Ctrl+S writes the events into the file; Ctrl+Z undoes, Ctrl+Shift+Z (or Ctrl+Y) redoes.
+**It rewrites the file**, as `a3t merge` and `add-waveform` do (`a3t::rewriteMetadata`): `a3t.json` is read
+again from the file, only its events change and its revision goes up by one; the audio tracks and every
+other attachment are copied packet for packet into a temporary file beside it, which is verified and renamed
+over the original. A failure leaves the file untouched and no temporary behind. A save is refused, and the
+edits stay, when the file changed on disk since it was opened (size or modification time; open it again),
+when the rig's sidecar was shown with the events (merge it with `a3t merge` first), or when the file holds
+more than the reader keeps (it would be cut). Opening another track or closing the window with unsaved edits
+asks first: Save, Discard or Cancel. Make a copy of the library before the first save.
 
 **3D REC.** The red "3D REC" key in the panel (or the R key) arms it. Then a press and drag in the
 sphere is the blob:
@@ -190,7 +198,7 @@ views keep it on the half the stem is on. Without REC the sphere only shows.
 pipewire-jack, at 44.1 kHz. Without a JACK server the window works, silent, and the status line says why.
 
 Known limits of this version:
-- Event edits are not saved, there is no binaural or speaker output, no stem separation from
+- There is no binaural or speaker output, no stem separation from
   the GUI (use `a3tunes prepare`), no tag editing.
 - Memory: decoded tracks are held as float, only those of the active mode. A mode switch decodes the other
   set while the first plays, so for a moment both are held. A track whose larger set would need more than

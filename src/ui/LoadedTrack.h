@@ -22,11 +22,24 @@ constexpr int previewMaxChannels = 2;
 // largest int64 when that does not fit or `frames` is negative, so the result never wraps.
 juce::int64 previewBytes(juce::int64 frames, int channels, int tracks);
 
+// What a file was when it was read: a save refuses when it is no longer that (someone else wrote it).
+struct FileStamp
+{
+    juce::int64 size = -1;
+    juce::int64 modifiedMs = 0;
+
+    bool operator==(const FileStamp& other) const { return size == other.size && modifiedMs == other.modifiedMs; }
+    bool operator!=(const FileStamp& other) const { return !(*this == other); }
+};
+
+FileStamp stampOf(const juce::File&);
+
 // What the editor knows about an open file, read once through the capped readers. Immutable
 // once loaded, so the strip, the engine and a loader thread can share it.
 struct LoadedTrack
 {
     juce::File file;
+    FileStamp stamp;                       // taken before the file was read
     a3t::OpenResult open;                  // status damaged: the original still plays, data is empty
     std::optional<a3t::Waveform> waveform; // none: the strip says so
     std::vector<a3t::Event> events;        // sorted as a3t::EventList sorts
