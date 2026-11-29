@@ -81,7 +81,8 @@ add_test(NAME a3tunes-tests COMMAND a3tunes-tests)
 if(A3TUNES_GUI)
     add_library(a3tunes-ui STATIC src/ui/GuiOptions.cpp src/ui/MainWindow.cpp src/ui/LoadedTrack.cpp
         src/ui/StripModel.cpp src/ui/WaveformStrip.cpp src/ui/TrackAudio.cpp src/ui/PlaybackEngine.cpp
-        src/ui/LibraryIndex.cpp src/ui/LibraryList.cpp src/ui/EditorSession.cpp src/ui/TransportBar.cpp)
+        src/ui/LibraryIndex.cpp src/ui/LibraryList.cpp src/ui/EditorSession.cpp src/ui/TransportBar.cpp
+        src/ui/EventDocument.cpp)
     target_include_directories(a3tunes-ui PUBLIC src)
     target_link_libraries(a3tunes-ui PUBLIC a3tunes-juce a3tunes-waveform a3-analysis a3t-read)
 
@@ -94,7 +95,8 @@ if(A3TUNES_GUI)
         tests/ui/StripModelTest.cpp tests/ui/WaveformStripTest.cpp
         tests/ui/TrackAudioTest.cpp tests/ui/PlaybackEngineTest.cpp
         tests/ui/LibraryIndexTest.cpp tests/ui/LibraryListTest.cpp
-        tests/ui/EditorSessionTest.cpp tests/ui/TransportBarTest.cpp tests/ui/MainWindowFlowTest.cpp)
+        tests/ui/EditorSessionTest.cpp tests/ui/TransportBarTest.cpp tests/ui/MainWindowFlowTest.cpp
+        tests/ui/EventDocumentTest.cpp)
     target_include_directories(a3tunes-gui-tests PRIVATE tests/ui tests)
     target_link_libraries(a3tunes-gui-tests PRIVATE a3tunes-ui a3t GTest::gtest)
     add_test(NAME a3tunes-gui-tests COMMAND a3tunes-gui-tests)
