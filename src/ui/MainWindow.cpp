@@ -3,13 +3,17 @@
 #include "MainWindow.h"
 
 #include "EditorSession.h"
+#include "EventDocument.h"
+#include "EventPanel.h"
 #include "LibraryIndex.h"
 #include "LibraryList.h"
 #include "Palette.h"
+#include "SphereView.h"
 #include "TransportBar.h"
 #include "WaveformStrip.h"
 
 #include <atomic>
+#include <limits>
 #include <set>
 #include <thread>
 
@@ -18,7 +22,9 @@ namespace
 constexpr int minimumWidth = 900, minimumHeight = 560;
 constexpr int refreshHz = 30;
 // Shares of the content's own size.
-constexpr float stripHeightShare = 0.36f;  // of what the transport and the status line leave
+constexpr float stripHeightShare = 0.3f;   // of what the transport and the status line leave
+constexpr float editorHeightShare = 0.42f; // of the same: the panel and the sphere
+constexpr float panelWidthShare = 0.55f;   // of the editor row; the sphere takes the rest (mockup A: 1.2 : 1)
 constexpr float lineHeightPerFont = 1.7f;  // of the default font's height
 constexpr float transportLines = 2.2f;     // in line heights
 
@@ -45,6 +51,8 @@ public:
         problem.setJustificationType(juce::Justification::centredRight);
         addAndMakeVisible(transport);
         addAndMakeVisible(strip);
+        addAndMakeVisible(panel);
+        addAndMakeVisible(sphere);
         addAndMakeVisible(library);
         addAndMakeVisible(status);
         addAndMakeVisible(problem);
@@ -92,10 +100,49 @@ public:
 
     void showTrack(std::shared_ptr<const LoadedTrack> track)
     {
-        strip.setTrack(std::move(track));
+        strip.setTrack(track);
         strip.setMode(session.mode());
+        showEvents(*track);
         transport.setEnabledForTrack(true);
         refreshTransport();
+    }
+
+    // A new document for the track's events; the last one's edits are dropped (saving is plan 6b).
+    void showEvents(const LoadedTrack& track)
+    {
+        document = std::make_unique<EventDocument>(track.events);
+        stemCount = track.stemCount();
+        const auto& data = track.open.data;
+        panel.setDocument(document.get(), beatToSeconds(data, 0.0).has_value());
+        panel.setBeatsPerBar(data.analysis.grid ? data.analysis.grid->beatsPerBar : 4);
+        strip.setEvents(document->events());
+        refreshEditor();
+    }
+
+    // The sphere at the playhead and the selection, after any change of either.
+    void refreshEditor()
+    {
+        if (document == nullptr)
+            return;
+        const auto beat = playheadBeat.value_or(std::numeric_limits<double>::lowest());
+        sphere.setPoses(stemPosesAt(document->events(), stemCount, beat));
+        const auto index = document->selected();
+        if (index < 0)
+        {
+            sphere.setSelectedStem(-1);
+            sphere.setTrail({});
+            return;
+        }
+        const auto& event = document->events()[(size_t)index];
+        sphere.setSelectedStem(event.stem);
+        std::vector<SphereView::Direction> trail;
+        if (event.type == a3t::EventType::setpos && !event.path.empty())
+        {
+            trail.push_back({event.azimuth, event.elevation});
+            for (const auto& point : event.path)
+                trail.push_back({point.azimuth, point.elevation});
+        }
+        sphere.setTrail(std::move(trail));
     }
 
     // An empty text clears a file's problem; a device problem stays, as the device stays unusable.
@@ -125,6 +172,9 @@ public:
                                 ? (double)track->open.layout.lengthFrames / track->open.layout.sampleRate
                                 : 0.0;
         strip.setPlayheadSeconds(seconds);
+        playheadBeat = track != nullptr ? secondsToBeat(track->open.data, seconds) : std::nullopt;
+        panel.setPlayheadBeat(playheadBeat);
+        refreshEditor();
         transport.setPosition(seconds, length, track != nullptr ? barBeatText(track->open.data, seconds) : "-");
         transport.setPlaying(engine.playing());
         engine.releaseRetired();
@@ -148,7 +198,11 @@ public:
         auto statusArea = area.removeFromBottom(line);
         problem.setBounds(statusArea.removeFromRight(problem.getText().isEmpty() ? 0 : statusArea.getWidth() / 2));
         status.setBounds(statusArea);
-        strip.setBounds(area.removeFromTop(juce::roundToInt((float)area.getHeight() * stripHeightShare)));
+        const auto height = (float)area.getHeight();
+        strip.setBounds(area.removeFromTop(juce::roundToInt(height * stripHeightShare)));
+        auto editor = area.removeFromTop(juce::roundToInt(height * editorHeightShare));
+        panel.setBounds(editor.removeFromLeft(juce::roundToInt((float)editor.getWidth() * panelWidthShare)));
+        sphere.setBounds(editor);
         library.setBounds(area);
     }
 
@@ -161,6 +215,11 @@ public:
     EditorSession session;
     TransportBar transport;
     WaveformStrip strip;
+    std::unique_ptr<EventDocument> document;
+    int stemCount = 0;
+    std::optional<double> playheadBeat;
+    EventPanel panel;
+    SphereView sphere;
     LibraryList library;
     juce::Label status;  // what happens now
     juce::Label problem; // the last thing that went wrong; a file's goes when the next track opens
@@ -179,6 +238,18 @@ private:
             refreshTransport();
         };
         session.onProgress = [this](const juce::String& text) { showStatus(text); };
+        strip.onSelectEvent = [this](int index) {
+            if (document == nullptr)
+                return;
+            document->select(index);
+            panel.refresh();
+            refreshEditor();
+        };
+        panel.onEdited = [this] {
+            strip.setEvents(document->events());
+            strip.setSelectedEvent(document->selected());
+            refreshEditor();
+        };
     }
 
     void timerCallback() override { refreshTransport(); }
@@ -370,6 +441,21 @@ bool MainWindow::idle() const
 WaveformStrip& MainWindow::strip()
 {
     return content->strip;
+}
+
+EventPanel& MainWindow::eventPanel()
+{
+    return content->panel;
+}
+
+SphereView& MainWindow::sphere()
+{
+    return content->sphere;
+}
+
+EventDocument* MainWindow::document()
+{
+    return content->document.get();
 }
 
 LibraryList& MainWindow::library()

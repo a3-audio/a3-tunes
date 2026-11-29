@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Raphael Eismann
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "ui/EventPanel.h"
 #include "ui/MainWindow.h"
+#include "ui/SphereView.h"
 #include "ui/WaveformStrip.h"
 #include "TinyA3mkv.h"
 #include "UiTestImages.h"
@@ -62,4 +64,64 @@ TEST(MainWindow, ACorruptIndexIsKeptAndNamedInTheStatusLine)
         EXPECT_TRUE(window.status().contains("library.json")) << window.status();
     }
     EXPECT_EQ(index.loadFileAsString(), "{ not json") << "a corrupt index is not overwritten";
+}
+
+namespace
+{
+std::shared_ptr<const LoadedTrack> trackWith(const tiny::TempDir& temp, std::vector<a3t::Event> events, bool grid = true)
+{
+    tiny::Spec spec;
+    spec.events = std::move(events);
+    spec.grid = grid;
+    const auto loaded = loadTrack(tiny::write(temp.dir, grid ? "edit" : "nogrid", spec));
+    EXPECT_NE(loaded.track, nullptr) << loaded.error;
+    return loaded.track;
+}
+} // namespace
+
+TEST(MainWindow, TheEditorSitsUnderTheStripPanelLeftSphereRight)
+{
+    tiny::TempDir temp;
+    MainWindow window(temp.dir, indexIn(temp));
+    window.showTrack(trackWith(temp, {}));
+    const auto strip = window.strip().getBounds(), panel = window.eventPanel().getBounds(),
+               sphere = window.sphere().getBounds();
+    ASSERT_FALSE(panel.isEmpty());
+    ASSERT_FALSE(sphere.isEmpty());
+    EXPECT_GE(panel.getY(), strip.getBottom());
+    EXPECT_EQ(sphere.getY(), panel.getY());
+    EXPECT_GE(sphere.getX(), panel.getRight());
+}
+
+TEST(MainWindow, SelectingAMarkerSelectsTheDocumentEvent)
+{
+    tiny::TempDir temp;
+    MainWindow window(temp.dir, indexIn(temp));
+    window.showTrack(trackWith(temp, {tiny::shot(1, 2.0)})); // stem 2 at 1.5 s
+    ASSERT_NE(window.document(), nullptr);
+    EXPECT_FALSE(window.eventPanel().canEdit());
+
+    auto& strip = window.strip();
+    strip.clickAt({strip.xForSeconds(1.5), (float)strip.rowArea(1).getCentreY()});
+    EXPECT_EQ(window.document()->selected(), 0);
+    EXPECT_TRUE(window.eventPanel().canEdit());
+    EXPECT_EQ(window.sphere().selectedStemShown(), 1);
+
+    // An edit in the panel reaches the strip: the marker moves with the event.
+    window.eventPanel().enterBeat("4"); // 2.5 s
+    EXPECT_EQ(window.document()->events()[0].beat, 4.0);
+    EXPECT_EQ(strip.selectedEvent(), 0);
+    int hit = -1;
+    strip.onSelectEvent = [&hit](int i) { hit = i; };
+    strip.clickAt({strip.xForSeconds(2.5), (float)strip.rowArea(1).getCentreY()});
+    EXPECT_EQ(hit, 0);
+}
+
+TEST(MainWindow, WithoutAGridThePanelSaysWhy)
+{
+    tiny::TempDir temp;
+    MainWindow window(temp.dir, indexIn(temp));
+    window.showTrack(trackWith(temp, {tiny::shot(0, 2.0)}, false));
+    EXPECT_TRUE(window.eventPanel().reason().contains("grid")) << window.eventPanel().reason();
+    EXPECT_FALSE(window.eventPanel().canAdd());
 }

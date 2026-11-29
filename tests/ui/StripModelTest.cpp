@@ -137,3 +137,22 @@ TEST(StripModel, RowNamesAreNeutral)
     EXPECT_EQ(rowName(1), "Stem 1");
     EXPECT_EQ(rowName(4), "Stem 4");
 }
+
+// StemDeck's marker glyphs (EventMarkerLayout): the pad letters, an orbit by its direction.
+TEST(StripModel, ShotGlyphsAreStemDecks)
+{
+    a3t::Event e;
+    e.type = a3t::EventType::shot;
+    e.shape = a3t::Shape::orbit;
+    EXPECT_EQ(shotGlyph(e), ">");
+    e.reversed = true;
+    EXPECT_EQ(shotGlyph(e), "<");
+    e.shape = a3t::Shape::ping;
+    EXPECT_EQ(shotGlyph(e), "C");
+    e.shape = a3t::Shape::rise;
+    EXPECT_EQ(shotGlyph(e), "R");
+    e.shape = a3t::Shape::scat;
+    EXPECT_EQ(shotGlyph(e), "S");
+    e.type = a3t::EventType::setpos;
+    EXPECT_EQ(shotGlyph(e), "") << "StemDeck draws glyphs for shots only";
+}

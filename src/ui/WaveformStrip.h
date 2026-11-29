@@ -11,7 +11,8 @@
 #include <functional>
 #include <memory>
 
-// The track's waveform rows around a fixed playhead: one row per stem with its event markers, or
+// The track's waveform rows around a fixed playhead: one row per stem with its event markers (a
+// shot's with StemDeck's glyph; the selected event's path as a span up to its last point), or
 // the original alone. A click seeks, a click on a marker selects it, the wheel zooms. Reads the
 // stored waveform (no decoding); a file without one says "no waveform" in every row.
 class WaveformStrip : public juce::Component
@@ -19,7 +20,10 @@ class WaveformStrip : public juce::Component
 public:
     WaveformStrip();
 
+    // The track's events show until setEvents replaces them (the editor's document).
     void setTrack(std::shared_ptr<const LoadedTrack>);
+    // Sorted as a3t sorts them; the selection stays if it is still in range.
+    void setEvents(std::vector<a3t::Event>);
     void setMode(StripMode);
     StripMode mode() const { return stripMode; }
     void setPlayheadSeconds(double);
@@ -59,6 +63,7 @@ private:
     void paintLabels(juce::Graphics&) const;
     void paintPeaks(juce::Graphics&, int row) const;
     void paintMarkers(juce::Graphics&, int row) const;
+    void paintPathSpan(juce::Graphics&, int row) const;
 
     std::shared_ptr<const LoadedTrack> track;
     StripMode stripMode = StripMode::stems;
@@ -69,6 +74,7 @@ private:
     // Built when the track or mode changes, so paint allocates nothing of its own.
     std::vector<int> rows;              // audio track per row
     std::vector<juce::String> rowNames; // label per row
+    std::vector<a3t::Event> events;
     std::vector<double> eventSeconds;   // per event; NaN without a grid
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(WaveformStrip)

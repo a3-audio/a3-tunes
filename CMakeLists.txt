@@ -79,12 +79,20 @@ add_dependencies(a3tunes-tests a3tunes)
 add_test(NAME a3tunes-tests COMMAND a3tunes-tests)
 
 if(A3TUNES_GUI)
+    # a3-library's sphere view (StemViewer, its a3-spatial-view target), compiled here from the copy
+    # a3-analysis pins, as a3-analysis compiles the laws beside it: adding a3-library itself would
+    # need its IEM submodule and JACK, which the view does not use. Rounded as a3-library rounds it.
+    set(A3TUNES_LIBRARY_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/a3-analysis/third_party/a3-library)
+    add_library(a3tunes-spatial-view STATIC ${A3TUNES_LIBRARY_DIR}/src/a3-spatial/StemViewer.cpp)
+    target_link_libraries(a3tunes-spatial-view PUBLIC a3tunes-juce a3-analysis)
+    target_compile_options(a3tunes-spatial-view PRIVATE -ffp-contract=off)
+
     add_library(a3tunes-ui STATIC src/ui/GuiOptions.cpp src/ui/MainWindow.cpp src/ui/LoadedTrack.cpp
         src/ui/StripModel.cpp src/ui/WaveformStrip.cpp src/ui/TrackAudio.cpp src/ui/PlaybackEngine.cpp
         src/ui/LibraryIndex.cpp src/ui/LibraryList.cpp src/ui/EditorSession.cpp src/ui/TransportBar.cpp
-        src/ui/EventDocument.cpp src/ui/EventPanel.cpp)
+        src/ui/EventDocument.cpp src/ui/EventPanel.cpp src/ui/SphereView.cpp)
     target_include_directories(a3tunes-ui PUBLIC src)
-    target_link_libraries(a3tunes-ui PUBLIC a3tunes-juce a3tunes-waveform a3-analysis a3t-read)
+    target_link_libraries(a3tunes-ui PUBLIC a3tunes-juce a3tunes-waveform a3-analysis a3t-read a3tunes-spatial-view)
 
     add_executable(a3tunes-gui src/gui/GuiMain.cpp)
     target_link_libraries(a3tunes-gui PRIVATE a3tunes-ui)
@@ -97,7 +105,7 @@ if(A3TUNES_GUI)
         tests/ui/LibraryIndexTest.cpp tests/ui/LibraryListTest.cpp
         tests/ui/EditorSessionTest.cpp tests/ui/TransportBarTest.cpp tests/ui/MainWindowFlowTest.cpp
         tests/ui/EventDocumentTest.cpp tests/ui/EventDocumentUndoTest.cpp
-        tests/ui/EventPanelTest.cpp)
+        tests/ui/EventPanelTest.cpp tests/ui/SphereViewTest.cpp)
     target_include_directories(a3tunes-gui-tests PRIVATE tests/ui tests)
     target_link_libraries(a3tunes-gui-tests PRIVATE a3tunes-ui a3t GTest::gtest)
     add_test(NAME a3tunes-gui-tests COMMAND a3tunes-gui-tests)

@@ -159,12 +159,23 @@ conversion filled with names such as `low` or `vocals`) are not shown. Colours g
 when it opens (the code of `add-waveform`); the GUI never writes to an `.a3mkv`. Space plays and pauses, a
 click in the strip seeks, the mouse wheel zooms.
 
+**Events (editor, first part).** Under the strip, on the left, the event panel edits the selected event
+(click its marker): stem, beat (typed, or nudged by a bar or a beat), ACTIVE, and per type a shot's shape
+(ORBIT, CROSS, RISE, SCAT; CROSS is stored as `ping`), length (1/4 to 8 bars), tempo (x1/4 to x4),
+direction and seed, a Pos set's azimuth and elevation, a Width set's width, and the path (Delete path
+removes all of it). "+ Shot", "+ Pos set", "+ Pos reset", "+ Width set", "+ Width reset" add an event on
+the playhead's nearest beat; Delete event, Undo and Redo (500 steps). The values and steps are StemDeck's,
+and an edit makes a prepared event a hand one, as StemDeck does. A file without a beat grid cannot be
+edited (events are in beats), and the panel says so. On the right, the sphere shows every stem at the
+playhead, from the top, the side or tilted; the selected stem is ringed, its path a dashed trail.
+**Edits are not saved yet**: closing the window or opening another track drops them.
+
 **Sound.** Stems are summed to stereo (or the original plays alone) and go out through JACK, i.e.
 pipewire-jack, at 44.1 kHz. Without a JACK server the window works, silent, and the status line says why.
 
 Known limits of this version:
-- No event editing, no 3D (no sphere, no binaural or speaker output), no stem separation from the GUI
-  (use `a3tunes prepare`), no tag editing.
+- Event edits are not saved, there is no 3D REC and no binaural or speaker output, no stem separation from
+  the GUI (use `a3tunes prepare`), no tag editing.
 - Memory: decoded tracks are held as float, only those of the active mode. A mode switch decodes the other
   set while the first plays, so for a moment both are held. A track whose larger set would need more than
   1.5 GiB (`previewBudgetBytes` in `src/ui/LoadedTrack.h`; about 19 minutes of four stereo stems) is refused

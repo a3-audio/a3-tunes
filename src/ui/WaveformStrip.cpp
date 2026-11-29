@@ -17,6 +17,8 @@ constexpr float markerWidthShare = 0.004f;
 constexpr float hitReachShare = 0.012f; // of the wave area's width: a marker's click reach
 constexpr float peakHeightShare = 0.92f;
 constexpr float textHeightShare = 0.28f; // of a row
+constexpr float glyphHeightShare = 0.3f;  // of a row
+constexpr float pathSpanHeightShare = 0.22f, pathSpanAlpha = 0.35f; // as the mockup's orange span
 } // namespace
 
 WaveformStrip::WaveformStrip()
@@ -28,12 +30,21 @@ void WaveformStrip::setTrack(std::shared_ptr<const LoadedTrack> newTrack)
 {
     track = std::move(newTrack);
     selected = -1;
-    eventSeconds.clear();
-    if (track != nullptr)
-        for (const auto& event : track->events)
-            eventSeconds.push_back(beatToSeconds(track->open.data, event.beat)
-                                       .value_or(std::numeric_limits<double>::quiet_NaN()));
+    setEvents(track != nullptr ? track->events : std::vector<a3t::Event>{});
     rebuildRows();
+}
+
+void WaveformStrip::setEvents(std::vector<a3t::Event> newEvents)
+{
+    events = std::move(newEvents);
+    eventSeconds.clear();
+    for (const auto& event : events)
+        eventSeconds.push_back(track != nullptr ? beatToSeconds(track->open.data, event.beat)
+                                                      .value_or(std::numeric_limits<double>::quiet_NaN())
+                                                : std::numeric_limits<double>::quiet_NaN());
+    if (selected >= (int)events.size())
+        selected = -1;
+    repaint();
 }
 
 void WaveformStrip::setMode(StripMode mode)
@@ -74,7 +85,7 @@ void WaveformStrip::zoomBy(float wheelDelta)
 
 void WaveformStrip::setSelectedEvent(int index)
 {
-    const auto count = track != nullptr ? (int)track->events.size() : 0;
+    const auto count = (int)events.size();
     selected = index >= 0 && index < count ? index : -1;
     repaint();
 }
@@ -156,7 +167,10 @@ void WaveformStrip::paint(juce::Graphics& g)
     {
         paintPeaks(g, row);
         if (stripMode == StripMode::stems)
+        {
+            paintPathSpan(g, row);
             paintMarkers(g, row);
+        }
         g.setColour(palette::outline);
         g.drawHorizontalLine(rowArea(row).getBottom() - 1, 0.0f, (float)getWidth());
     }
@@ -215,17 +229,41 @@ void WaveformStrip::paintMarkers(juce::Graphics& g, int row) const
     const auto area = rowArea(row).getIntersection(waveArea());
     const auto width = std::max(2.0f, (float)area.getWidth() * markerWidthShare);
     const auto height = (float)area.getHeight() * markerHeightShare;
-    for (size_t i = 0; i < track->events.size(); ++i)
+    g.setFont(juce::FontOptions((float)area.getHeight() * glyphHeightShare, juce::Font::bold));
+    for (size_t i = 0; i < events.size(); ++i)
     {
-        if (track->events[i].stem != stem || !std::isfinite(eventSeconds[i]))
+        if (events[i].stem != stem || !std::isfinite(eventSeconds[i]))
             continue;
         const auto x = xForSeconds(eventSeconds[i]);
         if (x + width < (float)area.getX() || x - width > (float)area.getRight())
             continue;
         g.setColour((int)i == selected ? palette::selected : palette::marker);
-        g.fillRect(juce::Rectangle<float>(x - width * 0.5f, (float)area.getCentreY() - height * 0.5f, width, height)
-                       .getIntersection(area.toFloat()));
+        const auto top = (float)area.getCentreY() - height * 0.5f;
+        g.fillRect(juce::Rectangle<float>(x - width * 0.5f, top, width, height).getIntersection(area.toFloat()));
+        const auto glyph = shotGlyph(events[i]);
+        if (glyph.isNotEmpty())
+            g.drawText(glyph, juce::Rectangle<float>(x + width, top, height * 0.5f, height * 0.4f),
+                       juce::Justification::centredLeft, false);
     }
+}
+
+// The selected position or width event's path, from the event to its last point: where it moves.
+void WaveformStrip::paintPathSpan(juce::Graphics& g, int row) const
+{
+    if (selected < 0 || events[(size_t)selected].stem != rows[(size_t)row] - 1 || !std::isfinite(eventSeconds[(size_t)selected]))
+        return;
+    const auto& event = events[(size_t)selected];
+    const auto lastOffset = !event.path.empty() ? event.path.back().beatOffset
+                            : !event.widthPath.empty() ? event.widthPath.back().beatOffset
+                                                       : 0.0;
+    const auto end = beatToSeconds(track->open.data, event.beat + lastOffset);
+    if (lastOffset <= 0.0 || !end)
+        return;
+    const auto area = rowArea(row).getIntersection(waveArea()).toFloat();
+    const auto from = xForSeconds(eventSeconds[(size_t)selected]), to = xForSeconds(*end);
+    const auto height = area.getHeight() * pathSpanHeightShare;
+    g.setColour(palette::selected.withAlpha(pathSpanAlpha));
+    g.fillRect(juce::Rectangle<float>(from, area.getCentreY() - height * 0.5f, to - from, height).getIntersection(area));
 }
 
 void WaveformStrip::resized()
@@ -242,7 +280,7 @@ void WaveformStrip::clickAt(juce::Point<float> point)
     if (stripMode == StripMode::stems && row >= 0)
     {
         const auto reach = (double)((float)waveArea().getWidth() * hitReachShare) * grid().secondsPerColumn;
-        const auto hit = eventAt(track->events, track->open.data, rows[(size_t)row] - 1, seconds, reach);
+        const auto hit = eventAt(events, track->open.data, rows[(size_t)row] - 1, seconds, reach);
         if (hit >= 0)
         {
             setSelectedEvent(hit);

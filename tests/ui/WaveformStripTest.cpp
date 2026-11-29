@@ -185,3 +185,46 @@ TEST_F(Strip, RowsAreNamedStemNNotByTheFileLabels)
     strip.setMode(StripMode::original);
     EXPECT_EQ(strip.rowLabel(0), "Original");
 }
+
+TEST_F(Strip, SetEventsMovesTheMarkers)
+{
+    strip.setTrack(five());
+    strip.setPlayheadSeconds(1.0);
+    strip.setSpanSeconds(4.0);
+    paint(strip);
+    strip.setEvents({tiny::shot(1, 1.0)}); // 0.5 + 1 x 0.5 = 1.0 s
+    int selected = -2;
+    double seeked = -1.0;
+    strip.onSelectEvent = [&selected](int i) { selected = i; };
+    strip.onSeek = [&seeked](double s) { seeked = s; };
+
+    strip.clickAt({strip.xForSeconds(1.5), (float)waveOf(1).getCentreY()});
+    EXPECT_EQ(selected, -2) << "the old place has no marker";
+    EXPECT_NEAR(seeked, 1.5, 0.02);
+    strip.clickAt({strip.xForSeconds(1.0), (float)waveOf(1).getCentreY()});
+    EXPECT_EQ(selected, 0);
+}
+
+TEST_F(Strip, ASelectedPathShowsItsSpan)
+{
+    strip.setTrack(five());
+    strip.setPlayheadSeconds(1.0);
+    strip.setSpanSeconds(4.0);
+    a3t::Event pos;
+    pos.type = a3t::EventType::setpos;
+    pos.stem = 1;
+    pos.beat = 1.0;                  // 1.0 s
+    pos.path = {{2.0, 40.0, 0.0}};   // until 2.0 s
+    strip.setEvents({pos});
+    const auto plain = paint(strip);
+    strip.setSelectedEvent(0);
+    const auto selected = paint(strip);
+
+    const auto row = waveOf(1);
+    const auto from = juce::roundToInt(strip.xForSeconds(1.0)) + 4, to = juce::roundToInt(strip.xForSeconds(2.0));
+    int changed = 0;
+    for (int x = from; x < to; ++x)
+        changed += plain.getPixelAt(x, row.getCentreY()) != selected.getPixelAt(x, row.getCentreY()) ? 1 : 0;
+    EXPECT_GT(changed, (to - from) / 2) << "the span from the event to its last path point is marked";
+    EXPECT_EQ(pixelsNear(selected, waveOf(2), palette::selected), 0);
+}

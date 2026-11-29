@@ -10,11 +10,17 @@
 #include <memory>
 
 class EditorSession;
+class EventDocument;
+class EventPanel;
 class LibraryList;
+class SphereView;
 class TransportBar;
 class WaveformStrip;
 
-// The one window of a3tunes-gui: the transport, the waveform strip, the library and a status line.
+// The one window of a3tunes-gui: the transport, the waveform strip, under it the event editor (the
+// panel left, the sphere right: layout A), the library and a status line. A shown track's events
+// go into an EventDocument the panel edits; selecting a marker selects its event. Nothing is saved
+// yet (plan 6b).
 // It loads the library index from `indexFile`, adds `libraryRoot` (if any) as a root, rescans on a
 // worker thread and writes the index back (never an .a3mkv). The audio device is the
 // application's: it plays session().engine(). The window is not on the desktop until shown, so a
@@ -46,6 +52,10 @@ public:
     LibraryList& library();
     TransportBar& transport();
     EditorSession& session();
+    EventPanel& eventPanel();
+    SphereView& sphere();
+    // The shown track's events being edited; null without a track.
+    EventDocument* document();
 
     // What the 30 Hz timer does: playhead, position text, Play/Pause.
     void refreshTransport();

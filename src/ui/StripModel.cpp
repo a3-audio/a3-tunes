@@ -24,6 +24,20 @@ juce::String rowName(int audioTrack)
     return audioTrack == 0 ? juce::String("Original") : "Stem " + juce::String(audioTrack);
 }
 
+juce::String shotGlyph(const a3t::Event& event)
+{
+    if (event.type != a3t::EventType::shot)
+        return {};
+    switch (event.shape)
+    {
+    case a3t::Shape::orbit: return event.reversed ? "<" : ">";
+    case a3t::Shape::ping: return "C";
+    case a3t::Shape::rise: return "R";
+    case a3t::Shape::scat: return "S";
+    }
+    return {};
+}
+
 juce::String modeName(StripMode mode)
 {
     return mode == StripMode::stems ? "stems" : "original";

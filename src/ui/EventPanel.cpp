@@ -374,7 +374,12 @@ void EventPanel::showAvailability()
         button.setEnabled(canAdd());
     undoButton.setEnabled(canAdd() && document->canUndo());
     redoButton.setEnabled(canAdd() && document->canRedo());
-    activeToggle.setVisible(selectedEvent() != nullptr);
+    // Without a selection only the stem (where to add) and the add keys remain.
+    const auto shown = selectedEvent() != nullptr;
+    for (auto* c : std::initializer_list<juce::Component*>{&activeToggle, &originLabel, &beatCaption, &beatField,
+                                                           &barLabel, &barBack, &beatBack, &beatForward, &barForward,
+                                                           &deleteEventButton})
+        c->setVisible(shown);
 }
 
 juce::String EventPanel::shownText(Field field) const

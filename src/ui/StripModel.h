@@ -22,6 +22,10 @@ enum class StripMode
 // shown; these are the titles the writer gives the Matroska tracks, which the reader does not expose.
 juce::String rowName(int audioTrack);
 
+// A shot marker's glyph as StemDeck draws it (EventMarkerLayout::glyphText, not linkable here):
+// ">" orbit forward, "<" orbit reversed, "C" CROSS (ping), "R" rise, "S" scat; empty for other types.
+juce::String shotGlyph(const a3t::Event&);
+
 // "stems" or "original", for the status line.
 juce::String modeName(StripMode);
 
