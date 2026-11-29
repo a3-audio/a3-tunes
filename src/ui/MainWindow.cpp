@@ -187,13 +187,9 @@ public:
         {
             // The panel keeps the selected event on its stem, so the path is the stem's.
             const auto& event = document->events()[(size_t)index];
-            if (event.type == a3t::EventType::setpos && !event.path.empty() && event.stem == stem)
-            {
-                auto& trail = trails[(size_t)stem];
-                trail.push_back({event.azimuth, event.elevation});
-                for (const auto& point : event.path)
-                    trail.push_back({point.azimuth, point.elevation});
-            }
+            if (event.stem == stem)
+                for (const auto& point : trailOf(event))
+                    trails[(size_t)stem].push_back({point.azimuth, point.elevation});
         }
         sphere.setTrails(std::move(trails));
     }

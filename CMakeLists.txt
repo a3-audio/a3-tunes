@@ -94,9 +94,9 @@ if(A3TUNES_GUI)
     add_library(a3tunes-ui STATIC src/ui/GuiOptions.cpp src/ui/MainWindow.cpp src/ui/LoadedTrack.cpp
         src/ui/StripModel.cpp src/ui/WaveformStrip.cpp src/ui/TrackAudio.cpp src/ui/PlaybackEngine.cpp
         src/ui/LibraryIndex.cpp src/ui/LibraryList.cpp src/ui/EditorSession.cpp src/ui/TransportBar.cpp
-        src/ui/SphereRec.cpp src/ui/SaveEvents.cpp)
+        src/ui/SaveEvents.cpp)
     target_include_directories(a3tunes-ui PUBLIC src)
-    # a3-analysis: the event editing core (EventDocument, PathRecorder) and the editor's panel
+    # a3-analysis: the event editing core (EventDocument, PathRecorder, SphereRec) and the editor's panel
     # (a3-analysis-ui); a3t: the writer, for saving the events (SaveEvents).
     target_link_libraries(a3tunes-ui PUBLIC a3tunes-juce a3tunes-waveform a3-analysis a3-analysis-ui a3t-read a3t
         a3tunes-spatial-view)
