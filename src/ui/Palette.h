@@ -1,0 +1,28 @@
+// SPDX-FileCopyrightText: 2026 Raphael Eismann
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The colours of a3tunes-gui: StemDeck's palette (its Theme.h), so a track looks the same in the
+// editor and on the deck.
+#pragma once
+
+#include <juce_graphics/juce_graphics.h>
+
+namespace palette
+{
+inline const juce::Colour background{0xff121315};
+inline const juce::Colour panel{0xff1c1d20};
+inline const juce::Colour outline{0xff34363b};
+inline const juce::Colour text{0xffdcdcdc};
+inline const juce::Colour textDim{0xff8b8e94};
+inline const juce::Colour playhead{0xffdcdcdc};
+inline const juce::Colour marker{0xff5fb0ff};   // StemDeck's loop blue
+inline const juce::Colour selected{0xffff8a3d}; // orange
+inline const juce::Colour original{0xffb7bac0};
+
+// StemDeck's stem colours, repeated for files with more than four stems.
+inline juce::Colour stem(int slot)
+{
+    static const juce::Colour colours[] = {juce::Colour(0xffe8a33d), juce::Colour(0xff4fb3bf),
+                                           juce::Colour(0xffd06a86), juce::Colour(0xff8f9bd6)};
+    return colours[((slot % 4) + 4) % 4];
+}
+} // namespace palette

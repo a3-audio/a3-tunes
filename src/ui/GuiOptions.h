@@ -8,8 +8,10 @@
 
 struct GuiOptions
 {
-    juce::File library; // --library: the folder the window lists; empty: none yet
-    bool smoke = false; // --smoke: open the window, paint once, quit with 0
+    juce::File library;    // --library: the folder the window lists; empty: none yet
+    juce::File open;       // --open: a track to show at start
+    juce::File screenshot; // --screenshot: write the window's content as PNG here, then quit
+    bool smoke = false;    // --smoke: open the window, paint once, quit with 0
 };
 
 // The arguments of a3tunes-gui. On failure returns nullopt and sets `error`.

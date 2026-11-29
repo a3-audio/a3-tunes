@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Raphael Eismann
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/MainWindow.h"
+#include "ui/WaveformStrip.h"
+#include "TinyA3mkv.h"
 #include "UiTestImages.h"
 
 #include <gtest/gtest.h>
@@ -24,4 +26,17 @@ TEST(MainWindow, ClosingItDoesNotCrash)
     window->closeButtonPressed();
     EXPECT_TRUE(asked);
     window.reset();
+}
+
+TEST(MainWindow, ShowingATrackPutsItInTheStrip)
+{
+    tiny::TempDir temp;
+    const auto loaded = loadTrack(tiny::write(temp.dir, "shown"));
+    ASSERT_NE(loaded.track, nullptr) << loaded.error;
+
+    MainWindow window(temp.dir);
+    window.showTrack(loaded.track);
+    EXPECT_TRUE(window.strip().isVisible());
+    EXPECT_EQ(window.strip().rowCount(), 4);
+    EXPECT_FALSE(window.strip().getBounds().isEmpty());
 }
