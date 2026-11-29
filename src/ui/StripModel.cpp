@@ -19,12 +19,47 @@ std::vector<int> rowsFor(StripMode mode, int audioTracks)
     return rows;
 }
 
+juce::String modeName(StripMode mode)
+{
+    return mode == StripMode::stems ? "stems" : "original";
+}
+
 std::optional<double> beatToSeconds(const a3t::A3tData& data, double beat)
 {
     const auto grid = a3tadapter::gridFrom(data.analysis);
     if (!grid || !std::isfinite(beat))
         return std::nullopt;
     return grid->firstBeat + beat * 60.0 / grid->bpm;
+}
+
+std::optional<double> secondsToBeat(const a3t::A3tData& data, double seconds)
+{
+    const auto grid = a3tadapter::gridFrom(data.analysis);
+    if (!grid || !std::isfinite(seconds))
+        return std::nullopt;
+    return (seconds - grid->firstBeat) * grid->bpm / 60.0;
+}
+
+juce::String barBeatText(const a3t::A3tData& data, double seconds)
+{
+    const auto beat = secondsToBeat(data, seconds);
+    if (!beat)
+        return "-";
+    const auto perBar = data.analysis.grid && data.analysis.grid->beatsPerBar >= 1 && data.analysis.grid->beatsPerBar <= 32
+                            ? data.analysis.grid->beatsPerBar
+                            : 4;
+    // A small epsilon so a time that is a beat's exact time reads as that beat despite rounding.
+    const auto whole = (long long)std::floor(*beat + 1e-9);
+    const auto bar = (long long)std::floor((double)whole / perBar);
+    const auto inBar = whole - bar * perBar;
+    return juce::String(bar + 1) + "." + juce::String(inBar + 1);
+}
+
+juce::String clockText(double seconds)
+{
+    const auto ms = std::isfinite(seconds) && seconds > 0.0 ? (long long)std::llround(seconds * 1000.0) : 0LL;
+    return juce::String(ms / 60000) + ":" + juce::String((ms / 1000) % 60).paddedLeft('0', 2) + "."
+           + juce::String(ms % 1000).paddedLeft('0', 3);
 }
 
 int eventAt(const std::vector<a3t::Event>& sortedEvents, const a3t::A3tData& data, int stem, double seconds,

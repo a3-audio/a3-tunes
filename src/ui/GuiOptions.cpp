@@ -30,6 +30,7 @@ std::optional<GuiOptions> parseGuiOptions(const juce::StringArray& args, juce::S
 
         juce::File* target = arg == "--library"      ? &options.library
                              : arg == "--open"       ? &options.open
+                             : arg == "--index"      ? &options.index
                              : arg == "--screenshot" ? &options.screenshot
                                                      : nullptr;
         if (target == nullptr)

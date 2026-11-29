@@ -27,6 +27,11 @@ public:
     // Replaces what plays; the position stays (the Stem/Original switch). At most maxSources.
     void setSources(std::vector<std::shared_ptr<const TrackAudio>>);
     void setGain(int source, float gain);
+    int sourceCount() const;
+    juce::int64 lengthFrames() const;
+    // Drops the replaced sets no one but the engine holds any more; called on the message thread
+    // (a timer), so a set the audio thread still reads is kept until the next call.
+    void releaseRetired();
 
     void play();
     void pause();
@@ -45,8 +50,6 @@ private:
         std::vector<std::shared_ptr<const TrackAudio>> tracks;
         juce::int64 frames = 0; // the longest
     };
-
-    juce::int64 lengthFrames() const;
 
     std::shared_ptr<const SourceSet> current; // std::atomic_load / std::atomic_store only
     // Sets the audio thread may still hold: kept here so the last reference is never dropped there.

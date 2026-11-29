@@ -23,10 +23,20 @@ void PlaybackEngine::setSources(std::vector<std::shared_ptr<const TrackAudio>> t
             set->tracks.push_back(std::move(track));
         }
 
-    retired.erase(std::remove_if(retired.begin(), retired.end(), [](const auto& old) { return old.use_count() == 1; }),
-                  retired.end());
+    releaseRetired();
     retired.push_back(std::atomic_load(&current));
     std::atomic_store(&current, std::shared_ptr<const SourceSet>(std::move(set)));
+}
+
+void PlaybackEngine::releaseRetired()
+{
+    retired.erase(std::remove_if(retired.begin(), retired.end(), [](const auto& old) { return old.use_count() == 1; }),
+                  retired.end());
+}
+
+int PlaybackEngine::sourceCount() const
+{
+    return (int)std::atomic_load(&current)->tracks.size();
 }
 
 void PlaybackEngine::setGain(int source, float gain)

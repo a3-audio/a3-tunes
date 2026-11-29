@@ -100,3 +100,31 @@ TEST(StripModel, ZoomStaysWithinItsSpan)
     EXPECT_DOUBLE_EQ(zoomedSpan(minStripSpanSeconds, 5.0f), minStripSpanSeconds);
     EXPECT_DOUBLE_EQ(zoomedSpan(maxStripSpanSeconds, -5.0f), maxStripSpanSeconds);
 }
+
+TEST(StripModel, SecondsToBeatInvertsBeatToSeconds)
+{
+    const auto data = withGrid(120.0, 0.5);
+    EXPECT_DOUBLE_EQ(*secondsToBeat(data, 0.5), 0.0);
+    EXPECT_DOUBLE_EQ(*secondsToBeat(data, 2.5), 4.0);
+    EXPECT_DOUBLE_EQ(*secondsToBeat(data, *beatToSeconds(data, 13.25)), 13.25);
+    EXPECT_FALSE(secondsToBeat(a3t::A3tData{}, 1.0).has_value());
+}
+
+TEST(StripModel, BarBeatTextCountsFromOne)
+{
+    const auto data = withGrid(120.0, 0.5); // a beat every 0.5 s, four to the bar
+    EXPECT_EQ(barBeatText(data, 0.5), "1.1");
+    EXPECT_EQ(barBeatText(data, 1.0), "1.2");
+    EXPECT_EQ(barBeatText(data, 2.5), "2.1");
+    EXPECT_EQ(barBeatText(data, 2.99), "2.1");
+    EXPECT_EQ(barBeatText(data, 0.25), "0.4") << "before the first beat";
+    EXPECT_EQ(barBeatText(a3t::A3tData{}, 1.0), "-");
+}
+
+TEST(StripModel, ClockTextIsMinutesSecondsMilliseconds)
+{
+    EXPECT_EQ(clockText(0.0), "0:00.000");
+    EXPECT_EQ(clockText(83.4567), "1:23.457");
+    EXPECT_EQ(clockText(3599.9996), "60:00.000");
+    EXPECT_EQ(clockText(-1.0), "0:00.000");
+}

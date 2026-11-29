@@ -152,6 +152,17 @@ TEST_F(Engine, SwapSourcesKeepsThePosition)
     EXPECT_FLOAT_EQ(buffer.getSample(0, 0), (float)before / 1.0e6f);
 }
 
+TEST_F(Engine, AReplacedSetIsDroppedOnceReleased)
+{
+    auto stems = constant(1000, {0.1f, 0.1f});
+    engine.setSources({stems});
+    engine.setSources({constant(1000, {0.2f, 0.2f})});
+    EXPECT_GT(stems.use_count(), 1) << "kept until the audio thread can no longer hold it";
+    engine.releaseRetired();
+    EXPECT_EQ(stems.use_count(), 1) << "the other mode's buffers are gone";
+    EXPECT_EQ(engine.sourceCount(), 1);
+}
+
 TEST_F(Engine, SeekIsClampedToTheTrack)
 {
     engine.setSources({constant(1000, {0.1f, 0.1f})});

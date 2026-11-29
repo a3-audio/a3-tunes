@@ -7,9 +7,18 @@
 
 #include <gtest/gtest.h>
 
+namespace
+{
+juce::File indexIn(const tiny::TempDir& temp)
+{
+    return temp.dir.getChildFile("state/library.json");
+}
+} // namespace
+
 TEST(MainWindow, OpensAndPaintsANonBlankFrame)
 {
-    MainWindow window(juce::File::getSpecialLocation(juce::File::tempDirectory));
+    tiny::TempDir temp;
+    MainWindow window(temp.dir, indexIn(temp));
     auto* content = window.getContentComponent();
     ASSERT_NE(content, nullptr);
     ASSERT_FALSE(content->getLocalBounds().isEmpty());
@@ -20,7 +29,8 @@ TEST(MainWindow, OpensAndPaintsANonBlankFrame)
 
 TEST(MainWindow, ClosingItDoesNotCrash)
 {
-    auto window = std::make_unique<MainWindow>(juce::File::getSpecialLocation(juce::File::tempDirectory));
+    tiny::TempDir temp;
+    auto window = std::make_unique<MainWindow>(temp.dir, indexIn(temp));
     bool asked = false;
     window->onCloseRequested = [&asked] { asked = true; };
     window->closeButtonPressed();
@@ -34,9 +44,22 @@ TEST(MainWindow, ShowingATrackPutsItInTheStrip)
     const auto loaded = loadTrack(tiny::write(temp.dir, "shown"));
     ASSERT_NE(loaded.track, nullptr) << loaded.error;
 
-    MainWindow window(temp.dir);
+    MainWindow window(temp.dir, indexIn(temp));
     window.showTrack(loaded.track);
     EXPECT_TRUE(window.strip().isVisible());
     EXPECT_EQ(window.strip().rowCount(), 4);
     EXPECT_FALSE(window.strip().getBounds().isEmpty());
+}
+
+TEST(MainWindow, ACorruptIndexIsKeptAndNamedInTheStatusLine)
+{
+    tiny::TempDir temp;
+    const auto index = indexIn(temp);
+    index.getParentDirectory().createDirectory();
+    ASSERT_TRUE(index.replaceWithText("{ not json"));
+    {
+        MainWindow window(temp.dir, index);
+        EXPECT_TRUE(window.status().contains("library.json")) << window.status();
+    }
+    EXPECT_EQ(index.loadFileAsString(), "{ not json") << "a corrupt index is not overwritten";
 }

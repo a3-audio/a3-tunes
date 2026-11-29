@@ -2,32 +2,25 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "MainWindow.h"
 
+#include "EditorSession.h"
+#include "LibraryIndex.h"
+#include "LibraryList.h"
 #include "Palette.h"
+#include "TransportBar.h"
 #include "WaveformStrip.h"
+
+#include <atomic>
+#include <set>
+#include <thread>
 
 namespace
 {
 constexpr int minimumWidth = 900, minimumHeight = 560;
-constexpr float stripHeightShare = 0.4f;
-
-// Stands where the library list will be: names the folder, so a fresh window is not blank.
-class LibraryPlaceholder : public juce::Component
-{
-public:
-    explicit LibraryPlaceholder(const juce::File& root) : root(root) {}
-
-    void paint(juce::Graphics& g) override
-    {
-        g.fillAll(palette::background);
-        g.setColour(palette::textDim);
-        g.setFont(juce::FontOptions((float)getHeight() * 0.05f));
-        const auto text = root == juce::File() ? juce::String("No library folder") : "Library: " + root.getFullPathName();
-        g.drawFittedText(text, getLocalBounds().reduced(getWidth() / 20), juce::Justification::centred, 2);
-    }
-
-private:
-    juce::File root;
-};
+constexpr int refreshHz = 30;
+// Shares of the content's own size.
+constexpr float stripHeightShare = 0.36f;  // of what the transport and the status line leave
+constexpr float lineHeightPerFont = 1.7f;  // of the default font's height
+constexpr float transportLines = 2.2f;     // in line heights
 
 juce::Rectangle<int> initialBounds()
 {
@@ -40,13 +33,109 @@ juce::Rectangle<int> initialBounds()
 }
 } // namespace
 
-class MainWindow::Content : public juce::Component
+class MainWindow::Content : public juce::Component, private juce::Timer
 {
 public:
-    explicit Content(const juce::File& root) : library(root)
+    Content(MainWindow& owner, const juce::File& libraryRoot, const juce::File& indexFile)
+        : owner(owner), indexFile(indexFile)
     {
+        setWantsKeyboardFocus(true);
+        status.setColour(juce::Label::textColourId, palette::textDim);
+        problem.setColour(juce::Label::textColourId, palette::selected);
+        problem.setJustificationType(juce::Justification::centredRight);
+        addAndMakeVisible(transport);
+        addAndMakeVisible(strip);
         addAndMakeVisible(library);
-        addChildComponent(strip);
+        addAndMakeVisible(status);
+        addAndMakeVisible(problem);
+        wire();
+
+        juce::String error;
+        if (!index.load(indexFile, error))
+        {
+            // Kept as it is for a look: this run neither reads nor overwrites it.
+            indexWritable = false;
+            showProblem("Library index not read, starting empty: " + error);
+        }
+        if (libraryRoot.isDirectory())
+            index.addRoot(libraryRoot);
+        else if (libraryRoot != juce::File())
+            showProblem(libraryRoot.getFullPathName() + " is not a folder");
+        showLibrary();
+        startScan();
+        startTimerHz(refreshHz);
+    }
+
+    ~Content() override
+    {
+        stopTimer();
+        scanCancel.store(true);
+        if (scanThread.joinable())
+            scanThread.join();
+    }
+
+    void openFile(const juce::File& file)
+    {
+        showStatus("Opening " + file.getFileName());
+        session.open(file, [this, file](const juce::String& error) {
+            if (error.isNotEmpty())
+                return showProblem(file.getFileName() + ": " + error);
+            showTrack(session.track());
+            transport.setMode(session.mode());
+            const auto& track = *session.track();
+            showProblem({});
+            showStatus("Ready: " + track.file.getFileName()
+                       + (track.open.status == a3t::Status::damaged ? " (damaged: a3t.json unreadable)" : juce::String())
+                       + (track.waveform ? juce::String() : " (no waveform)"));
+        });
+    }
+
+    void showTrack(std::shared_ptr<const LoadedTrack> track)
+    {
+        strip.setTrack(std::move(track));
+        strip.setMode(session.mode());
+        transport.setEnabledForTrack(true);
+        refreshTransport();
+    }
+
+    // An empty text clears a file's problem; a device problem stays, as the device stays unusable.
+    void showProblem(const juce::String& text, bool aboutTheDevice = false)
+    {
+        if (aboutTheDevice)
+            deviceProblem = text;
+        problem.setText(text.isNotEmpty() ? text : deviceProblem, juce::dontSendNotification);
+        resized();
+        if (text.isNotEmpty() && owner.onStatus)
+            owner.onStatus(text);
+    }
+
+    void showStatus(const juce::String& text)
+    {
+        status.setText(text, juce::dontSendNotification);
+        if (owner.onStatus)
+            owner.onStatus(text);
+    }
+
+    void refreshTransport()
+    {
+        auto& engine = session.engine();
+        const auto track = session.track();
+        const auto seconds = (double)engine.positionFrames() / editorSampleRate;
+        const auto length = track != nullptr && track->open.layout.sampleRate > 0
+                                ? (double)track->open.layout.lengthFrames / track->open.layout.sampleRate
+                                : 0.0;
+        strip.setPlayheadSeconds(seconds);
+        transport.setPosition(seconds, length, track != nullptr ? barBeatText(track->open.data, seconds) : "-");
+        transport.setPlaying(engine.playing());
+        engine.releaseRetired();
+    }
+
+    bool keyPressed(const juce::KeyPress& key) override
+    {
+        if (key != juce::KeyPress::spaceKey)
+            return false;
+        togglePlay();
+        return true;
     }
 
     void paint(juce::Graphics& g) override { g.fillAll(palette::background); }
@@ -54,20 +143,171 @@ public:
     void resized() override
     {
         auto area = getLocalBounds();
-        if (strip.isVisible())
-            strip.setBounds(area.removeFromBottom(juce::roundToInt((float)area.getHeight() * stripHeightShare)));
+        const auto line = juce::roundToInt(juce::FontOptions().getHeight() * lineHeightPerFont);
+        transport.setBounds(area.removeFromTop(juce::roundToInt((float)line * transportLines)));
+        auto statusArea = area.removeFromBottom(line);
+        problem.setBounds(statusArea.removeFromRight(problem.getText().isEmpty() ? 0 : statusArea.getWidth() / 2));
+        status.setBounds(statusArea);
+        strip.setBounds(area.removeFromTop(juce::roundToInt((float)area.getHeight() * stripHeightShare)));
         library.setBounds(area);
     }
 
-    LibraryPlaceholder library;
+    bool scanning() const { return isScanning; }
+
+    MainWindow& owner;
+    juce::File indexFile;
+    LibraryIndex index;
+    bool indexWritable = true;
+    EditorSession session;
+    TransportBar transport;
     WaveformStrip strip;
+    LibraryList library;
+    juce::Label status;  // what happens now
+    juce::Label problem; // the last thing that went wrong; a file's goes when the next track opens
+    juce::String deviceProblem;
+
+private:
+    void wire()
+    {
+        library.onOpen = [this](const juce::File& file) { openFile(file); };
+        library.onNewPlaylist = [this] { newPlaylist(); };
+        library.onAddToPlaylist = [this](int playlist, std::vector<int> tracks) { addToPlaylist(playlist, tracks); };
+        transport.onPlayPause = [this] { togglePlay(); };
+        transport.onMode = [this](StripMode mode) { switchMode(mode); };
+        strip.onSeek = [this](double seconds) {
+            session.engine().seekFrames((juce::int64)(seconds * editorSampleRate));
+            refreshTransport();
+        };
+        session.onProgress = [this](const juce::String& text) { showStatus(text); };
+    }
+
+    void timerCallback() override { refreshTransport(); }
+
+    void togglePlay()
+    {
+        auto& engine = session.engine();
+        if (session.track() == nullptr)
+            return;
+        if (engine.playing())
+            engine.pause();
+        else
+        {
+            if (engine.positionFrames() >= engine.lengthFrames())
+                engine.seekFrames(0);
+            engine.play();
+        }
+        refreshTransport();
+    }
+
+    void switchMode(StripMode mode)
+    {
+        strip.setMode(mode);
+        session.setMode(mode, [this](const juce::String& error) {
+            if (error.isNotEmpty())
+            {
+                strip.setMode(session.mode());
+                transport.setMode(session.mode());
+                return showProblem("The " + modeName(session.mode()) + " stay: " + error);
+            }
+            showStatus("Playing the " + modeName(session.playingMode()));
+        });
+    }
+
+    void showLibrary()
+    {
+        library.setRoots(index.roots());
+        library.setPlaylists(index.playlists);
+        library.setTracks(index.tracks());
+    }
+
+    void saveIndex()
+    {
+        if (!indexWritable)
+            return;
+        juce::String error;
+        if (!index.save(indexFile, error))
+            showProblem("The library index was not saved: " + error);
+    }
+
+    void startScan()
+    {
+        if (index.roots().isEmpty())
+            return;
+        isScanning = true;
+        showStatus("Scanning " + juce::String(index.roots().size()) + " folder(s)");
+        juce::Component::SafePointer<Content> self(this);
+        scanThread = std::thread([this, self, copy = index]() mutable {
+            const auto started = juce::Time::getMillisecondCounterHiRes();
+            if (!copy.rescan(scanCancel)) // only the destructor cancels; it joins before members go
+                return;
+            const auto ms = juce::Time::getMillisecondCounterHiRes() - started;
+            juce::MessageManager::callAsync([self, copy = std::move(copy), ms]() mutable {
+                if (auto* content = self.getComponent())
+                    content->scanFinished(std::move(copy), ms);
+            });
+        });
+    }
+
+    void scanFinished(LibraryIndex scanned, double ms)
+    {
+        scanned.playlists = index.playlists; // changed here meanwhile, not by the scan
+        index = std::move(scanned);
+        isScanning = false;
+        saveIndex();
+        showLibrary();
+        int missing = 0;
+        for (const auto& track : index.tracks())
+            missing += track.missing ? 1 : 0;
+        auto text = juce::String((int)index.tracks().size()) + " tracks in the library, " + juce::String(missing)
+                    + " missing (scanned in " + juce::String(ms / 1000.0, 1) + " s)";
+        if (index.lastScanHitTheCap())
+            text << "; stopped at " << maxLibraryFiles << " files";
+        if (!index.playlistProblems().isEmpty())
+            text << "; playlists not read: " << index.playlistProblems().joinIntoString("; ");
+        showStatus(text);
+    }
+
+    void newPlaylist()
+    {
+        std::set<juce::String> names;
+        for (const auto& playlist : index.playlists)
+            names.insert(playlist.name);
+        if ((int)index.playlists.size() >= maxPlaylists)
+            return showProblem("No more than " + juce::String(maxPlaylists) + " playlists");
+        int n = 1;
+        while (names.count("Playlist " + juce::String(n)) > 0)
+            ++n;
+        Playlist playlist;
+        playlist.name = "Playlist " + juce::String(n);
+        index.playlists.push_back(playlist);
+        saveIndex();
+        library.setPlaylists(index.playlists);
+        showStatus("New playlist: " + playlist.name);
+    }
+
+    void addToPlaylist(int playlist, const std::vector<int>& tracks)
+    {
+        if (playlist < 0 || playlist >= (int)index.playlists.size())
+            return;
+        auto& entries = index.playlists[(size_t)playlist].entries;
+        for (auto track : tracks)
+            if ((int)entries.size() < maxPlaylistEntries)
+                entries.push_back(index.entryFor(track));
+        saveIndex();
+        library.setPlaylists(index.playlists);
+        showStatus(juce::String((int)tracks.size()) + " added to " + index.playlists[(size_t)playlist].name);
+    }
+
+    std::atomic<bool> scanCancel{false};
+    std::thread scanThread;
+    bool isScanning = false;
 };
 
-MainWindow::MainWindow(const juce::File& libraryRoot)
+MainWindow::MainWindow(const juce::File& libraryRoot, const juce::File& indexFile)
     : juce::DocumentWindow("A3 Tunes", palette::background, juce::DocumentWindow::allButtons, false)
 {
     setUsingNativeTitleBar(true);
-    content = new Content(libraryRoot);
+    content = new Content(*this, libraryRoot, indexFile);
     setContentOwned(content, false);
     setResizable(true, true);
     setResizeLimits(minimumWidth, minimumHeight, 1 << 15, 1 << 15);
@@ -81,18 +321,80 @@ void MainWindow::showOnDesktop()
     addToDesktop();
     setVisible(true);
     toFront(true);
+    content->grabKeyboardFocus();
+}
+
+void MainWindow::openFile(const juce::File& file)
+{
+    content->openFile(file);
 }
 
 void MainWindow::showTrack(std::shared_ptr<const LoadedTrack> track)
 {
-    content->strip.setTrack(std::move(track));
-    content->strip.setVisible(true);
-    content->resized();
+    content->showTrack(std::move(track));
+}
+
+void MainWindow::showStatus(const juce::String& text)
+{
+    content->showStatus(text);
+}
+
+void MainWindow::showProblem(const juce::String& text)
+{
+    content->showProblem(text);
+}
+
+void MainWindow::showDeviceProblem(const juce::String& text)
+{
+    content->showProblem(text, true);
+}
+
+juce::String MainWindow::status() const
+{
+    const auto problem = content->problem.getText();
+    return content->status.getText() + (problem.isEmpty() ? juce::String() : " | " + problem);
+}
+
+bool MainWindow::scanning() const
+{
+    return content->scanning();
+}
+
+bool MainWindow::idle() const
+{
+    const auto& session = content->session;
+    return !content->scanning() && !session.loading()
+           && (session.track() == nullptr || session.mode() == session.playingMode());
 }
 
 WaveformStrip& MainWindow::strip()
 {
     return content->strip;
+}
+
+LibraryList& MainWindow::library()
+{
+    return content->library;
+}
+
+TransportBar& MainWindow::transport()
+{
+    return content->transport;
+}
+
+EditorSession& MainWindow::session()
+{
+    return content->session;
+}
+
+void MainWindow::refreshTransport()
+{
+    content->refreshTransport();
+}
+
+bool MainWindow::keyPressedInContent(const juce::KeyPress& key)
+{
+    return content->keyPressed(key);
 }
 
 void MainWindow::closeButtonPressed()

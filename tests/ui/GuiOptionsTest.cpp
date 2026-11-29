@@ -53,3 +53,16 @@ TEST(GuiOptions, OpenAndScreenshotNeedValues)
     EXPECT_FALSE(parseGuiOptions(juce::StringArray{"--screenshot"}, error).has_value());
     EXPECT_TRUE(error.contains("--screenshot"));
 }
+
+TEST(GuiOptions, IndexOverridesTheDefaultIndexFile)
+{
+    juce::String error;
+    const auto none = parseGuiOptions({}, error);
+    ASSERT_TRUE(none.has_value()) << error;
+    EXPECT_EQ(none->index, juce::File()) << "empty: the default place";
+    const auto o = parseGuiOptions(juce::StringArray{"--index", "/tmp/i/library.json"}, error);
+    ASSERT_TRUE(o.has_value()) << error;
+    EXPECT_EQ(o->index.getFullPathName(), "/tmp/i/library.json");
+    EXPECT_FALSE(parseGuiOptions(juce::StringArray{"--index"}, error).has_value());
+    EXPECT_TRUE(error.contains("--index"));
+}

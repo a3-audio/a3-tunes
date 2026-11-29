@@ -1,0 +1,95 @@
+// SPDX-FileCopyrightText: 2026 Raphael Eismann
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "TransportBar.h"
+
+#include "Palette.h"
+
+namespace
+{
+constexpr int modeGroup = 1;
+// Shares of the bar's own size.
+constexpr float buttonWidthShare = 0.09f; // of the width
+constexpr float gapShare = 0.2f;          // of the height
+constexpr float textShare = 0.45f;        // of the height
+} // namespace
+
+TransportBar::TransportBar()
+{
+    playButton.onClick = [this] { pressPlayPause(); };
+    addAndMakeVisible(playButton);
+
+    for (auto* button : {&stemsButton, &originalButton})
+    {
+        button->setClickingTogglesState(true);
+        button->setRadioGroupId(modeGroup);
+        button->setColour(juce::TextButton::buttonOnColourId, palette::selected);
+        addAndMakeVisible(button);
+    }
+    stemsButton.setToggleState(true, juce::dontSendNotification);
+    stemsButton.onClick = [this] { pressMode(StripMode::stems); };
+    originalButton.onClick = [this] { pressMode(StripMode::original); };
+
+    position.setColour(juce::Label::textColourId, palette::text);
+    position.setJustificationType(juce::Justification::centredLeft);
+    addAndMakeVisible(position);
+    setPosition(0.0, 0.0, "-");
+    setEnabledForTrack(false);
+}
+
+void TransportBar::setPlaying(bool isPlaying)
+{
+    if (isPlaying == playing)
+        return;
+    playing = isPlaying;
+    playButton.setButtonText(playing ? "Pause" : "Play");
+}
+
+void TransportBar::setMode(StripMode mode)
+{
+    (mode == StripMode::original ? originalButton : stemsButton).setToggleState(true, juce::dontSendNotification);
+}
+
+void TransportBar::setPosition(double seconds, double lengthSeconds, const juce::String& barBeat)
+{
+    const auto text = clockText(seconds) + " / " + clockText(lengthSeconds) + "    bar " + barBeat;
+    if (text != position.getText())
+        position.setText(text, juce::dontSendNotification);
+}
+
+void TransportBar::setEnabledForTrack(bool hasTrack)
+{
+    playButton.setEnabled(hasTrack);
+}
+
+void TransportBar::pressPlayPause()
+{
+    if (onPlayPause)
+        onPlayPause();
+}
+
+void TransportBar::pressMode(StripMode mode)
+{
+    setMode(mode);
+    if (onMode)
+        onMode(mode);
+}
+
+void TransportBar::paint(juce::Graphics& g)
+{
+    g.fillAll(palette::panel);
+}
+
+void TransportBar::resized()
+{
+    auto area = getLocalBounds();
+    const auto gap = juce::roundToInt((float)getHeight() * gapShare);
+    area.reduce(gap, gap);
+    const auto buttonWidth = juce::roundToInt((float)getWidth() * buttonWidthShare);
+    playButton.setBounds(area.removeFromLeft(buttonWidth));
+    area.removeFromLeft(gap);
+    originalButton.setBounds(area.removeFromRight(buttonWidth));
+    stemsButton.setBounds(area.removeFromRight(buttonWidth));
+    area.removeFromRight(gap);
+    position.setFont(juce::FontOptions((float)getHeight() * textShare));
+    position.setBounds(area);
+}

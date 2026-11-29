@@ -1,18 +1,26 @@
 // SPDX-FileCopyrightText: 2026 Raphael Eismann
 // SPDX-License-Identifier: GPL-3.0-or-later
 // a3tunes-gui: the editor's window.
-//   a3tunes-gui [--library <dir>] [--open <file.a3mkv>] [--screenshot <out.png>] [--smoke]
-// --smoke and --screenshot paint the window once and quit (0 when it painted, 2 otherwise).
+//   a3tunes-gui [--library <dir>] [--index <library.json>] [--open <file.a3mkv>] [--screenshot <out.png>] [--smoke]
+// --smoke paints the window once and quits; --screenshot waits until the library scan and the open
+// are done, writes the window's content and quits (0 when it painted, 2 otherwise). Neither opens
+// the audio device. The status line is also written to stdout.
+#include "ui/EditorSession.h"
 #include "ui/GuiOptions.h"
+#include "ui/LibraryIndex.h"
 #include "ui/MainWindow.h"
+
+#include <juce_audio_devices/juce_audio_devices.h>
 
 #include <iostream>
 
 namespace
 {
 constexpr int exitOk = 0, exitFailure = 2;
+constexpr int screenshotPollMs = 100;
+constexpr int screenshotTimeoutMs = 30 * 60 * 1000; // a first scan of a big library on a busy disk is slow
 
-class A3TunesGui : public juce::JUCEApplication
+class A3TunesGui : public juce::JUCEApplication, private juce::Timer
 {
 public:
     const juce::String getApplicationName() override { return "A3 Tunes"; }
@@ -26,28 +34,102 @@ public:
         if (!options)
             return fail(error);
 
-        window = std::make_unique<MainWindow>(options->library);
+        const auto index = options->index != juce::File() ? options->index : defaultIndexFile();
+        window = std::make_unique<MainWindow>(options->library, index);
+        window->onStatus = [](const juce::String& text) { std::cout << "a3tunes-gui: " << text << std::endl; };
         window->onCloseRequested = [this] { systemRequestedQuit(); };
         window->showOnDesktop();
 
         if (options->open != juce::File())
-        {
-            const auto loaded = loadTrack(options->open);
-            if (loaded.track == nullptr)
-                return fail(options->open.getFullPathName() + ": " + loaded.error);
-            window->showTrack(loaded.track);
-        }
+            window->openFile(options->open);
 
+        if (options->smoke)
+            return finish(snapshot().isValid() ? exitOk : exitFailure);
         if (options->screenshot != juce::File())
-            finish(writeScreenshot(options->screenshot) ? exitOk : exitFailure);
-        else if (options->smoke)
-            finish(snapshot().isValid() ? exitOk : exitFailure);
+        {
+            screenshot = options->screenshot;
+            waitedMs = 0;
+            return startTimer(screenshotPollMs);
+        }
+        openAudio();
     }
 
-    void shutdown() override { window.reset(); }
+    void shutdown() override
+    {
+        stopTimer();
+        devices.removeAudioCallback(&player);
+        player.setSource(nullptr);
+        devices.closeAudioDevice();
+        window.reset();
+    }
 
 private:
     std::unique_ptr<MainWindow> window;
+    juce::AudioDeviceManager devices;
+    juce::AudioSourcePlayer player;
+    juce::File screenshot;
+    int waitedMs = 0;
+
+    // 0 inputs, 2 outputs at 44.1 kHz through JACK (pipewire-jack), never another device type
+    // (ALSA's default would go through pipewire-pulse); a problem goes to the status line, not a
+    // dialog, and the window stays usable without sound.
+    void openAudio()
+    {
+        const auto error = startJack();
+        if (error.isNotEmpty())
+            return window->showDeviceProblem("Audio device: " + error);
+        auto* device = devices.getCurrentAudioDevice();
+        window->showStatus("Audio: JACK, " + device->getName() + ", " + juce::String(device->getCurrentSampleRate(), 0) + " Hz");
+        player.setSource(&window->session().engine());
+        devices.addAudioCallback(&player);
+    }
+
+    juce::String startJack()
+    {
+        juce::AudioIODeviceType* jack = nullptr;
+        for (auto* type : devices.getAvailableDeviceTypes())
+            if (type->getTypeName() == "JACK")
+                jack = type;
+        if (jack == nullptr)
+            return "this build has no JACK support";
+        devices.setCurrentAudioDeviceType("JACK", false);
+        jack->scanForDevices();
+        const auto outputs = jack->getDeviceNames(false);
+        if (outputs.isEmpty())
+            return "no JACK server (is PipeWire with pipewire-jack running?)";
+
+        juce::AudioDeviceManager::AudioDeviceSetup setup;
+        setup.outputDeviceName = outputs[0];
+        setup.sampleRate = editorSampleRate;
+        if (auto error = devices.initialise(0, 2, nullptr, false, {}, &setup); error.isNotEmpty())
+            return error;
+        auto* device = devices.getCurrentAudioDevice();
+        if (device == nullptr || devices.getCurrentAudioDeviceType() != "JACK")
+        {
+            devices.closeAudioDevice();
+            return "no JACK output could be opened";
+        }
+        if (device->getCurrentSampleRate() != editorSampleRate)
+        {
+            const auto rate = device->getCurrentSampleRate();
+            devices.closeAudioDevice();
+            return "JACK runs at " + juce::String(rate, 0) + " Hz, not " + juce::String(editorSampleRate)
+                   + "; tracks would play at the wrong speed";
+        }
+        return {};
+    }
+
+    void timerCallback() override
+    {
+        waitedMs += screenshotPollMs;
+        if (!window->idle() && waitedMs < screenshotTimeoutMs)
+            return;
+        stopTimer();
+        if (!window->idle())
+            return fail("still busy after " + juce::String(screenshotTimeoutMs / 1000) + " s");
+        window->refreshTransport();
+        finish(writeScreenshot(screenshot) ? exitOk : exitFailure);
+    }
 
     juce::Image snapshot() const
     {
