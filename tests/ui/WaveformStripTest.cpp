@@ -175,3 +175,13 @@ TEST_F(Strip, TheWheelZoomsWithinItsSpan)
         strip.zoomBy(-1.0f);
     EXPECT_DOUBLE_EQ(strip.spanSeconds(), maxStripSpanSeconds);
 }
+
+TEST_F(Strip, RowsAreNamedStemNNotByTheFileLabels)
+{
+    strip.setTrack(five()); // the fixture labels its stems Drums, Bass, Other, Vocals
+    ASSERT_EQ(strip.rowCount(), 4);
+    EXPECT_EQ(strip.rowLabel(0), "Stem 1");
+    EXPECT_EQ(strip.rowLabel(3), "Stem 4");
+    strip.setMode(StripMode::original);
+    EXPECT_EQ(strip.rowLabel(0), "Original");
+}

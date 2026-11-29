@@ -153,7 +153,9 @@ tracks, the folders, the playlists; above the table a search over title, artist 
 dragging rows onto a playlist adds them. A corrupt index is not overwritten: the run starts empty and says so.
 
 **Track.** Double click or Return opens it. The strip shows one row per stem with its events, or the
-original alone (the Stems/Original buttons). A file without a stored waveform gets one computed in memory
+original alone (the Stems/Original buttons). Rows are named "Stem 1" to "Stem 4" and "Original", the titles
+the writer gives the file's tracks; stems have no fixed function, so the stem labels in `a3t.json` (which the
+conversion filled with names such as `low` or `vocals`) are not shown. Colours go by the stem's number. A file without a stored waveform gets one computed in memory
 when it opens (the code of `add-waveform`); the GUI never writes to an `.a3mkv`. Space plays and pauses, a
 click in the strip seeks, the mouse wheel zooms.
 

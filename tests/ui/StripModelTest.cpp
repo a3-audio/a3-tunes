@@ -128,3 +128,12 @@ TEST(StripModel, ClockTextIsMinutesSecondsMilliseconds)
     EXPECT_EQ(clockText(3599.9996), "60:00.000");
     EXPECT_EQ(clockText(-1.0), "0:00.000");
 }
+
+// Stems have no fixed function: a row is "Stem N" (the title the writer gives the Matroska track),
+// never the a3t.json label a pipeline wrote (low, tops, ...).
+TEST(StripModel, RowNamesAreNeutral)
+{
+    EXPECT_EQ(rowName(0), "Original");
+    EXPECT_EQ(rowName(1), "Stem 1");
+    EXPECT_EQ(rowName(4), "Stem 4");
+}

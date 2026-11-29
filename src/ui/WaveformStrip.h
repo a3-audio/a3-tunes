@@ -37,6 +37,7 @@ public:
 
     // Geometry, for drawing and for the tests.
     int rowCount() const { return (int)rows.size(); }
+    juce::String rowLabel(int row) const;
     juce::Rectangle<int> waveArea() const;
     juce::Rectangle<int> rowArea(int row) const;
     float xForSeconds(double seconds) const;

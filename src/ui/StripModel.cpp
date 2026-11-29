@@ -19,6 +19,11 @@ std::vector<int> rowsFor(StripMode mode, int audioTracks)
     return rows;
 }
 
+juce::String rowName(int audioTrack)
+{
+    return audioTrack == 0 ? juce::String("Original") : "Stem " + juce::String(audioTrack);
+}
+
 juce::String modeName(StripMode mode)
 {
     return mode == StripMode::stems ? "stems" : "original";

@@ -17,18 +17,6 @@ constexpr float markerWidthShare = 0.004f;
 constexpr float hitReachShare = 0.012f; // of the wave area's width: a marker's click reach
 constexpr float peakHeightShare = 0.92f;
 constexpr float textHeightShare = 0.28f; // of a row
-
-juce::String stemName(const LoadedTrack& track, int audioTrack)
-{
-    const auto slot = audioTrack - 1;
-    if (slot >= 0 && slot < a3t::numStems)
-    {
-        const auto& label = track.open.data.stems[(size_t)slot].label;
-        if (label.isNotEmpty())
-            return label;
-    }
-    return juce::String(audioTrack);
-}
 } // namespace
 
 WaveformStrip::WaveformStrip()
@@ -61,7 +49,7 @@ void WaveformStrip::rebuildRows()
     rows = track != nullptr ? rowsFor(stripMode, track->audioTracks()) : std::vector<int>{};
     rowNames.clear();
     for (auto audioTrack : rows)
-        rowNames.push_back(audioTrack == 0 ? juce::String("ORIGINAL") : stemName(*track, audioTrack).toUpperCase());
+        rowNames.push_back(rowName(audioTrack));
     repaint();
 }
 
@@ -89,6 +77,11 @@ void WaveformStrip::setSelectedEvent(int index)
     const auto count = track != nullptr ? (int)track->events.size() : 0;
     selected = index >= 0 && index < count ? index : -1;
     repaint();
+}
+
+juce::String WaveformStrip::rowLabel(int row) const
+{
+    return row >= 0 && row < rowCount() ? rowNames[(size_t)row] : juce::String();
 }
 
 juce::Rectangle<int> WaveformStrip::waveArea() const

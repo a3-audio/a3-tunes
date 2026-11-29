@@ -17,6 +17,11 @@ enum class StripMode
     original // one row: audio track 0
 };
 
+// A row's name: "Original" for audio track 0, "Stem N" for track N. Stems have no fixed function
+// (decided 2026-11-29), so a3t.json's stem labels, which a pipeline wrote (low, tops, ...), are not
+// shown; these are the titles the writer gives the Matroska tracks, which the reader does not expose.
+juce::String rowName(int audioTrack);
+
 // "stems" or "original", for the status line.
 juce::String modeName(StripMode);
 
