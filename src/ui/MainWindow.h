@@ -19,8 +19,9 @@ class WaveformStrip;
 
 // The one window of a3tunes-gui: the transport, the waveform strip, under it the event editor (the
 // panel left, the sphere right: layout A), the library and a status line. A shown track's events
-// go into an EventDocument the panel edits; selecting a marker selects its event. Nothing is saved
-// yet (plan 6b).
+// go into an EventDocument the panel edits; selecting a marker selects its event. Ctrl+S saves the
+// events into the file (SaveEvents), Ctrl+Z and Ctrl+Shift+Z undo and redo, R arms 3D REC. Opening
+// another track or closing with unsaved edits asks first: save, discard or cancel.
 // It loads the library index from `indexFile`, adds `libraryRoot` (if any) as a root, rescans on a
 // worker thread and writes the index back (never an .a3mkv). The audio device is the
 // application's: it plays session().engine(). The window is not on the desktop until shown, so a
@@ -61,7 +62,23 @@ public:
     void refreshTransport();
     bool keyPressedInContent(const juce::KeyPress&);
 
-    // The close button only asks: the application decides whether to quit.
+    // Ctrl+S: the events into the file. False when there was nothing to save or it was refused (the
+    // status line says why; the edits stay).
+    bool saveEdits();
+    bool hasUnsavedEdits() const;
+
+    enum class UnsavedChoice
+    {
+        save,
+        discard,
+        cancel
+    };
+    // Asks what to do with unsaved edits and replies once; by default an asynchronous dialog. A test
+    // answers itself.
+    std::function<void(std::function<void(UnsavedChoice)> reply)> askAboutUnsaved;
+
+    // The close button asks about unsaved edits first, then calls this: the application decides
+    // whether to quit.
     std::function<void()> onCloseRequested;
     // Every status line text, for a terminal log.
     std::function<void(const juce::String&)> onStatus;

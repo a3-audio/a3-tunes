@@ -7,6 +7,7 @@
 
 #include <MotionLite.h>
 
+#include <algorithm>
 #include <cmath>
 
 namespace
@@ -18,10 +19,14 @@ constexpr int shapeGroup = 11, directionGroup = 12;
 constexpr float gapShare = 0.14f;
 constexpr float fontShare = 0.5f;
 constexpr float headerFontShare = 0.58f;
-constexpr float stemMarkShare = 0.18f; // of the row height: the stem's colour bar beside the header
+constexpr float stemMarkShare = 0.18f;
+constexpr float disabledAlpha = 0.35f; // as a disabled key draws // of the row height: the stem's colour bar beside the header
 
 // StemDeck's pad names (OneShotKeys.cpp): ping is the pad CROSS, the file keeps "ping".
 const char* const shapeNames[] = {"ORBIT", "CROSS", "RISE", "SCAT"};
+
+// The grid of recorded points: a 1/4 note is a beat.
+const char* const snapNames[] = {"1/4", "1/8", "1/16"};
 
 const a3t::EventType addTypes[] = {a3t::EventType::shot, a3t::EventType::setpos, a3t::EventType::resetpos,
                                    a3t::EventType::setwidth, a3t::EventType::resetwidth};
@@ -140,6 +145,11 @@ std::vector<double> EventPanel::speedChoices()
     return stepsFrom(motionlite::defaultSpeed, motionlite::slowerSpeed, motionlite::fasterSpeed);
 }
 
+std::vector<double> EventPanel::snapChoices()
+{
+    return {1.0, 0.5, 0.25};
+}
+
 EventPanel::EventPanel()
 {
     header.setColour(juce::Label::textColourId, palette::text);
@@ -203,6 +213,31 @@ EventPanel::EventPanel()
     deleteEventButton.onClick = [this] { pressDeleteEvent(); };
     undoButton.onClick = [this] { pressUndo(); };
     redoButton.onClick = [this] { pressRedo(); };
+    recButton.setColour(juce::TextButton::buttonColourId, palette::recIdle);
+    recButton.setColour(juce::TextButton::textColourOffId, palette::recIdleText);
+    recButton.setColour(juce::TextButton::buttonOnColourId, palette::rec);
+    recButton.setColour(juce::TextButton::textColourOnId, juce::Colours::white);
+    recButton.onClick = [this] { pressRec(); };
+    snapButton.setColour(juce::TextButton::buttonOnColourId, palette::selected);
+    snapButton.setColour(juce::TextButton::textColourOnId, palette::background);
+    snapButton.onClick = [this] { chooseSnap(snapDivision() ? std::nullopt : std::optional<double>(snapChoices()[(size_t)(snapBox.getSelectedId() - choiceIdBase)])); };
+    for (size_t i = 0; i < snapChoices().size(); ++i)
+        snapBox.addItem(snapNames[i], choiceIdBase + (int)i);
+    snapBox.setSelectedId(choiceIdBase + (int)snapChoices().size() - 1, juce::dontSendNotification); // 1/16
+    snapBox.onChange = [this] { chooseSnap(snapChoices()[(size_t)(snapBox.getSelectedId() - choiceIdBase)]); };
+    recWidthCaption.setColour(juce::Label::textColourId, palette::textDim);
+    widthSlider.setRange(a3t::minWidthDegrees, a3t::maxWidthDegrees, 1.0);
+    widthSlider.setTextValueSuffix(juce::String::fromUTF8("\xc2\xb0"));
+    widthSlider.setValue(a3t::defaultWidthDegrees, juce::dontSendNotification);
+    widthSlider.setColour(juce::Slider::trackColourId, palette::rec);
+    widthSlider.setColour(juce::Slider::thumbColourId, palette::text);
+    widthSlider.onDragStart = [this] { dragWidth(Gesture::begin, widthSlider.getValue()); };
+    widthSlider.onValueChange = [this] {
+        if (draggingWidth)
+            dragWidth(Gesture::move, widthSlider.getValue());
+    };
+    widthSlider.onDragEnd = [this] { dragWidth(Gesture::end, widthSlider.getValue()); };
+
     for (int i = 0; i < 5; ++i)
     {
         addButtons[i].setButtonText("+ " + typeName(addTypes[i]));
@@ -215,7 +250,8 @@ EventPanel::EventPanel()
              &barsBox, &longerButton, &tempoCaption, &slowerButton, &speedBox, &fasterButton, &forwardButton,
              &reverseButton, &seedCaption, &seedLabel, &newSeedButton, &azimuthCaption, &azimuthField,
              &elevationCaption, &elevationField, &widthCaption, &widthField, &pathCaption, &pathLabel,
-             &deletePathButton, &deleteEventButton, &undoButton, &redoButton})
+             &deletePathButton, &deleteEventButton, &undoButton, &redoButton, &recButton, &snapButton, &snapBox,
+             &recWidthCaption, &widthSlider})
         addAndMakeVisible(c);
     for (auto& button : shapeButtons)
         addAndMakeVisible(button);
@@ -372,6 +408,10 @@ void EventPanel::showAvailability()
     stemBox.setEnabled(canAdd());
     for (auto& button : addButtons)
         button.setEnabled(canAdd());
+    if (!canAdd() && recArmed())
+        setRecArmed(false);
+    recButton.setEnabled(canAdd());
+    showWidthSliderEnabled(canAdd() && recArmed());
     undoButton.setEnabled(canAdd() && document->canUndo());
     redoButton.setEnabled(canAdd() && document->canRedo());
     // Without a selection only the stem (where to add) and the add keys remain.
@@ -631,6 +671,77 @@ void EventPanel::pressRedo()
         onEdited();
 }
 
+// A slider draws the same enabled or not; dimmed, it does not look like it would record.
+void EventPanel::showWidthSliderEnabled(bool enabled)
+{
+    widthSlider.setEnabled(enabled);
+    widthSlider.setAlpha(enabled ? 1.0f : disabledAlpha);
+}
+
+void EventPanel::pressRec()
+{
+    setRecArmed(!recArmed());
+}
+
+void EventPanel::setRecArmed(bool armed)
+{
+    armed = armed && canAdd();
+    if (armed == recArmed())
+        return;
+    recButton.setToggleState(armed, juce::dontSendNotification);
+    showWidthSliderEnabled(armed);
+    if (onRecChanged)
+        onRecChanged(armed);
+}
+
+std::optional<double> EventPanel::snapDivision() const
+{
+    if (!snapButton.getToggleState())
+        return std::nullopt;
+    return snapChoices()[(size_t)(snapBox.getSelectedId() - choiceIdBase)];
+}
+
+void EventPanel::chooseSnap(std::optional<double> division)
+{
+    if (division)
+    {
+        const auto choices = snapChoices();
+        const auto found = std::find(choices.begin(), choices.end(), *division);
+        if (found == choices.end())
+            return;
+        snapBox.setSelectedId(choiceIdBase + (int)(found - choices.begin()), juce::dontSendNotification);
+    }
+    snapButton.setToggleState(division.has_value(), juce::dontSendNotification);
+    if (onSnapChanged)
+        onSnapChanged(division);
+}
+
+void EventPanel::setShownWidth(double width)
+{
+    if (!draggingWidth)
+        widthSlider.setValue(width, juce::dontSendNotification);
+}
+
+void EventPanel::dragWidth(Gesture gesture, double width)
+{
+    if (!recArmed())
+        return;
+    if (gesture == Gesture::begin)
+        draggingWidth = true;
+    else if (!draggingWidth)
+        return;
+    if (gesture == Gesture::end)
+        draggingWidth = false;
+    if (onWidthGesture)
+        onWidthGesture(gesture, width);
+}
+
+void EventPanel::showNotice(const juce::String& text)
+{
+    lastNotice = text;
+    refresh();
+}
+
 void EventPanel::paint(juce::Graphics& g)
 {
     g.fillAll(palette::panel);
@@ -652,7 +763,8 @@ void EventPanel::resized()
     const auto font = juce::FontOptions((float)line * fontShare);
     for (auto* label : {&stemCaption, &beatCaption, &shapeCaption, &lengthCaption, &tempoCaption, &seedCaption,
                         &azimuthCaption, &elevationCaption, &widthCaption, &pathCaption, &barLabel, &originLabel,
-                        &seedLabel, &pathLabel, &beatField, &azimuthField, &elevationField, &widthField, &noticeLabel})
+                        &seedLabel, &pathLabel, &beatField, &azimuthField, &elevationField, &widthField, &noticeLabel,
+                        &recWidthCaption})
         label->setFont(font);
     header.setFont(juce::FontOptions((float)line * headerFontShare, juce::Font::bold));
 
@@ -683,7 +795,10 @@ void EventPanel::resized()
     layRow(typeRow1, {{&widthCaption, 1.0f}, {&widthField, 1.0f}, {nullptr, 3.0f}}, gap);
     layRow(typeRow2, {{&pathCaption, 1.0f}, {&pathLabel, 2.5f}, {&deletePathButton, 1.2f}, {nullptr, 0.3f}}, gap);
 
-    next();
+    layRow(next(), {{&recButton, 1.4f}, {&snapButton, 0.8f}, {&snapBox, 0.8f}, {nullptr, 0.2f}, {&recWidthCaption, 0.7f},
+                    {&widthSlider, 2.6f}},
+           gap);
+    widthSlider.setTextBoxStyle(juce::Slider::TextBoxRight, false, line * 2, line - gap);
     layRow(next(), {{&deleteEventButton, 1.4f}, {nullptr, 1.6f}, {&undoButton, 1.0f}, {&redoButton, 1.0f}}, gap);
     layRow(next(), {{&addButtons[0], 1.0f}, {&addButtons[1], 1.0f}, {&addButtons[2], 1.0f}, {&addButtons[3], 1.0f},
                     {&addButtons[4], 1.0f}},

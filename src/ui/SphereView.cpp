@@ -18,6 +18,13 @@ constexpr float dotShare = 0.07f, ringShare = 1.6f, farDotShare = 0.75f;
 // As StemViewer draws its grid and pair (StemViewer.cpp).
 constexpr float gridAlpha = 0.18f, pairAlpha = 0.5f, trailAlpha = 0.85f;
 constexpr double tiltDegrees = 60.0; // from the top view towards a view from behind
+constexpr float blobShare = 0.11f;    // of the sphere's radius
+constexpr float blobFillAlpha = 0.25f;
+
+double degrees(double radiansValue)
+{
+    return radiansValue * 180.0 / juce::MathConstants<double>::pi;
+}
 
 double radians(double degrees)
 {
@@ -143,6 +150,100 @@ juce::Point<float> SphereView::pointOf(double azimuth, double elevation) const
     return project(azimuth, elevation).point;
 }
 
+// Whether the selected stem is on the near half of the side or tilt view (none selected: near).
+bool SphereView::nearSideOfSelected() const
+{
+    if (selectedStem < 0 || selectedStem >= (int)poses.size())
+        return true;
+    const auto& pose = poses[(size_t)selectedStem];
+    return project(pose.azimuth, pose.elevation).depth >= 0.0f;
+}
+
+SphereView::Direction SphereView::directionAt(juce::Point<float> point) const
+{
+    const auto centre = sphereArea().getCentre();
+    const auto r = (double)radius();
+    if (r <= 0.0)
+        return {};
+    auto across = (double)(point.x - centre.x) / r, up = (double)(centre.y - point.y) / r;
+    const auto length = std::hypot(across, up);
+    if (length > 1.0)
+    {
+        across /= length;
+        up /= length;
+    }
+    if (shownView == View::top)
+    {
+        // StemViewer: the distance from the middle is 90 minus the elevation, front up, left left.
+        const auto elevation = 90.0 * (1.0 - std::min(1.0, length));
+        return {degrees(std::atan2(-across, up)), elevation};
+    }
+    const auto depth = std::sqrt(std::max(0.0, 1.0 - across * across - up * up)) * (nearSideOfSelected() ? 1.0 : -1.0);
+    Vector v{};
+    if (shownView == View::side)
+        v = {across, -depth, up};
+    else
+    {
+        // The tilt's projection turned back: screen up and depth are the view's two axes.
+        const auto t = radians(tiltDegrees);
+        v = {up * std::cos(t) - depth * std::sin(t), -across, up * std::sin(t) + depth * std::cos(t)};
+    }
+    return {degrees(std::atan2(v.y, v.x)), degrees(std::asin(juce::jlimit(-1.0, 1.0, v.z)))};
+}
+
+void SphereView::setRecArmed(bool shouldBeArmed)
+{
+    armed = shouldBeArmed;
+    if (!armed)
+        blob.reset();
+    repaint();
+}
+
+void SphereView::dragBlob(Blob phase, juce::Point<float> point)
+{
+    if (!armed)
+        return;
+    if (phase == Blob::down && !sphereArea().expanded(radius() * blobShare).contains(point))
+        return;
+    if (phase != Blob::down && !blob)
+        return;
+    blob = point;
+    if (phase == Blob::up)
+        blob.reset();
+    repaint();
+    if (onBlob)
+        onBlob(phase, directionAt(point));
+}
+
+void SphereView::mouseDown(const juce::MouseEvent& e)
+{
+    dragBlob(Blob::down, e.position);
+}
+
+void SphereView::mouseDrag(const juce::MouseEvent& e)
+{
+    dragBlob(Blob::move, e.position);
+}
+
+void SphereView::mouseUp(const juce::MouseEvent& e)
+{
+    dragBlob(Blob::up, e.position);
+}
+
+void SphereView::paintBlob(juce::Graphics& g) const
+{
+    if (!blob)
+        return;
+    const auto direction = directionAt(*blob);
+    const auto at = pointOf(direction.azimuth, direction.elevation);
+    const auto size = radius() * blobShare;
+    const auto area = juce::Rectangle<float>(2.0f * size, 2.0f * size).withCentre(at);
+    g.setColour(palette::rec.withAlpha(blobFillAlpha));
+    g.fillEllipse(area);
+    g.setColour(palette::rec);
+    g.drawEllipse(area, std::max(1.5f, size * 0.18f));
+}
+
 void SphereView::paint(juce::Graphics& g)
 {
     g.fillAll(palette::panel);
@@ -165,6 +266,7 @@ void SphereView::paint(juce::Graphics& g)
     });
     for (auto stem : order)
         paintStem(g, stem);
+    paintBlob(g);
 }
 
 void SphereView::paintGrid(juce::Graphics& g) const

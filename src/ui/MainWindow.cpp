@@ -8,6 +8,8 @@
 #include "LibraryIndex.h"
 #include "LibraryList.h"
 #include "Palette.h"
+#include "SaveEvents.h"
+#include "SphereRec.h"
 #include "SphereView.h"
 #include "TransportBar.h"
 #include "WaveformStrip.h"
@@ -82,7 +84,49 @@ public:
             scanThread.join();
     }
 
+    // Runs `then` once the unsaved edits are saved or dropped; not at all on cancel or a refused save.
+    void afterUnsavedEdits(std::function<void()> then)
+    {
+        if (!hasUnsavedEdits())
+            return then();
+        juce::Component::SafePointer<Content> self(this);
+        owner.askAboutUnsaved([self, then](UnsavedChoice choice) {
+            auto* content = self.getComponent();
+            if (content == nullptr || choice == UnsavedChoice::cancel)
+                return;
+            if (choice == UnsavedChoice::save && !content->saveEdits())
+                return;
+            then();
+        });
+    }
+
+    bool hasUnsavedEdits() const { return document != nullptr && document->dirty(); }
+
+    bool saveEdits()
+    {
+        if (document == nullptr || !document->dirty())
+            return false;
+        if (rec != nullptr)
+            rec->release();
+        const auto saved = saveEvents(saveBase, document->events());
+        if (!saved.ok())
+        {
+            showProblem(saved.error);
+            return false;
+        }
+        saveBase.stamp = saved.stamp;
+        document->markSaved();
+        showProblem({});
+        showStatus("Saved " + saveBase.file.getFileName() + ": events written, audio and attachments copied unchanged");
+        return true;
+    }
+
     void openFile(const juce::File& file)
+    {
+        afterUnsavedEdits([this, file] { openFileNow(file); });
+    }
+
+    void openFileNow(const juce::File& file)
     {
         showStatus("Opening " + file.getFileName());
         session.open(file, [this, file](const juce::String& error) {
@@ -110,7 +154,11 @@ public:
     // A new document for the track's events; the last one's edits are dropped (saving is plan 6b).
     void showEvents(const LoadedTrack& track)
     {
+        rec.reset();
+        saveBase = saveBaseOf(track);
         document = std::make_unique<EventDocument>(track.events);
+        rec = std::make_unique<SphereRec>(*document);
+        rec->setSnap(panel.snapDivision());
         stemCount = track.stemCount();
         const auto& data = track.open.data;
         panel.setDocument(document.get(), beatToSeconds(data, 0.0).has_value());
@@ -126,6 +174,7 @@ public:
             return;
         const auto beat = playheadBeat.value_or(std::numeric_limits<double>::lowest());
         sphere.setPoses(stemPosesAt(document->events(), stemCount, beat));
+        panel.setShownWidth(a3t::poseAt(document->events(), panel.shownStem(), beat, {}).width);
         const auto index = document->selected();
         if (index < 0)
         {
@@ -174,6 +223,11 @@ public:
         strip.setPlayheadSeconds(seconds);
         playheadBeat = track != nullptr ? secondsToBeat(track->open.data, seconds) : std::nullopt;
         panel.setPlayheadBeat(playheadBeat);
+        if (rec != nullptr && rec->pressed() && engine.playing() && playheadBeat)
+        {
+            rec->tick(*playheadBeat);
+            afterRec();
+        }
         refreshEditor();
         transport.setPosition(seconds, length, track != nullptr ? barBeatText(track->open.data, seconds) : "-");
         transport.setPlaying(engine.playing());
@@ -182,10 +236,19 @@ public:
 
     bool keyPressed(const juce::KeyPress& key) override
     {
-        if (key != juce::KeyPress::spaceKey)
-            return false;
-        togglePlay();
-        return true;
+        if (key == juce::KeyPress::spaceKey)
+        {
+            togglePlay();
+            return true;
+        }
+        if (key.getModifiers().isCommandDown())
+            return commandKey(key);
+        if (key.getTextCharacter() == 'r' || key.getTextCharacter() == 'R')
+        {
+            panel.pressRec();
+            return true;
+        }
+        return false;
     }
 
     void paint(juce::Graphics& g) override { g.fillAll(palette::background); }
@@ -216,6 +279,8 @@ public:
     TransportBar transport;
     WaveformStrip strip;
     std::unique_ptr<EventDocument> document;
+    std::unique_ptr<SphereRec> rec; // after the document: it goes first
+    SaveBase saveBase;
     int stemCount = 0;
     std::optional<double> playheadBeat;
     EventPanel panel;
@@ -250,9 +315,78 @@ private:
             strip.setSelectedEvent(document->selected());
             refreshEditor();
         };
+        panel.onRecChanged = [this](bool armed) {
+            if (!armed && rec != nullptr)
+                rec->release();
+            sphere.setRecArmed(armed);
+        };
+        panel.onSnapChanged = [this](std::optional<double> division) {
+            if (rec != nullptr)
+                rec->setSnap(division);
+        };
+        sphere.onBlob = [this](SphereView::Blob phase, SphereView::Direction direction) {
+            SphereRec::Value value;
+            value.azimuth = direction.azimuth;
+            value.elevation = direction.elevation;
+            const auto step = phase == SphereView::Blob::down   ? EventPanel::Gesture::begin
+                              : phase == SphereView::Blob::move ? EventPanel::Gesture::move
+                                                                : EventPanel::Gesture::end;
+            recGesture(SphereRec::Target::position, step, value);
+        };
+        panel.onWidthGesture = [this](EventPanel::Gesture gesture, double width) {
+            SphereRec::Value value;
+            value.width = width;
+            recGesture(SphereRec::Target::width, gesture, value);
+        };
     }
 
     void timerCallback() override { refreshTransport(); }
+
+    // Ctrl+S, Ctrl+Z, Ctrl+Shift+Z (and Ctrl+Y, as many editors take it).
+    bool commandKey(const juce::KeyPress& key)
+    {
+        const auto code = juce::CharacterFunctions::toLowerCase((juce::juce_wchar)key.getKeyCode());
+        if (code == 's')
+        {
+            saveEdits();
+            return true;
+        }
+        const auto redo = code == 'y' || (code == 'z' && key.getModifiers().isShiftDown());
+        if (code == 'z' || code == 'y')
+        {
+            if (rec != nullptr)
+                rec->release();
+            redo ? panel.pressRedo() : panel.pressUndo();
+            return true;
+        }
+        return false;
+    }
+
+    // One step of a REC gesture at the playhead, then the views.
+    void recGesture(SphereRec::Target target, EventPanel::Gesture step, const SphereRec::Value& value)
+    {
+        if (rec == nullptr || !panel.canAdd())
+            return;
+        const auto beat = playheadBeat.value_or(std::numeric_limits<double>::quiet_NaN());
+        if (step == EventPanel::Gesture::begin)
+            rec->press(target, value, beat, session.engine().playing(), panel.shownStem());
+        else if (step == EventPanel::Gesture::move)
+            rec->move(value, beat);
+        else
+            rec->release();
+        afterRec();
+    }
+
+    void afterRec()
+    {
+        strip.setEvents(document->events());
+        strip.setSelectedEvent(document->selected());
+        if (rec->notice().isNotEmpty() && rec->notice() != panel.notice())
+            panel.showNotice(rec->notice());
+        else
+            panel.refresh();
+        refreshEditor();
+    }
 
     void togglePlay()
     {
@@ -378,6 +512,15 @@ MainWindow::MainWindow(const juce::File& libraryRoot, const juce::File& indexFil
     : juce::DocumentWindow("A3 Tunes", palette::background, juce::DocumentWindow::allButtons, false)
 {
     setUsingNativeTitleBar(true);
+    askAboutUnsaved = [this](std::function<void(UnsavedChoice)> reply) {
+        auto options = juce::MessageBoxOptions::makeOptionsYesNoCancel(
+            juce::MessageBoxIconType::QuestionIcon, "Unsaved edits",
+            "The events of this track were edited and not saved.", "Save", "Discard", "Cancel", this);
+        // JUCE's results: 1 the first button, 2 the second, 0 the last (cancel, or the dialog closed).
+        juce::AlertWindow::showAsync(options, [reply](int result) {
+            reply(result == 1 ? UnsavedChoice::save : result == 2 ? UnsavedChoice::discard : UnsavedChoice::cancel);
+        });
+    };
     content = new Content(*this, libraryRoot, indexFile);
     setContentOwned(content, false);
     setResizable(true, true);
@@ -485,6 +628,18 @@ bool MainWindow::keyPressedInContent(const juce::KeyPress& key)
 
 void MainWindow::closeButtonPressed()
 {
-    if (onCloseRequested)
-        onCloseRequested();
+    content->afterUnsavedEdits([this] {
+        if (onCloseRequested)
+            onCloseRequested();
+    });
+}
+
+bool MainWindow::saveEdits()
+{
+    return content->saveEdits();
+}
+
+bool MainWindow::hasUnsavedEdits() const
+{
+    return content->hasUnsavedEdits();
 }
