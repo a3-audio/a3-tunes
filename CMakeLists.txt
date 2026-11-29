@@ -46,10 +46,16 @@ set(A3_ANALYSIS_ONLY ON)
 set(A3_ANALYSIS_JUCE_TARGET a3tunes-juce)
 add_subdirectory(third_party/a3-analysis a3-analysis EXCLUDE_FROM_ALL)
 
+# Waveform peaks from audio files and from an .a3mkv's own tracks: read-only, shared by the CLI and
+# the GUI, so the GUI computes a missing waveform with add-waveform's code and links no writer.
+add_library(a3tunes-waveform STATIC src/InputAudio.cpp src/WaveformPeaks.cpp src/A3mkvWaveform.cpp)
+target_include_directories(a3tunes-waveform PUBLIC src)
+target_link_libraries(a3tunes-waveform PUBLIC a3tunes-juce a3t-read)
+
 add_library(a3tunes-core STATIC src/Options.cpp src/ModalToken.cpp src/TokenCommand.cpp src/ToolRunner.cpp src/Separator.cpp
-    src/InputAudio.cpp src/InputTags.cpp src/WaveformPeaks.cpp src/AddWaveform.cpp src/Analysis.cpp src/PreparedEvents.cpp src/Prepare.cpp)
+    src/InputTags.cpp src/AddWaveform.cpp src/Analysis.cpp src/PreparedEvents.cpp src/Prepare.cpp)
 target_include_directories(a3tunes-core PUBLIC src)
-target_link_libraries(a3tunes-core PUBLIC a3tunes-juce a3t a3-analysis)
+target_link_libraries(a3tunes-core PUBLIC a3tunes-juce a3tunes-waveform a3t a3-analysis)
 
 add_executable(a3tunes src/Main.cpp)
 target_link_libraries(a3tunes PRIVATE a3tunes-core a3t-read)

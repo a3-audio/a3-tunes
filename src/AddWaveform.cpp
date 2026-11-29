@@ -2,11 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "AddWaveform.h"
 
-#include "WaveformPeaks.h"
+#include "A3mkvWaveform.h"
 
-#include <juce_audio_basics/juce_audio_basics.h>
-
-#include <a3t/Audio.h>
 #include <a3t/Reader.h>
 #include <a3t/Writer.h>
 
@@ -15,8 +12,6 @@
 
 namespace
 {
-constexpr int pieceFrames = 64 * 1024;
-
 WaveformFileResult result(WaveformOutcome outcome, const juce::String& detail = {})
 {
     return {outcome, detail};
@@ -41,43 +36,6 @@ juce::String whyNotUsable(const a3t::OpenResult& opened)
     return {};
 }
 
-enum class Peaks { done, interrupted, unreadable };
-
-// One track decoded in pieces of pieceFrames, never more than one held: its peaks appended to `peaks`.
-Peaks appendTrackPeaks(const juce::File& file, int track, int columns, int columnsPerSecond,
-                       const std::function<bool()>& cancelled, std::vector<std::int8_t>& peaks, juce::String& problem)
-{
-    const auto decoder = a3t::TrackDecoder::open(file, track);
-    if (decoder == nullptr || decoder->sampleRate() <= 0 || decoder->channels() <= 0)
-    {
-        problem = "audio track " + juce::String(track) + " cannot be decoded";
-        return Peaks::unreadable;
-    }
-    const auto channels = decoder->channels();
-    const auto capFrames = (juce::int64)maxWaveformSeconds * decoder->sampleRate();
-    juce::AudioBuffer<float> piece(channels, pieceFrames);
-    ColumnPeaks accumulator(decoder->sampleRate(), columnsPerSecond, columns, peaks);
-
-    for (juce::int64 total = 0; total < capFrames;)
-    {
-        if (cancelled())
-            return Peaks::interrupted;
-        const auto want = (int)std::min<juce::int64>(pieceFrames, capFrames - total);
-        const auto got = decoder->read(piece.getArrayOfWritePointers(), want);
-        if (got <= 0)
-            break;
-        accumulator.add(piece.getArrayOfReadPointers(), channels, got);
-        total += got;
-    }
-    if (decoder->failed())
-    {
-        problem = "audio track " + juce::String(track) + " failed while decoding";
-        return Peaks::unreadable;
-    }
-    accumulator.finish();
-    return Peaks::done;
-}
-
 juce::String describe(const a3t::Waveform& waveform)
 {
     return juce::String(waveform.tracks) + " tracks x " + juce::String(waveform.columns()) + " columns";
@@ -95,26 +53,14 @@ WaveformFileResult addWaveformToFile(const juce::File& file, int columnsPerSecon
     if (a3t::readWaveform(file).has_value())
         return result(WaveformOutcome::skipped, "already has a waveform");
 
-    const auto columns = (int)std::ceil((double)opened.layout.lengthFrames / opened.layout.sampleRate * columnsPerSecond);
-    a3t::Waveform waveform;
-    waveform.tracks = opened.layout.audioTracks;
-    waveform.columnsPerSecond = columnsPerSecond;
-    waveform.peaks.reserve((size_t)waveform.tracks * (size_t)columns * 2);
-
-    for (int track = 0; track < waveform.tracks; ++track)
+    const auto computed = computeA3mkvWaveform(file, opened.layout, columnsPerSecond, cancelled);
+    switch (computed.outcome)
     {
-        juce::String problem;
-        switch (appendTrackPeaks(file, track, columns, columnsPerSecond, cancelled, waveform.peaks, problem))
-        {
-            case Peaks::done: break;
-            case Peaks::interrupted: return result(WaveformOutcome::interrupted);
-            case Peaks::unreadable: return result(WaveformOutcome::refused, problem);
-        }
+        case ComputedWaveform::Outcome::done: break;
+        case ComputedWaveform::Outcome::interrupted: return result(WaveformOutcome::interrupted);
+        case ComputedWaveform::Outcome::unreadable: return result(WaveformOutcome::refused, computed.problem);
     }
-
-    if (const auto misfit = a3t::checkWaveform(waveform, opened.layout.audioTracks, opened.layout.lengthFrames, opened.layout.sampleRate);
-        misfit.isNotEmpty())
-        return result(WaveformOutcome::refused, "computed waveform does not fit: " + misfit);
+    const auto& waveform = *computed.waveform;
     if (dryRun)
         return result(WaveformOutcome::wouldAdd, describe(waveform));
     if (cancelled())

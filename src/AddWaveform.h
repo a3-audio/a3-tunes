@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "A3mkvWaveform.h"
 #include "Options.h"
 
 #include <functional>
@@ -23,8 +24,6 @@ struct WaveformFileResult
     juce::String detail;
 };
 
-// The longest audio this command decodes per track, as the library's decode cap (a3t::maxCountedSeconds).
-constexpr int maxWaveformSeconds = 6 * 60 * 60;
 constexpr int maxWaveformFiles = 20000;
 
 // Computes the file's waveform.bin from its own audio tracks and stores it (a3t::addAttachments: the file
