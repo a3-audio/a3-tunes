@@ -61,6 +61,9 @@ private:
     waveformColumns::Grid grid() const;
     // The wave area as the shared model sees it: x from the area's left, four lanes of a row each.
     eventmarkers::Window markerWindow() const;
+    // Above the first row and below the last in stems mode, so the markers that straddle the outer
+    // lane edges (Stem 1's pos, the last stem's width) show whole; 0 in original mode (no markers).
+    int markerMargin() const;
     double secondsAtX(float x) const;
     double trackSeconds() const;
     juce::Colour rowColour(int row) const;

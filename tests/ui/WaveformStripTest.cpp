@@ -375,3 +375,41 @@ TEST_F(Strip, AClickOnAPosOrWidthMarkerSelectsIt)
     EXPECT_EQ(strip.selectedEvent(), 1);
     EXPECT_LT(seeked, 0.0) << "a marker click does not seek";
 }
+
+// The strip keeps a margin above the first row and below the last, so the markers that straddle
+// the outer edges (Stem 1's pos, Stem 4's width) show whole, selection outline included.
+TEST_F(Strip, TheOuterEdgeMarkersShowWhole)
+{
+    strip.setTrack(five());
+    strip.setPlayheadSeconds(1.0);
+    strip.setSpanSeconds(4.0);
+    strip.setEvents({event(a3t::EventType::setpos, 0, 1.0), event(a3t::EventType::setwidth, 3, 3.0)});
+    strip.setSelectedEvent(0);
+    const auto image = paint(strip);
+
+    const auto pos = juce::roundToInt(strip.xForSeconds(1.0)), width = juce::roundToInt(strip.xForSeconds(2.0));
+    const auto top = waveOf(0).getY(), bottom = waveOf(3).getBottom();
+    ASSERT_GT(top, 0) << "a margin above the first row";
+    ASSERT_LT(bottom, image.getHeight()) << "and below the last";
+    // The markers reach into the margins ...
+    EXPECT_GT(pixelsNear(image, {pos - 20, 0, 40, top}, palette::stem(0)), 40);
+    EXPECT_GT(pixelsNear(image, {width - 20, bottom, 40, image.getHeight() - bottom}, palette::stem(3)), 40);
+    // ... but end before the strip's edge: the outermost line is clear, the outline too.
+    const juce::Rectangle<int> firstLine{pos - 30, 0, 60, 1}, lastLine{width - 30, image.getHeight() - 1, 60, 1};
+    EXPECT_EQ(pixelsNear(image, firstLine, palette::stem(0)) + pixelsNear(image, firstLine, juce::Colours::white), 0);
+    EXPECT_EQ(pixelsNear(image, lastLine, palette::stem(3)), 0);
+}
+
+// The margin follows the marker's size, which follows the row: no fixed pixels.
+TEST_F(Strip, TheMarginScalesWithTheStrip)
+{
+    strip.setTrack(five());
+    strip.setBounds(0, 0, 800, 300);
+    const auto small = waveOf(0).getY();
+    strip.setBounds(0, 0, 800, 600);
+    const auto large = waveOf(0).getY();
+    EXPECT_GT(small, 0);
+    EXPECT_NEAR(large, 2 * small, 1);
+    strip.setMode(StripMode::original);
+    EXPECT_EQ(waveOf(0).getY(), 0) << "the original row has no markers, so no margin";
+}

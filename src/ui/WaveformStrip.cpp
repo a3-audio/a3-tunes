@@ -259,9 +259,32 @@ juce::Rectangle<int> WaveformStrip::rowArea(int row) const
     const auto count = rowCount();
     if (row < 0 || row >= count)
         return {};
-    const auto top = getHeight() * row / count;
-    const auto bottom = getHeight() * (row + 1) / count;
+    const auto margin = markerMargin();
+    const auto inner = getHeight() - 2 * margin;
+    const auto top = margin + inner * row / count;
+    const auto bottom = margin + inner * (row + 1) / count;
     return {0, top, getWidth(), bottom - top};
+}
+
+// How far, in lane heights, the outermost markers reach beyond their lane: half a pos (or width)
+// marker, which straddles the lane's edge, and the selection's outline around it. Asked of the
+// shared model, so it follows the markers' size.
+static float markerOverhangShare()
+{
+    eventmarkers::Marker pos;
+    pos.kind = eventmarkers::Kind::posSet;
+    const eventmarkers::Window oneHighLanes{0.0, 1.0, 1.0e6f, (float)eventmarkers::laneCount};
+    const auto rect = eventmarkers::markerRect(pos, 0.0, oneHighLanes);
+    return rect ? -rect->y + rect->h * outlineShare : 0.0f;
+}
+
+int WaveformStrip::markerMargin() const
+{
+    if (stripMode != StripMode::stems || rowCount() == 0)
+        return 0;
+    static const auto share = markerOverhangShare();
+    const auto lane = (float)getHeight() / ((float)rowCount() + 2.0f * share);
+    return juce::roundToInt(lane * share);
 }
 
 waveformColumns::Grid WaveformStrip::grid() const
@@ -275,7 +298,7 @@ eventmarkers::Window WaveformStrip::markerWindow() const
     const auto g = grid();
     const auto rowsShown = std::max(1, rowCount());
     return {(double)g.originColumn * g.secondsPerColumn, g.secondsPerColumn, (float)waveArea().getWidth(),
-            (float)getHeight() * (float)eventmarkers::laneCount / (float)rowsShown};
+            (float)(getHeight() - 2 * markerMargin()) * (float)eventmarkers::laneCount / (float)rowsShown};
 }
 
 float WaveformStrip::xForSeconds(double seconds) const
@@ -379,7 +402,7 @@ void WaveformStrip::paintMarkers(juce::Graphics& g) const
 {
     const juce::Graphics::ScopedSaveState state(g);
     g.reduceClipRegion(waveArea());
-    g.setOrigin(waveArea().getTopLeft());
+    g.setOrigin(waveArea().getTopLeft().translated(0, markerMargin()));
     const auto window = markerWindow();
     paintRuns(g, markers.markers(), window);
 
@@ -405,7 +428,8 @@ void WaveformStrip::clickAt(juce::Point<float> point)
         return;
     if (stripMode == StripMode::stems)
     {
-        const auto hit = markerAt(markers.markers(), point.x - (float)waveArea().getX(), point.y, markerWindow());
+        const auto hit = markerAt(markers.markers(), point.x - (float)waveArea().getX(), point.y - (float)markerMargin(),
+                                  markerWindow());
         if (hit >= 0)
         {
             setSelectedEvent(hit);
