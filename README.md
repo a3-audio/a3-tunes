@@ -17,6 +17,7 @@ stems and all metadata of a track. The file format lives in its own repository,
 
 ```sh
 a3tunes prepare <audio> --out <dir> [--models <set>] [--dry-run] [--force] [--tools-dir <dir>]
+a3tunes add-waveform <file-or-dir> [--dry-run] [--columns-per-second N]
 a3tunes setup --separator <a3-stem-separator checkout> [--venv <dir>] [--tools-dir <dir>]
 a3tunes token set  # store the Modal token id and secret, typed without echo
 a3tunes token check
@@ -57,6 +58,25 @@ Vorbis comments (FLAC, Ogg) the reader library joins a repeated name, whatever i
 entry with `;` between the values and moves that entry to the end, before a3tunes sees it; a `;`
 in a value cannot be told from such a join. Tags beyond the 256th are ignored without a note. Only the new file is written this way:
 existing `.a3mkv` files are not changed, and a rerun needs `--force` to replace one.
+
+`add-waveform` gives existing `.a3mkv` files the `waveform.bin` that `prepare` would have written,
+so a player does not compute it on every first load. `<file-or-dir>` is one file, or a folder
+scanned recursively for `*.a3mkv` (symbolic links are not followed; more than 20000 files is
+refused). Per file it decodes each audio track once, in pieces of 64 Ki frames (never more than
+one piece in memory; at most six hours a track), stores min and max of all channels per column
+(`--columns-per-second`, default 150, 1 to 1000), checks the result with the library's
+`checkWaveform`, stores it with `a3t::addAttachments`, and verifies the file again with the
+library's verify. A file that already has a valid waveform is skipped. A file that is damaged,
+written by a newer format, has no audio, is longer than six hours or cannot be decoded is refused
+and left alone. One line per file (`ok`, `would add`, `skipped`, `refused`, `failed`), then a count
+line. Exit 0 when every file was added or skipped, 2 when any was refused or failed, or the run was
+interrupted (Ctrl-C or SIGTERM stops between files, or between pieces of audio, and never leaves a
+half-written file).
+
+**It rewrites the file.** The audio and every other attachment are copied bit for bit and `a3t.json`
+only gains the pointer to the new attachment, but the file is replaced, through a temporary file
+beside it and an atomic rename. Make a copy of the library before the first run, and try
+`--dry-run` first: it does the whole computation and the checks, and writes nothing.
 
 What a failure leaves depends on whether the stems were already paid for:
 - before the separator was started (bad input or `--out`, missing tool, no token): nothing;

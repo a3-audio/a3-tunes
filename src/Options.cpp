@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "Options.h"
 
+#include <a3t/Attachments.h>
+
 namespace
 {
 // Reads the value of an option that takes one; false (with `error` set) when it is missing.
@@ -103,6 +105,52 @@ std::optional<SetupOptions> parseSetup(const juce::StringArray& args, juce::Stri
     if (options.checkout == juce::File())
     {
         error = "missing --separator <a3-stem-separator checkout>";
+        return std::nullopt;
+    }
+    return options;
+}
+
+std::optional<AddWaveformOptions> parseAddWaveform(const juce::StringArray& args, juce::String& error)
+{
+    AddWaveformOptions options;
+    bool haveTarget = false;
+    for (int i = 0; i < args.size(); ++i)
+    {
+        const auto& arg = args[i];
+        juce::String value;
+        if (arg == "--dry-run")
+            options.dryRun = true;
+        else if (arg == "--columns-per-second")
+        {
+            if (!takeValue(args, i, value, error))
+                return std::nullopt;
+            const auto columns = value.getIntValue();
+            if (!value.containsOnly("0123456789") || columns < 1 || columns > a3t::maxColumnsPerSecond)
+            {
+                error = "--columns-per-second must be a whole number from 1 to " + juce::String(a3t::maxColumnsPerSecond);
+                return std::nullopt;
+            }
+            options.columnsPerSecond = columns;
+        }
+        else if (arg.startsWith("--"))
+        {
+            error = "unknown option " + arg;
+            return std::nullopt;
+        }
+        else if (haveTarget)
+        {
+            error = "only one file or folder is allowed, got a second: " + arg;
+            return std::nullopt;
+        }
+        else
+        {
+            options.target = resolvePath(arg);
+            haveTarget = true;
+        }
+    }
+    if (!haveTarget)
+    {
+        error = "missing <file-or-dir>";
         return std::nullopt;
     }
     return options;

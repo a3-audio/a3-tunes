@@ -28,3 +28,13 @@ struct SetupOptions
 
 // Arguments after the "setup" word. On failure returns nullopt and sets `error`.
 std::optional<SetupOptions> parseSetup(const juce::StringArray& args, juce::String& error);
+
+struct AddWaveformOptions
+{
+    juce::File target; // one .a3mkv, or a directory scanned recursively
+    bool dryRun = false;
+    int columnsPerSecond = 150; // WaveformPeaks.h defaultColumnsPerSecond
+};
+
+// Arguments after the "add-waveform" word. On failure returns nullopt and sets `error`.
+std::optional<AddWaveformOptions> parseAddWaveform(const juce::StringArray& args, juce::String& error);

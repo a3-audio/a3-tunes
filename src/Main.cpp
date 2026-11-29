@@ -1,9 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Raphael Eismann
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "AddWaveform.h"
 #include "Options.h"
 #include "Prepare.h"
 #include "Separator.h"
 #include "TokenCommand.h"
+#include "ToolRunner.h"
 
 #include <cstdio>
 #include <iostream>
@@ -18,6 +20,8 @@ const char* usage =
     "\n"
     "commands:\n"
     "  prepare <audio> --out <dir> [--models <set>] [--dry-run] [--force] [--tools-dir <dir>]\n"
+    "  add-waveform <file-or-dir> [--dry-run] [--columns-per-second N]\n"
+    "                  store the waveform in .a3mkv files that lack one (rewrites each file)\n"
     "  setup --separator <checkout> [--venv <dir>] [--tools-dir <dir>]\n"
     "                  install the stem separator and deploy it to your Modal account\n"
     "  token set       store the Modal token id and secret (typed, never echoed)\n"
@@ -99,6 +103,19 @@ int runSetup(const juce::StringArray& args)
     return exitOk;
 }
 
+int runAddWaveform(const juce::StringArray& args)
+{
+    juce::String error;
+    const auto options = parseAddWaveform(args, error);
+    if (!options)
+    {
+        std::fprintf(stderr, "a3tunes add-waveform: %s\n", error.toRawUTF8());
+        return exitFailure;
+    }
+    installInterruptHandlers();
+    return addWaveform(*options, interruptRequested, std::cout, std::cerr);
+}
+
 int runToken(const juce::StringArray& args)
 {
     const auto home = juce::File::getSpecialLocation(juce::File::userHomeDirectory);
@@ -129,6 +146,8 @@ int main(int argc, char** argv)
         return runPrepare(args);
     if (command == "token")
         return runToken(args);
+    if (command == "add-waveform")
+        return runAddWaveform(args);
     if (command == "setup")
         return runSetup(args);
 
