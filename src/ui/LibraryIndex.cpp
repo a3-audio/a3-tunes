@@ -265,9 +265,10 @@ std::vector<juce::File> LibraryIndex::walk(const std::atomic<bool>& cancel, bool
 bool LibraryIndex::rescan(const std::atomic<bool>& cancel)
 {
     bool cancelled = false;
-    const auto files = walk(cancel, cancelled);
+    auto files = walk(cancel, cancelled);
     if (cancelled)
         return false;
+    std::sort(files.begin(), files.end()); // read in path order, whatever order the folders list
 
     std::map<juce::String, size_t> oldByPath;
     for (size_t i = 0; i < entries.size(); ++i)
@@ -280,6 +281,8 @@ bool LibraryIndex::rescan(const std::atomic<bool>& cancel)
     {
         if (cancel.load())
             return false;
+        if (!file.existsAsFile())
+            continue; // gone since the walk: an entry it had is marked missing below
         const auto size = file.getSize();
         const auto mtime = file.getLastModificationTime().toMilliseconds();
         const auto old = oldByPath.find(file.getFullPathName());

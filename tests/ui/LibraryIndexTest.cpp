@@ -230,6 +230,26 @@ TEST(LibraryIndex, DeletedFileIsMarkedMissingAndKept)
     EXPECT_FALSE(byUuid(index, "u1")->missing);
 }
 
+TEST(LibraryIndex, AFileDeletedDuringTheScanIsSkipped)
+{
+    tiny::TempDir temp;
+    fake(temp.dir.getChildFile("a.a3mkv"), "ua");
+    const auto doomed = fake(temp.dir.getChildFile("b.a3mkv"), "ub");
+    FakeReader fakeReader;
+    const auto read = fakeReader.reader();
+    // Reading a (read first: path order) deletes b, which the walk has already listed.
+    LibraryIndex index([read, doomed](const juce::File& file) {
+        if (file != doomed)
+            doomed.deleteFile();
+        return read(file);
+    });
+    index.addRoot(temp.dir);
+    ASSERT_TRUE(index.rescan(noCancel));
+    ASSERT_EQ(index.tracks().size(), 1u);
+    EXPECT_EQ(index.tracks()[0].uuid, "ua");
+    EXPECT_EQ(*fakeReader.calls, 1) << "a vanished file is not read";
+}
+
 TEST(LibraryIndex, IndexSurvivesSaveAndLoad)
 {
     tiny::TempDir temp;
