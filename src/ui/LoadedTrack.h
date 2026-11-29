@@ -10,9 +10,17 @@
 #include <optional>
 #include <vector>
 
-// The prepare limit: a longer track is refused before any buffer is sized from it.
-constexpr double maxTrackSeconds = 20.0 * 60.0;
 constexpr int editorSampleRate = 44100;
+
+// The memory the preview may hold for the tracks that play, as float samples: the one place this
+// limit is set. Only the active mode's tracks (the stems, or the original) are held, so a file is
+// opened when the larger of the two sets fits; a longer one is refused before any buffer is sized.
+constexpr juce::int64 previewBudgetBytes = (juce::int64)3 << 29; // 1.5 GiB
+constexpr int previewMaxChannels = 2;
+
+// Bytes of float samples for `tracks` tracks of `frames` frames and `channels` channels; the
+// largest int64 when that does not fit or `frames` is negative, so the result never wraps.
+juce::int64 previewBytes(juce::int64 frames, int channels, int tracks);
 
 // What the editor knows about an open file, read once through the capped readers. Immutable
 // once loaded, so the strip, the engine and a loader thread can share it.
@@ -34,7 +42,8 @@ struct LoadResult
 };
 
 // Why the editor will not open a file it opened this way; empty when it will. A damaged file is
-// opened (the original plays). The length is the declared one, so nothing has been allocated.
+// opened (the original plays). The length is the declared one, counted at stereo against
+// previewBudgetBytes, so nothing has been allocated.
 juce::String refusalFor(const a3t::OpenResult&);
 
 // Opens the file (with its sidecar), refuses it as refusalFor says, else reads its waveform.

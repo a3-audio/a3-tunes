@@ -5,6 +5,8 @@
 
 #include <gtest/gtest.h>
 
+#include <limits>
+
 #include <algorithm>
 
 namespace
@@ -89,9 +91,26 @@ TEST(LoadedTrack, ARefusedFileNamesTheReason)
     EXPECT_TRUE(refusalFor(openResult(a3t::Status::ok, 0, 44100, 200.0)).containsIgnoreCase("no audio"));
     EXPECT_TRUE(refusalFor(openResult(a3t::Status::ok, 5, 48000, 200.0)).contains("44100"));
     const auto sixHours = refusalFor(openResult(a3t::Status::ok, 5, 44100, 6 * 3600.0));
-    EXPECT_TRUE(sixHours.contains("20 minutes")) << sixHours;
-    EXPECT_TRUE(refusalFor(openResult(a3t::Status::ok, 5, 44100, maxTrackSeconds)).isEmpty());
-    EXPECT_FALSE(refusalFor(openResult(a3t::Status::ok, 5, 44100, maxTrackSeconds + 1.0)).isEmpty());
+    EXPECT_TRUE(sixHours.contains("too long for the preview in this version")) << sixHours;
+}
+
+TEST(LoadedTrack, TheMemoryBudgetDecidesTheLength)
+{
+    // Four stereo float stems: the longest a five-track file may be.
+    const auto limitSeconds = (double)previewBudgetBytes / (44100.0 * 2 * sizeof(float) * 4);
+    EXPECT_TRUE(refusalFor(openResult(a3t::Status::ok, 5, 44100, limitSeconds - 1.0)).isEmpty());
+    EXPECT_FALSE(refusalFor(openResult(a3t::Status::ok, 5, 44100, limitSeconds + 1.0)).isEmpty());
+    EXPECT_TRUE(refusalFor(openResult(a3t::Status::ok, 3, 44100, 25 * 60.0)).isEmpty())
+        << "two stems fit longer than the old 20 minutes";
+    EXPECT_EQ(previewBudgetBytes, (juce::int64)3 << 29) << "1.5 GiB";
+}
+
+TEST(LoadedTrack, PreviewBytesCountFloatSamplesAndSaturate)
+{
+    EXPECT_EQ(previewBytes(44100, 2, 4), (juce::int64)44100 * 2 * 4 * 4);
+    EXPECT_EQ(previewBytes(0, 2, 4), 0);
+    EXPECT_EQ(previewBytes(std::numeric_limits<juce::int64>::max() / 2, 2, 4), std::numeric_limits<juce::int64>::max());
+    EXPECT_EQ(previewBytes(-1, 2, 4), std::numeric_limits<juce::int64>::max()) << "a negative length never fits";
 }
 
 TEST(LoadedTrack, ANonFileIsRefusedWithAReason)

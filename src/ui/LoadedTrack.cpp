@@ -2,6 +2,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "LoadedTrack.h"
 
+#include <algorithm>
+#include <limits>
+
+juce::int64 previewBytes(juce::int64 frames, int channels, int tracks)
+{
+    constexpr auto most = std::numeric_limits<juce::int64>::max();
+    if (frames < 0 || channels < 0 || tracks < 0)
+        return most;
+    const auto bytes = (long double)frames * channels * (long double)sizeof(float) * tracks;
+    return bytes >= (long double)most ? most : (juce::int64)bytes;
+}
+
 juce::String refusalFor(const a3t::OpenResult& open)
 {
     switch (open.status)
@@ -20,10 +32,12 @@ juce::String refusalFor(const a3t::OpenResult& open)
     if (layout.sampleRate != editorSampleRate)
         return "sample rate " + juce::String(layout.sampleRate) + " Hz; A3 Tunes plays only "
                + juce::String(editorSampleRate) + " Hz";
-    if ((double)layout.lengthFrames / layout.sampleRate > maxTrackSeconds)
-        return "the file says it is " + juce::String((double)layout.lengthFrames / layout.sampleRate / 60.0, 1)
-               + " minutes long; tracks over " + juce::String(juce::roundToInt(maxTrackSeconds / 60.0))
-               + " minutes are not opened";
+    const auto largestSet = std::max(1, layout.stemCount());
+    if (previewBytes(layout.lengthFrames, previewMaxChannels, largestSet) > previewBudgetBytes)
+        return "too long for the preview in this version: the file says it is "
+               + juce::String((double)layout.lengthFrames / layout.sampleRate / 60.0, 1) + " minutes with "
+               + juce::String(largestSet) + " tracks to hold; the preview holds at most "
+               + juce::String((double)previewBudgetBytes / (1 << 30), 1) + " GiB";
     return {};
 }
 

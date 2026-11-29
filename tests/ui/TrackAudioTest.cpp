@@ -58,12 +58,35 @@ TEST(TrackAudio, DecodesAFileSampleExact)
 
 TEST(TrackAudio, RefusesATrackOverTheCap)
 {
-    const auto cap = (juce::int64)(maxTrackSeconds * editorSampleRate);
-    EXPECT_TRUE(framesAllowed(0));
-    EXPECT_TRUE(framesAllowed(cap));
-    EXPECT_FALSE(framesAllowed(cap + 1));
-    EXPECT_FALSE(framesAllowed(-1));
-    EXPECT_FALSE(framesAllowed((juce::int64)6 * 3600 * editorSampleRate));
+    const auto stereoFrames = previewBudgetBytes / (2 * (juce::int64)sizeof(float));
+    EXPECT_TRUE(fitsAllowance(0, 2, previewBudgetBytes));
+    EXPECT_TRUE(fitsAllowance(stereoFrames, 2, previewBudgetBytes));
+    EXPECT_FALSE(fitsAllowance(stereoFrames + 1, 2, previewBudgetBytes));
+    EXPECT_TRUE(fitsAllowance(stereoFrames * 2, 1, previewBudgetBytes)) << "mono takes half";
+    EXPECT_FALSE(fitsAllowance(-1, 2, previewBudgetBytes));
+    EXPECT_FALSE(fitsAllowance((juce::int64)6 * 3600 * editorSampleRate, 2, previewBudgetBytes));
+}
+
+TEST(TrackAudio, ASetIsDecodedWithinOneBudget)
+{
+    tiny::TempDir temp;
+    tiny::Spec spec;
+    spec.seconds = 0.5;
+    const auto file = tiny::write(temp.dir, "set", spec);
+    const std::atomic<bool> cancel{false};
+    juce::String error;
+    std::vector<int> progress;
+
+    const auto set = decodeTrackSet(file, {1, 2, 3, 4}, cancel, error,
+                                    [&progress](int done, int) { progress.push_back(done); });
+    ASSERT_EQ(set.size(), 4u) << error;
+    EXPECT_EQ(progress, (std::vector<int>{0, 1, 2, 3}));
+    EXPECT_EQ(set[2]->frames, (juce::int64)(0.5 * 44100));
+
+    const auto oneTrack = previewBytes((juce::int64)(0.5 * 44100), 2, 1);
+    EXPECT_TRUE(decodeTrackSet(file, {1, 2, 3}, cancel, error, {}, oneTrack * 2 + 100).empty());
+    EXPECT_TRUE(error.contains("too long for the preview in this version")) << error;
+    EXPECT_EQ(decodeTrackSet(file, {1, 2}, cancel, error, {}, oneTrack * 2).size(), 2u) << error;
 }
 
 TEST(TrackAudio, CancelReturnsNull)
@@ -107,6 +130,6 @@ TEST(TrackAudio, DecodesAStemOfTheRealLibrary)
     std::cout << "  " << files[0].getFileName() << " stem 1: " << juce::String(seconds, 1) << " s, "
               << audio->channels.size() << " ch, decoded in " << juce::String(ms, 0) << " ms, buffers "
               << juce::String(bufferMb, 1) << " MiB, RSS +" << (residentKb() - before) / 1024 << " MiB\n";
-    // A stereo float track at the 20-minute cap is 404 MiB; per minute that is about 20 MiB.
+    // A stereo float track takes about 20 MiB a minute.
     EXPECT_LT(bufferMb, 21.0 * seconds / 60.0);
 }

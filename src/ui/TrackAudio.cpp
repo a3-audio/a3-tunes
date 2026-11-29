@@ -7,21 +7,17 @@
 namespace
 {
 constexpr int pieceFrames = 1 << 16;
-constexpr int maxChannels = 2;
-
-juce::int64 maxFrames()
-{
-    return (juce::int64)(maxTrackSeconds * editorSampleRate);
-}
+const juce::String tooLong = "too long for the preview in this version";
 } // namespace
 
-bool framesAllowed(juce::int64 frames)
+bool fitsAllowance(juce::int64 frames, int channels, juce::int64 allowanceBytes)
 {
-    return frames >= 0 && frames <= maxFrames();
+    return frames >= 0 && previewBytes(frames, channels, 1) <= allowanceBytes;
 }
 
 std::shared_ptr<const TrackAudio> decodeTrackAudio(const juce::File& file, int audioTrack,
-                                                   const std::atomic<bool>& cancel, juce::String& error)
+                                                   const std::atomic<bool>& cancel, juce::String& error,
+                                                   juce::int64 allowanceBytes)
 {
     const auto decoder = a3t::TrackDecoder::open(file, audioTrack);
     if (decoder == nullptr)
@@ -35,15 +31,15 @@ std::shared_ptr<const TrackAudio> decodeTrackAudio(const juce::File& file, int a
         return nullptr;
     }
     const auto channelCount = decoder->channels();
-    if (channelCount < 1 || channelCount > maxChannels)
+    if (channelCount < 1 || channelCount > previewMaxChannels)
     {
         error = "track " + juce::String(audioTrack) + " has " + juce::String(channelCount) + " channels";
         return nullptr;
     }
     const auto declared = decoder->lengthFrames();
-    if (!framesAllowed(declared))
+    if (!fitsAllowance(declared, channelCount, allowanceBytes))
     {
-        error = "track " + juce::String(audioTrack) + " is longer than the limit";
+        error = "track " + juce::String(audioTrack) + " is " + tooLong;
         return nullptr;
     }
 
@@ -67,9 +63,9 @@ std::shared_ptr<const TrackAudio> decodeTrackAudio(const juce::File& file, int a
         const auto read = decoder->read(planes.data(), pieceFrames);
         if (read <= 0)
             break;
-        if (!framesAllowed(audio->frames + read))
+        if (!fitsAllowance(audio->frames + read, channelCount, allowanceBytes))
         {
-            error = "track " + juce::String(audioTrack) + " decodes longer than the limit";
+            error = "track " + juce::String(audioTrack) + " decodes " + tooLong;
             return nullptr;
         }
         for (size_t c = 0; c < audio->channels.size(); ++c)
@@ -82,4 +78,24 @@ std::shared_ptr<const TrackAudio> decodeTrackAudio(const juce::File& file, int a
         return nullptr;
     }
     return audio;
+}
+
+std::vector<std::shared_ptr<const TrackAudio>> decodeTrackSet(const juce::File& file, const std::vector<int>& audioTracks,
+                                                              const std::atomic<bool>& cancel, juce::String& error,
+                                                              const std::function<void(int done, int total)>& progress,
+                                                              juce::int64 budgetBytes)
+{
+    std::vector<std::shared_ptr<const TrackAudio>> set;
+    juce::int64 used = 0;
+    for (size_t i = 0; i < audioTracks.size(); ++i)
+    {
+        if (progress)
+            progress((int)i, (int)audioTracks.size());
+        auto audio = decodeTrackAudio(file, audioTracks[i], cancel, error, budgetBytes - used);
+        if (audio == nullptr)
+            return {};
+        used += previewBytes(audio->frames, (int)audio->channels.size(), 1);
+        set.push_back(std::move(audio));
+    }
+    return set;
 }
