@@ -413,3 +413,30 @@ TEST_F(Strip, TheMarginScalesWithTheStrip)
     strip.setMode(StripMode::original);
     EXPECT_EQ(waveOf(0).getY(), 0) << "the original row has no markers, so no margin";
 }
+
+// Plan 11, Task 5.5: the editor's selected stem has its markers outlined (eventmarkers::highlighted),
+// in the colour the sphere rings that stem with; the other stems' markers stay as they were.
+TEST_F(Strip, TheSelectedStemsMarkersAreHighlighted)
+{
+    tiny::Spec spec;
+    spec.events = {tiny::shot(1, 2.0), tiny::shot(3, 2.0)}; // stems 2 and 4, at 1.5 s
+    strip.setTrack(load(tiny::write(temp.dir, "two", spec)));
+    strip.setPlayheadSeconds(1.0);
+    strip.setSpanSeconds(4.0);
+    EXPECT_EQ(strip.selectedStem(), -1);
+    const auto plain = paint(strip);
+    const auto x = juce::roundToInt(strip.xForSeconds(1.5));
+    const auto around = [&](int row) {
+        const auto wave = waveOf(row);
+        return juce::Rectangle<int>(x - 60, wave.getY(), 120, wave.getHeight());
+    };
+    EXPECT_EQ(pixelsNear(plain, around(1), palette::selected), 0);
+
+    strip.setSelectedStem(1);
+    EXPECT_EQ(strip.selectedStem(), 1);
+    const auto highlighted = paint(strip);
+    EXPECT_GT(pixelsNear(highlighted, around(1), palette::selected), 10) << "stem 2's marker is outlined";
+    EXPECT_EQ(pixelsNear(highlighted, around(3), palette::selected), 0) << "stem 4's is not";
+    EXPECT_EQ(pixelsNear(highlighted, around(3), juce::Colours::white), pixelsNear(plain, around(3), juce::Colours::white));
+    EXPECT_EQ(pixelsNear(highlighted, around(1), juce::Colours::white), 0) << "highlighted is not selected";
+}

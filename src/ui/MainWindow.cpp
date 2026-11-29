@@ -176,24 +176,26 @@ public:
             return;
         const auto beat = playheadBeat.value_or(std::numeric_limits<double>::lowest());
         sphere.setDirections(directionsAt(document->events(), stemCount, beat));
-        panel.setShownWidth(a3t::poseAt(document->events(), panel.shownStem(), beat, {}).width);
+        // The editor's stem (plan 11, Task 5.5): in full in the sphere, its markers outlined.
+        const auto stem = panel.selectedStem();
+        panel.setShownWidth(a3t::poseAt(document->events(), stem, beat, {}).width);
+        sphere.setSelectedStem(stem);
+        strip.setSelectedStem(stem);
+        std::vector<std::vector<SphereView::Direction>> trails((size_t)std::max(stemCount, stem + 1));
         const auto index = document->selected();
-        if (index < 0)
+        if (index >= 0)
         {
-            sphere.setSelectedStem(-1);
-            sphere.setTrail({});
-            return;
+            // The panel keeps the selected event on its stem, so the path is the stem's.
+            const auto& event = document->events()[(size_t)index];
+            if (event.type == a3t::EventType::setpos && !event.path.empty() && event.stem == stem)
+            {
+                auto& trail = trails[(size_t)stem];
+                trail.push_back({event.azimuth, event.elevation});
+                for (const auto& point : event.path)
+                    trail.push_back({point.azimuth, point.elevation});
+            }
         }
-        const auto& event = document->events()[(size_t)index];
-        sphere.setSelectedStem(event.stem);
-        std::vector<SphereView::Direction> trail;
-        if (event.type == a3t::EventType::setpos && !event.path.empty())
-        {
-            trail.push_back({event.azimuth, event.elevation});
-            for (const auto& point : event.path)
-                trail.push_back({point.azimuth, point.elevation});
-        }
-        sphere.setTrail(std::move(trail));
+        sphere.setTrails(std::move(trails));
     }
 
     // An empty text clears a file's problem; a device problem stays, as the device stays unusable.
@@ -311,6 +313,12 @@ private:
                 return;
             document->select(index);
             panel.refresh();
+            refreshEditor();
+        };
+        panel.onStemSelected = [this](int) {
+            if (document == nullptr)
+                return;
+            strip.setSelectedEvent(document->selected());
             refreshEditor();
         };
         panel.onEdited = [this] {

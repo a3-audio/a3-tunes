@@ -1,9 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Raphael Eismann
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "EventPanel.h"
+#include "ui/EditorSession.h"
 #include "ui/MainWindow.h"
 #include "SphereView.h"
 #include "ui/WaveformStrip.h"
+#include "MessagePump.h"
 #include "TinyA3mkv.h"
 #include "UiTestImages.h"
 
@@ -124,4 +126,78 @@ TEST(MainWindow, WithoutAGridThePanelSaysWhy)
     window.showTrack(trackWith(temp, {tiny::shot(0, 2.0)}, false));
     EXPECT_TRUE(window.eventPanel().reason().contains("grid")) << window.eventPanel().reason();
     EXPECT_FALSE(window.eventPanel().canAdd());
+}
+
+// Plan 11, Task 5.5: the editor works on one stem. A marker in the strip selects its stem in the
+// panel, the sphere and the strip; a stem key of another stem clears that selection.
+TEST(MainWindow, TunesWiringSelectsStemFromStrip)
+{
+    tiny::TempDir temp;
+    MainWindow window(temp.dir, indexIn(temp));
+    window.showTrack(trackWith(temp, {tiny::shot(1, 2.0)})); // stem 2 at 1.5 s
+    auto& strip = window.strip();
+    auto& panel = window.eventPanel();
+    EXPECT_EQ(panel.selectedStem(), 0);
+    EXPECT_EQ(window.sphere().selectedStemShown(), 0) << "a stem is always shown in full";
+    EXPECT_EQ(strip.selectedStem(), 0);
+
+    strip.clickAt({strip.xForSeconds(1.5), (float)strip.rowArea(1).getCentreY()});
+    ASSERT_EQ(window.document()->selected(), 0);
+    EXPECT_EQ(panel.selectedStem(), 1);
+    EXPECT_TRUE(panel.stemKey(1).getToggleState());
+    EXPECT_EQ(window.sphere().selectedStemShown(), 1);
+    EXPECT_EQ(strip.selectedStem(), 1) << "the strip highlights the stem's markers";
+
+    panel.chooseStem(3);
+    EXPECT_EQ(window.document()->selected(), -1) << "another stem's key clears the selection";
+    EXPECT_EQ(strip.selectedEvent(), -1);
+    EXPECT_EQ(strip.selectedStem(), 3);
+    EXPECT_EQ(window.sphere().selectedStemShown(), 3);
+    EXPECT_FALSE(window.document()->canUndo()) << "selecting is no edit";
+}
+
+TEST(MainWindow, RecActsOnTheSelectedStem)
+{
+    tiny::TempDir temp;
+    MainWindow window(temp.dir, indexIn(temp));
+    a3t::Event pos;
+    pos.type = a3t::EventType::setpos;
+    pos.stem = 0;
+    pos.beat = 2.0; // 1.5 s
+    pos.azimuth = -20.0;
+    tiny::Spec spec;
+    spec.events = {pos};
+    window.openFile(tiny::write(temp.dir, "rec", spec)); // opened, so the playhead has a beat
+    ASSERT_TRUE(uitest::pumpUntil([&] { return window.session().track() != nullptr && !window.session().loading(); }));
+    ASSERT_NE(window.document(), nullptr);
+    auto& strip = window.strip();
+    auto& panel = window.eventPanel();
+    auto& sphere = window.sphere();
+
+    // Stem 1's Pos set is selected; then stem 3's key. REC while standing sets a start: for stem 3.
+    strip.clickAt({strip.xForSeconds(1.5), (float)strip.rowArea(0).getY() + 1.0f});
+    ASSERT_EQ(window.document()->selected(), 0);
+    panel.chooseStem(2);
+    panel.pressRec();
+    ASSERT_TRUE(sphere.recArmed());
+    const auto at = sphere.pointOf(90.0, 30.0);
+    sphere.dragBlob(SphereView::Blob::down, at);
+    sphere.dragBlob(SphereView::Blob::up, at);
+
+    const auto& events = window.document()->events();
+    ASSERT_EQ(events.size(), 2u);
+    int onStem2 = -1;
+    for (int i = 0; i < (int)events.size(); ++i)
+        if (events[(size_t)i].stem == 2)
+            onStem2 = i;
+    ASSERT_GE(onStem2, 0) << "a Pos set for the selected stem";
+    EXPECT_EQ(events[(size_t)onStem2].type, a3t::EventType::setpos);
+    EXPECT_NEAR(events[(size_t)onStem2].azimuth, 90.0, 1.0);
+    EXPECT_NEAR(events[(size_t)onStem2].elevation, 30.0, 1.0);
+    for (const auto& event : events)
+        if (event.stem == 0)
+            EXPECT_EQ(event.azimuth, -20.0) << "the other stem's Pos set is untouched";
+    EXPECT_EQ(window.document()->selected(), onStem2);
+    EXPECT_EQ(panel.selectedStem(), 2);
+    EXPECT_EQ(sphere.selectedStemShown(), 2);
 }

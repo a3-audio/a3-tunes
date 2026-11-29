@@ -126,9 +126,10 @@ size_t markersInView(const std::vector<StripMarker>& markers, const eventmarkers
 // A block in its stem's colour, dim when inactive, its letter cut out in the background's colour.
 // Unlettered (too many in view) its corners are square: a path per marker is what hundreds of
 // them cannot afford. A pos or width block, half of which lies in the neighbouring lane, carries a
-// hairline in the background's colour. The selected one keeps its letter and gets a white outline.
+// hairline in the background's colour. The selected one keeps its letter and gets a white outline;
+// one of the editor's stem (eventmarkers::highlighted) a hairline in the colour the sphere rings it with.
 void paintMarker(juce::Graphics& g, const StripMarker& m, const eventmarkers::Window& window, bool lettersFit,
-                 bool selected)
+                 bool selected, bool highlighted)
 {
     const auto r = eventmarkers::markerRect(m.marker, m.seconds, window);
     if (!r)
@@ -158,6 +159,11 @@ void paintMarker(juce::Graphics& g, const StripMarker& m, const eventmarkers::Wi
         g.drawText(glyphString(m.marker.kind), rect, juce::Justification::centred, false);
     }
 
+    if (highlighted && !selected)
+    {
+        g.setColour(palette::selected);
+        g.drawRect(rect.expanded(1.0f), eventmarkers::highlightOutline(window));
+    }
     if (!selected)
         return;
     g.setColour(juce::Colours::white);
@@ -233,6 +239,14 @@ void WaveformStrip::setSpanSeconds(double seconds)
 void WaveformStrip::zoomBy(float wheelDelta)
 {
     setSpanSeconds(zoomedSpan(span, wheelDelta));
+}
+
+void WaveformStrip::setSelectedStem(int stem)
+{
+    if (stem == highlightedStem)
+        return;
+    highlightedStem = stem;
+    repaint();
 }
 
 void WaveformStrip::setSelectedEvent(int index)
@@ -412,9 +426,10 @@ void WaveformStrip::paintMarkers(juce::Graphics& g) const
     for (const auto shots : {false, true})
         for (size_t i = 0; i < list.size(); ++i)
             if (list[i].shown && (int)i != selected && eventmarkers::isShot(list[i].marker.kind) == shots)
-                paintMarker(g, list[i], window, lettersFit, false);
+                paintMarker(g, list[i], window, lettersFit, false,
+                            eventmarkers::highlighted(list[i].marker, highlightedStem));
     if (selected >= 0 && (size_t)selected < list.size() && list[(size_t)selected].shown)
-        paintMarker(g, list[(size_t)selected], window, lettersFit, true);
+        paintMarker(g, list[(size_t)selected], window, lettersFit, true, false);
 }
 
 void WaveformStrip::resized()

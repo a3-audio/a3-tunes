@@ -35,6 +35,9 @@ public:
 
     int selectedEvent() const { return selected; }
     void setSelectedEvent(int index); // -1: none
+    // The editor's stem (plan 11, Task 5.5): its markers are outlined; -1: none.
+    int selectedStem() const { return highlightedStem; }
+    void setSelectedStem(int stem);
     std::function<void(double seconds)> onSeek;
     std::function<void(int eventIndex)> onSelectEvent;
 
@@ -76,6 +79,7 @@ private:
     double playhead = 0.0;
     double span = 16.0;
     int selected = -1;
+    int highlightedStem = -1;
 
     // Built when the track or mode changes, so paint allocates nothing of its own.
     std::vector<int> rows;              // audio track per row
