@@ -14,7 +14,6 @@ inline const juce::Colour outline{0xff34363b};
 inline const juce::Colour text{0xffdcdcdc};
 inline const juce::Colour textDim{0xff8b8e94};
 inline const juce::Colour playhead{0xffdcdcdc};
-inline const juce::Colour marker{0xff5fb0ff};   // StemDeck's loop blue
 inline const juce::Colour selected{0xffff8a3d}; // orange
 inline const juce::Colour original{0xffb7bac0};
 

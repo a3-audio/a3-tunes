@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
 
 std::vector<int> rowsFor(StripMode mode, int audioTracks)
 {
@@ -22,20 +23,6 @@ std::vector<int> rowsFor(StripMode mode, int audioTracks)
 juce::String rowName(int audioTrack)
 {
     return audioTrack == 0 ? juce::String("Original") : "Stem " + juce::String(audioTrack);
-}
-
-juce::String shotGlyph(const a3t::Event& event)
-{
-    if (event.type != a3t::EventType::shot)
-        return {};
-    switch (event.shape)
-    {
-    case a3t::Shape::orbit: return event.reversed ? "<" : ">";
-    case a3t::Shape::ping: return "C";
-    case a3t::Shape::rise: return "R";
-    case a3t::Shape::scat: return "S";
-    }
-    return {};
 }
 
 juce::String modeName(StripMode mode)
@@ -81,24 +68,107 @@ juce::String clockText(double seconds)
            + juce::String(ms % 1000).paddedLeft('0', 3);
 }
 
-int eventAt(const std::vector<a3t::Event>& sortedEvents, const a3t::A3tData& data, int stem, double seconds,
-            double toleranceSeconds)
+namespace
 {
-    int best = -1;
-    double bestDistance = toleranceSeconds;
-    for (size_t i = 0; i < sortedEvents.size(); ++i)
+std::optional<eventmarkers::Kind> edgeKind(a3t::EventType type)
+{
+    switch (type)
     {
-        if (sortedEvents[i].stem != stem)
+    case a3t::EventType::setpos: return eventmarkers::Kind::posSet;
+    case a3t::EventType::resetpos: return eventmarkers::Kind::posReset;
+    case a3t::EventType::setwidth: return eventmarkers::Kind::widthSet;
+    case a3t::EventType::resetwidth: return eventmarkers::Kind::widthReset;
+    default: return std::nullopt;
+    }
+}
+
+// The active position and width events as the shared model sees them, with their runs and paths:
+// the deck's own rule (markersFrom over the tables the deck plays), looked up by slot below.
+std::vector<eventmarkers::Marker> edgeRuns(const std::vector<a3t::Event>& events)
+{
+    // On the heap: a table is about 0.28 MB.
+    auto positions = std::make_unique<a3tadapter::PositionTable>();
+    auto widths = std::make_unique<a3tadapter::WidthTable>();
+    a3tadapter::positionsFrom(events, *positions);
+    a3tadapter::widthsFrom(events, *widths);
+    return eventmarkers::markersFrom(stemevents::EventList{}, *positions, *widths);
+}
+
+// The tables hold active events only, so an inactive one keeps no run (nor does one the tables
+// refused).
+std::optional<eventmarkers::Marker> markerFor(const a3t::Event& event, const std::vector<eventmarkers::Marker>& runs)
+{
+    if (event.type == a3t::EventType::shot)
+    {
+        const auto shots = a3tadapter::shotsFrom({event});
+        if (shots.empty())
+            return std::nullopt;
+        return eventmarkers::markerOf(shots.front());
+    }
+    const auto kind = edgeKind(event.type);
+    if (!kind)
+        return std::nullopt;
+    eventmarkers::Marker marker;
+    marker.stem = event.stem;
+    marker.beat = event.beat;
+    marker.kind = *kind;
+    marker.active = event.active;
+    if (!event.active)
+        return marker;
+    const auto run = std::find_if(runs.begin(), runs.end(), [&marker](const eventmarkers::Marker& m) {
+        return m.stem == marker.stem && m.beat == marker.beat && m.kind == marker.kind;
+    });
+    if (run != runs.end())
+    {
+        marker.lengthBeats = run->lengthBeats;
+        marker.pathBeats = run->pathBeats;
+    }
+    return marker;
+}
+} // namespace
+
+std::vector<StripMarker> stripMarkers(const std::vector<a3t::Event>& events, const a3t::A3tData& data, double trackSeconds)
+{
+    std::vector<StripMarker> out(events.size());
+    const auto grid = a3tadapter::gridFrom(data.analysis);
+    if (!grid)
+        return out;
+    const auto runs = edgeRuns(events);
+    for (size_t i = 0; i < events.size(); ++i)
+    {
+        const auto marker = markerFor(events[i], runs);
+        if (!marker)
             continue;
-        const auto at = beatToSeconds(data, sortedEvents[i].beat);
-        if (!at)
-            return -1;
-        const auto distance = std::abs(*at - seconds);
-        if (distance <= bestDistance)
-        {
-            best = (int)i;
-            bestDistance = distance;
-        }
+        auto& shown = out[i];
+        shown.marker = *marker;
+        shown.shown = true;
+        shown.seconds = eventmarkers::eventSeconds(*marker, grid->firstBeat, grid->bpm);
+        shown.runEndSeconds = marker->active
+                                  ? eventmarkers::lengthEndSeconds(*marker, grid->firstBeat, grid->bpm, trackSeconds)
+                                  : shown.seconds;
+        shown.pathEndSeconds = marker->active && marker->pathBeats > 0.0
+                                   ? eventmarkers::pathEndSeconds(*marker, grid->firstBeat, grid->bpm, trackSeconds)
+                                   : shown.seconds;
+    }
+    return out;
+}
+
+int markerAt(const std::vector<StripMarker>& markers, float x, float y, const eventmarkers::Window& window)
+{
+    auto best = -1;
+    auto bestDistance = eventmarkers::fingertipRadius(window.width, window.height);
+    for (size_t i = 0; i < markers.size(); ++i)
+    {
+        if (!markers[i].shown)
+            continue;
+        const auto rect = eventmarkers::markerRect(markers[i].marker, markers[i].seconds, window);
+        if (!rect)
+            continue;
+        const auto distance = std::hypot(x - (rect->x + rect->w * 0.5f), y - (rect->y + rect->h * 0.5f));
+        if (distance > bestDistance)
+            continue;
+        best = (int)i;
+        bestDistance = distance;
     }
     return best;
 }

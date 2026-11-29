@@ -4,6 +4,7 @@
 // in time, which marker a click hits, the peaks of a pixel column, the zoom.
 #pragma once
 
+#include <EventMarkers.h>
 #include <a3t/Attachments.h>
 #include <a3t/Model.h>
 
@@ -22,10 +23,6 @@ enum class StripMode
 // shown; these are the titles the writer gives the Matroska tracks, which the reader does not expose.
 juce::String rowName(int audioTrack);
 
-// A shot marker's glyph as StemDeck draws it (EventMarkerLayout::glyphText, not linkable here):
-// ">" orbit forward, "<" orbit reversed, "C" CROSS (ping), "R" rise, "S" scat; empty for other types.
-juce::String shotGlyph(const a3t::Event&);
-
 // "stems" or "original", for the status line.
 juce::String modeName(StripMode);
 
@@ -35,7 +32,7 @@ constexpr double minStripSpanSeconds = 4.0, maxStripSpanSeconds = 120.0;
 std::vector<int> rowsFor(StripMode, int audioTracks);
 
 // The track time of a beat: counted from the grid's first beat, as StemDeck places its markers
-// (EventMarkerLayout's eventSeconds). None without a usable grid (a3tadapter::gridFrom's checks).
+// (eventmarkers::eventSeconds). None without a usable grid (a3tadapter::gridFrom's checks).
 std::optional<double> beatToSeconds(const a3t::A3tData&, double beat);
 
 // The inverse: the beat (from the grid's first beat) at a track time; none without a usable grid.
@@ -48,9 +45,25 @@ juce::String barBeatText(const a3t::A3tData&, double seconds);
 // "m:ss.mmm"; negative times read 0.
 juce::String clockText(double seconds);
 
-// The index of the event of `stem` nearest to `seconds`, within `toleranceSeconds`; -1 if none.
-int eventAt(const std::vector<a3t::Event>& sortedEvents, const a3t::A3tData&, int stem, double seconds,
-            double toleranceSeconds);
+// An event as the strip draws it: a marker of the shared model (a3-analysis eventmarkers, which
+// StemDeck draws too) and its times on the track.
+struct StripMarker
+{
+    eventmarkers::Marker marker;
+    bool shown = false;          // false: an unknown event type, or no usable grid
+    double seconds = 0.0;        // the event's time
+    double runEndSeconds = 0.0;  // where its run ends (marker.lengthBeats, cut at the track's end)
+    double pathEndSeconds = 0.0; // where its path ends; `seconds` without one
+};
+
+// One marker per event, in the events' order, so a marker's index is its event's. A set event
+// runs to its stem's next event of its kind, a shot its bars (eventmarkers::markersFrom's rule);
+// an inactive event runs nothing, as the deck plays nothing of it. Once per load or edit.
+std::vector<StripMarker> stripMarkers(const std::vector<a3t::Event>&, const a3t::A3tData&, double trackSeconds);
+
+// The shown marker nearest to (x, y) within a fingertip, of any kind: Tunes edits them all, while
+// eventmarkers::hitMarker (the deck's) finds shots only. -1 if none.
+int markerAt(const std::vector<StripMarker>&, float x, float y, const eventmarkers::Window&);
 
 // Min and max (sample x 127) of `track` over waveform columns [firstColumn, endColumn); columns
 // outside the track count as silence, so a range wholly outside gives {0, 0}.

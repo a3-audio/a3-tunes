@@ -11,10 +11,12 @@
 #include <functional>
 #include <memory>
 
-// The track's waveform rows around a fixed playhead: one row per stem with its event markers (a
-// shot's with StemDeck's glyph; the selected event's path as a span up to its last point), or
-// the original alone. A click seeks, a click on a marker selects it, the wheel zooms. Reads the
-// stored waveform (no decoding); a file without one says "no waveform" in every row.
+// The track's waveform rows around a fixed playhead: one row per stem with its event markers, or
+// the original alone. The markers come from the shared model (a3-analysis eventmarkers) and look as
+// on the deck: a stem-coloured lettered block per event, a pos marker on its lane's top edge and a
+// width marker on its bottom edge, each event's run a translucent band under them. A click seeks,
+// a click on a marker of any kind selects it, the wheel zooms. Reads the stored waveform (no
+// decoding); a file without one says "no waveform" in every row.
 class WaveformStrip : public juce::Component
 {
 public:
@@ -57,13 +59,14 @@ public:
 private:
     void rebuildRows();
     waveformColumns::Grid grid() const;
+    // The wave area as the shared model sees it: x from the area's left, four lanes of a row each.
+    eventmarkers::Window markerWindow() const;
     double secondsAtX(float x) const;
-    int rowAt(float y) const;
+    double trackSeconds() const;
     juce::Colour rowColour(int row) const;
     void paintLabels(juce::Graphics&) const;
     void paintPeaks(juce::Graphics&, int row) const;
-    void paintMarkers(juce::Graphics&, int row) const;
-    void paintPathSpan(juce::Graphics&, int row) const;
+    void paintMarkers(juce::Graphics&) const;
 
     std::shared_ptr<const LoadedTrack> track;
     StripMode stripMode = StripMode::stems;
@@ -75,7 +78,7 @@ private:
     std::vector<int> rows;              // audio track per row
     std::vector<juce::String> rowNames; // label per row
     std::vector<a3t::Event> events;
-    std::vector<double> eventSeconds;   // per event; NaN without a grid
+    std::vector<StripMarker> markers;   // per event
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(WaveformStrip)
 };

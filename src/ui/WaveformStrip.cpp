@@ -4,21 +4,169 @@
 
 #include "Palette.h"
 
+#include <array>
 #include <cmath>
-#include <limits>
+#include <optional>
 
 namespace
 {
 // Shares of the strip's own size.
 constexpr float labelShare = 0.11f;     // of the width: the name column
 constexpr float playheadShare = 0.5f;   // of the wave area's width
-constexpr float markerHeightShare = 0.9f;
-constexpr float markerWidthShare = 0.004f;
-constexpr float hitReachShare = 0.012f; // of the wave area's width: a marker's click reach
 constexpr float peakHeightShare = 0.92f;
 constexpr float textHeightShare = 0.28f; // of a row
-constexpr float glyphHeightShare = 0.3f;  // of a row
-constexpr float pathSpanHeightShare = 0.22f, pathSpanAlpha = 0.35f; // as the mockup's orange span
+
+// The deck's marker look (StemDeck's EventMarkerView), so a track reads the same in both.
+constexpr float runAlpha = 0.3f;         // a run's band: the waveform reads through it; a path's part twice over
+constexpr float dimAlpha = 0.3f, dimLetterAlpha = 0.7f; // an inactive event
+constexpr float cornerShare = 0.25f;     // of a block's height
+constexpr float outlineShare = 0.15f;    // the selection's outline, of a block's height
+constexpr float letterShare = 0.85f;     // of a block's height
+constexpr float edgeShare = 0.5f;        // a pos or width block against a shot's (eventmarkers)
+
+juce::Rectangle<float> toJuce(const eventmarkers::Rect& r)
+{
+    return {r.x, r.y, r.w, r.h};
+}
+
+const juce::String& glyphString(eventmarkers::Kind kind)
+{
+    static const std::array<juce::String, eventmarkers::glyphCount> glyphs = [] {
+        std::array<juce::String, eventmarkers::glyphCount> texts;
+        for (int i = 0; i < eventmarkers::glyphCount; ++i)
+            texts[(size_t)i] = juce::String::fromUTF8(eventmarkers::glyphText(i));
+        return texts;
+    }();
+    return glyphs[(size_t)eventmarkers::glyphIndex(kind)];
+}
+
+// Where a run lies: a lane's middle (a shot), its top edge (a pos) or its bottom edge (a width).
+constexpr size_t placesPerLane = 3, places = (size_t)eventmarkers::laneCount * placesPerLane;
+
+size_t placeOf(const eventmarkers::Marker& m)
+{
+    const auto lane = (size_t)juce::jlimit(0, eventmarkers::laneCount - 1, m.stem);
+    const auto isPos = m.kind == eventmarkers::Kind::posSet || m.kind == eventmarkers::Kind::posReset;
+    const auto band = eventmarkers::isShot(m.kind) ? 0 : isPos ? 1 : 2;
+    return lane * placesPerLane + (size_t)band;
+}
+
+// Bands of one place that overlap or touch are filled as one, as on the deck: a fill per run of
+// them, not per event, and an even alpha where they meet. A place's bands come in order of their
+// start (the events are sorted by beat).
+class MergedRuns
+{
+public:
+    explicit MergedRuns(juce::Graphics& graphics) : g(graphics) {}
+
+    // Fills the bands still open; call it once all are added.
+    void finish()
+    {
+        for (size_t place = 0; place < places; ++place)
+            flush(place);
+    }
+
+    void add(size_t place, int stem, const eventmarkers::Rect& band)
+    {
+        auto& run = open[place];
+        if (run && band.x <= run->x + run->w)
+        {
+            run->w = std::max(run->x + run->w, band.x + band.w) - run->x;
+            return;
+        }
+        flush(place);
+        run = band;
+        stems[place] = stem;
+    }
+
+private:
+    void flush(size_t place)
+    {
+        if (open[place])
+        {
+            g.setColour(palette::stem(stems[place]).withAlpha(runAlpha));
+            g.fillRect(toJuce(*open[place]));
+        }
+        open[place].reset();
+    }
+
+    juce::Graphics& g;
+    std::array<std::optional<eventmarkers::Rect>, places> open;
+    std::array<int, places> stems{};
+};
+
+// Each event's run from its marker on, and the part of it its path covers once more, brighter.
+void paintRuns(juce::Graphics& g, const std::vector<StripMarker>& markers, const eventmarkers::Window& window)
+{
+    MergedRuns runs(g), paths(g);
+    for (const auto& m : markers)
+    {
+        if (!m.shown)
+            continue;
+        if (const auto band = eventmarkers::lengthRect(m.marker, m.seconds, m.runEndSeconds, window))
+            runs.add(placeOf(m.marker), m.marker.stem, *band);
+        if (m.pathEndSeconds <= m.seconds || m.pathEndSeconds >= m.runEndSeconds)
+            continue;
+        if (const auto path = eventmarkers::lengthRect(m.marker, m.seconds, m.pathEndSeconds, window))
+            paths.add(placeOf(m.marker), m.marker.stem, *path);
+    }
+    runs.finish();
+    paths.finish();
+}
+
+size_t markersInView(const std::vector<StripMarker>& markers, const eventmarkers::Window& window)
+{
+    size_t inView = 0;
+    for (const auto& m : markers)
+        if (m.shown && eventmarkers::markerRect(m.marker, m.seconds, window))
+            ++inView;
+    return inView;
+}
+
+// A block in its stem's colour, dim when inactive, its letter cut out in the background's colour.
+// Unlettered (too many in view) its corners are square: a path per marker is what hundreds of
+// them cannot afford. A pos or width block, half of which lies in the neighbouring lane, carries a
+// hairline in the background's colour. The selected one keeps its letter and gets a white outline.
+void paintMarker(juce::Graphics& g, const StripMarker& m, const eventmarkers::Window& window, bool lettersFit,
+                 bool selected)
+{
+    const auto r = eventmarkers::markerRect(m.marker, m.seconds, window);
+    if (!r)
+        return;
+    const auto rect = toJuce(*r);
+    const auto colour = palette::stem(m.marker.stem);
+    const auto lettered = lettersFit || selected;
+    const auto corner = rect.getHeight() * cornerShare;
+
+    g.setColour(m.marker.active ? colour : colour.withAlpha(dimAlpha));
+    if (lettered)
+        g.fillRoundedRectangle(rect, corner);
+    else
+        g.fillRect(rect);
+
+    if (lettered)
+    {
+        if (!eventmarkers::isShot(m.marker.kind))
+        {
+            g.setColour(palette::background);
+            g.drawRoundedRectangle(rect, corner, 1.0f);
+        }
+        const auto shotHeight = window.height / (float)eventmarkers::laneCount * eventmarkers::heightShare;
+        const auto blockHeight = eventmarkers::isShot(m.marker.kind) ? shotHeight : shotHeight * edgeShare;
+        g.setFont(juce::FontOptions(blockHeight * letterShare, juce::Font::bold));
+        g.setColour(m.marker.active ? palette::background : colour.withAlpha(dimLetterAlpha));
+        g.drawText(glyphString(m.marker.kind), rect, juce::Justification::centred, false);
+    }
+
+    if (!selected)
+        return;
+    g.setColour(juce::Colours::white);
+    const auto outline = std::max(1.0f, rect.getHeight() * outlineShare);
+    if (lettered)
+        g.drawRoundedRectangle(rect.expanded(1.0f), corner, outline);
+    else
+        g.drawRect(rect.expanded(1.0f), std::max(1.0f, outline * 0.5f));
+}
 } // namespace
 
 WaveformStrip::WaveformStrip()
@@ -34,14 +182,18 @@ void WaveformStrip::setTrack(std::shared_ptr<const LoadedTrack> newTrack)
     rebuildRows();
 }
 
+double WaveformStrip::trackSeconds() const
+{
+    if (track == nullptr || track->open.layout.sampleRate <= 0)
+        return 0.0;
+    return (double)track->open.layout.lengthFrames / track->open.layout.sampleRate;
+}
+
 void WaveformStrip::setEvents(std::vector<a3t::Event> newEvents)
 {
     events = std::move(newEvents);
-    eventSeconds.clear();
-    for (const auto& event : events)
-        eventSeconds.push_back(track != nullptr ? beatToSeconds(track->open.data, event.beat)
-                                                      .value_or(std::numeric_limits<double>::quiet_NaN())
-                                                : std::numeric_limits<double>::quiet_NaN());
+    markers = track != nullptr ? stripMarkers(events, track->open.data, trackSeconds())
+                               : std::vector<StripMarker>(events.size());
     if (selected >= (int)events.size())
         selected = -1;
     repaint();
@@ -118,6 +270,14 @@ waveformColumns::Grid WaveformStrip::grid() const
     return waveformColumns::gridFor(playhead, span, width, (double)width * playheadShare);
 }
 
+eventmarkers::Window WaveformStrip::markerWindow() const
+{
+    const auto g = grid();
+    const auto rowsShown = std::max(1, rowCount());
+    return {(double)g.originColumn * g.secondsPerColumn, g.secondsPerColumn, (float)waveArea().getWidth(),
+            (float)getHeight() * (float)eventmarkers::laneCount / (float)rowsShown};
+}
+
 float WaveformStrip::xForSeconds(double seconds) const
 {
     return (float)waveArea().getX() + (float)waveformColumns::timeToX(seconds, grid());
@@ -127,14 +287,6 @@ double WaveformStrip::secondsAtX(float x) const
 {
     const auto g = grid();
     return ((double)(x - (float)waveArea().getX()) + (double)g.originColumn) * g.secondsPerColumn;
-}
-
-int WaveformStrip::rowAt(float y) const
-{
-    for (int row = 0; row < rowCount(); ++row)
-        if (y >= (float)rowArea(row).getY() && y < (float)rowArea(row).getBottom())
-            return row;
-    return -1;
 }
 
 juce::Rectangle<int> WaveformStrip::noticeArea(int row) const
@@ -166,14 +318,12 @@ void WaveformStrip::paint(juce::Graphics& g)
     for (int row = 0; row < rowCount(); ++row)
     {
         paintPeaks(g, row);
-        if (stripMode == StripMode::stems)
-        {
-            paintPathSpan(g, row);
-            paintMarkers(g, row);
-        }
         g.setColour(palette::outline);
         g.drawHorizontalLine(rowArea(row).getBottom() - 1, 0.0f, (float)getWidth());
     }
+    // Over every row at once: a pos or width marker reaches into the neighbouring lane.
+    if (stripMode == StripMode::stems)
+        paintMarkers(g);
     paintLabels(g);
 
     const auto x = (float)waveArea().getX() + (float)waveArea().getWidth() * playheadShare;
@@ -223,47 +373,24 @@ void WaveformStrip::paintPeaks(juce::Graphics& g, int row) const
     }
 }
 
-void WaveformStrip::paintMarkers(juce::Graphics& g, int row) const
+// The runs first, so no band covers a marker; then the pos and width markers, the shots over them
+// (a shot on the same beat leaves their outer half visible), and the selected one last.
+void WaveformStrip::paintMarkers(juce::Graphics& g) const
 {
-    const auto stem = rows[(size_t)row] - 1;
-    const auto area = rowArea(row).getIntersection(waveArea());
-    const auto width = std::max(2.0f, (float)area.getWidth() * markerWidthShare);
-    const auto height = (float)area.getHeight() * markerHeightShare;
-    g.setFont(juce::FontOptions((float)area.getHeight() * glyphHeightShare, juce::Font::bold));
-    for (size_t i = 0; i < events.size(); ++i)
-    {
-        if (events[i].stem != stem || !std::isfinite(eventSeconds[i]))
-            continue;
-        const auto x = xForSeconds(eventSeconds[i]);
-        if (x + width < (float)area.getX() || x - width > (float)area.getRight())
-            continue;
-        g.setColour((int)i == selected ? palette::selected : palette::marker);
-        const auto top = (float)area.getCentreY() - height * 0.5f;
-        g.fillRect(juce::Rectangle<float>(x - width * 0.5f, top, width, height).getIntersection(area.toFloat()));
-        const auto glyph = shotGlyph(events[i]);
-        if (glyph.isNotEmpty())
-            g.drawText(glyph, juce::Rectangle<float>(x + width, top, height * 0.5f, height * 0.4f),
-                       juce::Justification::centredLeft, false);
-    }
-}
+    const juce::Graphics::ScopedSaveState state(g);
+    g.reduceClipRegion(waveArea());
+    g.setOrigin(waveArea().getTopLeft());
+    const auto window = markerWindow();
+    paintRuns(g, markers, window);
 
-// The selected position or width event's path, from the event to its last point: where it moves.
-void WaveformStrip::paintPathSpan(juce::Graphics& g, int row) const
-{
-    if (selected < 0 || events[(size_t)selected].stem != rows[(size_t)row] - 1 || !std::isfinite(eventSeconds[(size_t)selected]))
-        return;
-    const auto& event = events[(size_t)selected];
-    const auto lastOffset = !event.path.empty() ? event.path.back().beatOffset
-                            : !event.widthPath.empty() ? event.widthPath.back().beatOffset
-                                                       : 0.0;
-    const auto end = beatToSeconds(track->open.data, event.beat + lastOffset);
-    if (lastOffset <= 0.0 || !end)
-        return;
-    const auto area = rowArea(row).getIntersection(waveArea()).toFloat();
-    const auto from = xForSeconds(eventSeconds[(size_t)selected]), to = xForSeconds(*end);
-    const auto height = area.getHeight() * pathSpanHeightShare;
-    g.setColour(palette::selected.withAlpha(pathSpanAlpha));
-    g.fillRect(juce::Rectangle<float>(from, area.getCentreY() - height * 0.5f, to - from, height).getIntersection(area));
+    // The limit counts the markers in view, not the track's whole list.
+    const auto lettersFit = markersInView(markers, window) <= eventmarkers::maxLetteredMarkers;
+    for (const auto shots : {false, true})
+        for (size_t i = 0; i < markers.size(); ++i)
+            if (markers[i].shown && (int)i != selected && eventmarkers::isShot(markers[i].marker.kind) == shots)
+                paintMarker(g, markers[i], window, lettersFit, false);
+    if (selected >= 0 && markers[(size_t)selected].shown)
+        paintMarker(g, markers[(size_t)selected], window, lettersFit, true);
 }
 
 void WaveformStrip::resized()
@@ -275,12 +402,9 @@ void WaveformStrip::clickAt(juce::Point<float> point)
 {
     if (track == nullptr || !waveArea().toFloat().contains(point))
         return;
-    const auto seconds = secondsAtX(point.x);
-    const auto row = rowAt(point.y);
-    if (stripMode == StripMode::stems && row >= 0)
+    if (stripMode == StripMode::stems)
     {
-        const auto reach = (double)((float)waveArea().getWidth() * hitReachShare) * grid().secondsPerColumn;
-        const auto hit = eventAt(events, track->open.data, rows[(size_t)row] - 1, seconds, reach);
+        const auto hit = markerAt(markers, point.x - (float)waveArea().getX(), point.y, markerWindow());
         if (hit >= 0)
         {
             setSelectedEvent(hit);
@@ -289,11 +413,8 @@ void WaveformStrip::clickAt(juce::Point<float> point)
             return;
         }
     }
-    const auto length = track->open.layout.sampleRate > 0
-                            ? (double)track->open.layout.lengthFrames / track->open.layout.sampleRate
-                            : 0.0;
     if (onSeek)
-        onSeek(juce::jlimit(0.0, length, seconds));
+        onSeek(juce::jlimit(0.0, trackSeconds(), secondsAtX(point.x)));
 }
 
 void WaveformStrip::mouseDown(const juce::MouseEvent& event)

@@ -155,7 +155,12 @@ dragging rows onto a playlist adds them. A corrupt index is not overwritten: the
 **Track.** Double click or Return opens it. The strip shows one row per stem with its events, or the
 original alone (the Stems/Original buttons). Rows are named "Stem 1" to "Stem 4" and "Original", the titles
 the writer gives the file's tracks; stems have no fixed function, so the stem labels in `a3t.json` (which the
-conversion filled with names such as `low` or `vocals`) are not shown. Colours go by the stem's number. A file without a stored waveform gets one computed in memory
+conversion filled with names such as `low` or `vocals`) are not shown. Colours go by the stem's number.
+Events look as on StemDeck's deck (both draw from a3-analysis' shared marker model): a block in the stem's
+colour with a letter (`>` `<` orbit, `C` cross, `R` rise, `S` scat, `P`/`P-` pos set/reset, `W`/`W-` width
+set/reset), a pos marker on its lane's top edge and a width marker on its bottom edge, an inactive event dim,
+the selected one outlined in white; under them each event's run is a translucent band, a path's part
+brighter. With more than 64 markers in view only the selected one keeps its letter. A file without a stored waveform gets one computed in memory
 when it opens (the code of `add-waveform`); the GUI never writes to an `.a3mkv`. Space plays and pauses, a
 click in the strip seeks, the mouse wheel zooms.
 
