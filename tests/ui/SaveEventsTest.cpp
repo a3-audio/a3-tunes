@@ -173,7 +173,7 @@ TEST(SaveEvents, RefusesWhileARigSidecarIsApplied)
     Fixture f;
     ASSERT_NE(f.track, nullptr);
     auto base = saveBaseOf(*f.track);
-    base.sidecarApplied = true;
+    base.sidecar.state = RigSidecar::State::applied;
     const auto saved = saveEvents(base, {});
     EXPECT_FALSE(saved.ok());
     EXPECT_TRUE(saved.error.contains("sidecar")) << saved.error;

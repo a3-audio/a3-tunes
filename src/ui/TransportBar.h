@@ -9,7 +9,7 @@
 #include <functional>
 
 // Play/Pause, the position (m:ss.mmm of the length, and bar.beat) and the Stem/Original switch
-// (two exclusive buttons). It shows what it is told; the window decides what a press does.
+// (two exclusive buttons); "Fold sidecar into file" beside Play while a track shows the rig's sidecar. It shows what it is told; the window decides what a press does.
 class TransportBar : public juce::Component
 {
 public:
@@ -22,13 +22,17 @@ public:
     void setPosition(double seconds, double lengthSeconds, const juce::String& barBeat);
     juce::String positionText() const { return position.getText(); }
     void setEnabledForTrack(bool hasTrack);
+    void setFoldShown(bool);
+    bool foldShown() const { return foldButton.isVisible(); }
 
     // What a click does, callable from a test.
     void pressPlayPause();
     void pressMode(StripMode);
+    void pressFold();
 
     std::function<void()> onPlayPause;
     std::function<void(StripMode)> onMode;
+    std::function<void()> onFold;
 
     void paint(juce::Graphics&) override;
     void resized() override;
@@ -37,6 +41,7 @@ private:
     juce::TextButton playButton{"Play"};
     juce::TextButton stemsButton{"Stems"};
     juce::TextButton originalButton{"Original"};
+    juce::TextButton foldButton{"Fold sidecar into file"};
     juce::Label position;
     bool playing = false;
 

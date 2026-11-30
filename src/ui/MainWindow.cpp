@@ -123,6 +123,38 @@ public:
         return true;
     }
 
+    // "Fold sidecar into file": only after the confirmation, which says what happens.
+    void foldSidecar()
+    {
+        if (document == nullptr || saveBase.sidecar.state != RigSidecar::State::applied)
+            return;
+        if (rec != nullptr)
+            rec->release();
+        juce::Component::SafePointer<Content> self(this);
+        owner.askToFold(foldQuestion(saveBase), [self](bool fold) {
+            if (auto* content = self.getComponent(); content != nullptr && fold)
+                content->foldNow();
+        });
+    }
+
+    void foldNow()
+    {
+        if (document == nullptr || saveBase.sidecar.state != RigSidecar::State::applied)
+            return;
+        const auto folded = ::foldSidecar(saveBase, document->events());
+        if (!folded.ok())
+            return showProblem(folded.error);
+        // The file is the whole truth now: from here a save goes into it.
+        saveBase.stamp = folded.stamp;
+        saveBase.sidecar = {};
+        trackNote = {};
+        transport.setFoldShown(false);
+        document->markSaved();
+        showProblem({});
+        showStatus("Folded the rig's sidecar into " + saveBase.file.getFileName() + "; the sidecar was set aside as "
+                   + folded.setAside.getFileName() + " (nothing deleted)");
+    }
+
     void openFile(const juce::File& file)
     {
         afterUnsavedEdits([this, file] { openFileNow(file); });
@@ -158,6 +190,9 @@ public:
     {
         rec.reset();
         saveBase = saveBaseOf(track);
+        trackNote = track.sidecar.note;
+        transport.setFoldShown(track.sidecar.state == RigSidecar::State::applied);
+        showProblem({});
         document = std::make_unique<EventDocument>(track.events);
         rec = std::make_unique<SphereRec>(*document);
         rec->setSnap(panel.snapDivision());
@@ -194,12 +229,14 @@ public:
         sphere.setTrails(std::move(trails));
     }
 
-    // An empty text clears a file's problem; a device problem stays, as the device stays unusable.
+    // An empty text clears a file's problem; a device problem stays, as the device stays unusable,
+    // and else the shown track's note about the rig's sidecar.
     void showProblem(const juce::String& text, bool aboutTheDevice = false)
     {
         if (aboutTheDevice)
             deviceProblem = text;
-        problem.setText(text.isNotEmpty() ? text : deviceProblem, juce::dontSendNotification);
+        const auto& standing = deviceProblem.isNotEmpty() ? deviceProblem : trackNote;
+        problem.setText(text.isNotEmpty() ? text : standing, juce::dontSendNotification);
         resized();
         if (text.isNotEmpty() && owner.onStatus)
             owner.onStatus(text);
@@ -290,6 +327,7 @@ public:
     juce::Label status;  // what happens now
     juce::Label problem; // the last thing that went wrong; a file's goes when the next track opens
     juce::String deviceProblem;
+    juce::String trackNote; // the rig's sidecar of the shown track (RigSidecar::note)
 
 private:
     void wire()
@@ -299,6 +337,7 @@ private:
         library.onAddToPlaylist = [this](int playlist, std::vector<int> tracks) { addToPlaylist(playlist, tracks); };
         transport.onPlayPause = [this] { togglePlay(); };
         transport.onMode = [this](StripMode mode) { switchMode(mode); };
+        transport.onFold = [this] { foldSidecar(); };
         strip.onSeek = [this](double seconds) {
             session.engine().seekFrames((juce::int64)(seconds * editorSampleRate));
             refreshTransport();
@@ -528,6 +567,12 @@ MainWindow::MainWindow(const juce::File& libraryRoot, const juce::File& indexFil
             reply(result == 1 ? UnsavedChoice::save : result == 2 ? UnsavedChoice::discard : UnsavedChoice::cancel);
         });
     };
+    askToFold = [this](const juce::String& question, std::function<void(bool)> reply) {
+        auto options = juce::MessageBoxOptions::makeOptionsOkCancel(juce::MessageBoxIconType::QuestionIcon,
+                                                                    "Fold sidecar into file", question, "Fold",
+                                                                    "Cancel", this);
+        juce::AlertWindow::showAsync(options, [reply](int result) { reply(result == 1); });
+    };
     content = new Content(*this, libraryRoot, indexFile);
     setContentOwned(content, false);
     setResizable(true, true);
@@ -639,6 +684,11 @@ void MainWindow::closeButtonPressed()
         if (onCloseRequested)
             onCloseRequested();
     });
+}
+
+void MainWindow::foldSidecar()
+{
+    content->foldSidecar();
 }
 
 bool MainWindow::saveEdits()

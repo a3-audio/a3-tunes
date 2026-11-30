@@ -112,7 +112,7 @@ if(A3TUNES_GUI)
         tests/ui/LibraryIndexTest.cpp tests/ui/LibraryListTest.cpp
         tests/ui/EditorSessionTest.cpp tests/ui/TransportBarTest.cpp tests/ui/MainWindowFlowTest.cpp
         tests/ui/EditorStyleFromPaletteTest.cpp
-        tests/ui/SphereRecTest.cpp tests/ui/SaveEventsTest.cpp)
+        tests/ui/SphereRecTest.cpp tests/ui/SaveEventsTest.cpp tests/ui/SidecarFoldTest.cpp)
     target_include_directories(a3tunes-gui-tests PRIVATE tests/ui tests)
     # libavformat (already needed by a3t) lets the save test compare the audio packets themselves.
     target_link_libraries(a3tunes-gui-tests PRIVATE a3tunes-ui a3t GTest::gtest avformat avcodec avutil)

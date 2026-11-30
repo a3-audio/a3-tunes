@@ -20,7 +20,8 @@ class WaveformStrip;
 // The one window of a3tunes-gui: the transport, the waveform strip, under it the event editor (the
 // panel left, the sphere right: layout A), the library and a status line. A shown track's events
 // go into an EventDocument the panel edits; selecting a marker selects its event. Ctrl+S saves the
-// events into the file (SaveEvents), Ctrl+Z and Ctrl+Shift+Z undo and redo, R arms 3D REC. Opening
+// events into the file (SaveEvents) unless the rig has a sidecar beside it (then "Fold sidecar into
+// file" first; the status line says the rig's edits are shown), Ctrl+Z and Ctrl+Shift+Z undo and redo, R arms 3D REC. Opening
 // another track or closing with unsaved edits asks first: save, discard or cancel.
 // It loads the library index from `indexFile`, adds `libraryRoot` (if any) as a root, rescans on a
 // worker thread and writes the index back (never an .a3mkv). The audio device is the
@@ -76,6 +77,13 @@ public:
     // Asks what to do with unsaved edits and replies once; by default an asynchronous dialog. A test
     // answers itself.
     std::function<void(std::function<void(UnsavedChoice)> reply)> askAboutUnsaved;
+
+    // "Fold sidecar into file" (the transport's button): asks first, then folds the rig's sidecar and
+    // the shown events into the file (foldSidecar). Nothing happens without a sidecar shown.
+    void foldSidecar();
+    // Asks whether to fold, saying what will happen, and replies once (true: fold); by default an
+    // asynchronous dialog. A test answers itself.
+    std::function<void(const juce::String& question, std::function<void(bool)> reply)> askToFold;
 
     // The close button asks about unsaved edits first, then calls this: the application decides
     // whether to quit.

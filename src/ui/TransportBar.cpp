@@ -9,6 +9,7 @@ namespace
 constexpr int modeGroup = 1;
 // Shares of the bar's own size.
 constexpr float buttonWidthShare = 0.09f; // of the width
+constexpr float foldWidthShare = 0.16f;   // of the width: its label is longer
 constexpr float gapShare = 0.2f;          // of the height
 constexpr float textShare = 0.45f;        // of the height
 } // namespace
@@ -28,6 +29,9 @@ TransportBar::TransportBar()
     stemsButton.setToggleState(true, juce::dontSendNotification);
     stemsButton.onClick = [this] { pressMode(StripMode::stems); };
     originalButton.onClick = [this] { pressMode(StripMode::original); };
+
+    foldButton.onClick = [this] { pressFold(); };
+    addChildComponent(foldButton);
 
     position.setColour(juce::Label::textColourId, palette::text);
     position.setJustificationType(juce::Justification::centredLeft);
@@ -87,9 +91,26 @@ void TransportBar::resized()
     const auto buttonWidth = juce::roundToInt((float)getWidth() * buttonWidthShare);
     playButton.setBounds(area.removeFromLeft(buttonWidth));
     area.removeFromLeft(gap);
+    if (foldButton.isVisible())
+    {
+        foldButton.setBounds(area.removeFromLeft(juce::roundToInt((float)getWidth() * foldWidthShare)));
+        area.removeFromLeft(gap);
+    }
     originalButton.setBounds(area.removeFromRight(buttonWidth));
     stemsButton.setBounds(area.removeFromRight(buttonWidth));
     area.removeFromRight(gap);
     position.setFont(juce::FontOptions((float)getHeight() * textShare));
     position.setBounds(area);
+}
+
+void TransportBar::setFoldShown(bool shown)
+{
+    foldButton.setVisible(shown);
+    resized();
+}
+
+void TransportBar::pressFold()
+{
+    if (onFold)
+        onFold();
 }

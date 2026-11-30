@@ -4,6 +4,10 @@
 
 #include "LoadedTrack.h"
 
+#include <a3t/Reader.h>
+#include <a3t/Writer.h>
+
+#include <functional>
 #include <vector>
 
 // What a save needs to know of the file the events were read from.
@@ -12,7 +16,7 @@ struct SaveBase
     juce::File file;
     FileStamp stamp;            // as read; the file must still be that
     juce::String uuid;
-    bool sidecarApplied = false; // the shown events include the rig's sidecar
+    RigSidecar sidecar;          // as loaded; applied: the shown events include it
 };
 
 SaveBase saveBaseOf(const LoadedTrack&);
@@ -21,6 +25,7 @@ struct SaveResult
 {
     juce::String error; // empty: saved
     FileStamp stamp;    // the written file's, for the next save
+    juce::File setAside; // foldSidecar: where the sidecar went
 
     bool ok() const { return error.isEmpty(); }
 };
@@ -30,8 +35,34 @@ struct SaveResult
 // events change and its revision goes up by one; the audio and the other attachments are copied
 // packet for packet into a temporary beside the file, which is verified and renamed over it. On any
 // failure the file is untouched and no temporary is left. Refused, before anything is written,
-// when the file changed since it was read (another program saved it), a rig sidecar was shown with
-// the events (merge it first), the file is no longer the one read (uuid), it holds more than the
+// when the file changed since it was read (another program saved it), the rig has a sidecar beside
+// it (shown with the events, or one Tunes does not touch, or one that appeared since), the file is no longer the one read (uuid), it holds more than the
 // reader keeps (a save would drop the rest), or the events break the format's rules. The result is
 // read back and compared.
 SaveResult saveEvents(const SaveBase&, std::vector<a3t::Event> events);
+
+// The steps of a fold that touch the disk, replaceable so a test can make each one fail.
+struct FoldSteps
+{
+    std::function<a3t::WriteResult(const juce::File&, const a3t::A3tData&)> rewrite = a3t::rewriteMetadata;
+    // The capped reader, as everything else reads the file.
+    std::function<a3t::OpenResult(const juce::File&)> readBack = a3t::openTrack;
+    // A rename that never replaces an existing file.
+    std::function<bool(const juce::File& from, const juce::File& to)> setAside = renameWithoutReplacing;
+
+    static bool renameWithoutReplacing(const juce::File& from, const juce::File& to);
+};
+
+// What the confirmation of a fold says will happen.
+juce::String foldQuestion(const SaveBase&);
+
+// "Fold sidecar into file": the rig's sidecar (its grid and cue corrections and the other sections
+// it carries) and `events` (what Tunes shows: the effective events with Tunes' own edits) go into
+// the file as one rewrite (rewriteMetadata, as saveEvents), then the file is read back with the
+// capped reader and compared; only when it holds what was meant is the sidecar renamed to
+// "<name>.folded-<timestamp>" beside it. Nothing is deleted. On any failure the file is put back
+// as it was (from a hard link to it, or a copy where the file system has none, made before the
+// rewrite) and the sidecar stays where it was. Refused, with nothing written, unless the sidecar
+// was applied at load and is still those bytes, and for every reason saveEvents refuses; also when
+// the sidecar holds keys this a3t cannot carry into the file.
+SaveResult foldSidecar(const SaveBase&, std::vector<a3t::Event> events, const FoldSteps& = {});

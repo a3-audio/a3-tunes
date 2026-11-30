@@ -34,6 +34,23 @@ struct FileStamp
 
 FileStamp stampOf(const juce::File&);
 
+// The rig's sidecar beside an .a3mkv (a3t::sidecarFileFor, or the one in the folder naming the
+// file's uuid), as the loader found it. StemDeck writes its edits there and never into the file;
+// Tunes shows them with the file's own and leaves the file alone while one is there.
+struct RigSidecar
+{
+    enum class State
+    {
+        none,     // no sidecar: Tunes saves into the file
+        applied,  // the shown data is the file with this sidecar over it; it can be folded into the file
+        untouched // damaged, newer, another track's, or StemDeck's old v1 file: not read, never touched
+    };
+    State state = State::none;
+    juce::File file;
+    juce::MemoryBlock bytes; // applied: as read, so a sidecar the rig rewrote since is never set aside
+    juce::String note;       // what the window shows about it; empty without one
+};
+
 // What the editor knows about an open file, read once through the capped readers. Immutable
 // once loaded, so the strip, the engine and a loader thread can share it.
 struct LoadedTrack
@@ -42,7 +59,8 @@ struct LoadedTrack
     FileStamp stamp;                       // taken before the file was read
     a3t::OpenResult open;                  // status damaged: the original still plays, data is empty
     std::optional<a3t::Waveform> waveform; // none: the strip says so
-    std::vector<a3t::Event> events;        // sorted as a3t::EventList sorts
+    std::vector<a3t::Event> events;        // sorted as a3t::EventList sorts; the effective ones
+    RigSidecar sidecar;
 
     int audioTracks() const { return open.layout.audioTracks; }
     int stemCount() const { return open.layout.stemCount(); }
@@ -59,5 +77,7 @@ struct LoadResult
 // previewBudgetBytes, so nothing has been allocated.
 juce::String refusalFor(const a3t::OpenResult&);
 
-// Opens the file (with its sidecar), refuses it as refusalFor says, else reads its waveform.
+// Opens the file with the rig's sidecar over it (a3t::openTrackWithSidecar, as StemDeck's
+// TrackEvents does), refuses it as refusalFor says, else reads its waveform. A sidecar that is not
+// applied whole (StemDeck's v1 file of shots) leaves the file's own data shown.
 LoadResult loadTrack(const juce::File&);
