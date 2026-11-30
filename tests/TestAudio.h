@@ -53,6 +53,7 @@ struct Format
     int channels = 2;
     int bits = 24;
     bool flac = true; // else WAV
+    bool aiff = false; // AIFF, whatever `flac` says
 };
 
 // Writes `seconds` of sample(channel, index) to `file`; false if JUCE cannot write it.
@@ -69,7 +70,10 @@ inline bool write(const juce::File& file, double seconds, const Format& format,
                        .withBitsPerSample(format.bits);
     juce::FlacAudioFormat flac;
     juce::WavAudioFormat wav;
-    auto writer = format.flac ? flac.createWriterFor(stream, options) : wav.createWriterFor(stream, options);
+    juce::AiffAudioFormat aiff;
+    auto writer = format.aiff   ? aiff.createWriterFor(stream, options)
+                  : format.flac ? flac.createWriterFor(stream, options)
+                                : wav.createWriterFor(stream, options);
     if (writer == nullptr)
         return false;
 
