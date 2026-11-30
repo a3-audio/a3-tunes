@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Raphael Eismann
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "FakeToolRunner.h"
+#include "PathGuard.h"
 #include "ToolRunner.h"
 
 #include <gtest/gtest.h>
@@ -169,16 +170,6 @@ TEST(ToolRunner, FakeRunnerRecordsCallsAndReturnsScriptedResults)
     EXPECT_EQ(fake.calls[0].environment["K"], "V");
     EXPECT_EQ(fake.calls[0].timeoutMs, 99);
 }
-
-namespace
-{
-struct PathGuard
-{
-    juce::String saved = juce::SystemStats::getEnvironmentVariable("PATH", {});
-    explicit PathGuard(const juce::String& value) { setenv("PATH", value.toRawUTF8(), 1); }
-    ~PathGuard() { setenv("PATH", saved.toRawUTF8(), 1); }
-};
-} // namespace
 
 TEST(FindTool, ExplicitToolsDirWinsOverPath)
 {
