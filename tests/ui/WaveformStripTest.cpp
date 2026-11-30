@@ -440,3 +440,55 @@ TEST_F(Strip, TheSelectedStemsMarkersAreHighlighted)
     EXPECT_EQ(pixelsNear(highlighted, around(3), juce::Colours::white), pixelsNear(plain, around(3), juce::Colours::white));
     EXPECT_EQ(pixelsNear(highlighted, around(1), juce::Colours::white), 0) << "highlighted is not selected";
 }
+
+// Plan 11, Task 5.3: the width marker of one stem and the pos marker of the next sit on the same
+// line, and on one beat they cover each other. The click goes to the one whose lane holds the
+// point (eventmarkers::hitMarkerAny), whatever the events' order.
+TEST_F(Strip, ClickSelectsAWidthMarkerAtTheOverlap)
+{
+    strip.setTrack(five());
+    strip.setPlayheadSeconds(1.0);
+    strip.setSpanSeconds(4.0);
+    int selected = -2;
+    strip.onSelectEvent = [&selected](int i) { selected = i; };
+    const auto width = event(a3t::EventType::setwidth, 1, 1.0), pos = event(a3t::EventType::setpos, 2, 1.0); // 1.0 s
+
+    for (const auto widthFirst : {true, false})
+    {
+        strip.setEvents(widthFirst ? std::vector<a3t::Event>{width, pos} : std::vector<a3t::Event>{pos, width});
+        paint(strip);
+        const auto widthIndex = widthFirst ? 0 : 1, posIndex = 1 - widthIndex;
+        const auto line = (float)waveOf(1).getBottom(), x = strip.xForSeconds(1.0);
+
+        strip.clickAt({x, line - 4.0f});
+        EXPECT_EQ(selected, widthIndex) << "inside stem 2's row: its width (width first: " << widthFirst << ")";
+        strip.clickAt({x, line + 4.0f});
+        EXPECT_EQ(selected, posIndex) << "inside stem 3's row: its pos (width first: " << widthFirst << ")";
+    }
+}
+
+// What worked before the shared hit test still does: a shot in its row's middle, the nearer of a
+// shot and a pos on one beat, a pos from the row above, and a click beside every marker seeks.
+TEST_F(Strip, ClickBehaviourForShotsAndPosUnchanged)
+{
+    strip.setTrack(five());
+    strip.setPlayheadSeconds(1.0);
+    strip.setSpanSeconds(4.0);
+    strip.setEvents({tiny::shot(1, 2.0), event(a3t::EventType::setpos, 1, 2.0), event(a3t::EventType::setpos, 2, 4.0)});
+    paint(strip);
+    int selected = -2;
+    double seeked = -1.0;
+    strip.onSelectEvent = [&selected](int i) { selected = i; };
+    strip.onSeek = [&seeked](double s) { seeked = s; };
+
+    strip.clickAt({strip.xForSeconds(1.5), (float)waveOf(1).getCentreY()});
+    EXPECT_EQ(selected, 0) << "the shot in its row's middle";
+    strip.clickAt({strip.xForSeconds(1.5), (float)waveOf(1).getY() + 2.0f});
+    EXPECT_EQ(selected, 1) << "the pos on the same beat, nearer to the row's top";
+    strip.clickAt({strip.xForSeconds(2.5), (float)waveOf(2).getY() - 5.0f});
+    EXPECT_EQ(selected, 2) << "a pos from the row above";
+    EXPECT_LT(seeked, 0.0);
+
+    strip.clickAt({strip.xForSeconds(0.5), (float)waveOf(0).getCentreY()});
+    EXPECT_NEAR(seeked, 0.5, 0.02) << "beside every marker: a seek";
+}

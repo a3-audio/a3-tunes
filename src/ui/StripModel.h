@@ -81,8 +81,9 @@ private:
     std::vector<StripMarker> list;
 };
 
-// The shown marker nearest to (x, y) within a fingertip, of any kind: Tunes edits them all, while
-// eventmarkers::hitMarker (the deck's) finds shots only. -1 if none.
+// The shown marker under (x, y) within the model's fingertip, of any kind: Tunes edits them all, while
+// eventmarkers::hitMarker (the deck's) finds shots only. The model's eventmarkers::hitMarkerAny
+// decides, overlaps included; -1 if none.
 int markerAt(const std::vector<StripMarker>&, float x, float y, const eventmarkers::Window&);
 
 // Min and max (sample x 127) of `track` over waveform columns [firstColumn, endColumn); columns

@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <memory>
 
 std::vector<int> rowsFor(StripMode mode, int audioTracks)
@@ -160,22 +161,17 @@ const std::vector<StripMarker>& StripMarkerBuilder::build(const std::vector<a3t:
 
 int markerAt(const std::vector<StripMarker>& markers, float x, float y, const eventmarkers::Window& window)
 {
-    auto best = -1;
-    auto bestDistance = eventmarkers::fingertipRadius(window.width, window.height);
-    for (size_t i = 0; i < markers.size(); ++i)
+    // A click is rare, so the model's lists are made here rather than kept beside `markers`.
+    std::vector<eventmarkers::Marker> models;
+    std::vector<double> seconds;
+    models.reserve(markers.size());
+    seconds.reserve(markers.size());
+    for (const auto& m : markers)
     {
-        if (!markers[i].shown)
-            continue;
-        const auto rect = eventmarkers::markerRect(markers[i].marker, markers[i].seconds, window);
-        if (!rect)
-            continue;
-        const auto distance = std::hypot(x - (rect->x + rect->w * 0.5f), y - (rect->y + rect->h * 0.5f));
-        if (distance > bestDistance)
-            continue;
-        best = (int)i;
-        bestDistance = distance;
+        models.push_back(m.marker);
+        seconds.push_back(m.shown ? m.seconds : std::numeric_limits<double>::quiet_NaN());
     }
-    return best;
+    return eventmarkers::hitMarkerAny(models, seconds, x, y, window, eventmarkers::fingertipReach(window));
 }
 
 std::pair<int, int> peakRange(const a3t::Waveform& waveform, int track, long long firstColumn, long long endColumn)
