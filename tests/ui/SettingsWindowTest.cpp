@@ -142,9 +142,14 @@ TEST(SettingsWindow, TheTokenIsSavedOwnerOnlyAndNeverShown)
     EXPECT_TRUE(panel.secretFieldText().isEmpty());
     EXPECT_TRUE(panel.tokenStatus().contains("found via token file")) << panel.tokenStatus();
 
-    panel.chooseModels("sw4"); // a save of settings.json after the token was saved
-    const auto everything = allText(panel) + allText(*window.getContentComponent()) + statusLog.joinIntoString("\n")
-                            + window.status() + h.settingsFile.loadFileAsString();
+    // Right after the save, and again after a save of settings.json that follows it.
+    const auto shownAndStored = [&] {
+        return allText(panel) + allText(*window.getContentComponent()) + statusLog.joinIntoString("\n")
+               + window.status() + h.settingsFile.loadFileAsString();
+    };
+    auto everything = shownAndStored();
+    panel.chooseModels("sw4");
+    everything << shownAndStored();
     for (const auto& value : {testId, testSecret})
         EXPECT_FALSE(everything.contains(value)) << "a token value is shown or stored outside modal.token";
     EXPECT_FALSE(h.settingsFile.loadFileAsString().containsIgnoreCase("secret"));
