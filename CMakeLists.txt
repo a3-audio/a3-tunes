@@ -80,7 +80,7 @@ add_library(a3tunes-waveform STATIC src/InputAudio.cpp src/WaveformPeaks.cpp src
 target_include_directories(a3tunes-waveform PUBLIC src)
 target_link_libraries(a3tunes-waveform PUBLIC a3tunes-juce a3t-read)
 
-add_library(a3tunes-core STATIC src/Options.cpp src/ModalToken.cpp src/TokenCommand.cpp src/ToolRunner.cpp src/Separator.cpp
+add_library(a3tunes-core STATIC src/Options.cpp src/OwnerOnlyFile.cpp src/ModalToken.cpp src/TokenCommand.cpp src/ToolRunner.cpp src/Separator.cpp
     src/InputTags.cpp src/AddWaveform.cpp src/Analysis.cpp src/PreparedEvents.cpp src/Prepare.cpp)
 target_include_directories(a3tunes-core PUBLIC src)
 target_link_libraries(a3tunes-core PUBLIC a3tunes-juce a3tunes-waveform a3t a3-analysis)
