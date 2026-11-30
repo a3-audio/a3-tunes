@@ -6,6 +6,12 @@ project(a3-tunes VERSION 0.1.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# JUCE adds its optimisation flags only for Release; the 3D preview (an IEM
+# decoder per block) glitches on an unoptimised build, so Release is the default.
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+
 find_package(JUCE CONFIG REQUIRED)
 find_package(GTest REQUIRED)
 
