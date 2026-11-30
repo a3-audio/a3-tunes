@@ -26,7 +26,7 @@ constexpr int exitFailure = 2;
 
 struct Tools
 {
-    juce::File separator, events, ffmpeg;
+    juce::File separator;
     juce::String separatorVersion; // setup's record, for the venv separator only
 };
 
@@ -119,23 +119,11 @@ std::optional<Tools> findTools(const PrepareOptions& options, const PrepareEnvir
         problem = notFound("stemseparator", "install it with a3tunes setup, or point at it with --tools-dir");
         return std::nullopt;
     }
-    auto events = findTool("stemdeck-prepare-events", options.toolsDir);
-    if (!events)
-    {
-        problem = notFound("stemdeck-prepare-events", "point --tools-dir at StemDeck's tools folder");
-        return std::nullopt;
-    }
-    auto ffmpeg = findTool("ffmpeg", options.toolsDir);
-    if (!ffmpeg)
-    {
-        problem = notFound("ffmpeg", "the event rules decode with it; install it or point --tools-dir at it");
-        return std::nullopt;
-    }
     const auto venv = usableHome(environment.home) ? defaultSeparatorVenv(environment.home) : juce::File();
     const auto version = usableHome(environment.home) && *separator == separatorExecutable(venv)
                              ? readSeparatorVersion(venv)
                              : juce::String();
-    return Tools{*separator, *events, *ffmpeg, version};
+    return Tools{*separator, version};
 }
 
 // "1 - low.flac" gives "low".
@@ -306,7 +294,7 @@ private:
         // The work dir now holds paid stems: nothing that throws or fails from here on may delete
         // it. It goes again only after a success, or once every stem is kept elsewhere.
         leaveWorkDir();
-        const auto result = afterSeparationGuarded(tools, work, output, stages);
+        const auto result = afterSeparationGuarded(output, stages);
         if (result == exitOk || keepStemsSafely(stages, work))
             removeWorkDirAgain();
         return result;
@@ -331,11 +319,11 @@ private:
     }
 
     // An exception from a stage (a library, an allocation) must still end in keepStems.
-    int afterSeparationGuarded(const Tools& tools, const juce::File& work, const juce::File& output, Stages& stages)
+    int afterSeparationGuarded(const juce::File& output, Stages& stages)
     {
         try
         {
-            return afterSeparation(tools, work, output, stages);
+            return afterSeparation(output, stages);
         }
         catch (const std::exception& e)
         {
@@ -347,7 +335,7 @@ private:
         }
     }
 
-    int afterSeparation(const Tools& tools, const juce::File& work, const juce::File& output, Stages& stages)
+    int afterSeparation(const juce::File& output, Stages& stages)
     {
         enterStage("analysis");
         out << "analysing tempo and sections\n" << std::flush;
@@ -367,7 +355,10 @@ private:
 
         enterStage("events");
         out << "preparing events\n" << std::flush;
-        auto events = prepareEvents({stems, stages.labels, stages.analysis.grid, work, tools.events, tools.ffmpeg}, runner);
+        EventsProgress eventsProgress;
+        eventsProgress.shouldAbort = [] { return interruptRequested(); };
+        eventsProgress.onStage = [this](const juce::String& step) { out << "  " << step << "\n" << std::flush; };
+        auto events = prepareEvents({stems, stages.labels, stages.analysis.grid}, eventsProgress);
         if (!events.ok)
             return fail(events.error);
         stages.events = std::move(events.events);
