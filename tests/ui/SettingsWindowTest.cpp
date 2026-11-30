@@ -252,3 +252,26 @@ TEST(SettingsWindow, TheModelSetIsSavedWithItsCostLine)
     panel.chooseModels("nonsense");
     EXPECT_EQ(h.saved().models, "sw4");
 }
+
+// Not a check: with A3TUNES_TEST_PICTURES naming a folder, writes the window as a user meets it
+// (one folder, a token found) as settings-window.png there.
+TEST(SettingsWindow, PictureWhenAsked)
+{
+    const auto folder = juce::SystemStats::getEnvironmentVariable("A3TUNES_TEST_PICTURES", {});
+    if (folder.isEmpty())
+        GTEST_SKIP() << "A3TUNES_TEST_PICTURES is not set";
+    Home h;
+    MainWindow window({}, h.index, h.place());
+    window.openSettings();
+    auto& panel = *window.settingsPanel();
+    panel.addRoot(h.music);
+    panel.enterToken(testId, testSecret);
+    panel.pressSaveToken();
+    panel.setSize(panel.getWidth(), panel.getHeight());
+    const auto image = panel.createComponentSnapshot(panel.getLocalBounds(), true, 1.0f);
+    const auto out = juce::File(folder).getChildFile("settings-window.png");
+    out.deleteFile();
+    juce::FileOutputStream stream(out);
+    ASSERT_TRUE(stream.openedOk());
+    EXPECT_TRUE(juce::PNGImageFormat().writeImageToStream(image, stream));
+}
