@@ -60,6 +60,11 @@ public:
     explicit LibraryIndex(Reader reader = readIndexedTrack);
 
     void addRoot(const juce::File& folder);
+    // Settings' Remove: the folder goes, and its tracks with it unless another root holds them
+    // (they are not missing, Tunes no longer looks there). False when it was not a root.
+    bool removeRoot(const juce::File& folder);
+    // The settings own the roots (settings.json): the index takes them as they are, once each.
+    void setRoots(const juce::Array<juce::File>& folders);
     const juce::Array<juce::File>& roots() const { return rootFolders; }
 
     // Walks the roots (no symbolic links, at most maxFiles files), keeps an entry whose path, size

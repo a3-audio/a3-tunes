@@ -440,3 +440,37 @@ TEST(LibraryIndex, DefaultIndexFileIsInTheUsersShareFolder)
 {
     EXPECT_TRUE(defaultIndexFile().getFullPathName().endsWith(".local/share/a3-tunes/library.json"));
 }
+
+// Settings' Remove: the folder goes and so do its tracks (they are not "missing", Tunes no longer
+// looks there); a track also under a remaining root stays.
+TEST(LibraryIndex, RemovingARootDropsItsTracks)
+{
+    tiny::TempDir temp;
+    FakeReader fakes;
+    const auto a = temp.dir.getChildFile("a"), b = temp.dir.getChildFile("b");
+    fake(a.getChildFile("one.a3mkv"), "u1");
+    fake(a.getChildFile("inner/two.a3mkv"), "u2");
+    fake(b.getChildFile("three.a3mkv"), "u3");
+    LibraryIndex index(fakes.reader());
+    index.addRoot(a);
+    index.addRoot(b);
+    index.addRoot(a.getChildFile("inner"));
+    ASSERT_TRUE(index.rescan(noCancel));
+    ASSERT_EQ(index.tracks().size(), 3u);
+
+    EXPECT_TRUE(index.removeRoot(a));
+    EXPECT_EQ(index.roots().size(), 2);
+    EXPECT_FALSE(index.roots().contains(a));
+    EXPECT_EQ(byUuid(index, "u1"), nullptr);
+    EXPECT_NE(byUuid(index, "u2"), nullptr) << "still under a remaining root";
+    EXPECT_NE(byUuid(index, "u3"), nullptr);
+    EXPECT_FALSE(index.removeRoot(a)) << "nothing left to remove";
+}
+
+TEST(LibraryIndex, SetRootsReplacesThem)
+{
+    LibraryIndex index;
+    index.addRoot(juce::File("/x"));
+    index.setRoots({juce::File("/y"), juce::File("/z"), juce::File("/y")});
+    EXPECT_EQ(index.roots(), (juce::Array<juce::File>{juce::File("/y"), juce::File("/z")}));
+}

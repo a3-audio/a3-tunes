@@ -231,6 +231,32 @@ void LibraryIndex::addRoot(const juce::File& folder)
         rootFolders.addIfNotAlreadyThere(folder);
 }
 
+bool LibraryIndex::removeRoot(const juce::File& folder)
+{
+    if (!rootFolders.contains(folder))
+        return false;
+    rootFolders.removeAllInstancesOf(folder);
+    const auto underARoot = [this](const juce::File& file) {
+        for (const auto& root : rootFolders)
+            if (file.isAChildOf(root))
+                return true;
+        return false;
+    };
+    entries.erase(std::remove_if(entries.begin(), entries.end(),
+                                 [&](const IndexedTrack& track) {
+                                     return track.file.isAChildOf(folder) && !underARoot(track.file);
+                                 }),
+                  entries.end());
+    return true;
+}
+
+void LibraryIndex::setRoots(const juce::Array<juce::File>& folders)
+{
+    rootFolders.clear();
+    for (const auto& folder : folders)
+        addRoot(folder);
+}
+
 std::vector<juce::File> LibraryIndex::walk(const std::atomic<bool>& cancel, bool& cancelled)
 {
     std::vector<juce::File> found;
