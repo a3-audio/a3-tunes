@@ -13,6 +13,7 @@ class EditorSession;
 class EventDocument;
 class EventPanel;
 class LibraryList;
+class ShotKeys;
 class SphereView;
 class TransportBar;
 class WaveformStrip;
@@ -21,7 +22,9 @@ class WaveformStrip;
 // panel left, the sphere right: layout A), the library and a status line. A shown track's events
 // go into an EventDocument the panel edits; selecting a marker selects its event. Ctrl+S saves the
 // events into the file (SaveEvents) unless the rig has a sidecar beside it (then "Fold sidecar into
-// file" first; the status line says the rig's edits are shown), Ctrl+Z and Ctrl+Shift+Z undo and redo, R arms 3D REC. Opening
+// file" first; the status line says the rig's edits are shown), Ctrl+Z and Ctrl+Shift+Z undo and redo, Ctrl+R arms 3D REC.
+// Under the transport the shot keys (ShotKeys) fire the deck's shots on the editor's stem, heard
+// through the preview, and with 3D REC record them into the document, one undo step a press. Opening
 // another track or closing with unsaved edits asks first: save, discard or cancel. In stems mode the
 // stems play through the 3D preview (binaural, each where the edited events place it, the shots fired
 // by the deck's shot engine), switched by the transport's 3D button, its mode (FULL | DECK) by the key
@@ -56,6 +59,7 @@ public:
     WaveformStrip& strip();
     LibraryList& library();
     TransportBar& transport();
+    ShotKeys& shotKeys();
     EditorSession& session();
     EventPanel& eventPanel();
     SphereView& sphere();

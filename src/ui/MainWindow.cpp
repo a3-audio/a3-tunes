@@ -11,6 +11,7 @@
 #include "LibraryList.h"
 #include "Palette.h"
 #include "SaveEvents.h"
+#include "ShotKeys.h"
 #include "SphereRec.h"
 #include "SphereView.h"
 #include "StemDirections.h"
@@ -32,6 +33,7 @@ constexpr float editorHeightShare = 0.42f; // of the same: the panel and the sph
 constexpr float panelWidthShare = 0.55f;   // of the editor row; the sphere takes the rest (mockup A: 1.2 : 1)
 constexpr float lineHeightPerFont = 1.7f;  // of the default font's height
 constexpr float transportLines = 2.2f;     // in line heights
+constexpr float shotKeyLines = 1.8f;       // the shot keys' row, in line heights
 
 juce::Rectangle<int> initialBounds()
 {
@@ -55,6 +57,7 @@ public:
         problem.setColour(juce::Label::textColourId, palette::selected);
         problem.setJustificationType(juce::Justification::centredRight);
         addAndMakeVisible(transport);
+        addAndMakeVisible(shots);
         addAndMakeVisible(strip);
         addAndMakeVisible(panel);
         addAndMakeVisible(sphere);
@@ -281,6 +284,7 @@ public:
         if (publisher != nullptr)
             publisher->drain();
         transport.setPreviewEnabled(engine.previewApplies());
+        shots.refresh();
         refreshEditor();
         transport.setPosition(seconds, length, track != nullptr ? barBeatText(track->open.data, seconds) : "-");
         transport.setPlaying(engine.playing());
@@ -296,11 +300,12 @@ public:
         }
         if (key.getModifiers().isCommandDown())
             return commandKey(key);
-        if (key.getTextCharacter() == 'r' || key.getTextCharacter() == 'R')
-        {
-            panel.pressRec();
-            return true;
-        }
+        return shots.takeKey(key);
+    }
+
+    bool keyStateChanged(bool) override
+    {
+        shots.keysReleased();
         return false;
     }
 
@@ -311,6 +316,7 @@ public:
         auto area = getLocalBounds();
         const auto line = juce::roundToInt(juce::FontOptions().getHeight() * lineHeightPerFont);
         transport.setBounds(area.removeFromTop(juce::roundToInt((float)line * transportLines)));
+        shots.setBounds(area.removeFromTop(juce::roundToInt((float)line * shotKeyLines)));
         auto statusArea = area.removeFromBottom(line);
         problem.setBounds(statusArea.removeFromRight(problem.getText().isEmpty() ? 0 : statusArea.getWidth() / 2));
         status.setBounds(statusArea);
@@ -341,12 +347,38 @@ public:
     EventPanel panel{editorStyle};
     SphereView sphere{editorStyle};
     LibraryList library;
+    ShotKeys shots{shotHost()};
     juce::Label status;  // what happens now
     juce::Label problem; // the last thing that went wrong; a file's goes when the next track opens
     juce::String deviceProblem;
     juce::String trackNote; // the rig's sidecar of the shown track (RigSidecar::note)
 
 private:
+    // What the shot keys work on: the preview's shot engine, the shown document, the editor's stem,
+    // the playhead now (not the timer's), 3D REC.
+    ShotKeys::Host shotHost()
+    {
+        ShotKeys::Host host;
+        host.motion = [this]() -> DeckMotion* {
+            auto* preview = session.preview();
+            return preview != nullptr ? &preview->motion() : nullptr;
+        };
+        host.document = [this] { return document.get(); };
+        host.stem = [this] { return panel.selectedStem(); };
+        host.playing = [this] { return session.engine().playing(); };
+        host.beatNow = [this] {
+            const auto track = session.track();
+            const auto seconds = (double)session.engine().positionFrames() / editorSampleRate;
+            const auto beat = track != nullptr ? secondsToBeat(track->open.data, seconds) : std::nullopt;
+            return beat.value_or(std::numeric_limits<double>::quiet_NaN());
+        };
+        host.recArmed = [this] { return panel.recArmed(); };
+        host.typing = [] {
+            return dynamic_cast<juce::TextEditor*>(juce::Component::getCurrentlyFocusedComponent()) != nullptr;
+        };
+        return host;
+    }
+
     void wire()
     {
         library.onOpen = [this](const juce::File& file) { openFile(file); };
@@ -367,6 +399,13 @@ private:
                            ? "3D preview DECK: as StemDeck plays it, a stem rests in the bed and a shot lifts it"
                            : "3D preview FULL: every stem 3D where the events place it, shots move it");
         };
+        shots.onRecorded = [this] {
+            strip.setEvents(document->events());
+            strip.setSelectedEvent(document->selected());
+            panel.refresh();
+            refreshEditor();
+        };
+        shots.onStemKey = [this](int stem) { panel.chooseStem(stem); };
         strip.onSeek = [this](double seconds) {
             session.engine().seekFrames((juce::int64)(seconds * editorSampleRate));
             refreshTransport();
@@ -417,13 +456,19 @@ private:
 
     void timerCallback() override { refreshTransport(); }
 
-    // Ctrl+S, Ctrl+Z, Ctrl+Shift+Z (and Ctrl+Y, as many editors take it).
+    // Ctrl+S, Ctrl+Z, Ctrl+Shift+Z (and Ctrl+Y, as many editors take it), Ctrl+R: 3D REC (R alone is
+    // the shot keys' RISE).
     bool commandKey(const juce::KeyPress& key)
     {
         const auto code = juce::CharacterFunctions::toLowerCase((juce::juce_wchar)key.getKeyCode());
         if (code == 's')
         {
             saveEdits();
+            return true;
+        }
+        if (code == 'r')
+        {
+            panel.pressRec();
             return true;
         }
         const auto redo = code == 'y' || (code == 'z' && key.getModifiers().isShiftDown());
@@ -691,6 +736,11 @@ LibraryList& MainWindow::library()
 TransportBar& MainWindow::transport()
 {
     return content->transport;
+}
+
+ShotKeys& MainWindow::shotKeys()
+{
+    return content->shots;
 }
 
 EditorSession& MainWindow::session()

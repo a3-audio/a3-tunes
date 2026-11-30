@@ -26,6 +26,7 @@ public:
     void setTrack(std::shared_ptr<const LoadedTrack>);
     // Sorted as a3t sorts them; the selection stays if it is still in range.
     void setEvents(std::vector<a3t::Event>);
+    const std::vector<a3t::Event>& shownEvents() const { return events; }
     void setMode(StripMode);
     StripMode mode() const { return stripMode; }
     void setPlayheadSeconds(double);

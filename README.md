@@ -183,7 +183,7 @@ when the rig's sidecar was shown with the events (merge it with `a3t merge` firs
 more than the reader keeps (it would be cut). Opening another track or closing the window with unsaved edits
 asks first: Save, Discard or Cancel. Make a copy of the library before the first save.
 
-**3D REC.** The red "3D REC" key in the panel (or the R key) arms it. Then a press and drag in the
+**3D REC.** The red "3D REC" key in the panel (or Ctrl+R) arms it. Then a press and drag in the
 sphere is the blob:
 - while the track plays, the blob's direction is recorded into the selected Pos set as its path, at the
   playhead's beat (relative to the event); a held blob keeps its place in the path;
@@ -198,6 +198,18 @@ the chosen grid (1/4 = a beat, 1/8, 1/16), the newest value of a step wins. Snap
 Recording stops, with a message, at the format's limits (256 points, 4096 beats, 16384 points a file).
 One press-to-release is one undo step. The top view places the blob on the upper half; the side and tilt
 views keep it on the half the stem is on. Without REC the sphere only shows.
+
+**Shots.** The row under the transport holds StemDeck's one-shot keys for the editor's stem (the
+panel's stem keys, or 1 to 4): ORBIT, CROSS, RISE, SCAT (the keys O, C, R, S; with Shift a shot starts
+now instead of at the next bar), the length (`-` and `+`), the tempo (Up faster, Down slower), the
+direction (Left reversed, Right forward) and QUANTIZE (on by default). A press plays the shot through the
+3D preview as the deck plays it. With 3D REC armed it is also recorded, as the deck records: while the
+track plays, at the next bar (Shift: the beat now, on the nearest beat with QUANTIZE); while it stands,
+only placed at the playhead and not played. One press is one undo step. A taken slot (one shot per stem
+and beat), a full list (512 events) or a file without a grid is refused, and the row says SLOT TAKEN,
+LIST FULL or NO GRID. The keys do nothing while a text field is being typed in. The preview's mode key
+beside 3D chooses FULL (every stem fully 3D where its events place it; a shot moves it and hands it back)
+or DECK (as the deck plays it: a stem rests in the steady bed and only a shot lifts it).
 
 **Sound.** Stems are summed to stereo (or the original plays alone) and go out through JACK, i.e.
 pipewire-jack, at 44.1 kHz. Without a JACK server the window works, silent, and the status line says why.

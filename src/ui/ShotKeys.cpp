@@ -1,0 +1,330 @@
+// SPDX-FileCopyrightText: 2026 Raphael Eismann
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "ShotKeys.h"
+
+#include "Palette.h"
+
+#include <A3tAdapter.h>
+#include <DeckMotion.h>
+#include <EventDocument.h>
+#include <ShotRecorder.h>
+
+#include <cmath>
+
+namespace
+{
+constexpr int shapeCount = 4;
+const std::array<const char*, shapeCount> padNames{"ORBIT", "CROSS", "RISE", "SCAT"}; // CROSS is Shape::ping
+// The keyboard's shape keys, in Shape's order: the pads' first letters.
+const std::array<juce::juce_wchar, shapeCount> shapeCharacters{'o', 'c', 'r', 's'};
+const std::array<const char*, shapeCount> stemCharacters{"1", "2", "3", "4"};
+
+// Shares of the row's own size.
+constexpr float gapShare = 0.15f;  // of the height
+constexpr float padShare = 0.075f; // of the width
+constexpr float smallShare = 0.035f;
+constexpr float labelShare = 0.065f;
+constexpr float quantizeShare = 0.09f;
+constexpr float armedAlpha = 0.45f;
+
+juce::String barsNumber(double bars)
+{
+    if (bars < 0.5)
+        return juce::String::fromUTF8("\xc2\xbc");
+    return bars < 1.0 ? juce::String::fromUTF8("\xc2\xbd") : juce::String((int)bars);
+}
+} // namespace
+
+ShotKeys::ShotKeys(Host newHost) : host(std::move(newHost))
+{
+    for (size_t p = 0; p < pads.size(); ++p)
+    {
+        const auto shape = (motionlite::Shape)p;
+        const auto key = juce::String::charToString(juce::CharacterFunctions::toUpperCase(shapeCharacters[p]));
+        pads[p].setButtonText(shapeName(shape));
+        pads[p].setTooltip(juce::String(padNames[p]) + " on the editor's stem: " + key + " (next bar), Shift+" + key
+                           + " (now)");
+        pads[p].setWantsKeyboardFocus(false);
+        pads[p].onClick = [this, shape] { press(shape, juce::ModifierKeys::currentModifiers.isShiftDown()); };
+        addAndMakeVisible(pads[p]);
+    }
+    shorterKey.setButtonText(juce::String::fromUTF8("\xe2\x97\x82"));
+    longerKey.setButtonText(juce::String::fromUTF8("\xe2\x96\xb8"));
+    shorterKey.setTooltip("Shorter (-)");
+    longerKey.setTooltip("Longer (+)");
+    shorterKey.onClick = [this] { shorter(); };
+    longerKey.onClick = [this] { longer(); };
+    quantizeKey.setClickingTogglesState(true);
+    quantizeKey.setToggleState(true, juce::dontSendNotification); // the deck's default
+    quantizeKey.setColour(juce::TextButton::buttonOnColourId, palette::selected);
+    quantizeKey.setTooltip("QUANTIZE: a recorded SHIFT press or a placed shot lands on the beat");
+    for (auto* key : {&shorterKey, &longerKey, &quantizeKey})
+    {
+        key->setWantsKeyboardFocus(false);
+        addAndMakeVisible(key);
+    }
+    tempoLabel.setTooltip("The stem's tempo: Up faster, Down slower; Left reversed, Right forward");
+    for (auto* label : {&lengthLabel, &tempoLabel, &noteLabel})
+    {
+        label->setJustificationType(juce::Justification::centred);
+        label->setColour(juce::Label::textColourId, palette::text);
+        addAndMakeVisible(label);
+    }
+    noteLabel.setColour(juce::Label::textColourId, palette::selected);
+    refresh();
+}
+
+juce::String ShotKeys::shapeName(motionlite::Shape shape, bool reversed)
+{
+    if (shape != motionlite::Shape::orbit)
+        return padNames[(size_t)shape];
+    return reversed ? "< O" : "O >";
+}
+
+juce::String ShotKeys::lengthName(double bars)
+{
+    return barsNumber(bars) + (bars > 1.0 ? " BARS" : " BAR");
+}
+
+juce::String ShotKeys::speedName(double speed)
+{
+    return "x" + barsNumber(motionlite::validSpeed(speed));
+}
+
+int ShotKeys::stemNow() const
+{
+    const auto stem = host.stem ? host.stem() : -1;
+    return stem >= 0 && stem < DeckMotion::stems ? stem : -1;
+}
+
+// As the deck: a press goes into the shot engine; with 3D REC, a paused deck only places it, a
+// playing one records the press that starts or arms a shot (one that stops the running shape or
+// takes back an armed press would restart the stem or hit the taken slot) and that the queue took.
+ShotKeys::Outcome ShotKeys::press(motionlite::Shape shape, bool shift)
+{
+    auto* motion = host.motion ? host.motion() : nullptr;
+    const auto stem = stemNow();
+    if (motion == nullptr || stem < 0)
+        return Outcome::ignored;
+    const bool rec = host.recArmed && host.recArmed() && host.document && host.document() != nullptr;
+    const bool playing = host.playing && host.playing();
+    const auto beat = host.beatNow ? host.beatNow() : shotrecorder::noBeat;
+    const auto seed = (std::uint64_t)juce::Random::getSystemRandom().nextInt64();
+    const auto lengthBars = motion->lengthBars(stem);
+    const auto reversed = motion->reversed(stem);
+    const auto speed = motion->speed(stem);
+
+    if (rec && !playing)
+        return record(shotrecorder::eventAtPlayhead(stem, shape, beat, lengthBars, reversed, seed, quantize(), speed),
+                      Outcome::placed);
+
+    const bool startsAShot = motion->padState(stem, shape) == motionlite::PadState::idle;
+    if (!motion->press(stem, shape, shift, seed))
+        return Outcome::refused;
+    if (!rec || !startsAShot)
+    {
+        // A track without a grid cannot be recorded into (its REC stays dark): the row says why, as
+        // the deck's strip does.
+        const bool noGrid = host.document && host.document() != nullptr && !std::isfinite(beat);
+        noteLabel.setText(noGrid ? "NO GRID" : juce::String(), juce::dontSendNotification);
+        return Outcome::played;
+    }
+    return record(shotrecorder::eventForPress(stem, shape, shift, beat, lengthBars, reversed, seed, quantize(), speed),
+                  Outcome::recorded);
+}
+
+ShotKeys::Outcome ShotKeys::record(const std::optional<stemevents::Event>& event, Outcome done)
+{
+    if (!event)
+        return refuse(Outcome::noGrid, "NO GRID");
+    auto* document = host.document();
+    const auto placed = document->add(a3tadapter::toA3tShot(*event));
+    if (placed.result == EventDocument::Add::occupied)
+        return refuse(Outcome::slotTaken, "SLOT TAKEN");
+    if (placed.result == EventDocument::Add::full)
+        return refuse(Outcome::listFull, "LIST FULL");
+    if (!placed.ok())
+        return refuse(Outcome::ignored, juce::String(placed.error));
+    noteLabel.setText({}, juce::dontSendNotification);
+    if (onRecorded)
+        onRecorded();
+    return done;
+}
+
+ShotKeys::Outcome ShotKeys::refuse(Outcome outcome, const juce::String& note)
+{
+    noteLabel.setText(note, juce::dontSendNotification);
+    return outcome;
+}
+
+bool ShotKeys::takeKey(const juce::KeyPress& key)
+{
+    if (host.typing && host.typing())
+        return false;
+    const auto modifiers = key.getModifiers();
+    if (modifiers.isCommandDown() || modifiers.isAltDown())
+        return false;
+    // A key still held since its press is the keyboard's repeat: taken, not pressed again.
+    if (held.count(key.getKeyCode()) > 0 && juce::KeyPress::isKeyCurrentlyDown(key.getKeyCode()))
+        return true;
+    if (!shapeKey(key) && !setKey(key))
+        return false;
+    held.insert(key.getKeyCode());
+    return true;
+}
+
+bool ShotKeys::shapeKey(const juce::KeyPress& key)
+{
+    const auto character = juce::CharacterFunctions::toLowerCase(key.getTextCharacter());
+    for (size_t p = 0; p < shapeCharacters.size(); ++p)
+        if (character == shapeCharacters[p])
+        {
+            press((motionlite::Shape)p, key.getModifiers().isShiftDown());
+            return true;
+        }
+    return false;
+}
+
+bool ShotKeys::setKey(const juce::KeyPress& key)
+{
+    const auto character = key.getTextCharacter();
+    const auto code = key.getKeyCode();
+    if (character == '-')
+        shorter();
+    else if (character == '+')
+        longer();
+    else if (code == juce::KeyPress::leftKey)
+        setReversed(true);
+    else if (code == juce::KeyPress::rightKey)
+        setReversed(false);
+    else if (code == juce::KeyPress::upKey)
+        faster();
+    else if (code == juce::KeyPress::downKey)
+        slower();
+    else if (character >= '1' && character < '1' + DeckMotion::stems)
+    {
+        if (onStemKey)
+            onStemKey((int)(character - '1'));
+    }
+    else
+        return false;
+    return true;
+}
+
+void ShotKeys::keysReleased()
+{
+    for (auto it = held.begin(); it != held.end();)
+        it = juce::KeyPress::isKeyCurrentlyDown(*it) ? std::next(it) : held.erase(it);
+}
+
+void ShotKeys::shorter()
+{
+    if (auto* motion = host.motion ? host.motion() : nullptr; motion != nullptr && stemNow() >= 0)
+        motion->lengthDown(stemNow());
+    refresh();
+}
+
+void ShotKeys::longer()
+{
+    if (auto* motion = host.motion ? host.motion() : nullptr; motion != nullptr && stemNow() >= 0)
+        motion->lengthUp(stemNow());
+    refresh();
+}
+
+void ShotKeys::setReversed(bool reversed)
+{
+    if (auto* motion = host.motion ? host.motion() : nullptr; motion != nullptr && stemNow() >= 0)
+        if (motion->reversed(stemNow()) != reversed)
+            motion->setReversed(stemNow(), reversed);
+    refresh();
+}
+
+void ShotKeys::faster()
+{
+    if (auto* motion = host.motion ? host.motion() : nullptr; motion != nullptr && stemNow() >= 0)
+        motion->setSpeed(stemNow(), motionlite::fasterSpeed(motion->speed(stemNow())));
+    refresh();
+}
+
+void ShotKeys::slower()
+{
+    if (auto* motion = host.motion ? host.motion() : nullptr; motion != nullptr && stemNow() >= 0)
+        motion->setSpeed(stemNow(), motionlite::slowerSpeed(motion->speed(stemNow())));
+    refresh();
+}
+
+void ShotKeys::setQuantize(bool on)
+{
+    quantizeKey.setToggleState(on, juce::dontSendNotification);
+}
+
+// Identity stays (name, place); the state is the face: idle plain, armed half lit, running in the
+// stem's colour with its beat count, as the deck's pads.
+void ShotKeys::refresh()
+{
+    auto* motion = host.motion ? host.motion() : nullptr;
+    const auto stem = stemNow();
+    const bool usable = motion != nullptr && stem >= 0;
+    for (auto* key : {&pads[0], &pads[1], &pads[2], &pads[3], &shorterKey, &longerKey})
+        key->setEnabled(usable);
+    if (!usable)
+        return;
+    const auto colour = palette::stem(stem);
+    const auto plain = getLookAndFeel().findColour(juce::TextButton::buttonColourId);
+    const auto ink = getLookAndFeel().findColour(juce::TextButton::textColourOffId);
+    for (int p = 0; p < shapeCount; ++p)
+    {
+        const auto shape = (motionlite::Shape)p;
+        const auto state = motion->padState(stem, shape);
+        auto& key = pads[(size_t)p];
+        auto name = shapeName(shape, motion->reversed(stem));
+        auto face = plain;
+        auto text = ink;
+        if (state == motionlite::PadState::armed)
+            face = plain.interpolatedWith(colour, armedAlpha);
+        else if (state == motionlite::PadState::running)
+        {
+            face = colour;
+            text = colour.contrasting();
+            if (const auto progress = motion->progress(stem))
+                name << " " << progress->first << "/" << progress->second;
+        }
+        key.setColour(juce::TextButton::buttonColourId, face);
+        key.setColour(juce::TextButton::textColourOffId, text);
+        if (key.getButtonText() != name)
+            key.setButtonText(name);
+    }
+    lengthLabel.setText(lengthName(motion->lengthBars(stem)), juce::dontSendNotification);
+    tempoLabel.setText(speedName(motion->speed(stem)), juce::dontSendNotification);
+}
+
+void ShotKeys::paint(juce::Graphics& g)
+{
+    g.fillAll(palette::panel);
+}
+
+void ShotKeys::resized()
+{
+    auto area = getLocalBounds();
+    const auto gap = juce::roundToInt((float)getHeight() * gapShare);
+    area.reduce(gap, gap);
+    const auto width = [this](float share) { return juce::roundToInt((float)getWidth() * share); };
+    for (auto& key : pads)
+    {
+        key.setBounds(area.removeFromLeft(width(padShare)));
+        area.removeFromLeft(gap);
+    }
+    area.removeFromLeft(gap);
+    shorterKey.setBounds(area.removeFromLeft(width(smallShare)));
+    lengthLabel.setBounds(area.removeFromLeft(width(labelShare)));
+    longerKey.setBounds(area.removeFromLeft(width(smallShare)));
+    area.removeFromLeft(gap);
+    tempoLabel.setBounds(area.removeFromLeft(width(labelShare)));
+    area.removeFromLeft(gap);
+    quantizeKey.setBounds(area.removeFromLeft(width(quantizeShare)));
+    area.removeFromLeft(gap);
+    noteLabel.setBounds(area);
+    const auto font = juce::FontOptions((float)area.getHeight() * 0.55f);
+    for (auto* label : {&lengthLabel, &tempoLabel, &noteLabel})
+        label->setFont(font);
+}

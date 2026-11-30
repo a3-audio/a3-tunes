@@ -1,0 +1,113 @@
+// SPDX-FileCopyrightText: 2026 Raphael Eismann
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <MotionLite.h>
+#include <StemEvents.h>
+
+#include <juce_gui_basics/juce_gui_basics.h>
+
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <set>
+
+class DeckMotion;
+class EventDocument;
+
+// A3 Tunes' one-shot keys (plan 11, Stage 7.3) for the editor's stem: ORBIT, CROSS, RISE, SCAT, the
+// stem's length, direction and tempo, and QUANTIZE, as a row of on-screen keys with the deck's
+// faces (StemDeck's OneShotKeys) and on the keyboard:
+//   O C R S          ORBIT CROSS RISE SCAT (the deck's pad names); with SHIFT: now, not at the next bar
+//   - +              shorter, longer (the deck's length keys)
+//   Left Right       reversed, forward (the deck's sideways swipe)
+//   Up Down          faster, slower (the deck's swipe up and down)
+//   1 2 3 4          the editor's stem (the panel's stem keys)
+// A press goes into the deck's shot engine (DeckMotion, the preview's), so it is heard as on the
+// deck. With 3D REC armed it is also recorded, as the deck records (StemDeck's DeckHost::recordPress,
+// through a3-analysis' ShotRecorder): while playing, a press that starts or arms a shot becomes an
+// event where it will start (the next bar's first beat; SHIFT: the beat now, snapped by QUANTIZE);
+// while paused it only places one at the playhead (the nearest beat with QUANTIZE) and plays
+// nothing. One press is one undo step of the document. Refused: SLOT TAKEN, LIST FULL, NO GRID, as
+// the deck's strip says it (NO GRID also after a press on a track without a grid, whose REC is
+// dark). Keys are not taken while a text field has the keyboard, and a key held
+// down presses once (the keyboard's repeat is not a press).
+class ShotKeys : public juce::Component
+{
+public:
+    // What the keys work on, asked at each press: the window's.
+    struct Host
+    {
+        std::function<DeckMotion*()> motion;      // null: no preview, the keys do nothing
+        std::function<EventDocument*()> document; // null: no track
+        std::function<int()> stem;                // the editor's stem
+        std::function<bool()> playing;
+        std::function<double()> beatNow;          // the playhead's beat; not finite without a grid
+        std::function<bool()> recArmed;           // 3D REC
+        std::function<bool()> typing;             // a text field has the keyboard
+    };
+
+    explicit ShotKeys(Host);
+
+    enum class Outcome
+    {
+        ignored,   // no preview, no stem, or typing
+        played,    // into the shot engine, not recorded
+        recorded,  // played and recorded
+        placed,    // recorded only (paused)
+        refused,   // the shot engine's queue is full: neither played nor recorded
+        slotTaken, // played (when playing), not recorded
+        listFull,
+        noGrid
+    };
+    // A shape key. `shift`: now, not at the next bar.
+    Outcome press(motionlite::Shape, bool shift);
+    // The keyboard: true when the key is one of the keys above (also a held key's repeat).
+    bool takeKey(const juce::KeyPress&);
+    // The window's keyStateChanged: forgets the keys no longer held.
+    void keysReleased();
+
+    void shorter();
+    void longer();
+    void setReversed(bool);
+    void faster();
+    void slower();
+    bool quantize() const { return quantizeKey.getToggleState(); }
+    void setQuantize(bool);
+
+    // The last refusal (SLOT TAKEN, LIST FULL, NO GRID); empty after a press that went through.
+    juce::String note() const { return noteLabel.getText(); }
+    // The faces from what the shot engine last did (the window's timer).
+    void refresh();
+
+    // A shot went into the document: the window shows it.
+    std::function<void()> onRecorded;
+    // A stem key (0..3): the window selects the editor's stem.
+    std::function<void(int stem)> onStemKey;
+
+    juce::TextButton& pad(motionlite::Shape shape) { return pads[(size_t)shape]; }
+
+    // The deck's faces (StemDeck's OneShotKeys): ORBIT's is its letter and direction.
+    static juce::String shapeName(motionlite::Shape, bool reversed = false);
+    static juce::String lengthName(double bars); // "¼ BAR", "½ BAR", "1 BAR", "4 BARS"
+    static juce::String speedName(double speed); // "x¼", "x½", "x1", "x2", "x4"
+
+    void paint(juce::Graphics&) override;
+    void resized() override;
+
+private:
+    Outcome record(const std::optional<stemevents::Event>&, Outcome done);
+    Outcome refuse(Outcome, const juce::String& note);
+    bool shapeKey(const juce::KeyPress&);
+    bool setKey(const juce::KeyPress&);
+    int stemNow() const;
+
+    Host host;
+    std::array<juce::TextButton, 4> pads;
+    juce::TextButton shorterKey, longerKey, quantizeKey{"QUANTIZE"};
+    juce::Label lengthLabel, tempoLabel, noteLabel;
+    std::set<int> held; // key codes pressed and not yet released
+
+    JUCE_DECLARE_NON_COPYABLE(ShotKeys)
+};
