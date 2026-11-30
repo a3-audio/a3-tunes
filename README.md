@@ -131,9 +131,10 @@ and needs no token.
 
 A real run needs, all checked before anything is uploaded:
 - the separator, installed by `a3tunes setup` (or `stemseparator` on PATH / in `--tools-dir`);
-- a Modal token (see below);
-- StemDeck's `stemdeck-prepare-events` (with its Python modules beside it), found in `--tools-dir`,
-  on PATH, in `/usr/lib/a3tunes` or in `/usr/lib/stemdeck`, and `ffmpeg`, which its rules decode with.
+- a Modal token (see below).
+
+The events are prepared in-process (StemDeck's v3 rules, from a3-analysis): no Python and no `ffmpeg`
+on PATH are needed for them.
 
 `setup` installs the stem separator into a venv (default `~/.local/share/a3-tunes/separator`)
 with `tools/setup-separator-venv.sh` (Python 3.12 or newer; the script reads no credentials), then
@@ -262,17 +263,17 @@ Xvfb of the build host). Its windows stay off the desktop: they paint into image
 
 ### End-to-end test
 
-`tests/EndToEndTest.cpp` runs `prepare` on a 10 s clip with the real analysis and StemDeck's real
-`stemdeck-prepare-events`; only the separator is the fake from `tests/fake-tools`. It checks that the
+`tests/EndToEndTest.cpp` runs `prepare` on a 10 s clip with the real analysis and the real event
+rules, with a PATH that holds no Python and no `ffmpeg`; only the separator is the fake from
+`tests/fake-tools`. It checks that the
 file verifies and that StemDeck's own reader (`A3mkvInfo`, `A3mkvStemReader` from a3-analysis) accepts it.
 It is skipped, and reported as skipped, unless `A3TUNES_E2E=1`:
 
 ```sh
-A3TUNES_E2E=1 A3TUNES_E2E_TOOLS=~/a3-system/a3-stemdeck/tools ./build/a3tunes-tests --gtest_filter='EndToEnd*'
+A3TUNES_E2E=1 ./build/a3tunes-tests --gtest_filter='EndToEnd*'
 ```
 
-`A3TUNES_E2E_TOOLS` is optional (PATH, `/usr/lib/a3tunes` and `/usr/lib/stemdeck` are searched too); without
-`stemdeck-prepare-events` and `ffmpeg` the test skips with a reason. The first run against the real
+The test writes its input's tags with `ffmpeg` and skips with a reason without it. The first run against the real
 separator is a manual one: `smoke-test/a3tunes-prepare.md` in the workspace (not in this repo).
 
 A package build passes `-DA3TUNES_SOURCE_TOOLS=OFF`, so the installed program never falls back to
