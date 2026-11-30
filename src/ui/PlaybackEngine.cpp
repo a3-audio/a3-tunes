@@ -63,8 +63,11 @@ juce::int64 PlaybackEngine::lengthFrames() const
     return std::atomic_load(&current)->frames;
 }
 
+// The count moves before the position: a block that reads the new position reads the new count too
+// (getNextAudioBlock reads them the other way round), so a jump is never taken for playing over.
 void PlaybackEngine::seekFrames(juce::int64 frame)
 {
+    seeks.fetch_add(1);
     position.store(juce::jlimit((juce::int64)0, lengthFrames(), frame));
 }
 
@@ -99,11 +102,16 @@ void PlaybackEngine::releaseResources() {}
 void PlaybackEngine::getNextAudioBlock(const juce::AudioSourceChannelInfo& info)
 {
     info.clearActiveBufferRegion();
+    const auto start = position.load();
+    const auto seekCount = seeks.load(); // after the position: see seekFrames
     if (!isPlaying.load())
+    {
+        if (spatial != nullptr)
+            spatial->stand({start, seekCount}, info.numSamples);
         return;
+    }
 
     const auto set = std::atomic_load(&current);
-    const auto start = position.load();
     const auto available = (int)juce::jlimit((juce::int64)0, (juce::int64)info.numSamples, set->frames - start);
     const auto outputs = std::min(2, info.buffer->getNumChannels());
 
@@ -122,7 +130,7 @@ void PlaybackEngine::getNextAudioBlock(const juce::AudioSourceChannelInfo& info)
     }
 
     if (spatial != nullptr && outputs == 2 && available > 0)
-        renderPreview(*set, start, available, info);
+        renderPreview(*set, start, seekCount, available, info);
 
     position.store(start + available);
     if (available < info.numSamples)
@@ -131,7 +139,7 @@ void PlaybackEngine::getNextAudioBlock(const juce::AudioSourceChannelInfo& info)
 
 // The stems from `start` handed to the preview, which turns the plain sum just written into its
 // binaural render (or leaves it, when off and faded out).
-void PlaybackEngine::renderPreview(const SourceSet& set, juce::int64 start, int count,
+void PlaybackEngine::renderPreview(const SourceSet& set, juce::int64 start, std::uint32_t seekCount, int count,
                                    const juce::AudioSourceChannelInfo& info)
 {
     SpatialPreview::Stems stems{};
@@ -149,5 +157,5 @@ void PlaybackEngine::renderPreview(const SourceSet& set, juce::int64 start, int 
             stem.frames = (int)std::min<juce::int64>(left, count);
             stem.gain = gains[s].load();
         }
-    spatial->render(stems, start, heard && previewSwitch.load(), *info.buffer, info.startSample, count);
+    spatial->render(stems, {start, seekCount}, heard && previewSwitch.load(), *info.buffer, info.startSample, count);
 }

@@ -199,8 +199,14 @@ public:
         showProblem({});
         document = std::make_unique<EventDocument>(track.events);
         // Every edit, undo and redo of the document reaches the 3D preview (a REC gesture at the timer).
+        // The new track's lists go out between newTrack and trackReady, so none of the last track's
+        // shots fires on this one.
         if (auto* preview = session.preview())
+        {
+            preview->newTrack();
             publisher = std::make_unique<EventPublisher>(*document, preview->sinks());
+            preview->trackReady();
+        }
         rec = std::make_unique<SphereRec>(*document);
         rec->setSnap(panel.snapDivision());
         stemCount = track.stemCount();
@@ -353,6 +359,13 @@ private:
             session.engine().setPreviewOn(on);
             showStatus(on ? "3D preview on: the stems binaurally, where the events place them"
                           : "3D preview off: the stems as a plain stereo sum");
+        };
+        transport.onPreviewMode = [this](PreviewMode mode) {
+            if (auto* preview = session.preview())
+                preview->setMode(mode);
+            showStatus(mode == PreviewMode::deck
+                           ? "3D preview DECK: as StemDeck plays it, a stem rests in the bed and a shot lifts it"
+                           : "3D preview FULL: every stem 3D where the events place it, shots move it");
         };
         strip.onSeek = [this](double seconds) {
             session.engine().seekFrames((juce::int64)(seconds * editorSampleRate));

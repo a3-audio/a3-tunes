@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "PreviewMode.h"
 #include "StripModel.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -9,7 +10,7 @@
 #include <functional>
 
 // Play/Pause, the position (m:ss.mmm of the length, and bar.beat), the 3D preview switch (on by
-// default; greyed where it does not apply) and the Stem/Original switch (two exclusive buttons); "Fold sidecar into file" beside Play while a track shows the rig's sidecar. It shows what it is told; the window decides what a press does.
+// default; greyed where it does not apply) with its mode key beside it (FULL | DECK, PreviewMode.h) and the Stem/Original switch (two exclusive buttons); "Fold sidecar into file" beside Play while a track shows the rig's sidecar. It shows what it is told; the window decides what a press does.
 class TransportBar : public juce::Component
 {
 public:
@@ -29,17 +30,26 @@ public:
     bool showsPreviewOn() const { return previewButton.getToggleState(); }
     void setPreviewEnabled(bool);
     bool previewEnabled() const { return previewButton.isEnabled(); }
+    // The preview's mode key beside it (FULL | DECK), greyed with it.
+    void setPreviewMode(PreviewMode);
+    PreviewMode shownPreviewMode() const;
+    juce::String previewModeText() const { return previewModeButton.getButtonText(); }
+    bool previewModeEnabled() const { return previewModeButton.isEnabled(); }
+    juce::Rectangle<int> previewArea() const { return previewButton.getBounds(); }
+    juce::Rectangle<int> previewModeArea() const { return previewModeButton.getBounds(); }
 
     // What a click does, callable from a test.
     void pressPlayPause();
     void pressMode(StripMode);
     void pressFold();
     void pressPreview(); // flips the switch, then tells onPreview
+    void pressPreviewMode(); // FULL <-> DECK, then tells onPreviewMode
 
     std::function<void()> onPlayPause;
     std::function<void(StripMode)> onMode;
     std::function<void()> onFold;
     std::function<void(bool on)> onPreview;
+    std::function<void(PreviewMode)> onPreviewMode;
 
     void paint(juce::Graphics&) override;
     void resized() override;
@@ -50,6 +60,7 @@ private:
     juce::TextButton originalButton{"Original"};
     juce::TextButton foldButton{"Fold sidecar into file"};
     juce::TextButton previewButton{"3D"};
+    juce::TextButton previewModeButton{"FULL"};
     juce::Label position;
     bool playing = false;
 

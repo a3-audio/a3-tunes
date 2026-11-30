@@ -23,8 +23,9 @@ class WaveformStrip;
 // events into the file (SaveEvents) unless the rig has a sidecar beside it (then "Fold sidecar into
 // file" first; the status line says the rig's edits are shown), Ctrl+Z and Ctrl+Shift+Z undo and redo, R arms 3D REC. Opening
 // another track or closing with unsaved edits asks first: save, discard or cancel. In stems mode the
-// stems play through the 3D preview (binaural, each where the edited events place it), switched by
-// the transport's 3D button; the original always plays plain stereo.
+// stems play through the 3D preview (binaural, each where the edited events place it, the shots fired
+// by the deck's shot engine), switched by the transport's 3D button, its mode (FULL | DECK) by the key
+// beside it; the original always plays plain stereo.
 // It loads the library index from `indexFile`, adds `libraryRoot` (if any) as a root, rescans on a
 // worker thread and writes the index back (never an .a3mkv). The audio device is the
 // application's: it plays session().engine(). The window is not on the desktop until shown, so a

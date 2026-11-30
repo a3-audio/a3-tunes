@@ -9,6 +9,7 @@
 
 #include <array>
 #include <atomic>
+#include <cstdint>
 #include <memory>
 #include <vector>
 
@@ -26,7 +27,7 @@ enum class SourceKind
 // is heard through it (binaural, SpatialPreview) instead of the plain sum; the original always plays
 // plain. The message thread sets sources, gains, the preview switch and the position; the audio
 // thread reads them without locks or allocation. Silence when paused or past the end; at the end it
-// stops by itself.
+// stops by itself. While paused the preview's shots are told the player stands, as a deck's are.
 class PlaybackEngine : public juce::AudioSource
 {
 public:
@@ -58,9 +59,11 @@ public:
     void play();
     void pause();
     bool playing() const { return isPlaying.load(); }
-    // Clamped to [0, the longest source].
+    // Clamped to [0, the longest source]. Every seek is counted (seekCount), so the preview's shots
+    // tell a jump from playing over (EventScheduler).
     void seekFrames(juce::int64);
     juce::int64 positionFrames() const { return position.load(); }
+    std::uint32_t seekCount() const { return seeks.load(); }
 
     void prepareToPlay(int samplesPerBlockExpected, double sampleRate) override;
     void releaseResources() override;
@@ -75,13 +78,15 @@ private:
     };
 
     static bool spatialSet(const SourceSet&);
-    void renderPreview(const SourceSet&, juce::int64 start, int count, const juce::AudioSourceChannelInfo&);
+    void renderPreview(const SourceSet&, juce::int64 start, std::uint32_t seekCount, int count,
+                       const juce::AudioSourceChannelInfo&);
 
     std::shared_ptr<const SourceSet> current; // std::atomic_load / std::atomic_store only
     // Sets the audio thread may still hold: kept here so the last reference is never dropped there.
     std::vector<std::shared_ptr<const SourceSet>> retired;
     std::array<std::atomic<float>, maxSources> gains;
     std::atomic<juce::int64> position{0};
+    std::atomic<std::uint32_t> seeks{0};
     std::atomic<bool> isPlaying{false};
     std::atomic<bool> previewSwitch{true};
     SpatialPreview* spatial = nullptr;

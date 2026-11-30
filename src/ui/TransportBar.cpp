@@ -35,6 +35,10 @@ TransportBar::TransportBar()
     previewButton.setToggleState(true, juce::dontSendNotification);
     previewButton.onClick = [this] { pressPreview(); };
     addAndMakeVisible(previewButton);
+    previewModeButton.setTooltip("FULL: every stem 3D where the events place it, shots move it; DECK: as StemDeck "
+                                 "plays it, a stem rests in the bed and only a shot lifts it");
+    previewModeButton.onClick = [this] { pressPreviewMode(); };
+    addAndMakeVisible(previewModeButton);
 
     foldButton.onClick = [this] { pressFold(); };
     addChildComponent(foldButton);
@@ -105,6 +109,8 @@ void TransportBar::resized()
     originalButton.setBounds(area.removeFromRight(buttonWidth));
     stemsButton.setBounds(area.removeFromRight(buttonWidth));
     area.removeFromRight(gap);
+    previewModeButton.setBounds(area.removeFromRight(buttonWidth));
+    area.removeFromRight(gap / 2);
     previewButton.setBounds(area.removeFromRight(buttonWidth));
     area.removeFromRight(gap);
     position.setFont(juce::FontOptions((float)getHeight() * textShare));
@@ -131,6 +137,7 @@ void TransportBar::setPreviewOn(bool on)
 void TransportBar::setPreviewEnabled(bool enabled)
 {
     previewButton.setEnabled(enabled);
+    previewModeButton.setEnabled(enabled);
 }
 
 void TransportBar::pressPreview()
@@ -138,4 +145,21 @@ void TransportBar::pressPreview()
     setPreviewOn(!showsPreviewOn());
     if (onPreview)
         onPreview(showsPreviewOn());
+}
+
+void TransportBar::setPreviewMode(PreviewMode mode)
+{
+    previewModeButton.setButtonText(mode == PreviewMode::deck ? "DECK" : "FULL");
+}
+
+PreviewMode TransportBar::shownPreviewMode() const
+{
+    return previewModeButton.getButtonText() == "DECK" ? PreviewMode::deck : PreviewMode::full;
+}
+
+void TransportBar::pressPreviewMode()
+{
+    setPreviewMode(shownPreviewMode() == PreviewMode::full ? PreviewMode::deck : PreviewMode::full);
+    if (onPreviewMode)
+        onPreviewMode(shownPreviewMode());
 }

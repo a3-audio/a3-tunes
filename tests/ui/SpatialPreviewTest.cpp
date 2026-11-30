@@ -17,7 +17,9 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
+#include <functional>
 #include <cmath>
 #include <cstdio>
 
@@ -390,6 +392,323 @@ TEST_F(Preview, PreviewCpuPerBlockIsReported)
     EXPECT_LT(previewUs, blockUs) << "slower than real time";
 }
 
+
+// Plan 11, Stage 7.2: the preview drives the deck's shot engine (DeckMotion). FULL holds every stem
+// fully 3D at its pose (a shot moves it while it runs); DECK rests a stem in the steady bed and a
+// shot lifts it, as on the deck. OFF is the 3D switch.
+namespace
+{
+a3t::Event shotAt(int stem, double beat, a3t::Shape shape = a3t::Shape::orbit, double bars = 1.0)
+{
+    a3t::Event e;
+    e.type = a3t::EventType::shot;
+    e.stem = stem;
+    e.beat = beat;
+    e.shape = shape;
+    e.bars = bars;
+    e.seed = 7;
+    return e;
+}
+
+juce::int64 frameOfBeat(double beat)
+{
+    return (juce::int64)std::llround(beat * framesPerBeat);
+}
+
+// The rendered frames of [fromBeat, toBeat) of a render that started at frame 0.
+double ildBetweenBeats(const Rendered& r, double fromBeat, double toBeat)
+{
+    return interauralDb(r, (size_t)frameOfBeat(fromBeat), (size_t)frameOfBeat(toBeat));
+}
+
+float azimuthStep(float from, float to)
+{
+    return std::abs(std::remainder(to - from, 360.0f));
+}
+
+struct ShotPreview : Preview
+{
+    // Blocks until the playhead reaches `beat`, appended to `into` (which started at frame 0).
+    void renderToBeat(Rendered& into, double beat, const std::function<void()>& afterBlock = {})
+    {
+        while (engine.positionFrames() < frameOfBeat(beat))
+        {
+            const auto block = render(1);
+            into.left.insert(into.left.end(), block.left.begin(), block.left.end());
+            into.right.insert(into.right.end(), block.right.begin(), block.right.end());
+            if (afterBlock)
+                afterBlock();
+        }
+    }
+};
+} // namespace
+
+TEST_F(ShotPreview, ShotIsHeardInDeckMode)
+{
+    const juce::int64 frames = 6 * rate;
+    playStems({noiseStem(frames, 20), silentStem(frames), silentStem(frames), silentStem(frames)});
+    EventDocument document({shotAt(0, 2.0)}); // ORBIT, one bar: right first, at -90 a beat in
+    EventPublisher publisher(document, preview->sinks());
+    preview->setMode(SpatialPreview::Mode::deck);
+
+    Rendered heard;
+    renderToBeat(heard, 1.5);
+    EXPECT_LT(preview->movingGainNow(0), 0.01f) << "at rest the stem sits in the bed";
+    const auto rest = ildBetweenBeats(heard, 0.5, 1.5);
+    renderToBeat(heard, 3.2);
+    EXPECT_EQ(preview->motion().stemState(0), motionlite::PadState::running);
+    EXPECT_GT(preview->movingGainNow(0), 0.5f) << "the shot lifts it";
+    const auto during = ildBetweenBeats(heard, 2.8, 3.2);
+    renderToBeat(heard, 7.0);
+    EXPECT_LT(preview->movingGainNow(0), 0.01f) << "and sets it down again";
+    std::printf("[ ILD ] deck mode: at rest %+.1f dB, during the shot %+.1f dB\n", rest, during);
+    EXPECT_LT(std::abs(rest), 2.0);
+    EXPECT_LT(during, -6.0) << "a quarter way round the orbit is right";
+}
+
+TEST_F(ShotPreview, ShotOverridesSetposInFullMode)
+{
+    const juce::int64 frames = 6 * rate;
+    playStems({noiseStem(frames, 21), silentStem(frames), silentStem(frames), silentStem(frames)});
+    EventDocument document({setpos(0, 0.0, 90.0), shotAt(0, 2.0)});
+    EventPublisher publisher(document, preview->sinks());
+    ASSERT_EQ(preview->mode(), SpatialPreview::Mode::full) << "FULL is the default";
+
+    Rendered heard;
+    renderToBeat(heard, 1.5);
+    const auto before = ildBetweenBeats(heard, 0.5, 1.5);
+    renderToBeat(heard, 4.2);
+    const auto halfWay = ildBetweenBeats(heard, 3.8, 4.2); // 90 - 180: right
+    EXPECT_NEAR(preview->movingGainNow(0), 1.0f, 1e-3f) << "FULL: fully 3D throughout";
+    float largestStep = 0.0f;
+    auto last = preview->poseHeard(0).azimuth;
+    renderToBeat(heard, 7.5, [&] {
+        const auto now = preview->poseHeard(0).azimuth;
+        largestStep = std::max(largestStep, azimuthStep(last, now));
+        last = now;
+    });
+    const auto after = ildBetweenBeats(heard, 6.5, 7.5);
+    std::printf("[ ILD ] full mode: setpos %+.1f dB, half way round %+.1f dB, after %+.1f dB; largest step %.2f deg\n",
+                before, halfWay, after, largestStep);
+    EXPECT_GT(before, 6.0) << "the setpos: left";
+    EXPECT_LT(halfWay, -6.0) << "the shot overrides it";
+    EXPECT_GT(after, 6.0) << "and hands back to the setpos";
+    EXPECT_NEAR(preview->poseHeard(0).azimuth, 90.0f, 1e-3f);
+    EXPECT_LT(largestStep, 3.0f) << "no jump on the way back: one block turns about one degree";
+}
+
+TEST_F(ShotPreview, DeckModeStemRestsInTheBed)
+{
+    const juce::int64 frames = 4 * rate;
+    playStems({noiseStem(frames, 22), silentStem(frames), silentStem(frames), silentStem(frames)});
+    EventDocument document({setpos(0, 0.0, 90.0)});
+    EventPublisher publisher(document, preview->sinks());
+    preview->setMode(SpatialPreview::Mode::deck);
+
+    Rendered heard;
+    renderToBeat(heard, 3.0);
+    const auto deck = ildBetweenBeats(heard, 1.0, 3.0);
+    EXPECT_LT(preview->movingGainNow(0), 0.01f);
+    EXPECT_NEAR(preview->poseHeard(0).azimuth, 90.0f, 1e-3f) << "the setpos is the home a shot starts from";
+    preview->setMode(SpatialPreview::Mode::full);
+    renderToBeat(heard, 5.0);
+    const auto full = ildBetweenBeats(heard, 4.0, 5.0);
+    std::printf("[ ILD ] setpos left: deck mode %+.1f dB, full mode %+.1f dB\n", deck, full);
+    EXPECT_LT(std::abs(deck), 2.0) << "in the bed, not at its pose";
+    EXPECT_GT(full, 6.0);
+}
+
+TEST_F(ShotPreview, NoAllocationInProcessWithShots)
+{
+    const juce::int64 frames = 10 * rate;
+    playStems({noiseStem(frames, 23), noiseStem(frames, 24, true), noiseStem(frames, 25), noiseStem(frames, 26, true)});
+    std::vector<a3t::Event> events{setpos(0, 0.0, 0.0, {{4.0, 170.0, 30.0}}), setpos(1, 0.0, 90.0, {{2.0, -90.0, -20.0}})};
+    for (int beat = 0; beat < 20; ++beat)
+        events.push_back(shotAt(beat % 4, 0.5 + beat, (a3t::Shape)(beat % 4), beat % 2 == 0 ? 0.25 : 0.5));
+    a3t::sortEvents(events);
+    EventDocument document(events);
+    EventPublisher publisher(document, preview->sinks());
+    preview->setMode(SpatialPreview::Mode::deck);
+    const juce::AudioSourceChannelInfo info(&buffer, 0, blockSize);
+    for (int b = 0; b < 4; ++b)
+        engine.getNextAudioBlock(info);
+
+    int ran = 0;
+    {
+        const alloccount::Scope counting;
+        for (int b = 0; b < 3 * blocksPerSecond; ++b)
+        {
+            if (b == blocksPerSecond / 2)
+                preview->motion().press(2, motionlite::Shape::scat, true, 99);
+            if (b == blocksPerSecond)
+                preview->setMode(SpatialPreview::Mode::full);
+            if (b == blocksPerSecond + 30)
+                engine.seekFrames(frameOfBeat(1.0));
+            if (b == 2 * blocksPerSecond)
+                engine.setPreviewOn(false);
+            if (b == 2 * blocksPerSecond + 20)
+                engine.setPreviewOn(true);
+            engine.getNextAudioBlock(info);
+            for (int s = 0; s < 4; ++s)
+                ran += preview->motion().stemState(s) == motionlite::PadState::running ? 1 : 0;
+        }
+    }
+    EXPECT_EQ(alloccount::allocations.load(), 0);
+    EXPECT_EQ(alloccount::deallocations.load(), 0);
+    EXPECT_GT(ran, 0) << "shots ran during the count";
+}
+
+TEST_F(ShotPreview, SeekDoesNotFireOldShots)
+{
+    const juce::int64 frames = 6 * rate;
+    playStems({noiseStem(frames, 27), silentStem(frames), silentStem(frames), silentStem(frames)});
+    EventDocument document({shotAt(0, 4.0)});
+    EventPublisher publisher(document, preview->sinks());
+    preview->setMode(SpatialPreview::Mode::deck);
+
+    int runningBlocks = 0;
+    const auto countRunning = [&] {
+        runningBlocks += preview->motion().stemState(0) == motionlite::PadState::running ? 1 : 0;
+    };
+    Rendered heard;
+    renderToBeat(heard, 1.0, countRunning);
+    engine.seekFrames(frameOfBeat(6.0)); // while playing, past the shot
+    for (int b = 0; b < blocksPerSecond; ++b)
+    {
+        render(1);
+        countRunning();
+    }
+    EXPECT_EQ(runningBlocks, 0) << "a jump past the shot does not fire it";
+
+    engine.pause(); // a seek while paused, past it again
+    engine.seekFrames(frameOfBeat(2.0));
+    render(4);
+    engine.seekFrames(frameOfBeat(5.0));
+    engine.play();
+    for (int b = 0; b < blocksPerSecond / 2; ++b)
+    {
+        render(1);
+        countRunning();
+    }
+    EXPECT_EQ(runningBlocks, 0) << "nor one made while paused";
+
+    engine.seekFrames(frameOfBeat(3.5)); // before it: played over, it fires
+    for (int b = 0; b < blocksPerSecond / 2; ++b)
+    {
+        render(1);
+        countRunning();
+    }
+    EXPECT_GT(runningBlocks, 0);
+}
+
+TEST_F(ShotPreview, ModeSwitchCrossfades)
+{
+    const juce::int64 frames = 4 * rate;
+    playStems({noiseStem(frames, 28), silentStem(frames), silentStem(frames), silentStem(frames)});
+    EventDocument document({setpos(0, 0.0, 90.0)});
+    EventPublisher publisher(document, preview->sinks());
+    render(blocksPerSecond / 4);
+    ASSERT_NEAR(preview->movingGainNow(0), 1.0f, 1e-3f);
+
+    preview->setMode(SpatialPreview::Mode::deck);
+    render(1);
+    const auto midway = preview->movingGainNow(0);
+    render(4);
+    const auto settled = preview->movingGainNow(0);
+    preview->setMode(SpatialPreview::Mode::full);
+    render(1);
+    const auto back = preview->movingGainNow(0);
+    std::printf("[ mode ] moving gain one block after FULL->DECK %.3f, settled %.3f, one block after DECK->FULL %.3f\n",
+                midway, settled, back);
+    EXPECT_GT(midway, 0.05f) << "not a step: the gain ramps";
+    EXPECT_LT(midway, 0.95f);
+    EXPECT_LT(settled, 0.01f);
+    EXPECT_GT(back, 0.05f);
+    EXPECT_LT(back, 0.95f);
+}
+
+TEST_F(ShotPreview, TrackChangeStartsClean)
+{
+    const juce::int64 frames = 6 * rate;
+    playStems({noiseStem(frames, 29), silentStem(frames), silentStem(frames), silentStem(frames)});
+    auto old = std::make_unique<EventDocument>(std::vector<a3t::Event>{shotAt(0, 1.0, a3t::Shape::orbit, 4.0)});
+    auto oldPublisher = std::make_unique<EventPublisher>(*old, preview->sinks());
+    preview->setMode(SpatialPreview::Mode::deck);
+    Rendered heard;
+    renderToBeat(heard, 2.0);
+    ASSERT_EQ(preview->motion().stemState(0), motionlite::PadState::running);
+
+    // As the window loads a track: the engine pauses, the new track's (empty) events are published.
+    engine.pause();
+    render(1);
+    EXPECT_EQ(preview->motion().stemState(0), motionlite::PadState::idle) << "a stopped deck ends an event's shot";
+    oldPublisher.reset();
+    preview->newTrack();
+    EventDocument fresh({});
+    EventPublisher publisher(fresh, preview->sinks());
+    preview->trackReady();
+    engine.seekFrames(0);
+    engine.play();
+    int runningBlocks = 0;
+    for (int b = 0; b < 2 * blocksPerSecond; ++b)
+    {
+        render(1);
+        runningBlocks += preview->motion().stemState(0) == motionlite::PadState::running ? 1 : 0;
+    }
+    EXPECT_EQ(runningBlocks, 0) << "the old track's shot never plays on the new one";
+}
+
+TEST_F(ShotPreview, PreviewCpuWithAFullListIsReported)
+{
+    // A full list (a3t::maxEvents, 512): each stem on a position path and a width path, the rest
+    // shots of one beat about every half beat, so shots fire and the scheduler scans the whole list
+    // in every block. DECK mode: the stems lift and settle all the time. The 6c figure without shots
+    // is PreviewCpuPerBlockIsReported's.
+    const juce::int64 frames = 32 * rate;
+    std::vector<a3t::Event> events;
+    for (int s = 0; s < 4; ++s)
+    {
+        events.push_back(setpos(s, 0.0, -90.0 + 60.0 * s, {{60.0, 90.0 - 60.0 * s, 20.0}}));
+        auto width = setwidth(s, 0.0, 30.0);
+        width.widthPath = {{60.0, 200.0}};
+        events.push_back(width);
+    }
+    for (int k = 0; (int)events.size() < a3t::maxEvents; ++k)
+        events.push_back(shotAt(k % 4, 0.1 * (k % 4) + 0.47 * (k / 4), (a3t::Shape)(k % 4), 0.25));
+    a3t::sortEvents(events);
+    EventDocument document(events);
+    EventPublisher publisher(document, preview->sinks());
+    ASSERT_EQ((int)publisher.shots().size(), a3t::maxEvents - 8);
+    preview->setMode(SpatialPreview::Mode::deck);
+    const juce::AudioSourceChannelInfo info(&buffer, 0, blockSize);
+    const int blocks = 20 * blocksPerSecond;
+
+    playStems({noiseStem(frames, 30), noiseStem(frames, 31, true), noiseStem(frames, 32), noiseStem(frames, 33, true)});
+    for (int b = 0; b < 8; ++b)
+        engine.getNextAudioBlock(info);
+    preview->resetTiming();
+    int running = 0;
+    double busiest = 0.0;
+    const auto begin = std::chrono::steady_clock::now();
+    for (int b = 0; b < blocks; ++b)
+    {
+        const auto start = std::chrono::steady_clock::now();
+        engine.getNextAudioBlock(info);
+        busiest = std::max(busiest, std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count());
+        running += preview->motion().stemState(b % 4) == motionlite::PadState::running ? 1 : 0;
+    }
+    const auto previewUs = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - begin).count() / blocks;
+    const auto parts = preview->timing();
+    const auto blockUs = 1.0e6 * blockSize / rate;
+    std::printf("[ CPU ] 512 events, deck mode, %d-sample block (%.0f us): 3D preview with shots %.1f us (%.1f%% of the "
+                "block), busiest block %.1f us; per engine call: encoders %.1f, bed %.1f, phones decoder %.1f us\n",
+                blockSize, blockUs, previewUs, 100.0 * previewUs / blockUs, busiest, parts.encoders, parts.bed,
+                parts.phonesDecoder);
+    RecordProperty("preview_with_512_events_us_per_block", juce::String(previewUs, 1).toStdString());
+    EXPECT_GT(running, blocks / 8) << "the shots ran";
+    EXPECT_LT(previewUs, blockUs) << "slower than real time";
+}
+
 // The window: EditorSession attaches the preview, the window publishes the shown document to it, the
 // transport's 3D button switches it, original mode plays plain.
 namespace
@@ -442,4 +761,57 @@ TEST(PreviewWindow, TheWindowPlaysTheEditedStemsThroughThePreview)
     EXPECT_FALSE(engine.previewHeard()) << "the original plays plain";
     EXPECT_FALSE(window.transport().previewEnabled()) << "the button says it does not apply";
     engine.pause();
+}
+
+TEST(PreviewWindow, TheModeKeySwitchesFullAndDeck)
+{
+    tiny::TempDir temp;
+    tiny::Spec spec;
+    spec.seconds = 3.0;
+    spec.events = {setpos(0, 0.0, 90.0)};
+    const auto file = tiny::write(temp.dir, "modes", spec);
+    MainWindow window({}, temp.dir.getChildFile("index.json"));
+    ASSERT_TRUE(openFixture(window, file)) << window.status();
+    auto* preview = window.session().preview();
+    ASSERT_NE(preview, nullptr);
+
+    EXPECT_EQ(window.transport().shownPreviewMode(), PreviewMode::full) << "FULL by default";
+    EXPECT_EQ(preview->mode(), PreviewMode::full);
+    window.transport().pressPreviewMode();
+    EXPECT_EQ(window.transport().shownPreviewMode(), PreviewMode::deck);
+    EXPECT_EQ(preview->mode(), PreviewMode::deck);
+    window.transport().pressPreviewMode();
+    EXPECT_EQ(preview->mode(), PreviewMode::full);
+    EXPECT_TRUE(window.transport().previewModeEnabled());
+    window.transport().pressMode(StripMode::original);
+    ASSERT_TRUE(uitest::pumpUntil([&] { return window.session().playingMode() == StripMode::original; }));
+    window.refreshTransport();
+    EXPECT_FALSE(window.transport().previewModeEnabled()) << "greyed with the 3D key";
+}
+
+TEST(PreviewWindow, TheShownFilesShotsFireOnPlay)
+{
+    // The window publishes the document's shots too, after the new track is ready.
+    tiny::TempDir temp;
+    tiny::Spec spec;
+    spec.seconds = 4.0;
+    auto event = tiny::shot(0, 1.0); // grid: first beat at 0.5 s, so beat 1 is at 1 s
+    event.bars = 1.0;
+    spec.events = {event};
+    const auto file = tiny::write(temp.dir, "shots", spec);
+    MainWindow window({}, temp.dir.getChildFile("index.json"));
+    ASSERT_TRUE(openFixture(window, file)) << window.status();
+    auto& engine = window.session().engine();
+    ASSERT_NE(engine.preview(), nullptr);
+    engine.prepareToPlay(blockSize, rate);
+    window.transport().pressPlayPause();
+    juce::AudioBuffer<float> buffer(2, blockSize);
+    int running = 0;
+    for (int b = 0; b < 2 * blocksPerSecond; ++b)
+    {
+        engine.getNextAudioBlock(juce::AudioSourceChannelInfo(buffer));
+        running += engine.preview()->motion().stemState(0) == motionlite::PadState::running ? 1 : 0;
+    }
+    engine.pause();
+    EXPECT_GT(running, 0) << "the file's shot played";
 }
