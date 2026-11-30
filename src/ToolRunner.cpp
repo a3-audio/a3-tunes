@@ -265,7 +265,13 @@ ToolResult runTool(const juce::File& exe,
     return ProcessToolRunner().run(exe, args, extraEnvironment, timeoutMs);
 }
 
-std::optional<juce::File> findTool(const juce::String& name, const juce::File& toolsDir)
+juce::Array<juce::File> packageToolDirs()
+{
+    return { juce::File("/usr/lib/a3tunes"), juce::File("/usr/lib/stemdeck") };
+}
+
+std::optional<juce::File> findTool(const juce::String& name, const juce::File& toolsDir,
+                                   const juce::Array<juce::File>& packageDirs)
 {
     auto usable = [](const juce::File& f) { return f.existsAsFile() && access(f.getFullPathName().toRawUTF8(), X_OK) == 0; };
 
@@ -277,8 +283,9 @@ std::optional<juce::File> findTool(const juce::String& name, const juce::File& t
         if (juce::File::isAbsolutePath(dir) && usable(juce::File(dir).getChildFile(name)))
             return juce::File(dir).getChildFile(name);
 
-    if (usable(juce::File("/usr/lib/stemdeck").getChildFile(name)))
-        return juce::File("/usr/lib/stemdeck").getChildFile(name);
+    for (const auto& dir : packageDirs)
+        if (usable(dir.getChildFile(name)))
+            return dir.getChildFile(name);
     return std::nullopt;
 }
 

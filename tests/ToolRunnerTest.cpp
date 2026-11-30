@@ -230,6 +230,56 @@ TEST(FindTool, RelativePathEntriesAreSkipped)
     previous.setAsCurrentWorkingDirectory();
 }
 
+namespace
+{
+juce::File makeToolDir(const juce::File& parent, const juce::String& dirName, const juce::String& toolName)
+{
+    auto dir = parent.getChildFile(dirName);
+    EXPECT_TRUE(dir.createDirectory().wasOk());
+    auto tool = dir.getChildFile(toolName);
+    EXPECT_TRUE(tool.create().wasOk());
+    tool.setExecutePermission(true);
+    return dir;
+}
+} // namespace
+
+TEST(FindTool, PackageDirsAreSearchedAfterPathTunesBeforeStemDeck)
+{
+    juce::TemporaryFile rootTemp;
+    auto root = rootTemp.getFile();
+    ASSERT_TRUE(root.createDirectory().wasOk());
+    auto pathDir = makeToolDir(root, "path", "in-path-and-tunes");
+    auto tunesDir = makeToolDir(root, "a3tunes", "in-path-and-tunes");
+    makeToolDir(root, "a3tunes", "in-tunes-and-stemdeck");
+    auto stemdeckDir = makeToolDir(root, "stemdeck", "in-tunes-and-stemdeck");
+    makeToolDir(root, "stemdeck", "in-stemdeck-only");
+    const juce::Array<juce::File> packageDirs { tunesDir, stemdeckDir };
+
+    PathGuard guard(pathDir.getFullPathName());
+    auto viaPath = findTool("in-path-and-tunes", juce::File(), packageDirs);
+    ASSERT_TRUE(viaPath.has_value());
+    EXPECT_EQ(viaPath->getParentDirectory(), pathDir);
+
+    auto viaTunes = findTool("in-tunes-and-stemdeck", juce::File(), packageDirs);
+    ASSERT_TRUE(viaTunes.has_value());
+    EXPECT_EQ(viaTunes->getParentDirectory(), tunesDir);
+
+    auto viaStemDeck = findTool("in-stemdeck-only", juce::File(), packageDirs);
+    ASSERT_TRUE(viaStemDeck.has_value());
+    EXPECT_EQ(viaStemDeck->getParentDirectory(), stemdeckDir);
+
+    EXPECT_FALSE(findTool("in-no-dir", juce::File(), packageDirs).has_value());
+    root.deleteRecursively();
+}
+
+TEST(FindTool, PackageDirsDefaultToTunesThenStemDeck)
+{
+    const auto dirs = packageToolDirs();
+    ASSERT_EQ(dirs.size(), 2);
+    EXPECT_EQ(dirs[0], juce::File("/usr/lib/a3tunes"));
+    EXPECT_EQ(dirs[1], juce::File("/usr/lib/stemdeck"));
+}
+
 TEST(ToolRunner, RedactionReplacesTheLongestValueFirst)
 {
     juce::StringPairArray env;

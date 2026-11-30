@@ -90,7 +90,7 @@ juce::String checkOutDir(const juce::File& out)
 
 juce::String notFound(const juce::String& tool, const juce::String& hint)
 {
-    return tool + " not found in --tools-dir, on PATH or in /usr/lib/stemdeck: " + hint;
+    return tool + " not found in --tools-dir, on PATH, in /usr/lib/a3tunes or in /usr/lib/stemdeck: " + hint;
 }
 
 // Only an absolute HOME counts; without one there is no venv to look in and the kept stems go to the temp dir.

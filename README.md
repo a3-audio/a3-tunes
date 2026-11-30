@@ -115,7 +115,7 @@ A real run needs, all checked before anything is uploaded:
 - the separator, installed by `a3tunes setup` (or `stemseparator` on PATH / in `--tools-dir`);
 - a Modal token (see below);
 - StemDeck's `stemdeck-prepare-events` (with its Python modules beside it), found in `--tools-dir`,
-  on PATH or in `/usr/lib/stemdeck`, and `ffmpeg`, which its rules decode with.
+  on PATH, in `/usr/lib/a3tunes` or in `/usr/lib/stemdeck`, and `ffmpeg`, which its rules decode with.
 
 `setup` installs the stem separator into a venv (default `~/.local/share/a3-tunes/separator`)
 with `tools/setup-separator-venv.sh` (Python 3.12 or newer; the script reads no credentials), then
@@ -253,7 +253,7 @@ It is skipped, and reported as skipped, unless `A3TUNES_E2E=1`:
 A3TUNES_E2E=1 A3TUNES_E2E_TOOLS=~/a3-system/a3-stemdeck/tools ./build/a3tunes-tests --gtest_filter='EndToEnd*'
 ```
 
-`A3TUNES_E2E_TOOLS` is optional (PATH and `/usr/lib/stemdeck` are searched too); without
+`A3TUNES_E2E_TOOLS` is optional (PATH, `/usr/lib/a3tunes` and `/usr/lib/stemdeck` are searched too); without
 `stemdeck-prepare-events` and `ffmpeg` the test skips with a reason. The first run against the real
 separator is a manual one: `smoke-test/a3tunes-prepare.md` in the workspace (not in this repo).
 

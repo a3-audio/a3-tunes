@@ -49,7 +49,7 @@ int runPrepare(const juce::StringArray& args)
     return prepare(*options, processPrepareEnvironment(), runner, std::cout, std::cerr);
 }
 
-// --tools-dir, PATH, /usr/lib/stemdeck, then (dev builds only) this source tree's tools/.
+// --tools-dir, PATH, /usr/lib/a3tunes, /usr/lib/stemdeck, then (dev builds only) this source tree's tools/.
 std::optional<juce::File> findSetupScript(const juce::File& toolsDir)
 {
     const juce::String name = "setup-separator-venv.sh";
