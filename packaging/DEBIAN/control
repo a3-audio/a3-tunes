@@ -4,7 +4,7 @@ Architecture: amd64
 Maintainer: Rafjagger
 Section: sound
 Priority: optional
-Depends: ${shlibs:Depends}, pipewire-jack, python3
+Depends: ${shlibs:Depends}, pipewire-jack, python3, libxcursor1, libxinerama1, libxi6, libxrandr2, libxss1
 Recommends: ffmpeg
 Description: A3 Tunes, the track preparation of the A3 system
  Turns a track into the .a3mkv file StemDeck plays: the original, four

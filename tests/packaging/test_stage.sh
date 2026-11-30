@@ -69,9 +69,9 @@ test_control_parses_and_names_the_package() {
     name="$(dpkg-deb --field "$SCRATCH/control.deb" Package)"
     [[ "$name" == a3tunes ]] && pass "control parses and names Package a3tunes" ||
         fail "control names Package '$name'"
-    grep -q '^Depends: \${shlibs:Depends}, pipewire-jack, python3$' "$control" &&
-        pass "control depends on the libraries, pipewire-jack and python3" ||
-        fail "control's Depends line is not '\${shlibs:Depends}, pipewire-jack, python3'"
+    grep -q '^Depends: \${shlibs:Depends}, pipewire-jack, python3, libxcursor1, libxinerama1, libxi6, libxrandr2, libxss1$' "$control" &&
+        pass "control depends on the libraries, pipewire-jack, python3 and the X libraries JUCE loads at run time" ||
+        fail "control's Depends line is not '\${shlibs:Depends}, pipewire-jack, python3, libxcursor1, libxinerama1, libxi6, libxrandr2, libxss1'"
 }
 
 test_maintainer_scripts_exist_and_run() {
