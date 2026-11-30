@@ -111,7 +111,7 @@ if(A3TUNES_GUI)
         src/ui/StripModel.cpp src/ui/WaveformStrip.cpp src/ui/TrackAudio.cpp src/ui/PlaybackEngine.cpp
         src/ui/LibraryIndex.cpp src/ui/LibraryList.cpp src/ui/EditorSession.cpp src/ui/TransportBar.cpp
         src/ui/SaveEvents.cpp src/ui/SpatialPreview.cpp src/ui/ShotKeys.cpp src/ui/DroppedFile.cpp
-        src/ui/Settings.cpp src/ui/SettingsWindow.cpp)
+        src/ui/Settings.cpp src/ui/SettingsWindow.cpp src/ui/DropDecision.cpp)
     target_include_directories(a3tunes-ui PUBLIC src)
     # a3-analysis: the event editing core (EventDocument, PathRecorder, SphereRec) and the editor's panel
     # (a3-analysis-ui); a3t: the writer, for saving the events (SaveEvents); a3-library: the sphere views
@@ -133,7 +133,8 @@ if(A3TUNES_GUI)
         tests/ui/EditorStyleFromPaletteTest.cpp
         tests/ui/SphereRecTest.cpp tests/ui/SaveEventsTest.cpp tests/ui/SidecarFoldTest.cpp
         tests/ui/AllocationCounter.cpp tests/ui/SpatialPreviewTest.cpp tests/ui/ShotKeysTest.cpp
-        tests/ui/DroppedFileTest.cpp tests/ui/SettingsTest.cpp tests/ui/SettingsWindowTest.cpp)
+        tests/ui/DroppedFileTest.cpp tests/ui/SettingsTest.cpp tests/ui/SettingsWindowTest.cpp
+        tests/ui/DropDecisionTest.cpp)
     target_include_directories(a3tunes-gui-tests PRIVATE tests/ui tests)
     # libavformat (already needed by a3t) lets the save test compare the audio packets themselves.
     target_link_libraries(a3tunes-gui-tests PRIVATE a3tunes-ui a3t GTest::gtest avformat avcodec avutil)
