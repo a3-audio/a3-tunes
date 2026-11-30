@@ -13,6 +13,10 @@ BUILD="${A3TUNES_BUILD:-$HERE/build}"
 RUNNER="$BUILD/a3tunes-tests"
 GUI_RUNNER="$BUILD/a3tunes-gui-tests"
 
+# The Debian recipe needs no build: checked first.
+echo "=== packaging/stage ==="
+"$HERE/tests/packaging/test_stage.sh"
+
 cmake -S "$HERE" -B "$BUILD" \
     -DCMAKE_PREFIX_PATH="${CMAKE_PREFIX_PATH:-$HOME/local/juce}"
 GUI=OFF
