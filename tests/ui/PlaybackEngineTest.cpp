@@ -4,32 +4,7 @@
 
 #include <gtest/gtest.h>
 
-#include <atomic>
-#include <cstdlib>
-#include <new>
-
-// Counts the allocations of the thread that asks for it: the audio block must make none.
-namespace
-{
-thread_local bool countingAllocations = false;
-std::atomic<int> allocations{0};
-
-void* counted(std::size_t size)
-{
-    if (countingAllocations)
-        ++allocations;
-    if (auto* p = std::malloc(size == 0 ? 1 : size))
-        return p;
-    throw std::bad_alloc();
-}
-} // namespace
-
-void* operator new(std::size_t size) { return counted(size); }
-void* operator new[](std::size_t size) { return counted(size); }
-void operator delete(void* p) noexcept { std::free(p); }
-void operator delete[](void* p) noexcept { std::free(p); }
-void operator delete(void* p, std::size_t) noexcept { std::free(p); }
-void operator delete[](void* p, std::size_t) noexcept { std::free(p); }
+#include "AllocationCounter.h"
 
 namespace
 {
@@ -180,11 +155,11 @@ TEST_F(Engine, NoAllocationInTheBlock)
     buffer.setSize(2, blockSize);
     const juce::AudioSourceChannelInfo info(&buffer, 0, blockSize);
 
-    allocations = 0;
-    countingAllocations = true;
-    for (int block = 0; block < 100; ++block)
-        engine.getNextAudioBlock(info);
-    countingAllocations = false;
-    EXPECT_EQ(allocations.load(), 0);
+    {
+        const alloccount::Scope counting;
+        for (int block = 0; block < 100; ++block)
+            engine.getNextAudioBlock(info);
+    }
+    EXPECT_EQ(alloccount::allocations.load(), 0);
     EXPECT_EQ(engine.positionFrames(), 100 * blockSize);
 }
