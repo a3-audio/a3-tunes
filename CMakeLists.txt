@@ -111,7 +111,7 @@ if(A3TUNES_GUI)
         src/ui/StripModel.cpp src/ui/WaveformStrip.cpp src/ui/TrackAudio.cpp src/ui/PlaybackEngine.cpp
         src/ui/LibraryIndex.cpp src/ui/LibraryList.cpp src/ui/EditorSession.cpp src/ui/TransportBar.cpp
         src/ui/SaveEvents.cpp src/ui/SpatialPreview.cpp src/ui/ShotKeys.cpp src/ui/DroppedFile.cpp
-        src/ui/Settings.cpp src/ui/SettingsWindow.cpp src/ui/DropDecision.cpp)
+        src/ui/Settings.cpp src/ui/SettingsWindow.cpp src/ui/DropDecision.cpp src/ui/OriginalOnlyBar.cpp)
     target_include_directories(a3tunes-ui PUBLIC src)
     # a3-analysis: the event editing core (EventDocument, PathRecorder, SphereRec) and the editor's panel
     # (a3-analysis-ui); a3t: the writer, for saving the events (SaveEvents); a3-library: the sphere views
