@@ -66,8 +66,8 @@ public:
 
     // What render() last gave each stem (azimuth, elevation, width in degrees); any thread.
     spatial::Pose poseHeard(int stem) const;
-    // Mean microseconds per 128 samples of each of the engine's parts since resetTiming (DeckSpatial's
-    // figures); audio thread only, for the timing test.
+    // Mean microseconds per engine call (one call per prepared block) of each of the engine's parts
+    // since resetTiming (DeckSpatial's figures); audio thread only, for the timing test.
     struct Timing
     {
         double encoders, bed, phonesDecoder;

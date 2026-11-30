@@ -381,7 +381,7 @@ TEST_F(Preview, PreviewCpuPerBlockIsReported)
     const auto parts = preview->timing();
     const auto blockUs = 1.0e6 * blockSize / rate;
     std::printf("[ CPU ] %d-sample block (%.0f us): plain sum %.1f us, 3D preview %.1f us (+%.1f us, %.1f%% of the "
-                "block); per 128 samples: encoders %.1f, bed %.1f, phones decoder %.1f us\n",
+                "block); per engine call: encoders %.1f, bed %.1f, phones decoder %.1f us\n",
                 blockSize, blockUs, plainUs, previewUs, previewUs - plainUs, 100.0 * (previewUs - plainUs) / blockUs,
                 parts.encoders, parts.bed, parts.phonesDecoder);
     RecordProperty("plain_us_per_block", juce::String(plainUs, 1).toStdString());
