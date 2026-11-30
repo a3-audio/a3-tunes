@@ -4,6 +4,7 @@
 
 #include "TrackAudio.h"
 
+#include <A3tAdapter.h>
 #include <A3mkvWaveform.h>
 #include <WaveformPeaks.h>
 
@@ -23,9 +24,19 @@ std::function<void(int, int)> decodeProgress(const std::function<void(juce::Stri
             + " of " + juce::String(total));
     };
 }
+
+SourceKind sourceKindOf(StripMode mode)
+{
+    return mode == StripMode::stems ? SourceKind::stems : SourceKind::original;
+}
 } // namespace
 
-EditorSession::EditorSession() = default;
+EditorSession::EditorSession()
+{
+    spatial = SpatialPreview::create(spatialProblem);
+    if (spatial != nullptr)
+        playback.attachPreview(spatial.get());
+}
 
 EditorSession::~EditorSession()
 {
@@ -123,8 +134,10 @@ void EditorSession::open(const juce::File& file, Done done)
         post([ready, sources, mode, done](EditorSession& s) {
             s.jobKind = JobKind::none;
             s.playback.pause();
-            s.playback.setSources(sources);
+            s.playback.setSources(sources, sourceKindOf(mode));
             s.playback.seekFrames(0);
+            if (s.spatial != nullptr)
+                s.spatial->setGrid(a3tadapter::gridFrom(ready->open.data.analysis));
             s.playback.releaseRetired();
             s.current = ready;
             s.activeMode = mode;
@@ -181,7 +194,7 @@ void EditorSession::decodeMode(StripMode mode, Done done)
                     done(error);
                 return;
             }
-            s.playback.setSources(sources); // same position: the switch is seamless
+            s.playback.setSources(sources, sourceKindOf(mode)); // same position: the switch is seamless
             s.playback.releaseRetired();
             s.activeMode = mode;
             if (done)

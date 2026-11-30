@@ -12,10 +12,21 @@
 #include <memory>
 #include <vector>
 
+class SpatialPreview;
+
+// What a set of sources is: the stems (each its own track) or the original (one track).
+enum class SourceKind
+{
+    original,
+    stems
+};
+
 // Plays decoded tracks together: the stems summed, or the original alone, into a stereo output
-// (a mono source goes to both sides). The message thread sets sources, gains and the position;
-// the audio thread reads them without locks or allocation. Silence when paused or past the end;
-// at the end it stops by itself.
+// (a mono source goes to both sides). With a 3D preview attached and on, a set of at most four stems
+// is heard through it (binaural, SpatialPreview) instead of the plain sum; the original always plays
+// plain. The message thread sets sources, gains, the preview switch and the position; the audio
+// thread reads them without locks or allocation. Silence when paused or past the end; at the end it
+// stops by itself.
 class PlaybackEngine : public juce::AudioSource
 {
 public:
@@ -25,7 +36,18 @@ public:
     ~PlaybackEngine() override;
 
     // Replaces what plays; the position stays (the Stem/Original switch). At most maxSources.
-    void setSources(std::vector<std::shared_ptr<const TrackAudio>>);
+    void setSources(std::vector<std::shared_ptr<const TrackAudio>>, SourceKind = SourceKind::original);
+    // Before the audio is prepared, once: the preview the stems play through. It must outlive the
+    // engine's audio; none: always the plain sum.
+    void attachPreview(SpatialPreview*);
+    SpatialPreview* preview() const { return spatial; }
+    // The 3D preview switch (default on): off, the stems play as the plain sum.
+    void setPreviewOn(bool on) { previewSwitch.store(on); }
+    bool previewOn() const { return previewSwitch.load(); }
+    // Whether the preview applies to what plays now: attached, and a set of one to four stems.
+    bool previewApplies() const;
+    // Whether what plays now is heard through the preview: it applies, it is on and prepared.
+    bool previewHeard() const;
     void setGain(int source, float gain);
     int sourceCount() const;
     juce::int64 lengthFrames() const;
@@ -49,7 +71,11 @@ private:
     {
         std::vector<std::shared_ptr<const TrackAudio>> tracks;
         juce::int64 frames = 0; // the longest
+        SourceKind kind = SourceKind::original;
     };
+
+    static bool spatialSet(const SourceSet&);
+    void renderPreview(const SourceSet&, juce::int64 start, int count, const juce::AudioSourceChannelInfo&);
 
     std::shared_ptr<const SourceSet> current; // std::atomic_load / std::atomic_store only
     // Sets the audio thread may still hold: kept here so the last reference is never dropped there.
@@ -57,6 +83,8 @@ private:
     std::array<std::atomic<float>, maxSources> gains;
     std::atomic<juce::int64> position{0};
     std::atomic<bool> isPlaying{false};
+    std::atomic<bool> previewSwitch{true};
+    SpatialPreview* spatial = nullptr;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PlaybackEngine)
 };

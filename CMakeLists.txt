@@ -22,10 +22,15 @@ target_link_libraries(a3tunes-juce
 target_compile_definitions(a3tunes-juce PUBLIC
     JUCE_STANDALONE_APPLICATION=1 JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
 if(A3TUNES_GUI)
+    # juce_audio_processors, juce_gui_extra, juce_opengl and juce_osc: the IEM nodes of the 3D preview
+    # (a3-library's a3-spatial) are plug-ins, compiled with their editors as a3-library compiles them.
     target_link_libraries(a3tunes-juce
-        PRIVATE juce::juce_gui_basics juce::juce_graphics juce::juce_events juce::juce_audio_devices)
+        PRIVATE juce::juce_gui_basics juce::juce_graphics juce::juce_events juce::juce_audio_devices
+                juce::juce_audio_processors juce::juce_gui_extra juce::juce_opengl juce::juce_osc)
     # Audio goes out through pipewire-jack (JUCE loads libjack at run time), never pipewire-pulse.
-    target_compile_definitions(a3tunes-juce PUBLIC JUCE_JACK=1)
+    # JUCE_MODAL_LOOPS_PERMITTED is IEM's global definition; it changes module code, so it has to be on
+    # the library that compiles the modules (as in a3-library and StemDeck). Tunes' own dialogs stay async.
+    target_compile_definitions(a3tunes-juce PUBLIC JUCE_JACK=1 JUCE_MODAL_LOOPS_PERMITTED=1)
 endif()
 target_compile_definitions(a3tunes-juce INTERFACE $<TARGET_PROPERTY:a3tunes-juce,COMPILE_DEFINITIONS>)
 target_include_directories(a3tunes-juce INTERFACE $<TARGET_PROPERTY:a3tunes-juce,INCLUDE_DIRECTORIES>)
@@ -40,8 +45,23 @@ set(A3T_LIBRARY_ONLY ON)
 set(A3T_JUCE_TARGET a3tunes-juce)
 add_subdirectory(third_party/a3-mkv-format a3-mkv-format EXCLUDE_FROM_ALL)
 
-# a3-analysis compiles a3-library's gain laws itself, so that submodule must be present
-# (its own IEM submodule is not needed).
+# The GUI's 3D preview plays the stems through a3-library's spatial engine (a3-spatial: DeckSpatial
+# over the IEM nodes), so the GUI build adds the a3-library a3-analysis pins, on our JUCE, before
+# a3-analysis: a3-analysis then shares its a3-spatial-law and a3-spatial-view (one copy of each in the
+# program). That a3-library needs its IEM submodule and libjack's headers (pkg-config jack). The CLI
+# alone does without: a3-analysis then compiles a3-library's gain laws itself (no IEM needed).
+set(A3TUNES_LIBRARY_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/a3-analysis/third_party/a3-library)
+if(A3TUNES_GUI)
+    if(NOT EXISTS ${A3TUNES_LIBRARY_DIR}/third_party/IEMPluginSuite/MultiEncoder/Source/PluginProcessor.cpp)
+        message(FATAL_ERROR "third_party/a3-analysis/third_party/a3-library/third_party/IEMPluginSuite is not initialised (the GUI's 3D preview needs it; -DA3TUNES_GUI=OFF builds the CLI without)")
+    endif()
+    set(A3_LIBRARY_ONLY ON)
+    set(A3_LIBRARY_JUCE_TARGET a3tunes-juce)
+    add_subdirectory(${A3TUNES_LIBRARY_DIR} a3-library EXCLUDE_FROM_ALL)
+endif()
+
+# Without a3-library added above, a3-analysis compiles a3-library's gain laws itself, so that
+# submodule must be present (its own IEM submodule is not needed).
 set(A3_ANALYSIS_ONLY ON)
 # The event editor's widgets (a3-analysis-ui: EventPanel, directionsAt) with the GUI only.
 set(A3_ANALYSIS_GUI ${A3TUNES_GUI})
@@ -81,25 +101,16 @@ add_dependencies(a3tunes-tests a3tunes)
 add_test(NAME a3tunes-tests COMMAND a3tunes-tests)
 
 if(A3TUNES_GUI)
-    # a3-library's sphere views (StemViewer and the editor's SphereView, its a3-spatial-view target),
-    # compiled here from the copy a3-analysis pins, as a3-analysis compiles the laws beside it: adding
-    # a3-library itself would need its IEM submodule and JACK, which the views do not use. Rounded as
-    # a3-library rounds them.
-    set(A3TUNES_LIBRARY_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/a3-analysis/third_party/a3-library)
-    add_library(a3tunes-spatial-view STATIC ${A3TUNES_LIBRARY_DIR}/src/a3-spatial/StemViewer.cpp
-        ${A3TUNES_LIBRARY_DIR}/src/a3-spatial/SphereView.cpp)
-    target_link_libraries(a3tunes-spatial-view PUBLIC a3tunes-juce a3-analysis)
-    target_compile_options(a3tunes-spatial-view PRIVATE -ffp-contract=off)
-
     add_library(a3tunes-ui STATIC src/ui/GuiOptions.cpp src/ui/MainWindow.cpp src/ui/LoadedTrack.cpp
         src/ui/StripModel.cpp src/ui/WaveformStrip.cpp src/ui/TrackAudio.cpp src/ui/PlaybackEngine.cpp
         src/ui/LibraryIndex.cpp src/ui/LibraryList.cpp src/ui/EditorSession.cpp src/ui/TransportBar.cpp
-        src/ui/SaveEvents.cpp)
+        src/ui/SaveEvents.cpp src/ui/SpatialPreview.cpp)
     target_include_directories(a3tunes-ui PUBLIC src)
     # a3-analysis: the event editing core (EventDocument, PathRecorder, SphereRec) and the editor's panel
-    # (a3-analysis-ui); a3t: the writer, for saving the events (SaveEvents).
+    # (a3-analysis-ui); a3t: the writer, for saving the events (SaveEvents); a3-library: the sphere views
+    # (a3-spatial-view) and the 3D preview's engine (a3-spatial).
     target_link_libraries(a3tunes-ui PUBLIC a3tunes-juce a3tunes-waveform a3-analysis a3-analysis-ui a3t-read a3t
-        a3tunes-spatial-view)
+        a3-spatial-view a3-spatial)
 
     add_executable(a3tunes-gui src/gui/GuiMain.cpp)
     target_link_libraries(a3tunes-gui PRIVATE a3tunes-ui)
@@ -112,7 +123,8 @@ if(A3TUNES_GUI)
         tests/ui/LibraryIndexTest.cpp tests/ui/LibraryListTest.cpp
         tests/ui/EditorSessionTest.cpp tests/ui/TransportBarTest.cpp tests/ui/MainWindowFlowTest.cpp
         tests/ui/EditorStyleFromPaletteTest.cpp
-        tests/ui/SphereRecTest.cpp tests/ui/SaveEventsTest.cpp tests/ui/SidecarFoldTest.cpp)
+        tests/ui/SphereRecTest.cpp tests/ui/SaveEventsTest.cpp tests/ui/SidecarFoldTest.cpp
+        tests/ui/AllocationCounter.cpp tests/ui/SpatialPreviewTest.cpp)
     target_include_directories(a3tunes-gui-tests PRIVATE tests/ui tests)
     # libavformat (already needed by a3t) lets the save test compare the audio packets themselves.
     target_link_libraries(a3tunes-gui-tests PRIVATE a3tunes-ui a3t GTest::gtest avformat avcodec avutil)

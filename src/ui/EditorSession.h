@@ -4,6 +4,7 @@
 
 #include "LoadedTrack.h"
 #include "PlaybackEngine.h"
+#include "SpatialPreview.h"
 #include "StripModel.h"
 
 #include <juce_events/juce_events.h>
@@ -18,6 +19,7 @@
 // callAsync. Only the active mode's tracks are held: a mode switch decodes the other set while the
 // first keeps playing, swaps them at the same position and drops the first. Opening another file
 // cancels a load; a cancelled job never reports. Destroying the session cancels and joins.
+// The stems play through the 3D preview (SpatialPreview), made here once and attached to the engine.
 // All public calls are for the message thread.
 class EditorSession
 {
@@ -37,6 +39,10 @@ public:
     void setMode(StripMode, Done = {});
 
     PlaybackEngine& engine() { return playback; }
+    // The 3D preview the stems play through (attached to the engine); null when IEM refused it, with
+    // the reason in previewProblem(). The shown track's grid is handed to it on every load.
+    SpatialPreview* preview() { return spatial.get(); }
+    const juce::String& previewProblem() const { return spatialProblem; }
     std::shared_ptr<const LoadedTrack> track() const { return current; }
 
     // What the worker is doing, for the status line.
@@ -57,6 +63,9 @@ private:
     void stopJob();
     void decodeMode(StripMode, Done);
 
+    // Before the engine, which holds it: destroyed after it.
+    std::unique_ptr<SpatialPreview> spatial;
+    juce::String spatialProblem;
     PlaybackEngine playback;
     std::shared_ptr<const LoadedTrack> current;
     StripMode requestedMode = StripMode::stems;

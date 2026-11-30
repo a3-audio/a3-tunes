@@ -30,6 +30,12 @@ TransportBar::TransportBar()
     stemsButton.onClick = [this] { pressMode(StripMode::stems); };
     originalButton.onClick = [this] { pressMode(StripMode::original); };
 
+    previewButton.setColour(juce::TextButton::buttonOnColourId, palette::selected);
+    previewButton.setTooltip("3D preview: the stems binaurally, where the events place them (headphones)");
+    previewButton.setToggleState(true, juce::dontSendNotification);
+    previewButton.onClick = [this] { pressPreview(); };
+    addAndMakeVisible(previewButton);
+
     foldButton.onClick = [this] { pressFold(); };
     addChildComponent(foldButton);
 
@@ -99,6 +105,8 @@ void TransportBar::resized()
     originalButton.setBounds(area.removeFromRight(buttonWidth));
     stemsButton.setBounds(area.removeFromRight(buttonWidth));
     area.removeFromRight(gap);
+    previewButton.setBounds(area.removeFromRight(buttonWidth));
+    area.removeFromRight(gap);
     position.setFont(juce::FontOptions((float)getHeight() * textShare));
     position.setBounds(area);
 }
@@ -113,4 +121,21 @@ void TransportBar::pressFold()
 {
     if (onFold)
         onFold();
+}
+
+void TransportBar::setPreviewOn(bool on)
+{
+    previewButton.setToggleState(on, juce::dontSendNotification);
+}
+
+void TransportBar::setPreviewEnabled(bool enabled)
+{
+    previewButton.setEnabled(enabled);
+}
+
+void TransportBar::pressPreview()
+{
+    setPreviewOn(!showsPreviewOn());
+    if (onPreview)
+        onPreview(showsPreviewOn());
 }

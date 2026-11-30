@@ -6,6 +6,7 @@
 #include "EventDocument.h"
 #include "EditorStyleFromPalette.h"
 #include "EventPanel.h"
+#include "EventPublisher.h"
 #include "LibraryIndex.h"
 #include "LibraryList.h"
 #include "Palette.h"
@@ -61,6 +62,8 @@ public:
         addAndMakeVisible(status);
         addAndMakeVisible(problem);
         wire();
+        if (session.preview() == nullptr)
+            showProblem("3D preview unavailable, the stems play as a plain sum: " + session.previewProblem(), true);
 
         juce::String error;
         if (!index.load(indexFile, error))
@@ -189,11 +192,15 @@ public:
     void showEvents(const LoadedTrack& track)
     {
         rec.reset();
+        publisher.reset();
         saveBase = saveBaseOf(track);
         trackNote = track.sidecar.note;
         transport.setFoldShown(track.sidecar.state == RigSidecar::State::applied);
         showProblem({});
         document = std::make_unique<EventDocument>(track.events);
+        // Every edit, undo and redo of the document reaches the 3D preview (a REC gesture at the timer).
+        if (auto* preview = session.preview())
+            publisher = std::make_unique<EventPublisher>(*document, preview->sinks());
         rec = std::make_unique<SphereRec>(*document);
         rec->setSnap(panel.snapDivision());
         stemCount = track.stemCount();
@@ -265,6 +272,9 @@ public:
             rec->tick(*playheadBeat);
             afterRec();
         }
+        if (publisher != nullptr)
+            publisher->drain();
+        transport.setPreviewEnabled(engine.previewApplies());
         refreshEditor();
         transport.setPosition(seconds, length, track != nullptr ? barBeatText(track->open.data, seconds) : "-");
         transport.setPlaying(engine.playing());
@@ -316,7 +326,8 @@ public:
     TransportBar transport;
     WaveformStrip strip;
     std::unique_ptr<EventDocument> document;
-    std::unique_ptr<SphereRec> rec; // after the document: it goes first
+    std::unique_ptr<EventPublisher> publisher; // after the document: it goes first
+    std::unique_ptr<SphereRec> rec;            // after the document: it goes first
     SaveBase saveBase;
     int stemCount = 0;
     std::optional<double> playheadBeat;
@@ -338,6 +349,11 @@ private:
         transport.onPlayPause = [this] { togglePlay(); };
         transport.onMode = [this](StripMode mode) { switchMode(mode); };
         transport.onFold = [this] { foldSidecar(); };
+        transport.onPreview = [this](bool on) {
+            session.engine().setPreviewOn(on);
+            showStatus(on ? "3D preview on: the stems binaurally, where the events place them"
+                          : "3D preview off: the stems as a plain stereo sum");
+        };
         strip.onSeek = [this](double seconds) {
             session.engine().seekFrames((juce::int64)(seconds * editorSampleRate));
             refreshTransport();
@@ -460,6 +476,7 @@ private:
                 transport.setMode(session.mode());
                 return showProblem("The " + modeName(session.mode()) + " stay: " + error);
             }
+            transport.setPreviewEnabled(session.engine().previewApplies());
             showStatus("Playing the " + modeName(session.playingMode()));
         });
     }

@@ -8,8 +8,8 @@
 
 #include <functional>
 
-// Play/Pause, the position (m:ss.mmm of the length, and bar.beat) and the Stem/Original switch
-// (two exclusive buttons); "Fold sidecar into file" beside Play while a track shows the rig's sidecar. It shows what it is told; the window decides what a press does.
+// Play/Pause, the position (m:ss.mmm of the length, and bar.beat), the 3D preview switch (on by
+// default; greyed where it does not apply) and the Stem/Original switch (two exclusive buttons); "Fold sidecar into file" beside Play while a track shows the rig's sidecar. It shows what it is told; the window decides what a press does.
 class TransportBar : public juce::Component
 {
 public:
@@ -24,15 +24,22 @@ public:
     void setEnabledForTrack(bool hasTrack);
     void setFoldShown(bool);
     bool foldShown() const { return foldButton.isVisible(); }
+    // The 3D preview switch: on or off, and whether it applies to what plays (stems, not the original).
+    void setPreviewOn(bool);
+    bool showsPreviewOn() const { return previewButton.getToggleState(); }
+    void setPreviewEnabled(bool);
+    bool previewEnabled() const { return previewButton.isEnabled(); }
 
     // What a click does, callable from a test.
     void pressPlayPause();
     void pressMode(StripMode);
     void pressFold();
+    void pressPreview(); // flips the switch, then tells onPreview
 
     std::function<void()> onPlayPause;
     std::function<void(StripMode)> onMode;
     std::function<void()> onFold;
+    std::function<void(bool on)> onPreview;
 
     void paint(juce::Graphics&) override;
     void resized() override;
@@ -42,6 +49,7 @@ private:
     juce::TextButton stemsButton{"Stems"};
     juce::TextButton originalButton{"Original"};
     juce::TextButton foldButton{"Fold sidecar into file"};
+    juce::TextButton previewButton{"3D"};
     juce::Label position;
     bool playing = false;
 

@@ -1,0 +1,193 @@
+// SPDX-FileCopyrightText: 2026 Raphael Eismann
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "SpatialPreview.h"
+
+#include <DeckSpatial.h>
+#include <PositionEvents.h>
+
+#include <algorithm>
+#include <cmath>
+
+namespace
+{
+constexpr double crossfadeSeconds = 0.01;
+} // namespace
+
+SpatialPreview::SpatialPreview() = default;
+SpatialPreview::~SpatialPreview() = default;
+
+std::unique_ptr<SpatialPreview> SpatialPreview::create(juce::String& error)
+{
+    std::unique_ptr<SpatialPreview> preview(new SpatialPreview());
+    preview->engine = DeckSpatial::create(error);
+    if (preview->engine == nullptr)
+        return nullptr;
+
+    // The deck's phones bus as the one output: the main mix through its binaural decoder (LEVEL
+    // full, CUE<->MIX at MIX), nothing cued, no aux. Every stem is held fully 3D (deck 3D and its
+    // envelope at 1), so it is heard at its pose: on the deck a stem at rest is steady (envelope 0,
+    // the bed) and only a shot lifts it to its pose, which would leave a setpos path unheard here.
+    auto& controls = preview->engine->controls();
+    controls.phonesDecoderOn.store(true);
+    controls.phonesLevel.store(1.0f);
+    controls.phonesMix.store(1.0f);
+    controls.deckThreeD.store(1.0f);
+    controls.playing.store(true);
+    for (int s = 0; s < stems; ++s)
+    {
+        controls.envelope[(size_t)s].store(1.0f);
+        const auto home = spatial::Pose{};
+        preview->heardAzimuth[(size_t)s].store(home.azimuth);
+        preview->heardElevation[(size_t)s].store(home.elevation);
+        preview->heardWidth[(size_t)s].store(home.width);
+    }
+    return preview;
+}
+
+void SpatialPreview::setPositions(const a3tadapter::PositionTable& table)
+{
+    positions.publish(table);
+}
+
+void SpatialPreview::setWidths(const a3tadapter::WidthTable& table)
+{
+    widths.publish(table);
+}
+
+EventPublisher::Sinks SpatialPreview::sinks()
+{
+    EventPublisher::Sinks sinks;
+    sinks.positions = [this](const a3tadapter::PositionTable& table) { setPositions(table); };
+    sinks.widths = [this](const a3tadapter::WidthTable& table) { setWidths(table); };
+    return sinks;
+}
+
+void SpatialPreview::setGrid(std::optional<CachedGrid::Entry> entry)
+{
+    auto& slot = grid.writeSlot();
+    slot.valid = entry.has_value() && entry->bpm > 0.0 && std::isfinite(entry->bpm) && std::isfinite(entry->firstBeat);
+    slot.bpm = slot.valid ? entry->bpm : 0.0;
+    slot.firstBeat = slot.valid ? entry->firstBeat : 0.0;
+    grid.commit();
+}
+
+void SpatialPreview::prepare(double newSampleRate, int newBlockSize)
+{
+    if (newBlockSize <= 0 || !(newSampleRate > 0.0))
+        return;
+    if (!engine->prepare(newSampleRate, newBlockSize))
+        return;
+    sampleRate = newSampleRate;
+    stemInput.setSize(2 * stems, newBlockSize);
+    phones.setSize(2, newBlockSize);
+    weight.reset(newSampleRate, crossfadeSeconds);
+    weight.setCurrentAndTargetValue(0.0f);
+    blockSize = newBlockSize;
+    isPrepared.store(true);
+}
+
+// As StripModel's secondsToBeat: counted from the grid's first beat.
+std::optional<double> SpatialPreview::beatAt(juce::int64 frame)
+{
+    const auto& now = grid.acquire();
+    if (!now.valid)
+        return std::nullopt;
+    return ((double)frame / sampleRate - now.firstBeat) * now.bpm / 60.0;
+}
+
+// Each stem's home and width at the beat, as StemDeck's DeckMotion::applyHomes reads them.
+void SpatialPreview::applyPoses(std::optional<double> beat)
+{
+    const auto& positionTable = positions.acquire();
+    const auto& widthTable = widths.acquire();
+    auto& controls = engine->controls();
+    for (int s = 0; s < stems; ++s)
+    {
+        auto pose = a3tadapter::homeAt(positionTable, s, beat, spatial::Pose{});
+        pose.width = a3tadapter::widthAt(widthTable, s, beat, pose.width);
+        const auto i = (size_t)s;
+        controls.azimuth[i].store(pose.azimuth, std::memory_order_relaxed);
+        controls.elevation[i].store(pose.elevation, std::memory_order_relaxed);
+        controls.width[i].store(pose.width, std::memory_order_relaxed);
+        heardAzimuth[i].store(pose.azimuth, std::memory_order_relaxed);
+        heardElevation[i].store(pose.elevation, std::memory_order_relaxed);
+        heardWidth[i].store(pose.width, std::memory_order_relaxed);
+    }
+}
+
+// The stems of [offset, offset + count) into the engine's inputs, gain applied; where a stem has no
+// more audio, silence. The engine's phones bus into `phones`.
+void SpatialPreview::renderChunk(const Stems& in, int offset, int count)
+{
+    for (int s = 0; s < stems; ++s)
+    {
+        const auto& stem = in[(size_t)s];
+        const auto have = stem.left == nullptr ? 0 : juce::jlimit(0, count, stem.frames - offset);
+        for (int side = 0; side < 2; ++side)
+        {
+            auto* target = stemInput.getWritePointer(2 * s + side);
+            const auto* source = side == 0 ? stem.left : stem.right;
+            if (have > 0)
+                juce::FloatVectorOperations::copyWithMultiply(target, source + offset, stem.gain, have);
+            if (have < count)
+                juce::FloatVectorOperations::clear(target + have, count - have);
+        }
+    }
+
+    DeckSpatial::Outputs outputs;
+    outputs.phones = {phones.getWritePointer(0), phones.getWritePointer(1)};
+    engine->process(stemInput.getArrayOfReadPointers(), outputs, count);
+}
+
+void SpatialPreview::render(const Stems& in, juce::int64 frame, bool wanted, juce::AudioBuffer<float>& out,
+                            int startSample, int numSamples)
+{
+    if (blockSize <= 0 || numSamples <= 0 || out.getNumChannels() < 2)
+        return;
+    weight.setTargetValue(wanted ? 1.0f : 0.0f);
+    if (!weight.isSmoothing() && weight.getCurrentValue() == 0.0f)
+        return; // off: the plain sum stays, the engine rests
+
+    for (int offset = 0; offset < numSamples; offset += blockSize)
+    {
+        const auto count = std::min(blockSize, numSamples - offset);
+        applyPoses(beatAt(frame + offset));
+        renderChunk(in, offset, count);
+        auto* left = out.getWritePointer(0, startSample + offset);
+        auto* right = out.getWritePointer(1, startSample + offset);
+        const auto* binauralLeft = phones.getReadPointer(0);
+        const auto* binauralRight = phones.getReadPointer(1);
+        if (!weight.isSmoothing() && weight.getCurrentValue() == 1.0f)
+        {
+            juce::FloatVectorOperations::copy(left, binauralLeft, count);
+            juce::FloatVectorOperations::copy(right, binauralRight, count);
+            continue;
+        }
+        for (int i = 0; i < count; ++i)
+        {
+            const auto w = weight.getNextValue();
+            left[i] = left[i] * (1.0f - w) + binauralLeft[i] * w;
+            right[i] = right[i] * (1.0f - w) + binauralRight[i] * w;
+        }
+    }
+}
+
+spatial::Pose SpatialPreview::poseHeard(int stem) const
+{
+    if (stem < 0 || stem >= stems)
+        return {};
+    const auto i = (size_t)stem;
+    return {heardAzimuth[i].load(std::memory_order_relaxed), heardElevation[i].load(std::memory_order_relaxed),
+            heardWidth[i].load(std::memory_order_relaxed)};
+}
+
+SpatialPreview::Timing SpatialPreview::timing() const
+{
+    const auto parts = engine->timing();
+    return {parts.encoders, parts.bed, parts.phonesDecoder};
+}
+
+void SpatialPreview::resetTiming()
+{
+    engine->resetTiming();
+}
