@@ -208,13 +208,19 @@ juce::String ModalToken::toString() const
 
 juce::File tokenFile(const juce::File& home) { return home.getChildFile(".config/a3-tunes/modal.token"); }
 
-std::optional<ModalToken> readToken(const juce::StringPairArray& environment,
-                                    const juce::File& home,
-                                    juce::String& problem)
+namespace
+{
+// readToken's order, telling where the token came from.
+std::optional<ModalToken> readTokenFrom(const juce::StringPairArray& environment, const juce::File& home,
+                                        juce::String& problem, TokenSource& source)
 {
     problem.clear();
+    source = TokenSource::missing;
     if (auto token = fromEnvironment(environment, problem))
+    {
+        source = TokenSource::environment;
         return token;
+    }
     if (problem.isNotEmpty())
         return std::nullopt;
     // No usable home (HOME unset or relative): no file is the user's, only the environment counts.
@@ -233,15 +239,49 @@ std::optional<ModalToken> readToken(const juce::StringPairArray& environment,
             problem = "refusing " + quoted(ours) + ": it is a symbolic link (run 'a3tunes token set')";
             return std::nullopt;
         }
-        return fromTokenFile(ours, problem);
+        auto token = fromTokenFile(ours, problem);
+        source = token ? TokenSource::tokenFile : TokenSource::missing;
+        return token;
     }
 
     const auto modalToml = home.getChildFile(".modal.toml");
     if (modalToml.existsAsFile())
-        return fromModalToml(modalToml, environment, problem);
+    {
+        auto token = fromModalToml(modalToml, environment, problem);
+        source = token ? TokenSource::modalToml : TokenSource::missing;
+        return token;
+    }
 
     problem = notFoundHelp();
     return std::nullopt;
+}
+} // namespace
+
+std::optional<ModalToken> readToken(const juce::StringPairArray& environment,
+                                    const juce::File& home,
+                                    juce::String& problem)
+{
+    TokenSource source;
+    return readTokenFrom(environment, home, problem, source);
+}
+
+TokenSource tokenSource(const juce::StringPairArray& environment, const juce::File& home, juce::String& problem)
+{
+    TokenSource source;
+    readTokenFrom(environment, home, problem, source); // the values go out of scope here, unread
+    return source;
+}
+
+juce::String describeTokenSource(TokenSource source, const juce::String& problem)
+{
+    switch (source)
+    {
+        case TokenSource::environment: return "found via env (MODAL_TOKEN_ID, MODAL_TOKEN_SECRET)";
+        case TokenSource::tokenFile: return "found via token file (~/.config/a3-tunes/modal.token)";
+        case TokenSource::modalToml: return "found via ~/.modal.toml";
+        case TokenSource::missing: break;
+    }
+    return "missing: " + problem;
 }
 
 bool saveToken(const juce::File& home, const ModalToken& token, juce::String& problem)

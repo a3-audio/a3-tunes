@@ -25,6 +25,18 @@ std::optional<ModalToken> readToken(const juce::StringPairArray& environment,
                                     const juce::File& home,
                                     juce::String& problem);
 
+// Where readToken finds the token, for the Settings window: the source, never a value.
+enum class TokenSource
+{
+    environment, // MODAL_TOKEN_ID and MODAL_TOKEN_SECRET
+    tokenFile,   // <home>/.config/a3-tunes/modal.token
+    modalToml,   // <home>/.modal.toml
+    missing      // none usable; `problem` says why, as readToken does
+};
+TokenSource tokenSource(const juce::StringPairArray& environment, const juce::File& home, juce::String& problem);
+// "found via env (...)", "found via token file (...)", "found via ~/.modal.toml", "missing: <problem>".
+juce::String describeTokenSource(TokenSource, const juce::String& problem);
+
 // Writes <home>/.config/a3-tunes/modal.token with mode 0600 in a directory with mode 0700.
 bool saveToken(const juce::File& home, const ModalToken& token, juce::String& problem);
 

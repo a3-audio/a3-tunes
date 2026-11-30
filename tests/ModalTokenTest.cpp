@@ -543,3 +543,34 @@ TEST_F(TempHome, AnUnusableHomeReadsNoTokenFiles)
     ASSERT_TRUE(fromEnv.has_value()) << problem;
     EXPECT_EQ(fromEnv->id, envId);
 }
+
+// Where the token comes from, for the Settings window: the source, never a value.
+TEST_F(TempHome, TokenSourceNamesWhereTheTokenIsFound)
+{
+    juce::String problem;
+    EXPECT_EQ(tokenSource({}, home, problem), TokenSource::missing);
+    EXPECT_FALSE(problem.isEmpty());
+
+    writeModalToml(tomlFile());
+    EXPECT_EQ(tokenSource({}, home, problem), TokenSource::modalToml);
+    EXPECT_TRUE(problem.isEmpty()) << problem;
+
+    writeTokenFile(ourFile());
+    EXPECT_EQ(tokenSource({}, home, problem), TokenSource::tokenFile);
+
+    EXPECT_EQ(tokenSource(environment(envId, envSecret), home, problem), TokenSource::environment);
+}
+
+TEST_F(TempHome, TokenSourceTextsCarryNoValue)
+{
+    writeTokenFile(ourFile(), 0644);
+    juce::String problem;
+    EXPECT_EQ(tokenSource({}, home, problem), TokenSource::missing) << "a loose file is refused, as readToken does";
+    const auto missing = describeTokenSource(TokenSource::missing, problem);
+    EXPECT_TRUE(missing.startsWith("missing")) << missing;
+    expectNoTokenText(missing);
+
+    EXPECT_EQ(describeTokenSource(TokenSource::environment, {}), "found via env (MODAL_TOKEN_ID, MODAL_TOKEN_SECRET)");
+    EXPECT_EQ(describeTokenSource(TokenSource::tokenFile, {}), "found via token file (~/.config/a3-tunes/modal.token)");
+    EXPECT_EQ(describeTokenSource(TokenSource::modalToml, {}), "found via ~/.modal.toml");
+}
