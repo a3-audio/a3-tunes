@@ -1,0 +1,11 @@
+# SPDX-FileCopyrightText: 2026 Raphael Eismann
+# SPDX-License-Identifier: GPL-3.0-or-later
+[Desktop Entry]
+Type=Application
+Name=A3 Tunes
+GenericName=Track Preparation
+Comment=Prepare tracks for StemDeck: stems, beat grid, waveform and A3 Motion events
+Exec=a3tunes-gui
+Terminal=false
+Categories=AudioVideo;Audio;
+Keywords=stems;DJ;a3mkv;

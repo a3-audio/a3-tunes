@@ -1,0 +1,8 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: 2026 Raphael Eismann
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Nothing to do: installer/package.py requires this script. Nothing is enabled or started, and
+# user data stays (the token, the library index, the venv, the tracks): it is the user's.
+set -e
+
+exit 0

@@ -1,0 +1,20 @@
+Package: a3tunes
+Version: 0
+Architecture: amd64
+Maintainer: Rafjagger
+Section: sound
+Priority: optional
+Depends: ${shlibs:Depends}, pipewire-jack, python3
+Recommends: ffmpeg
+Description: A3 Tunes, the track preparation of the A3 system
+ Turns a track into the .a3mkv file StemDeck plays: the original, four
+ stems, the beat grid and section features, the waveform and A3 Motion
+ events. a3tunes is the command-line tool, a3tunes-gui the editor with its
+ 3D preview over JACK, a3t the tool for the .a3mkv format itself. The stem
+ separator is not part of the package: `a3tunes setup` installs it into a
+ Python venv with /usr/lib/a3tunes/setup-separator-venv.sh.
+ .
+ User data stays when the package is removed or purged: the Modal token in
+ ~/.config/a3-tunes, the library index, playlists, kept stems and the
+ separator venv in ~/.local/share/a3-tunes, and the tracks, .a3mkv files
+ and their *.a3events.json sidecars wherever they were written.

@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Raphael Eismann
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# A3 Tunes' recipe for its Debian package, called by a3-system's
+# installer/package.py from an exported tree (git archive, submodules included),
+# never the checkout:
+#
+#   packaging/stage build <src> <build> <juce-prefix> <jobs> [--test]
+#   packaging/stage files <src> <build> <stage>
+#
+# `build` compiles in <build>; `files` lays out the package tree under <stage>
+# (the builder adds DEBIAN/). Neither writes anywhere else, and neither fetches.
+set -euo pipefail
+
+PACKAGE=a3tunes
+# a3-mkv-format's own CLI, a3t: a3-tunes adds that repository as a library only
+# (A3T_LIBRARY_ONLY), so the CLI is configured from the submodule in a build of its own.
+A3T_BUILD=a3t
+# Named by .reuse/dep5. GPL-3.0-or-later is referenced through /usr/share/common-licenses,
+# as Debian does; every other license needs its text in the copyright file.
+LICENSES_WITH_TEXT=(CC-BY-SA-4.0)
+
+usage() {
+    echo "usage: $0 build <src> <build> <juce> <jobs> [--test] | files <src> <build> <stage>" >&2
+    exit 2
+}
+
+build() {
+    [[ $# -eq 4 || ( $# -eq 5 && "$5" == --test ) ]] || usage
+    local src=$1 build=$2 juce=$3 jobs=$4 test=${5:-}
+    # A3TUNES_SOURCE_TOOLS=OFF: an installed a3tunes never looks into the tree it was built from;
+    # it finds setup-separator-venv.sh in /usr/lib/a3tunes.
+    cmake -S "$src" -B "$build" -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_PREFIX_PATH="$juce" -DA3TUNES_GUI=ON -DA3TUNES_SOURCE_TOOLS=OFF
+    local targets=(a3tunes a3tunes-gui)
+    [[ "$test" == --test ]] && targets+=(a3tunes-tests)
+    cmake --build "$build" --target "${targets[@]}" -j "$jobs"
+    cmake -S "$src/third_party/a3-mkv-format" -B "$build/$A3T_BUILD" -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_PREFIX_PATH="$juce"
+    cmake --build "$build/$A3T_BUILD" --target a3t-cli -j "$jobs"
+    if [[ "$test" == --test ]]; then
+        # The CLI and unit tests only. a3tunes-gui-tests needs an X display, which the package
+        # builder's container has not; it runs in test.sh on a machine with one (Xvfb).
+        ctest --test-dir "$build" --output-on-failure -R '^a3tunes-tests$'
+    fi
+}
+
+install_copyright() {
+    local src=$1 stage=$2 license
+    local copyright="$stage/usr/share/doc/$PACKAGE/copyright"
+    # .reuse/dep5 is already in Debian's machine-readable copyright format; a license it names
+    # gets its text as a License paragraph (copyright-format 1.0: indented one space, blank
+    # lines as " .").
+    install -D -m 644 "$src/.reuse/dep5" "$copyright"
+    for license in "${LICENSES_WITH_TEXT[@]}"; do
+        {
+            printf '\nLicense: %s\n' "$license"
+            sed -e 's/^$/./' -e 's/^/ /' "$src/LICENSES/$license.txt"
+        } >> "$copyright"
+    done
+}
+
+files() {
+    [[ $# -eq 3 ]] || usage
+    local src=$1 build=$2 stage=$3
+    install -D -m 755 "$build/a3tunes" "$stage/usr/bin/a3tunes"
+    install -D -m 755 "$build/a3tunes-gui" "$stage/usr/bin/a3tunes-gui"
+    install -D -m 755 "$build/$A3T_BUILD/bin/a3t" "$stage/usr/bin/a3t"
+    # The separator itself is not in the package: `a3tunes setup` makes its venv with this script.
+    install -D -m 755 "$src/tools/setup-separator-venv.sh" "$stage/usr/lib/$PACKAGE/setup-separator-venv.sh"
+    install -D -m 644 "$src/packaging/$PACKAGE.desktop" "$stage/usr/share/applications/$PACKAGE.desktop"
+    install_copyright "$src" "$stage"
+}
+
+case "${1:-}" in
+    build) shift; build "$@" ;;
+    files) shift; files "$@" ;;
+    *) usage ;;
+esac
