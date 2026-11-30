@@ -11,6 +11,24 @@ Its file is the **`.a3mkv`**: a Matroska file holding the original stereo track,
 stems and all metadata of a track. The file format lives in its own repository,
 [a3-mkv-format](https://github.com/a3-audio/a3-mkv-format), which a3-tunes and StemDeck both link.
 
+## Install from the A³ apt archive
+
+The package `a3tunes` installs the `a3tunes` command and the GUI `a3tunes-gui` (start it from the menu); it is a laptop tool. Add the signed archive once (suite `forky`, Debian testing, amd64; there is no `trixie` build of this package), then install:
+
+```sh
+wget -qO- https://a3-audio.github.io/a3-system/KEY.gpg | sudo gpg --dearmor -o /usr/share/keyrings/a3-audio.gpg
+sudo tee /etc/apt/sources.list.d/a3-audio.sources >/dev/null <<EOF
+Types: deb
+URIs: https://a3-audio.github.io/a3-system
+Suites: forky
+Components: main
+Signed-By: /usr/share/keyrings/a3-audio.gpg
+EOF
+sudo apt update && sudo apt install a3tunes
+```
+
+More: [installing A³](https://a3-audio.github.io/a3-doc/configuration/install.html).
+
 ## Commands
 
 `a3tunes` is a command-line orchestrator (the GUI, `a3tunes-gui`, is described below):
