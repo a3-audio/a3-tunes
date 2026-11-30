@@ -10,7 +10,7 @@
 #include <functional>
 
 // Play/Pause, the position (m:ss.mmm of the length, and bar.beat), the 3D preview switch (on by
-// default; greyed where it does not apply) with its mode key beside it (FULL | DECK, PreviewMode.h) and the Stem/Original switch (two exclusive buttons); "Fold sidecar into file" beside Play while a track shows the rig's sidecar. It shows what it is told; the window decides what a press does.
+// default; greyed where it does not apply) with its mode key beside it (FULL | DECK, PreviewMode.h) and the Stem/Original switch (two exclusive buttons), Settings... at the right end; "Fold sidecar into file" beside Play while a track shows the rig's sidecar. It shows what it is told; the window decides what a press does.
 class TransportBar : public juce::Component
 {
 public:
@@ -47,12 +47,14 @@ public:
     void pressFold();
     void pressPreview(); // flips the switch, then tells onPreview
     void pressPreviewMode(); // FULL <-> DECK, then tells onPreviewMode
+    void pressSettings();
 
     std::function<void()> onPlayPause;
     std::function<void(StripMode)> onMode;
     std::function<void()> onFold;
     std::function<void(bool on)> onPreview;
     std::function<void(PreviewMode)> onPreviewMode;
+    std::function<void()> onSettings;
 
     void paint(juce::Graphics&) override;
     void resized() override;
@@ -64,6 +66,7 @@ private:
     juce::TextButton foldButton{"Fold sidecar into file"};
     juce::TextButton previewButton{"3D"};
     juce::TextButton previewModeButton{"FULL"};
+    juce::TextButton settingsButton{"Settings..."};
     juce::Label position;
     bool playing = false;
 

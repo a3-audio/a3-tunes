@@ -51,8 +51,9 @@ juce::Rectangle<int> initialBounds()
 class MainWindow::Content : public juce::Component, private juce::Timer
 {
 public:
-    Content(MainWindow& owner, const juce::File& libraryRoot, const juce::File& indexFile)
-        : owner(owner), indexFile(indexFile)
+    Content(MainWindow& owner, const juce::File& libraryRoot, const juce::File& indexFile, SettingsPlace place)
+        : owner(owner), indexFile(indexFile), store(place.folder == juce::File() ? juce::File() : settingsFileIn(place.folder)),
+          tokenPlace(std::move(place.token))
     {
         setWantsKeyboardFocus(true);
         status.setColour(juce::Label::textColourId, palette::textDim);
@@ -70,6 +71,8 @@ public:
         if (session.preview() == nullptr)
             showProblem("3D preview unavailable, the stems play as a plain sum: " + session.previewProblem(), true);
 
+        if (store.problem().isNotEmpty())
+            showProblem(store.problem());
         juce::String error;
         if (!index.load(indexFile, error))
         {
@@ -77,10 +80,14 @@ public:
             indexWritable = false;
             showProblem("Library index not read, starting empty: " + error);
         }
+        else
+            store.update([this](Settings& s) { importRootsOnce(s, index.roots()); });
         if (libraryRoot.isDirectory())
-            index.addRoot(libraryRoot);
+            store.update([&libraryRoot](Settings& s) { addLibraryRoot(s, libraryRoot); });
         else if (libraryRoot != juce::File())
             showProblem(libraryRoot.getFullPathName() + " is not a folder");
+        index.setRoots(store.get().libraryRoots);
+        applyPreviewDefaults();
         showLibrary();
         startScan();
         startTimerHz(refreshHz);
@@ -88,6 +95,7 @@ public:
 
     ~Content() override
     {
+        settingsWindow.reset();
         stopTimer();
         scanCancel.store(true);
         if (scanThread.joinable())
@@ -360,8 +368,30 @@ public:
 
     bool scanning() const { return isScanning; }
 
+    void openSettings()
+    {
+        if (settingsWindow == nullptr)
+        {
+            settingsWindow = std::make_unique<SettingsWindow>(store, tokenPlace);
+            auto& panel = settingsWindow->panel();
+            panel.onRootsChanged = [this] { rootsChanged(); };
+            panel.onRescan = [this] { startScan(); };
+            settingsWindow->centreAroundComponent(&owner, panel.getWidth(), panel.getHeight());
+        }
+        settingsWindow->panel().refreshTokenStatus();
+        if (owner.isOnDesktop())
+        {
+            settingsWindow->addToDesktop();
+            settingsWindow->setVisible(true);
+            settingsWindow->toFront(true);
+        }
+    }
+
     MainWindow& owner;
     juce::File indexFile;
+    SettingsStore store;
+    TokenPlace tokenPlace;
+    std::unique_ptr<SettingsWindow> settingsWindow;
     LibraryIndex index;
     bool indexWritable = true;
     EditorSession session;
@@ -419,6 +449,7 @@ private:
         transport.onPlayPause = [this] { togglePlay(); };
         transport.onMode = [this](StripMode mode) { switchMode(mode); };
         transport.onFold = [this] { foldSidecar(); };
+        transport.onSettings = [this] { openSettings(); };
         transport.onPreview = [this](bool on) {
             session.engine().setPreviewOn(on);
             showStatus(on ? "3D preview on: the stems binaurally, where the events place them"
@@ -493,6 +524,11 @@ private:
     bool commandKey(const juce::KeyPress& key)
     {
         const auto code = juce::CharacterFunctions::toLowerCase((juce::juce_wchar)key.getKeyCode());
+        if (code == ',')
+        {
+            openSettings();
+            return true;
+        }
         if (code == 's')
         {
             saveEdits();
@@ -592,8 +628,38 @@ private:
             showProblem("The library index was not saved: " + error);
     }
 
+    // The settings' folders changed: a removed one's tracks go now, then the library is scanned.
+    void rootsChanged()
+    {
+        for (const auto& root : index.roots())
+            if (!store.get().libraryRoots.contains(root))
+                index.removeRoot(root);
+        index.setRoots(store.get().libraryRoots);
+        showLibrary();
+        saveIndex();
+        startScan();
+    }
+
+    void applyPreviewDefaults()
+    {
+        const auto& settings = store.get();
+        session.engine().setPreviewOn(settings.previewOn);
+        transport.setPreviewOn(settings.previewOn);
+        if (auto* preview = session.preview())
+            preview->setMode(settings.previewMode);
+        transport.setPreviewMode(settings.previewMode);
+    }
+
     void startScan()
     {
+        if (isScanning)
+        {
+            // The running scan walks the folders as they were; one more follows it.
+            scanAgain = true;
+            return;
+        }
+        if (scanThread.joinable())
+            scanThread.join();
         if (index.roots().isEmpty())
             return;
         isScanning = true;
@@ -616,6 +682,8 @@ private:
         scanned.playlists = index.playlists; // changed here meanwhile, not by the scan
         index = std::move(scanned);
         isScanning = false;
+        if (std::exchange(scanAgain, false))
+            return rootsChanged();
         saveIndex();
         showLibrary();
         int missing = 0;
@@ -664,9 +732,10 @@ private:
     std::atomic<bool> scanCancel{false};
     std::thread scanThread;
     bool isScanning = false;
+    bool scanAgain = false;
 };
 
-MainWindow::MainWindow(const juce::File& libraryRoot, const juce::File& indexFile)
+MainWindow::MainWindow(const juce::File& libraryRoot, const juce::File& indexFile, SettingsPlace place)
     : juce::DocumentWindow("A3 Tunes", palette::background, juce::DocumentWindow::allButtons, false)
 {
     setUsingNativeTitleBar(true);
@@ -685,7 +754,7 @@ MainWindow::MainWindow(const juce::File& libraryRoot, const juce::File& indexFil
                                                                     "Cancel", this);
         juce::AlertWindow::showAsync(options, [reply](int result) { reply(result == 1); });
     };
-    content = new Content(*this, libraryRoot, indexFile);
+    content = new Content(*this, libraryRoot, indexFile, std::move(place));
     setContentOwned(content, false);
     setResizable(true, true);
     setResizeLimits(minimumWidth, minimumHeight, 1 << 15, 1 << 15);
@@ -801,6 +870,16 @@ void MainWindow::closeButtonPressed()
         if (onCloseRequested)
             onCloseRequested();
     });
+}
+
+void MainWindow::openSettings()
+{
+    content->openSettings();
+}
+
+SettingsPanel* MainWindow::settingsPanel()
+{
+    return content->settingsWindow != nullptr ? &content->settingsWindow->panel() : nullptr;
 }
 
 void MainWindow::foldSidecar()

@@ -40,6 +40,10 @@ TransportBar::TransportBar()
     previewModeButton.onClick = [this] { pressPreviewMode(); };
     addAndMakeVisible(previewModeButton);
 
+    settingsButton.setTooltip("Library folders, the Modal token, the model set, the preview's defaults (Ctrl+,)");
+    settingsButton.onClick = [this] { pressSettings(); };
+    addAndMakeVisible(settingsButton);
+
     foldButton.onClick = [this] { pressFold(); };
     addChildComponent(foldButton);
 
@@ -106,6 +110,8 @@ void TransportBar::resized()
         foldButton.setBounds(area.removeFromLeft(juce::roundToInt((float)getWidth() * foldWidthShare)));
         area.removeFromLeft(gap);
     }
+    settingsButton.setBounds(area.removeFromRight(buttonWidth));
+    area.removeFromRight(gap);
     originalButton.setBounds(area.removeFromRight(buttonWidth));
     stemsButton.setBounds(area.removeFromRight(buttonWidth));
     area.removeFromRight(gap);
@@ -115,6 +121,12 @@ void TransportBar::resized()
     area.removeFromRight(gap);
     position.setFont(juce::FontOptions((float)getHeight() * textShare));
     position.setBounds(area);
+}
+
+void TransportBar::pressSettings()
+{
+    if (onSettings)
+        onSettings();
 }
 
 void TransportBar::setFoldShown(bool shown)

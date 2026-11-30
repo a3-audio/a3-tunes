@@ -10,6 +10,8 @@
 #include "ui/LibraryIndex.h"
 #include "ui/MainWindow.h"
 
+#include <Prepare.h>
+
 #include <juce_audio_devices/juce_audio_devices.h>
 
 #include <iostream>
@@ -35,7 +37,11 @@ public:
             return fail(error);
 
         const auto index = options->index != juce::File() ? options->index : defaultIndexFile();
-        window = std::make_unique<MainWindow>(options->library, index);
+        // The settings and the token live in the user's home (none: the settings stay in memory).
+        const auto environment = processPrepareEnvironment();
+        window = std::make_unique<MainWindow>(options->library, index,
+                                              SettingsPlace{settingsFolderIn(environment.home),
+                                                            {environment.home, environment.variables}});
         window->onStatus = [](const juce::String& text) { std::cout << "a3tunes-gui: " << text << std::endl; };
         window->onCloseRequested = [] { quit(); };
         window->showOnDesktop();

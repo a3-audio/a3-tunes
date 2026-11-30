@@ -3,11 +3,20 @@
 #pragma once
 
 #include "LoadedTrack.h"
+#include "SettingsWindow.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include <functional>
 #include <memory>
+
+// Where the window keeps its settings and finds the token: the program's ~/.config/a3-tunes and
+// home, a test's temp home. An empty folder keeps the settings in memory only.
+struct SettingsPlace
+{
+    juce::File folder;
+    TokenPlace token;
+};
 
 class EditorSession;
 class EventDocument;
@@ -31,15 +40,18 @@ class WaveformStrip;
 // beside it; the original always plays plain stereo. A plain WAV, AIFF or FLAC opens as an
 // original-only track (loadPlainAudio): Original mode, the Stems key grey, and read-only: Ctrl+S,
 // REC, undo and the shot keys do nothing but say so on the status line.
-// It loads the library index from `indexFile`, adds `libraryRoot` (if any) as a root, rescans on a
-// worker thread and writes the index back (never an .a3mkv). The audio device is the
+// The library folders are the settings' (settings.json): the first start takes the index's roots
+// once, `libraryRoot` (if any) is added to them. It loads the library index from `indexFile`,
+// rescans on a worker thread and writes the index back (never an .a3mkv). Settings... on the
+// transport and Ctrl+, open the Settings window (non-modal, one); the preview keys start as the
+// settings say. The audio device is the
 // application's: it plays session().engine(). The window is not on the desktop until shown, so a
 // test can build and paint it without an X window (a test runner has no JUCEApplication, hence no
 // forgiving X error handler, and a window destroyed right after mapping trips Xlib's).
 class MainWindow : public juce::DocumentWindow
 {
 public:
-    MainWindow(const juce::File& libraryRoot, const juce::File& indexFile);
+    MainWindow(const juce::File& libraryRoot, const juce::File& indexFile, SettingsPlace = {});
     ~MainWindow() override;
 
     void showOnDesktop();
@@ -100,6 +112,11 @@ public:
     // Every status line text, for a terminal log.
     std::function<void(const juce::String&)> onStatus;
     void closeButtonPressed() override;
+
+    // Opens (or brings back) the Settings window; on the desktop only when this window is.
+    void openSettings();
+    // Its panel; null until first opened.
+    SettingsPanel* settingsPanel();
 
 private:
     class Content;
