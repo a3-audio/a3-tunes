@@ -22,6 +22,7 @@ class EditorSession;
 class EventDocument;
 class EventPanel;
 class LibraryList;
+class OriginalOnlyBar;
 class ShotKeys;
 class SphereView;
 class TransportBar;
@@ -39,7 +40,12 @@ class WaveformStrip;
 // by the deck's shot engine), switched by the transport's 3D button, its mode (FULL | DECK) by the key
 // beside it; the original always plays plain stereo. A plain WAV, AIFF or FLAC opens as an
 // original-only track (loadPlainAudio): Original mode, the Stems key grey, and read-only: Ctrl+S,
-// REC, undo and the shot keys do nothing but say so on the status line.
+// REC, undo and the shot keys do nothing but say so on the status line; a bar over the strip says
+// so and holds "Separate stems...", grey until the separation job exists (OriginalOnlyBar).
+// Files dropped anywhere on the window open as the library's Open does (DropDecision): the first
+// WAV, AIFF, FLAC or .a3mkv among them; the others are refused or counted on the status line, and a
+// drop that opens nothing leaves the shown track as it is. The window lights up while files are
+// dragged over it. The Settings window is its own window and takes no drops.
 // The library folders are the settings' (settings.json): the first start takes the index's roots
 // once, `libraryRoot` (if any) is added to them. It loads the library index from `indexFile`,
 // rescans on a worker thread and writes the index back (never an .a3mkv). Settings... on the
@@ -117,6 +123,11 @@ public:
     void openSettings();
     // Its panel; null until first opened.
     SettingsPanel* settingsPanel();
+
+    // The bar over the strip while an original-only track shows.
+    OriginalOnlyBar& originalOnlyBar();
+    // A file is being dragged over the window.
+    bool dropHighlighted() const;
 
 private:
     class Content;

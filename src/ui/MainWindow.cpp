@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "MainWindow.h"
 
+#include "DropDecision.h"
 #include "EditorSession.h"
 #include "EventDocument.h"
 #include "EditorStyleFromPalette.h"
@@ -9,6 +10,7 @@
 #include "EventPublisher.h"
 #include "LibraryIndex.h"
 #include "LibraryList.h"
+#include "OriginalOnlyBar.h"
 #include "Palette.h"
 #include "SaveEvents.h"
 #include "ShotKeys.h"
@@ -34,7 +36,11 @@ constexpr float panelWidthShare = 0.55f;   // of the editor row; the sphere take
 constexpr float lineHeightPerFont = 1.7f;  // of the default font's height
 constexpr float transportLines = 2.2f;     // in line heights
 constexpr float shotKeyLines = 1.8f;       // the shot keys' row, in line heights
+constexpr float originalOnlyLines = 1.4f;  // the original-only bar, in line heights
+constexpr float dropEdgeLines = 0.2f;      // the drop highlight's frame, in line heights
+constexpr float dropTintAlpha = 0.1f;      // the highlight's wash over the window
 
+const juce::String dropHintText = "Drop to open: WAV, AIFF, FLAC (original only) or .a3mkv";
 const juce::String readOnlyText = "Original only: read-only, no events to edit or save (no stems, grid or events)";
 
 juce::Rectangle<int> initialBounds()
@@ -48,7 +54,7 @@ juce::Rectangle<int> initialBounds()
 }
 } // namespace
 
-class MainWindow::Content : public juce::Component, private juce::Timer
+class MainWindow::Content : public juce::Component, public juce::FileDragAndDropTarget, private juce::Timer
 {
 public:
     Content(MainWindow& owner, const juce::File& libraryRoot, const juce::File& indexFile, SettingsPlace place)
@@ -61,6 +67,7 @@ public:
         problem.setJustificationType(juce::Justification::centredRight);
         addAndMakeVisible(transport);
         addAndMakeVisible(shots);
+        addChildComponent(originalOnly);
         addAndMakeVisible(strip);
         addAndMakeVisible(panel);
         addAndMakeVisible(sphere);
@@ -185,21 +192,22 @@ public:
                    + folded.setAside.getFileName() + " (nothing deleted)");
     }
 
-    void openFile(const juce::File& file)
+    // `note` goes beside the status once the file is open: what a drop left out.
+    void openFile(const juce::File& file, const juce::String& note = {})
     {
-        afterUnsavedEdits([this, file] { openFileNow(file); });
+        afterUnsavedEdits([this, file, note] { openFileNow(file, note); });
     }
 
-    void openFileNow(const juce::File& file)
+    void openFileNow(const juce::File& file, const juce::String& note)
     {
         showStatus("Opening " + file.getFileName());
-        session.open(file, [this, file](const juce::String& error) {
+        session.open(file, [this, file, note](const juce::String& error) {
             if (error.isNotEmpty())
                 return showProblem(file.getFileName() + ": " + error);
             showTrack(session.track());
             transport.setMode(session.mode());
             const auto& track = *session.track();
-            showProblem({});
+            showProblem(note);
             if (track.originalOnly())
                 return showStatus("Original only: " + track.file.getFileName() + " (no stems, grid or events; read-only)"
                                   + (track.separable ? juce::String() : "; not separable: " + track.notSeparable));
@@ -218,6 +226,11 @@ public:
         transport.setStemsAvailable(track->hasStems());
         transport.setMode(session.mode());
         shots.setEnabled(!track->originalOnly());
+        if (originalOnly.isVisible() != track->originalOnly())
+        {
+            originalOnly.setVisible(track->originalOnly());
+            resized();
+        }
         refreshTransport();
     }
 
@@ -349,12 +362,65 @@ public:
 
     void paint(juce::Graphics& g) override { g.fillAll(palette::background); }
 
+    // Over the children: the drop highlight covers the whole window, as the whole window takes it.
+    void paintOverChildren(juce::Graphics& g) override
+    {
+        if (!dropHover)
+            return;
+        const auto line = (float)lineHeight();
+        const auto bounds = getLocalBounds().toFloat();
+        g.setColour(palette::selected.withAlpha(dropTintAlpha));
+        g.fillRect(bounds);
+        g.setColour(palette::selected);
+        g.drawRect(bounds, std::max(2.0f, line * dropEdgeLines));
+        const auto font = juce::FontOptions().withHeight(line * 0.8f);
+        const auto width = juce::GlyphArrangement::getStringWidth(juce::Font(font), dropHintText) + line * 2.0f;
+        const auto label = bounds.withSizeKeepingCentre(width, line * 2.0f);
+        g.setColour(palette::panel);
+        g.fillRoundedRectangle(label, line * 0.3f);
+        g.setColour(palette::selected);
+        g.drawRoundedRectangle(label, line * 0.3f, std::max(1.0f, line * 0.06f));
+        g.setColour(palette::text);
+        g.setFont(font);
+        g.drawText(dropHintText, label, juce::Justification::centred);
+    }
+
+    // Any file is taken, so a refusal can say why; an empty drag (nothing but text) is not.
+    bool isInterestedInFileDrag(const juce::StringArray& files) override { return !files.isEmpty(); }
+
+    void fileDragEnter(const juce::StringArray&, int, int) override { setDropHover(true); }
+    void fileDragExit(const juce::StringArray&) override { setDropHover(false); }
+
+    void filesDropped(const juce::StringArray& files, int, int) override
+    {
+        setDropHover(false);
+        const auto shown = session.track();
+        const auto decision = decideDrop(files, shown != nullptr ? shown->file : juce::File());
+        if (!decision.open)
+            return showProblem(decision.note()); // the shown track stays as it is
+        if (decision.alreadyOpen)
+            return showStatus(decision.note());
+        openFile(decision.open->file, decision.note());
+    }
+
+    void setDropHover(bool hover)
+    {
+        if (dropHover == hover)
+            return;
+        dropHover = hover;
+        repaint();
+    }
+
+    int lineHeight() const { return juce::roundToInt(juce::FontOptions().getHeight() * lineHeightPerFont); }
+
     void resized() override
     {
         auto area = getLocalBounds();
-        const auto line = juce::roundToInt(juce::FontOptions().getHeight() * lineHeightPerFont);
+        const auto line = lineHeight();
         transport.setBounds(area.removeFromTop(juce::roundToInt((float)line * transportLines)));
         shots.setBounds(area.removeFromTop(juce::roundToInt((float)line * shotKeyLines)));
+        if (originalOnly.isVisible())
+            originalOnly.setBounds(area.removeFromTop(juce::roundToInt((float)line * originalOnlyLines)));
         auto statusArea = area.removeFromBottom(line);
         problem.setBounds(statusArea.removeFromRight(problem.getText().isEmpty() ? 0 : statusArea.getWidth() / 2));
         status.setBounds(statusArea);
@@ -407,11 +473,13 @@ public:
     EventPanel panel{editorStyle};
     SphereView sphere{editorStyle};
     LibraryList library;
+    OriginalOnlyBar originalOnly;
     ShotKeys shots{shotHost()};
     juce::Label status;  // what happens now
     juce::Label problem; // the last thing that went wrong; a file's goes when the next track opens
     juce::String deviceProblem;
     juce::String trackNote; // the rig's sidecar of the shown track (RigSidecar::note)
+    bool dropHover = false;  // files are being dragged over the window
 
 private:
     // What the shot keys work on: the preview's shot engine, the shown document, the editor's stem,
@@ -880,6 +948,16 @@ void MainWindow::openSettings()
 SettingsPanel* MainWindow::settingsPanel()
 {
     return content->settingsWindow != nullptr ? &content->settingsWindow->panel() : nullptr;
+}
+
+OriginalOnlyBar& MainWindow::originalOnlyBar()
+{
+    return content->originalOnly;
+}
+
+bool MainWindow::dropHighlighted() const
+{
+    return content->dropHover;
 }
 
 void MainWindow::foldSidecar()
