@@ -80,6 +80,17 @@ add_library(a3tunes-waveform STATIC src/InputAudio.cpp src/WaveformPeaks.cpp src
 target_include_directories(a3tunes-waveform PUBLIC src)
 target_link_libraries(a3tunes-waveform PUBLIC a3tunes-juce a3t-read)
 
+# The separation service is reached over HTTPS through libcurl's own handle (Plan 13.6 D: JUCE's
+# curl backend exposes no handle, so JUCE_USE_CURL stays 0). Only this library links curl.
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(A3TUNES_CURL IMPORTED_TARGET libcurl)
+if(NOT A3TUNES_CURL_FOUND)
+    message(FATAL_ERROR "libcurl not found by pkg-config: install libcurl4-openssl-dev (A3 Tunes talks HTTPS to the separation service through it)")
+endif()
+add_library(a3tunes-http STATIC src/HttpTransport.cpp src/CurlHttpTransport.cpp)
+target_include_directories(a3tunes-http PUBLIC src)
+target_link_libraries(a3tunes-http PRIVATE PkgConfig::A3TUNES_CURL)
+
 add_library(a3tunes-core STATIC src/Options.cpp src/OwnerOnlyFile.cpp src/ModalToken.cpp src/TokenCommand.cpp src/ToolRunner.cpp src/Separator.cpp
     src/InputTags.cpp src/AddWaveform.cpp src/Analysis.cpp src/PreparedEvents.cpp src/Prepare.cpp)
 target_include_directories(a3tunes-core PUBLIC src)
