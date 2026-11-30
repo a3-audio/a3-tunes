@@ -116,6 +116,26 @@ TEST(Separator, CheckpointRunsPerModelSet)
     EXPECT_FALSE(checkpointRunsFor("space5").has_value());
 }
 
+TEST(Separator, ModelSetsAreTheOnesItKnows)
+{
+    const auto sets = modelSetNames();
+    EXPECT_EQ(sets.size(), 8);
+    EXPECT_EQ(sets[0], "space4") << "the default comes first";
+    for (const auto& set : sets)
+        EXPECT_TRUE(checkpointRunsFor(set).has_value()) << set;
+}
+
+TEST(Separator, CostPerMinuteOfAModelSet)
+{
+    const auto cost = costFor(60.0, "space4");
+    ASSERT_TRUE(cost.has_value());
+    EXPECT_NEAR(cost->gpuSeconds, 54.0, 1e-9); // 60 s x 0.3 x 3
+    EXPECT_NEAR(cost->usd, 54.0 * 0.000306, 1e-12);
+    EXPECT_FALSE(costFor(60.0, "space5").has_value());
+    EXPECT_EQ(describeCostPerMinute(*costFor(60.0, "sw4")),
+              "sw4: about 18 GPU s and $0.006 per minute of audio, estimate");
+}
+
 TEST_F(SeparationFixture, EstimateCostForAFourMinuteTrack)
 {
     auto track = root.getChildFile("four-minutes.flac");

@@ -24,6 +24,15 @@ struct Cost
 // Checkpoint runs of a model set (registry.py); nullopt for a set the separator does not know.
 std::optional<int> checkpointRunsFor(const juce::String& modelSet);
 
+// The model sets the separator knows, the default (space4) first.
+juce::StringArray modelSetNames();
+
+// The estimate for `audioSeconds` of audio with a set; nullopt for a set the separator does not know.
+std::optional<Cost> costFor(double audioSeconds, const juce::String& modelSet);
+
+// "sw4: about 18 GPU s and $0.006 per minute of audio, estimate" (from costFor(60, set)).
+juce::String describeCostPerMinute(const Cost& perMinute);
+
 // Reads only the file's header for its length. On failure returns nullopt and sets `problem`
 // (names the file or the set).
 std::optional<Cost> estimateCost(const juce::File& input, const juce::String& modelSet, juce::String& problem);

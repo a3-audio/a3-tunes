@@ -146,23 +146,58 @@ void recordSeparatorVersion(const juce::File& venv, const juce::String& describe
 }
 } // namespace
 
-std::optional<int> checkpointRunsFor(const juce::String& modelSet)
+namespace
 {
-    // registry.py: the sum of the checkpoints of the set's models.
-    static const std::map<juce::String, int> runs = {
+// registry.py: the sum of the checkpoints of the set's models, in the order the window lists them.
+const std::vector<std::pair<juce::String, int>>& checkpointRuns()
+{
+    static const std::vector<std::pair<juce::String, int>> runs = {
         {"space4", 3}, {"space4sw", 3}, {"space4polar", 3}, {"space4deux", 3},
         {"specialist", 2}, {"ensemble4", 2}, {"sw4", 1}, {"htdemucs_ft", 4},
     };
-    auto it = runs.find(modelSet);
-    if (it == runs.end())
+    return runs;
+}
+} // namespace
+
+std::optional<int> checkpointRunsFor(const juce::String& modelSet)
+{
+    for (const auto& [name, runs] : checkpointRuns())
+        if (name == modelSet)
+            return runs;
+    return std::nullopt;
+}
+
+juce::StringArray modelSetNames()
+{
+    juce::StringArray names;
+    for (const auto& run : checkpointRuns())
+        names.add(run.first);
+    return names;
+}
+
+std::optional<Cost> costFor(double audioSeconds, const juce::String& modelSet)
+{
+    const auto runs = checkpointRunsFor(modelSet);
+    if (!runs)
         return std::nullopt;
-    return it->second;
+    Cost cost;
+    cost.audioSeconds = audioSeconds;
+    cost.modelSet = modelSet;
+    cost.checkpointRuns = *runs;
+    cost.gpuSeconds = audioSeconds * gpuSecondsPerAudioSecond * *runs;
+    cost.usd = cost.gpuSeconds * a10UsdPerGpuSecond;
+    return cost;
+}
+
+juce::String describeCostPerMinute(const Cost& perMinute)
+{
+    return perMinute.modelSet + ": about " + juce::String(juce::roundToInt(perMinute.gpuSeconds)) + " GPU s and $"
+           + juce::String(perMinute.usd, 3) + " per minute of audio, estimate";
 }
 
 std::optional<Cost> estimateCost(const juce::File& input, const juce::String& modelSet, juce::String& problem)
 {
-    auto runs = checkpointRunsFor(modelSet);
-    if (!runs)
+    if (!checkpointRunsFor(modelSet))
     {
         problem = "unknown model set " + modelSet;
         return std::nullopt;
@@ -180,13 +215,7 @@ std::optional<Cost> estimateCost(const juce::File& input, const juce::String& mo
         return std::nullopt;
     }
 
-    Cost cost;
-    cost.audioSeconds = (double)reader->lengthInSamples / reader->sampleRate;
-    cost.modelSet = modelSet;
-    cost.checkpointRuns = *runs;
-    cost.gpuSeconds = cost.audioSeconds * gpuSecondsPerAudioSecond * *runs;
-    cost.usd = cost.gpuSeconds * a10UsdPerGpuSecond;
-    return cost;
+    return costFor((double)reader->lengthInSamples / reader->sampleRate, modelSet);
 }
 
 juce::String describeCost(const Cost& cost)
