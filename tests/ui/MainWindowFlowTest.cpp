@@ -8,7 +8,11 @@
 #include "ui/MainWindow.h"
 #include "ui/TransportBar.h"
 #include "ui/WaveformStrip.h"
+#include "EventDocument.h"
+#include "EventPanel.h"
+#include "ui/ShotKeys.h"
 #include "MessagePump.h"
+#include "TestAudio.h"
 #include "TinyA3mkv.h"
 #include "UiTestImages.h"
 
@@ -170,4 +174,83 @@ TEST(MainWindowFlow, AnAudioDeviceProblemStaysWhenATrackOpens)
     uitest::pumpFor(20);
     EXPECT_TRUE(window.status().contains("Audio device: none")) << window.status();
     EXPECT_TRUE(window.status().contains("Ready")) << window.status();
+}
+
+namespace
+{
+juce::File plainFlac(const juce::File& dir)
+{
+    testaudio::Format format;
+    format.bits = 16;
+    const auto file = dir.getChildFile("plain.flac");
+    EXPECT_TRUE(testaudio::writeSine(file, 0.25, 0.3f, format));
+    return file;
+}
+
+bool opened(MainWindow& window)
+{
+    return uitest::pumpUntil([&] { return window.session().track() != nullptr && !window.session().loading(); });
+}
+} // namespace
+
+TEST(MainWindowFlow, APlainFileOpensOriginalOnlyAndReadOnly)
+{
+    Library library;
+    const auto file = plainFlac(library.temp.dir);
+    juce::MemoryBlock before;
+    file.loadFileAsData(before);
+    const auto stamp = stampOf(file);
+
+    MainWindow window(library.music, library.index);
+    ASSERT_TRUE(scanned(window, 2)) << window.status();
+    window.openFile(file);
+    ASSERT_TRUE(opened(window)) << window.status();
+    EXPECT_TRUE(window.status().contains("Original only")) << window.status();
+    EXPECT_EQ(window.strip().rowCount(), 1);
+    EXPECT_EQ(window.transport().shownMode(), StripMode::original);
+    EXPECT_FALSE(window.transport().stemsAvailable());
+    window.refreshTransport();
+    EXPECT_FALSE(window.transport().previewEnabled());
+    EXPECT_FALSE(window.shotKeys().isEnabled());
+    EXPECT_FALSE(window.eventPanel().canAdd());
+
+    // Ctrl+S, Ctrl+R and the shot keys are taken and do nothing but say so.
+    EXPECT_TRUE(window.keyPressedInContent(juce::KeyPress('s', juce::ModifierKeys::commandModifier, 0)));
+    EXPECT_TRUE(window.status().contains("read-only")) << window.status();
+    EXPECT_FALSE(window.saveEdits());
+    EXPECT_TRUE(window.keyPressedInContent(juce::KeyPress('r', juce::ModifierKeys::commandModifier, 0)));
+    EXPECT_FALSE(window.eventPanel().recArmed());
+    window.showStatus({});
+    EXPECT_TRUE(window.keyPressedInContent(juce::KeyPress('o', 0, 'o')));
+    EXPECT_TRUE(window.status().contains("read-only")) << window.status();
+    ASSERT_NE(window.document(), nullptr);
+    EXPECT_TRUE(window.document()->events().empty());
+    EXPECT_FALSE(window.hasUnsavedEdits());
+
+    window.transport().pressPlayPause();
+    EXPECT_TRUE(window.session().engine().playing()) << "it plays";
+    render(window.session().engine(), 4);
+    EXPECT_GT(window.session().engine().positionFrames(), 0);
+
+    juce::MemoryBlock after;
+    file.loadFileAsData(after);
+    EXPECT_EQ(before, after) << "nothing was written to the file";
+    EXPECT_EQ(stampOf(file), stamp);
+    EXPECT_EQ(file.getParentDirectory().findChildFiles(juce::File::findFiles, false).size(), 1)
+        << "no sidecar or temp file beside it";
+}
+
+TEST(MainWindowFlow, OpeningAnA3mkvAfterAPlainFileGivesTheStemsBack)
+{
+    Library library;
+    MainWindow window(library.music, library.index);
+    ASSERT_TRUE(scanned(window, 2)) << window.status();
+    window.openFile(plainFlac(library.temp.dir));
+    ASSERT_TRUE(opened(window));
+    window.openFile(library.first);
+    ASSERT_TRUE(uitest::pumpUntil([&] { return window.session().track()->file == library.first && !window.session().loading(); }));
+    EXPECT_TRUE(window.transport().stemsAvailable());
+    EXPECT_EQ(window.strip().rowCount(), 4);
+    EXPECT_TRUE(window.shotKeys().isEnabled());
+    EXPECT_FALSE(window.status().contains("Original only")) << window.status();
 }

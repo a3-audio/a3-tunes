@@ -35,6 +35,8 @@ constexpr float lineHeightPerFont = 1.7f;  // of the default font's height
 constexpr float transportLines = 2.2f;     // in line heights
 constexpr float shotKeyLines = 1.8f;       // the shot keys' row, in line heights
 
+const juce::String readOnlyText = "Original only: read-only, no events to edit or save (no stems, grid or events)";
+
 juce::Rectangle<int> initialBounds()
 {
     const auto* display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay();
@@ -110,8 +112,22 @@ public:
 
     bool hasUnsavedEdits() const { return document != nullptr && document->dirty(); }
 
+    // An original-only track has nothing events could be saved into (decided: read-only editor).
+    bool readOnly() const
+    {
+        const auto track = session.track();
+        return track != nullptr && track->originalOnly();
+    }
+
+    void refuseReadOnly() { showStatus(readOnlyText); }
+
     bool saveEdits()
     {
+        if (readOnly())
+        {
+            refuseReadOnly();
+            return false;
+        }
         if (document == nullptr || !document->dirty())
             return false;
         if (rec != nullptr)
@@ -176,6 +192,9 @@ public:
             transport.setMode(session.mode());
             const auto& track = *session.track();
             showProblem({});
+            if (track.originalOnly())
+                return showStatus("Original only: " + track.file.getFileName() + " (no stems, grid or events; read-only)"
+                                  + (track.separable ? juce::String() : "; not separable: " + track.notSeparable));
             showStatus("Ready: " + track.file.getFileName()
                        + (track.open.status == a3t::Status::damaged ? " (damaged: a3t.json unreadable)" : juce::String())
                        + (track.waveform ? juce::String() : " (no waveform)"));
@@ -188,6 +207,9 @@ public:
         strip.setMode(session.mode());
         showEvents(*track);
         transport.setEnabledForTrack(true);
+        transport.setStemsAvailable(track->hasStems());
+        transport.setMode(session.mode());
+        shots.setEnabled(!track->originalOnly());
         refreshTransport();
     }
 
@@ -300,6 +322,14 @@ public:
         }
         if (key.getModifiers().isCommandDown())
             return commandKey(key);
+        if (readOnly())
+        {
+            // The shot engine never sees them (the host gives it none); the keys only say why.
+            const auto taken = shots.takeKey(key);
+            if (taken)
+                refuseReadOnly();
+            return taken;
+        }
         return shots.takeKey(key);
     }
 
@@ -360,10 +390,12 @@ private:
     {
         ShotKeys::Host host;
         host.motion = [this]() -> DeckMotion* {
+            if (readOnly())
+                return nullptr;
             auto* preview = session.preview();
             return preview != nullptr ? &preview->motion() : nullptr;
         };
-        host.document = [this] { return document.get(); };
+        host.document = [this] { return readOnly() ? nullptr : document.get(); };
         host.stem = [this] { return panel.selectedStem(); };
         host.playing = [this] { return session.engine().playing(); };
         host.beatNow = [this] {
@@ -466,6 +498,11 @@ private:
             saveEdits();
             return true;
         }
+        if (readOnly() && (code == 'r' || code == 'z' || code == 'y'))
+        {
+            refuseReadOnly();
+            return true;
+        }
         if (code == 'r')
         {
             panel.pressRec();
@@ -485,7 +522,7 @@ private:
     // One step of a REC gesture at the playhead, then the views.
     void recGesture(SphereRec::Target target, EventPanel::Gesture step, const SphereRec::Value& value)
     {
-        if (rec == nullptr || !panel.canAdd())
+        if (rec == nullptr || readOnly() || !panel.canAdd())
             return;
         const auto beat = playheadBeat.value_or(std::numeric_limits<double>::quiet_NaN());
         if (step == EventPanel::Gesture::begin)

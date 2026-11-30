@@ -28,7 +28,9 @@ class WaveformStrip;
 // another track or closing with unsaved edits asks first: save, discard or cancel. In stems mode the
 // stems play through the 3D preview (binaural, each where the edited events place it, the shots fired
 // by the deck's shot engine), switched by the transport's 3D button, its mode (FULL | DECK) by the key
-// beside it; the original always plays plain stereo.
+// beside it; the original always plays plain stereo. A plain WAV, AIFF or FLAC opens as an
+// original-only track (loadPlainAudio): Original mode, the Stems key grey, and read-only: Ctrl+S,
+// REC, undo and the shot keys do nothing but say so on the status line.
 // It loads the library index from `indexFile`, adds `libraryRoot` (if any) as a root, rescans on a
 // worker thread and writes the index back (never an .a3mkv). The audio device is the
 // application's: it plays session().engine(). The window is not on the desktop until shown, so a
