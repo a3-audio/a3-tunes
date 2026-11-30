@@ -23,6 +23,9 @@ public:
     void setPosition(double seconds, double lengthSeconds, const juce::String& barBeat);
     juce::String positionText() const { return position.getText(); }
     void setEnabledForTrack(bool hasTrack);
+    // An original-only track: the Stems key greys.
+    void setStemsAvailable(bool);
+    bool stemsAvailable() const { return stemsButton.isEnabled(); }
     void setFoldShown(bool);
     bool foldShown() const { return foldButton.isVisible(); }
     // The 3D preview switch: on or off, and whether it applies to what plays (stems, not the original).

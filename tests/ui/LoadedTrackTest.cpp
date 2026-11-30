@@ -1,6 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Raphael Eismann
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "ui/DroppedFile.h"
 #include "ui/LoadedTrack.h"
+#include "ui/TrackAudio.h"
+#include "TestAudio.h"
 #include "TinyA3mkv.h"
 
 #include <gtest/gtest.h>
@@ -148,4 +151,110 @@ TEST(LoadedTrack, FiveFilesOfTheRealLibraryLoad)
                   << loaded.track->events.size() << ", waveform " << (loaded.track->waveform ? "yes" : "no") << ", "
                   << juce::String(ms, 1) << " ms\n";
     }
+}
+
+namespace
+{
+juce::File plainFixture(const juce::File& dir, const juce::String& name, bool flac, bool aiff = false,
+                        double rate = 44100.0)
+{
+    testaudio::Format format;
+    format.flac = flac;
+    format.aiff = aiff;
+    format.bits = 16;
+    format.sampleRate = rate;
+    const auto file = dir.getChildFile(name);
+    EXPECT_TRUE(testaudio::writeSine(file, 0.25, 0.3f, format)) << name;
+    return file;
+}
+} // namespace
+
+TEST(LoadedTrack, APlainWavLoadsAsAnOriginalOnlyTrack)
+{
+    tiny::TempDir temp;
+    const auto file = plainFixture(temp.dir, "plain.wav", false);
+    const auto loaded = loadPlainAudio(file);
+    ASSERT_NE(loaded.track, nullptr) << loaded.error;
+    const auto& track = *loaded.track;
+    EXPECT_EQ(track.source, TrackSource::originalOnly);
+    EXPECT_TRUE(track.originalOnly());
+    EXPECT_FALSE(track.hasStems());
+    EXPECT_EQ(track.audioTracks(), 1);
+    EXPECT_EQ(track.stemCount(), 0);
+    EXPECT_EQ(track.open.layout.sampleRate, 44100);
+    EXPECT_EQ(track.open.layout.lengthFrames, 11025);
+    EXPECT_TRUE(track.events.empty());
+    EXPECT_FALSE(track.waveform.has_value()) << "the session computes it in memory";
+    EXPECT_EQ(track.sidecar.state, RigSidecar::State::none);
+    EXPECT_TRUE(track.separable) << track.notSeparable;
+    EXPECT_EQ(track.stamp, stampOf(file));
+}
+
+TEST(LoadedTrack, LoadTrackTakesPlainAudioAndRefusesWhatTheClassifierRefuses)
+{
+    tiny::TempDir temp;
+    for (const auto& file : {plainFixture(temp.dir, "a.wav", false), plainFixture(temp.dir, "b.flac", true),
+                             plainFixture(temp.dir, "c.aiff", false, true)})
+    {
+        const auto loaded = loadTrack(file);
+        ASSERT_NE(loaded.track, nullptr) << file.getFileName() << ": " << loaded.error;
+        EXPECT_TRUE(loaded.track->originalOnly()) << file.getFileName();
+    }
+    const auto high = loadTrack(plainFixture(temp.dir, "high.wav", false, false, 48000.0));
+    EXPECT_EQ(high.track, nullptr);
+    EXPECT_TRUE(high.error.contains("48000 Hz")) << high.error;
+
+    const auto mp3 = temp.dir.getChildFile("song.mp3");
+    mp3.replaceWithText("ID3 not really");
+    const auto refused = loadTrack(mp3);
+    EXPECT_EQ(refused.track, nullptr);
+    EXPECT_TRUE(refused.error.contains(".mp3")) << refused.error;
+
+    const auto a3mkv = loadTrack(tiny::write(temp.dir, "five", {}));
+    ASSERT_NE(a3mkv.track, nullptr);
+    EXPECT_EQ(a3mkv.track->source, TrackSource::a3mkv);
+    EXPECT_TRUE(a3mkv.track->hasStems());
+    EXPECT_EQ(loadPlainAudio(a3mkv.track->file).track, nullptr) << "an .a3mkv is not plain audio";
+}
+
+TEST(LoadedTrack, PlaybackIsAsLongAsTheClassifierSays)
+{
+    // Two decoders read a plain file: JUCE's header (the classifier, prepare's gate) and a3t's
+    // (the layout, the decode). What plays is the layout's length, and the header agrees with it
+    // within plainLengthToleranceFrames.
+    tiny::TempDir temp;
+    for (const auto& file : {plainFixture(temp.dir, "a.wav", false), plainFixture(temp.dir, "b.flac", true),
+                             plainFixture(temp.dir, "c.aiff", false, true)})
+    {
+        const auto dropped = classifyDropped(file);
+        const auto loaded = loadPlainAudio(file);
+        ASSERT_NE(loaded.track, nullptr) << loaded.error;
+        std::atomic<bool> cancel{false};
+        juce::String error;
+        const auto audio = decodeTrackAudio(file, 0, cancel, error);
+        ASSERT_NE(audio, nullptr) << error;
+        EXPECT_EQ(audio->frames, loaded.track->open.layout.lengthFrames) << file.getFileName();
+        EXPECT_EQ(audio->frames, dropped.lengthFrames) << file.getFileName();
+        EXPECT_LE(std::abs(dropped.headerFrames - audio->frames), plainLengthToleranceFrames) << file.getFileName();
+    }
+}
+
+TEST(LoadedTrack, AHeaderThatLiesPlaysTheDecodersLength)
+{
+    tiny::TempDir temp;
+    const auto file = plainFixture(temp.dir, "cut.flac", true);
+    juce::MemoryBlock bytes;
+    file.loadFileAsData(bytes);
+    auto* b = static_cast<juce::uint8*>(bytes.getData());
+    b[25] = (juce::uint8)(b[25] + 100); // STREAMINFO's total samples, lowest byte: 100 frames more
+    file.replaceWithData(bytes.getData(), bytes.getSize());
+
+    const auto loaded = loadPlainAudio(file);
+    ASSERT_NE(loaded.track, nullptr) << loaded.error;
+    std::atomic<bool> cancel{false};
+    juce::String error;
+    const auto audio = decodeTrackAudio(file, 0, cancel, error);
+    ASSERT_NE(audio, nullptr) << error;
+    EXPECT_EQ(loaded.track->open.layout.lengthFrames, audio->frames);
+    EXPECT_FALSE(loaded.track->separable);
 }

@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "LoadedTrack.h"
 
+#include "DroppedFile.h"
+
 #include <a3t/Sidecar.h>
 
 #include <algorithm>
@@ -101,8 +103,35 @@ RigSidecar rigSidecarOf(const a3t::OpenResult& opened, const juce::File& beside,
 }
 } // namespace
 
+namespace
+{
+LoadResult loadClassified(const DroppedFile& dropped)
+{
+    if (dropped.kind == DroppedKind::refused)
+        return {nullptr, dropped.refusal};
+    if (dropped.kind != DroppedKind::plainAudio)
+        return {nullptr, dropped.file.getFileName() + " is not a plain WAV, AIFF or FLAC file"};
+    auto track = std::make_shared<LoadedTrack>();
+    track->file = dropped.file;
+    track->stamp = stampOf(dropped.file);
+    track->source = TrackSource::originalOnly;
+    track->open.status = a3t::Status::ok;
+    track->open.layout.audioTracks = 1;
+    track->open.layout.sampleRate = dropped.sampleRate;
+    track->open.layout.lengthFrames = dropped.lengthFrames;
+    track->separable = dropped.separable;
+    track->notSeparable = dropped.notSeparable;
+    return {std::move(track), {}};
+}
+} // namespace
+
 LoadResult loadTrack(const juce::File& file)
 {
+    // Only a name that is not .a3mkv goes to the classifier: an .a3mkv keeps its own refusal texts.
+    if (!file.hasFileExtension("a3mkv"))
+        if (const auto dropped = classifyDropped(file); dropped.kind != DroppedKind::a3mkv)
+            return loadClassified(dropped);
+
     auto track = std::make_shared<LoadedTrack>();
     track->file = file;
     track->stamp = stampOf(file);
@@ -123,4 +152,10 @@ LoadResult loadTrack(const juce::File& file)
     track->events = track->open.data.events;
     a3t::sortEvents(track->events);
     return {std::move(track), {}};
+}
+
+
+LoadResult loadPlainAudio(const juce::File& file)
+{
+    return loadClassified(classifyDropped(file));
 }

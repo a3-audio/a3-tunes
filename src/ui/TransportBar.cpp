@@ -163,3 +163,9 @@ void TransportBar::pressPreviewMode()
     if (onPreviewMode)
         onPreviewMode(shownPreviewMode());
 }
+
+void TransportBar::setStemsAvailable(bool available)
+{
+    stemsButton.setEnabled(available);
+    stemsButton.setTooltip(available ? juce::String() : "This track has no stems: only its original plays");
+}

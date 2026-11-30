@@ -82,8 +82,8 @@ void EditorSession::start(JobKind kind, std::function<void(const std::atomic<boo
 
 void EditorSession::open(const juce::File& file, Done done)
 {
-    const auto mode = requestedMode;
-    start(JobKind::load, [file, mode, done](const std::atomic<bool>& cancelled, const Post& post) {
+    const auto chosen = requestedMode;
+    start(JobKind::load, [file, chosen, done](const std::atomic<bool>& cancelled, const Post& post) {
         const std::function<void(juce::String)> say = [&post](juce::String text) {
             post([text](EditorSession& s) {
                 if (s.onProgress)
@@ -95,8 +95,8 @@ void EditorSession::open(const juce::File& file, Done done)
                 s.jobKind = JobKind::none;
                 if (done)
                     done(error);
-                if (s.current != nullptr && s.requestedMode != s.activeMode)
-                    s.decodeMode(s.requestedMode, std::exchange(s.pendingModeDone, nullptr));
+                if (s.current != nullptr && s.mode() != s.activeMode)
+                    s.decodeMode(s.mode(), std::exchange(s.pendingModeDone, nullptr));
             });
         };
 
@@ -106,6 +106,8 @@ void EditorSession::open(const juce::File& file, Done done)
             return fail(loaded.error);
 
         auto track = std::make_shared<LoadedTrack>(*loaded.track);
+        // Stems mode on a track without stems decodes no rows: a load with nothing to play.
+        const auto mode = track->hasStems() ? chosen : StripMode::original;
         if (!track->waveform)
         {
             // The file stays as it is: the waveform lives in memory for this session only.
@@ -143,8 +145,8 @@ void EditorSession::open(const juce::File& file, Done done)
             s.activeMode = mode;
             if (done)
                 done({});
-            if (s.requestedMode != s.activeMode)
-                s.decodeMode(s.requestedMode, std::exchange(s.pendingModeDone, nullptr));
+            if (s.mode() != s.activeMode)
+                s.decodeMode(s.mode(), std::exchange(s.pendingModeDone, nullptr));
             else if (auto pending = std::exchange(s.pendingModeDone, nullptr))
                 pending({});
         });
@@ -157,6 +159,12 @@ void EditorSession::setMode(StripMode mode, Done done)
     if (jobKind == JobKind::load || current == nullptr)
     {
         pendingModeDone = std::move(done);
+        return;
+    }
+    if (!current->hasStems() && mode == StripMode::stems)
+    {
+        if (done)
+            done("this track is original only: it has no stems");
         return;
     }
     if (mode == activeMode)

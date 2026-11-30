@@ -51,6 +51,14 @@ struct RigSidecar
     juce::String note;       // what the window shows about it; empty without one
 };
 
+// Where a track came from: an .a3mkv, or a plain WAV, AIFF or FLAC that has only its original (no
+// stems, grid or events) and opens read-only.
+enum class TrackSource
+{
+    a3mkv,
+    originalOnly
+};
+
 // What the editor knows about an open file, read once through the capped readers. Immutable
 // once loaded, so the strip, the engine and a loader thread can share it.
 struct LoadedTrack
@@ -61,7 +69,13 @@ struct LoadedTrack
     std::optional<a3t::Waveform> waveform; // none: the strip says so
     std::vector<a3t::Event> events;        // sorted as a3t::EventList sorts; the effective ones
     RigSidecar sidecar;
+    TrackSource source = TrackSource::a3mkv;
+    bool separable = false;    // originalOnly: prepare would take the file
+    juce::String notSeparable; // originalOnly and !separable: why not
 
+    bool originalOnly() const { return source == TrackSource::originalOnly; }
+    // Without stems only the original can play, whatever mode was asked for.
+    bool hasStems() const { return stemCount() > 0; }
     int audioTracks() const { return open.layout.audioTracks; }
     int stemCount() const { return open.layout.stemCount(); }
 };
@@ -80,4 +94,11 @@ juce::String refusalFor(const a3t::OpenResult&);
 // Opens the file with the rig's sidecar over it (a3t::openTrackWithSidecar, as StemDeck's
 // TrackEvents does), refuses it as refusalFor says, else reads its waveform. A sidecar that is not
 // applied whole (StemDeck's v1 file of shots) leaves the file's own data shown.
+// A plain WAV, AIFF or FLAC goes to loadPlainAudio; one the classifier refuses (DroppedFile) is
+// refused with its reason.
 LoadResult loadTrack(const juce::File&);
+
+// A plain WAV, AIFF or FLAC as an original-only track: one audio track, its length the decoder's
+// (DroppedFile::lengthFrames), no data, events or sidecar; the waveform is left to the session,
+// which computes it in memory. Refused as classifyDropped refuses, and for anything else.
+LoadResult loadPlainAudio(const juce::File&);

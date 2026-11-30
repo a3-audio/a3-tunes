@@ -33,8 +33,9 @@ public:
     void cancel();
     bool loading() const { return jobKind == JobKind::load; }
 
-    // The mode the user chose; it plays once its tracks are decoded (playingMode()).
-    StripMode mode() const { return requestedMode; }
+    // The mode the user chose; it plays once its tracks are decoded (playingMode()). A track without
+    // stems (an original-only one) is always in original mode; the choice is kept for the next track.
+    StripMode mode() const { return current != nullptr && !current->hasStems() ? StripMode::original : requestedMode; }
     StripMode playingMode() const { return activeMode; }
     void setMode(StripMode, Done = {});
 

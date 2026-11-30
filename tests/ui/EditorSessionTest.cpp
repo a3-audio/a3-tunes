@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/EditorSession.h"
 #include "MessagePump.h"
+#include "TestAudio.h"
 #include "TinyA3mkv.h"
 
 #include <gtest/gtest.h>
@@ -187,4 +188,61 @@ TEST(EditorSession, DestroyingWhileLoadingIsSafe)
         uitest::pumpFor(30); // a result posted before the end must find nobody
     }
     EXPECT_FALSE(outcome.done);
+}
+
+namespace
+{
+juce::File plainWav(const juce::File& dir)
+{
+    testaudio::Format format;
+    format.flac = false;
+    format.bits = 16;
+    const auto file = dir.getChildFile("plain.wav");
+    EXPECT_TRUE(testaudio::writeSine(file, 0.25, 0.3f, format));
+    return file;
+}
+} // namespace
+
+// A one-track file asked for in stems mode would decode no rows at all: a load that "works" with
+// nothing to play and an empty strip. The session plays its original instead.
+TEST(EditorSession, APlainFileNeverOpensAnEmptyStemsView)
+{
+    tiny::TempDir temp;
+    const auto file = plainWav(temp.dir);
+    EditorSession session;
+    ASSERT_EQ(session.mode(), StripMode::stems);
+    Outcome outcome;
+    session.open(file, recordInto(outcome));
+    ASSERT_TRUE(uitest::pumpUntil([&] { return outcome.done; }));
+    ASSERT_TRUE(outcome.error.isEmpty()) << outcome.error;
+    ASSERT_NE(session.track(), nullptr);
+    EXPECT_TRUE(session.track()->originalOnly());
+    EXPECT_EQ(session.mode(), StripMode::original);
+    EXPECT_EQ(session.playingMode(), StripMode::original);
+    EXPECT_EQ(session.engine().sourceCount(), 1);
+    EXPECT_EQ(session.engine().lengthFrames(), 11025);
+    ASSERT_TRUE(session.track()->waveform.has_value()) << "computed in memory";
+    EXPECT_EQ(session.track()->waveform->tracks, 1);
+
+    Outcome refused;
+    session.setMode(StripMode::stems, recordInto(refused));
+    ASSERT_TRUE(uitest::pumpUntil([&] { return refused.done; }));
+    EXPECT_TRUE(refused.error.contains("original only")) << refused.error;
+    EXPECT_EQ(session.mode(), StripMode::original);
+    EXPECT_EQ(session.engine().sourceCount(), 1);
+}
+
+TEST(EditorSession, AfterAPlainFileAnA3mkvOpensInTheChosenMode)
+{
+    tiny::TempDir temp;
+    EditorSession session;
+    Outcome plain;
+    session.open(plainWav(temp.dir), recordInto(plain));
+    ASSERT_TRUE(uitest::pumpUntil([&] { return plain.done; }));
+    Outcome stems;
+    session.open(tiny::write(temp.dir, "stems"), recordInto(stems));
+    ASSERT_TRUE(uitest::pumpUntil([&] { return stems.done; }));
+    ASSERT_TRUE(stems.error.isEmpty()) << stems.error;
+    EXPECT_EQ(session.mode(), StripMode::stems) << "the user's choice was kept";
+    EXPECT_EQ(session.engine().sourceCount(), 4);
 }
