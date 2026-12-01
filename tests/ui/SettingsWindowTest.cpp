@@ -10,15 +10,65 @@
 #include "TinyA3mkv.h"
 
 #include <ModalToken.h>
+#include <SeparationToken.h>
 
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <sys/stat.h>
 
 namespace
 {
 const juce::String testId = "ak-settingsTestIdentifier42";
 const juce::String testSecret = "as-settingsTestSecret77";
+const juce::String serverToken = "sep-settingsWindowServerToken-31f7";
+
+// The info a GPU server answers (the contract's own example).
+ServiceInfo fixtureInfo()
+{
+    const auto file = juce::File(A3TUNES_FIXTURES_DIR).getChildFile("separation-api-v1/info.json");
+    const auto json = juce::JSON::toString(juce::JSON::parse(file.loadFileAsString())["response"]["json"]);
+    auto parsed = parseServiceInfo(json);
+    EXPECT_TRUE(std::holds_alternative<ServiceInfo>(parsed)) << file.getFullPathName();
+    return std::holds_alternative<ServiceInfo>(parsed) ? std::get<ServiceInfo>(parsed) : ServiceInfo{};
+}
+
+// A client with one answer, which notes whether it was asked on the message thread.
+struct Answering
+{
+    std::variant<ServiceInfo, ServiceError> answer;
+    std::atomic<int> calls{0};
+    std::atomic<bool> askedOnMessageThread{false};
+    std::atomic<bool> tokenGiven{false};
+    // While false, info() holds its answer (at most two seconds), like a server that is slow to answer.
+    std::atomic<bool> released{true};
+};
+
+class AnsweringClient : public SeparationClient
+{
+public:
+    explicit AnsweringClient(std::shared_ptr<Answering> state) : state(std::move(state)) {}
+    std::variant<ServiceInfo, ServiceError> info() override
+    {
+        state->askedOnMessageThread = juce::MessageManager::existsAndIsCurrentThread();
+        for (int waited = 0; !state->released && waited < 2000; waited += 5)
+            juce::Thread::sleep(5);
+        ++state->calls;
+        return state->answer;
+    }
+    SeparationResult separate(const SeparationJob&, const ProgressFn&, const StopFn&) override { return {}; }
+
+private:
+    std::shared_ptr<Answering> state;
+};
+
+SeparationClientFactory answeringFactory(const std::shared_ptr<Answering>& state)
+{
+    return [state](const ServiceEndpoint& endpoint) {
+        state->tokenGiven = endpoint.token == serverToken;
+        return std::make_unique<AnsweringClient>(state);
+    };
+}
 
 int modeOf(const juce::File& file)
 {
@@ -58,7 +108,10 @@ struct Home
         tiny::write(music, "one");
     }
 
-    SettingsPlace place() const { return {settingsFolderIn(home), {home, {}}}; }
+    SettingsPlace place(SeparationClientFactory makeClient = {}) const
+    {
+        return {settingsFolderIn(home), {home, {}, std::move(makeClient)}};
+    }
 
     Settings saved() const
     {
@@ -245,26 +298,32 @@ TEST(SettingsWindow, TheModelSetIsSavedWithItsCostLine)
     MainWindow window({}, h.index, h.place());
     window.openSettings();
     auto& panel = *window.settingsPanel();
-    EXPECT_TRUE(panel.costText().startsWith("space4: about")) << panel.costText();
+    EXPECT_TRUE(panel.costText().contains("set space4, about 54 GPU s")) << panel.costText();
+    EXPECT_TRUE(panel.costText().contains("Estimate only")) << panel.costText();
     panel.chooseModels("sw4");
     EXPECT_EQ(h.saved().models, "sw4");
-    EXPECT_TRUE(panel.costText().startsWith("sw4: about 18 GPU s")) << panel.costText();
+    EXPECT_TRUE(panel.costText().contains("set sw4, about 18 GPU s")) << panel.costText();
     panel.chooseModels("nonsense");
     EXPECT_EQ(h.saved().models, "sw4");
 }
 
 // The token and model fields were as tall as the row minus a quarter of the WIDTH on each side: thin
 // at the opening size, gone in a full-screen window. They must be as tall as the buttons at any size.
+// The window's size reaches the panel through the scroller (since 13.6h the content is taller than
+// most windows), so the sizes are the scroller's.
 TEST(SettingsWindow, TheFieldsKeepTheHeightOfTheButtonsAtAnyWindowSize)
 {
     Home h;
     MainWindow window({}, h.index, h.place());
     window.openSettings();
     auto& panel = *window.settingsPanel();
-    const auto openingSize = juce::Point<int>(panel.getWidth(), panel.getHeight());
-    for (const auto size : {openingSize, juce::Point<int>(1280, 800), juce::Point<int>(1920, 1080), juce::Point<int>(480, 700)})
+    auto* scroller = panel.findParentComponentOfClass<juce::Viewport>();
+    ASSERT_NE(scroller, nullptr);
+    const auto openingSize = juce::Point<int>(scroller->getWidth(), scroller->getHeight());
+    for (const auto size : {openingSize, juce::Point<int>(648, 594), juce::Point<int>(1280, 800), juce::Point<int>(1920, 1080),
+                            juce::Point<int>(480, 700)})
     {
-        panel.setSize(size.x, size.y);
+        scroller->setSize(size.x, size.y);
         int buttonHeight = 0, fields = 0;
         for (auto* child : panel.getChildren())
             if (dynamic_cast<juce::TextButton*>(child) != nullptr && child->isVisible())
@@ -278,7 +337,8 @@ TEST(SettingsWindow, TheFieldsKeepTheHeightOfTheButtonsAtAnyWindowSize)
                     << "a field is " << child->getHeight() << " px high, the buttons " << buttonHeight << ", at "
                     << size.x << "x" << size.y;
             }
-        EXPECT_EQ(fields, 3); // token id, token secret, model set
+        // provider, address, server token, model set, cost mode, price; Modal token id and secret
+        EXPECT_EQ(fields, 8);
     }
 }
 
@@ -297,25 +357,305 @@ TEST(SettingsWindow, TheContentKeepsItsOpeningWidthInALargeWindow)
             EXPECT_LE(child->getRight(), openingWidth) << "a control reaches x=" << child->getRight();
 }
 
-// Not a check: with A3TUNES_TEST_PICTURES naming a folder, writes the window as a user meets it
-// (one folder, a token found) as settings-window.png there.
-TEST(SettingsWindow, PictureWhenAsked)
+namespace
 {
-    const auto folder = juce::SystemStats::getEnvironmentVariable("A3TUNES_TEST_PICTURES", {});
-    if (folder.isEmpty())
-        GTEST_SKIP() << "A3TUNES_TEST_PICTURES is not set";
-    Home h;
-    MainWindow window({}, h.index, h.place());
-    window.openSettings();
-    auto& panel = *window.settingsPanel();
-    panel.addRoot(h.music);
-    panel.enterToken(testId, testSecret);
-    panel.pressSaveToken();
-    panel.setSize(panel.getWidth(), panel.getHeight());
-    const auto image = panel.createComponentSnapshot(panel.getLocalBounds(), true, 1.0f);
-    const auto out = juce::File(folder).getChildFile("settings-window.png");
+void writePicture(juce::Component& component, const juce::File& out)
+{
+    const auto image = component.createComponentSnapshot(component.getLocalBounds(), true, 1.0f);
     out.deleteFile();
     juce::FileOutputStream stream(out);
     ASSERT_TRUE(stream.openedOk());
     EXPECT_TRUE(juce::PNGImageFormat().writeImageToStream(image, stream));
+}
+} // namespace
+
+// Not a check: with A3TUNES_TEST_PICTURES naming a folder, writes the window as a user meets it
+// there: a folder, a server saved, a token saved (and typed again, unsaved, to show it hidden), a
+// connection checked. settings-window.png is the opening size, -notice.png the first opening with
+// the notice, -full.png the whole content, -1920x1080.png a full-screen window.
+TEST(SettingsWindow, PictureWhenAsked)
+{
+    const auto folder = juce::File(juce::SystemStats::getEnvironmentVariable("A3TUNES_TEST_PICTURES", {}));
+    if (folder == juce::File())
+        GTEST_SKIP() << "A3TUNES_TEST_PICTURES is not set";
+    Home h;
+    auto state = std::make_shared<Answering>();
+    state->answer = fixtureInfo();
+    MainWindow window({}, h.index, h.place(answeringFactory(state)));
+    window.openSettings();
+    auto& panel = *window.settingsPanel();
+    auto* scroller = panel.findParentComponentOfClass<juce::Viewport>();
+    ASSERT_NE(scroller, nullptr);
+    writePicture(*scroller, folder.getChildFile("settings-window-notice.png"));
+
+    panel.pressNoticeOk();
+    panel.addRoot(h.music);
+    panel.enterToken(testId, testSecret);
+    panel.pressSaveToken();
+    panel.enterEndpoint("https://sep.example.org");
+    panel.pressSaveEndpoint();
+    panel.enterSeparationToken(serverToken);
+    panel.pressSaveSeparationToken();
+    panel.pressCheckConnection();
+    ASSERT_TRUE(uitest::pumpUntil([&] { return !panel.checking(); }));
+    panel.enterSeparationToken(serverToken);
+    writePicture(*scroller, folder.getChildFile("settings-window.png"));
+
+    const auto openingWidth = scroller->getWidth();
+    scroller->setSize(openingWidth, panel.naturalHeight());
+    writePicture(*scroller, folder.getChildFile("settings-window-full.png"));
+    scroller->setSize(1920, 1080);
+    writePicture(*scroller, folder.getChildFile("settings-window-1920x1080.png"));
+    panel.enterSeparationToken({});
+}
+
+TEST(SettingsWindow, TheNoticeIsShownOnceAndRemembered)
+{
+    Home h;
+    {
+        MainWindow window({}, h.index, h.place());
+        window.openSettings();
+        auto& panel = *window.settingsPanel();
+        EXPECT_TRUE(panel.noticeShown());
+        const auto text = allText(panel);
+        for (const auto* part : {"A³ does not receive it", "non-commercial", "Estimate only", "OK, understood"})
+            EXPECT_TRUE(text.contains(juce::CharPointer_UTF8(part))) << part;
+        const auto heightWithNotice = panel.naturalHeight();
+        panel.pressNoticeOk();
+        EXPECT_FALSE(panel.noticeShown());
+        EXPECT_TRUE(h.saved().separationNoticeSeen) << "saved at once";
+        EXPECT_LT(panel.naturalHeight(), heightWithNotice);
+        for (auto* child : panel.getChildren())
+            if (auto* button = dynamic_cast<juce::Button*>(child); button != nullptr && button->getButtonText().startsWith("OK"))
+                EXPECT_FALSE(button->isVisible());
+    }
+    MainWindow again({}, h.index, h.place());
+    again.openSettings();
+    EXPECT_FALSE(again.settingsPanel()->noticeShown()) << "never shown again after it was acknowledged";
+}
+
+TEST(SettingsWindow, TheServerAddressGoesToTheFileTheCliReads)
+{
+    Home h;
+    MainWindow window({}, h.index, h.place());
+    window.openSettings();
+    auto& panel = *window.settingsPanel();
+    EXPECT_TRUE(panel.endpointStatus().contains("No server set")) << panel.endpointStatus();
+    EXPECT_TRUE(panel.privacyShown().contains(juce::CharPointer_UTF8("A³ does not receive it")));
+
+    panel.enterEndpoint("sep.example.org/");
+    panel.pressSaveEndpoint();
+    juce::String problem;
+    EXPECT_EQ(readSeparationEndpoint(h.home, problem).value_or(problem), "https://sep.example.org");
+    EXPECT_EQ(panel.endpointFieldText(), "https://sep.example.org");
+    EXPECT_FALSE(h.settingsFile.loadFileAsString().contains("sep.example.org")) << "one place for the address";
+
+    panel.enterEndpoint("http://192.168.1.20:8000");
+    panel.pressSaveEndpoint();
+    EXPECT_EQ(readSeparationEndpoint(h.home, problem).value_or(problem), "http://192.168.1.20:8000");
+    EXPECT_TRUE(panel.endpointStatus().contains("unencrypted")) << panel.endpointStatus();
+
+    panel.enterEndpoint("http://203.0.113.7:8000");
+    panel.pressSaveEndpoint();
+    EXPECT_EQ(readSeparationEndpoint(h.home, problem).value_or(problem), "http://192.168.1.20:8000") << "kept";
+    EXPECT_TRUE(panel.endpointStatus().contains("Not saved")) << panel.endpointStatus();
+
+    MainWindow again({}, h.index, h.place());
+    again.openSettings();
+    EXPECT_EQ(again.settingsPanel()->endpointFieldText(), "http://192.168.1.20:8000");
+}
+
+TEST(SettingsWindow, TheServerTokenIsSavedOwnerOnlyAndNeverShown)
+{
+    Home h;
+    juce::StringArray statusLog;
+    auto state = std::make_shared<Answering>();
+    state->answer = fixtureInfo();
+    MainWindow window({}, h.index, h.place(answeringFactory(state)));
+    window.onStatus = [&statusLog](const juce::String& text) { statusLog.add(text); };
+    window.openSettings();
+    auto& panel = *window.settingsPanel();
+    EXPECT_TRUE(panel.separationTokenFieldHides());
+    EXPECT_TRUE(panel.separationTokenStatus().contains("not set")) << panel.separationTokenStatus();
+
+    panel.enterSeparationToken("  " + serverToken + "  ");
+    panel.pressSaveSeparationToken();
+    const auto file = separationTokenFile(h.home);
+    ASSERT_TRUE(file.existsAsFile()) << panel.note();
+    EXPECT_EQ(modeOf(file), 0600);
+    EXPECT_EQ(modeOf(file.getParentDirectory()), 0700);
+    juce::String problem;
+    const auto token = readSeparationToken({}, h.home, problem);
+    ASSERT_TRUE(token.has_value()) << problem;
+    EXPECT_EQ(token->value, serverToken);
+    EXPECT_TRUE(panel.separationTokenFieldText().isEmpty());
+    EXPECT_TRUE(panel.separationTokenStatus().contains("found via token file")) << panel.separationTokenStatus();
+
+    panel.enterEndpoint("https://sep.example.org");
+    panel.pressSaveEndpoint();
+    panel.pressCheckConnection();
+    ASSERT_TRUE(uitest::pumpUntil([&] { return !panel.checking(); }));
+    EXPECT_TRUE(state->tokenGiven) << "the client gets the saved token";
+    const auto everything = allText(panel) + statusLog.joinIntoString("\n") + window.status()
+                            + h.settingsFile.loadFileAsString();
+    EXPECT_FALSE(everything.contains(serverToken)) << "the server token is shown or stored outside separation.token";
+
+    panel.enterSeparationToken("bad token with spaces");
+    panel.pressSaveSeparationToken();
+    EXPECT_TRUE(panel.separationTokenFieldText().isEmpty()) << "cleared even when refused";
+    EXPECT_FALSE(allText(panel).contains("bad token with spaces"));
+    EXPECT_EQ(readSeparationToken({}, h.home, problem)->value, serverToken) << "the refused value is not saved";
+}
+
+TEST(SettingsWindow, CheckConnectionAsksOffTheMessageThreadAndShowsTheServer)
+{
+    Home h;
+    auto state = std::make_shared<Answering>();
+    state->answer = fixtureInfo();
+    MainWindow window({}, h.index, h.place(answeringFactory(state)));
+    window.openSettings();
+    auto& panel = *window.settingsPanel();
+    panel.enterEndpoint("https://sep.example.org");
+    panel.pressSaveEndpoint();
+    panel.enterSeparationToken(serverToken);
+    panel.pressSaveSeparationToken();
+
+    state->released = false;
+    panel.pressCheckConnection();
+    EXPECT_TRUE(panel.checking()) << "pressing returns while the server has not answered yet";
+    EXPECT_EQ(state->calls.load(), 0) << "the press did not wait for the server's answer";
+    EXPECT_TRUE(panel.checkText().startsWith("Checking")) << panel.checkText();
+    state->released = true;
+    ASSERT_TRUE(uitest::pumpUntil([&] { return !panel.checking(); }));
+    EXPECT_EQ(state->calls.load(), 1);
+    EXPECT_FALSE(state->askedOnMessageThread) << "the server is asked on a thread of its own";
+    for (const auto* part : {"Connected", "03.4", "NVIDIA A10", "8 model sets", "space4 weights ready"})
+        EXPECT_TRUE(panel.checkText().contains(part)) << part << " in " << panel.checkText();
+    EXPECT_TRUE(panel.modelSetChoices().contains("space4polar")) << "the server's sets are offered";
+    EXPECT_EQ(panel.modelSetChoices()[0], "space4") << "its default first";
+    EXPECT_TRUE(panel.licenceText().contains("mdx23c_drumsep_6stem: cc-by-nc-sa-4.0")) << panel.licenceText();
+    EXPECT_EQ(h.saved().checkedEndpoint, "https://sep.example.org");
+    EXPECT_EQ(h.saved().knownSets.size(), 8u);
+
+    panel.chooseModels("space4polar");
+    EXPECT_EQ(h.saved().models, "space4polar");
+    MainWindow again({}, h.index, h.place());
+    again.openSettings();
+    EXPECT_TRUE(again.settingsPanel()->modelSetChoices().contains("space4polar")) << "offered without asking again";
+}
+
+TEST(SettingsWindow, CheckConnectionWithoutServerOrTokenSaysWhyAndAsksNothing)
+{
+    Home h;
+    auto state = std::make_shared<Answering>();
+    state->answer = fixtureInfo();
+    MainWindow window({}, h.index, h.place(answeringFactory(state)));
+    window.openSettings();
+    auto& panel = *window.settingsPanel();
+    panel.pressCheckConnection();
+    EXPECT_FALSE(panel.checking());
+    EXPECT_TRUE(panel.checkText().contains("Not checked")) << panel.checkText();
+    panel.enterEndpoint("https://sep.example.org");
+    panel.pressSaveEndpoint();
+    panel.pressCheckConnection();
+    EXPECT_TRUE(panel.checkText().contains("token")) << panel.checkText();
+    uitest::pumpFor(50);
+    EXPECT_EQ(state->calls.load(), 0);
+}
+
+TEST(SettingsWindow, ARejectedTokenIsSaidPlainlyAndNeverEchoed)
+{
+    Home h;
+    auto state = std::make_shared<Answering>();
+    state->answer = ServiceError{"unauthorized", "token " + serverToken + " is wrong", false, 401};
+    MainWindow window({}, h.index, h.place(answeringFactory(state)));
+    window.openSettings();
+    auto& panel = *window.settingsPanel();
+    panel.enterEndpoint("https://sep.example.org");
+    panel.pressSaveEndpoint();
+    panel.enterSeparationToken(serverToken);
+    panel.pressSaveSeparationToken();
+    panel.pressCheckConnection();
+    ASSERT_TRUE(uitest::pumpUntil([&] { return !panel.checking(); }));
+    EXPECT_TRUE(panel.checkText().contains("rejected the token")) << panel.checkText();
+    EXPECT_FALSE(allText(panel).contains(serverToken));
+    EXPECT_TRUE(h.saved().knownSets.empty()) << "a failed check remembers nothing";
+}
+
+TEST(SettingsWindow, ClosingTheWindowWhileACheckRunsIsSafe)
+{
+    Home h;
+    auto state = std::make_shared<Answering>();
+    state->answer = fixtureInfo();
+    {
+        MainWindow window({}, h.index, h.place(answeringFactory(state)));
+        window.openSettings();
+        auto& panel = *window.settingsPanel();
+        panel.enterEndpoint("https://sep.example.org");
+        panel.pressSaveEndpoint();
+        panel.enterSeparationToken(serverToken);
+        panel.pressSaveSeparationToken();
+        panel.pressCheckConnection();
+    }
+    ASSERT_TRUE(uitest::pumpUntil([&] { return state->calls.load() == 1; }));
+    uitest::pumpFor(50); // the answer arrives for a panel that is gone
+}
+
+TEST(SettingsWindow, TheProviderFillsTheCostPresetAndThePriceIsChecked)
+{
+    Home h;
+    MainWindow window({}, h.index, h.place());
+    window.openSettings();
+    auto& panel = *window.settingsPanel();
+    EXPECT_FALSE(panel.priceFieldEnabled());
+    panel.chooseProvider(SeparationProvider::modal);
+    EXPECT_EQ(h.saved().provider, SeparationProvider::modal);
+    EXPECT_TRUE(panel.priceFieldEnabled());
+    EXPECT_EQ(panel.priceFieldText(), "0.000306");
+    EXPECT_TRUE(panel.costText().contains("about $0.02")) << panel.costText();
+    EXPECT_TRUE(panel.costText().contains("upload")) << panel.costText();
+    EXPECT_TRUE(panel.privacyShown().contains("Modal stores"));
+
+    panel.enterPrice("0.0005");
+    EXPECT_DOUBLE_EQ(h.saved().usdPerGpuSecond, 0.0005);
+    for (const auto* bad : {"abc", "0", "2", "0.1.2", ""})
+    {
+        panel.enterPrice(bad);
+        EXPECT_DOUBLE_EQ(h.saved().usdPerGpuSecond, 0.0005) << bad;
+    }
+    EXPECT_EQ(panel.priceFieldText(), "0.0005") << "the field shows what is saved";
+
+    panel.chooseCostMode(CostModel::Mode::none);
+    EXPECT_EQ(h.saved().costMode, CostModel::Mode::none);
+    EXPECT_FALSE(panel.costText().contains("$")) << panel.costText();
+    panel.chooseProvider(SeparationProvider::ownServer);
+    EXPECT_FALSE(panel.priceFieldEnabled());
+}
+
+// The content is taller than many screens: the window scrolls it, and at any window size the whole
+// content is reachable and nothing reaches past the content's width.
+TEST(SettingsWindow, TheWindowScrollsTheWholeContentAtAnySize)
+{
+    Home h;
+    MainWindow window({}, h.index, h.place());
+    window.openSettings();
+    auto& panel = *window.settingsPanel();
+    auto* scroller = panel.findParentComponentOfClass<juce::Viewport>();
+    ASSERT_NE(scroller, nullptr);
+    const auto openingWidth = panel.getWidth();
+    for (const auto size : {juce::Point<int>(scroller->getWidth(), scroller->getHeight()), juce::Point<int>(648, 594),
+                            juce::Point<int>(1280, 800), juce::Point<int>(1920, 1080), juce::Point<int>(480, 700)})
+    {
+        scroller->setSize(size.x, size.y);
+        EXPECT_GE(panel.getHeight(), panel.naturalHeight()) << size.x << "x" << size.y;
+        EXPECT_LE(panel.getWidth(), size.x) << "no sideways scrolling";
+        for (auto* child : panel.getChildren())
+            if (child->isVisible() && !child->getBounds().isEmpty())
+            {
+                EXPECT_LE(child->getBottom(), panel.getHeight()) << "below the content at " << size.x << "x" << size.y;
+                EXPECT_LE(child->getRight(), openingWidth) << "past the content's width";
+            }
+        if (panel.naturalHeight() > size.y)
+            EXPECT_TRUE(scroller->isVerticalScrollBarShown()) << size.x << "x" << size.y;
+    }
 }

@@ -442,7 +442,7 @@ public:
             auto& panel = settingsWindow->panel();
             panel.onRootsChanged = [this] { rootsChanged(); };
             panel.onRescan = [this] { startScan(); };
-            settingsWindow->centreAroundComponent(&owner, panel.getWidth(), panel.getHeight());
+            settingsWindow->centreAroundComponent(&owner, settingsWindow->getWidth(), settingsWindow->getHeight());
         }
         settingsWindow->panel().refreshTokenStatus();
         if (owner.isOnDesktop())

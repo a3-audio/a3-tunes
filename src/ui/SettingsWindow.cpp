@@ -3,9 +3,14 @@
 #include "SettingsWindow.h"
 
 #include "Palette.h"
+#include "SeparationSettings.h"
 
 #include <ModalToken.h>
-#include <Separator.h>
+#include <SeparationToken.h>
+
+#include <algorithm>
+#include <iterator>
+#include <thread>
 
 namespace
 {
@@ -16,8 +21,16 @@ constexpr float fieldInsetPerRow = 0.0625f; // of a row, above and below a field
 constexpr float rowHeightPerFont = 1.9f;  // of the default font's height
 constexpr float captionShare = 0.28f;     // of the width: the captions left of the fields
 constexpr int listRows = 5;               // the folder list's height in rows
-constexpr int panelRows = 22;             // the whole panel's height in rows, for the window
-constexpr int panelWidthInRows = 24;      // its width, in the same rows
+constexpr int openingRows = 26;           // the window's height at opening, in rows; the rest scrolls
+constexpr int panelWidthInRows = 24;      // the content's width, in the same rows
+// Rows of the texts that wrap; at the opening width each holds its longest text.
+constexpr int noticeRows = 6;
+constexpr int privacyRows = 3;
+constexpr int checkRows = 2;
+constexpr int licenceRows = 4;
+constexpr int costRows = 2;
+
+const juce::String secretBullet = juce::String::charToString((juce::juce_wchar)0x2022);
 
 int rowHeight()
 {
@@ -33,6 +46,41 @@ void styleHeading(juce::Label& label)
 {
     label.setColour(juce::Label::textColourId, palette::text);
     label.setFont(juce::FontOptions().withStyle("Bold"));
+}
+
+void styleWrapped(juce::Label& label, juce::Colour colour)
+{
+    label.setColour(juce::Label::textColourId, colour);
+    label.setJustificationType(juce::Justification::topLeft);
+    label.setMinimumHorizontalScale(1.0f);
+}
+
+void styleField(juce::TextEditor& field)
+{
+    field.setColour(juce::TextEditor::backgroundColourId, palette::background);
+    field.setColour(juce::TextEditor::textColourId, palette::text);
+    field.setColour(juce::TextEditor::outlineColourId, palette::outline);
+}
+
+constexpr std::array<SeparationProvider, 3> providers{SeparationProvider::ownServer, SeparationProvider::modal,
+                                                      SeparationProvider::gpuHost};
+
+int providerId(SeparationProvider provider)
+{
+    return (int)std::distance(providers.begin(), std::find(providers.begin(), providers.end(), provider)) + 1;
+}
+
+constexpr int costNoneId = 1, costPerGpuSecondId = 2;
+
+// "0.000306": the price as typed back into its field, without trailing zeros.
+juce::String priceText(double usd)
+{
+    if (usd <= 0)
+        return {};
+    auto text = juce::String(usd, 9);
+    while (text.endsWithChar('0'))
+        text = text.dropLastCharacters(1);
+    return text.trimCharactersAtEnd(".");
 }
 } // namespace
 
@@ -65,20 +113,34 @@ private:
 SettingsPanel::SettingsPanel(SettingsStore& store, TokenPlace place)
     : store(store), place(std::move(place)), roots(std::make_unique<Roots>(store))
 {
-    for (auto* heading : {&libraryHeading, &separationHeading, &previewHeading})
+    for (auto* heading : {&libraryHeading, &separationHeading, &previewHeading, &oldPathHeading})
     {
         styleHeading(*heading);
         addAndMakeVisible(heading);
     }
-    for (auto* caption : {&idCaption, &secretCaption, &modelsCaption, &modeCaption, &costLabel, &noteLabel})
+    for (auto* caption : {&idCaption, &secretCaption, &modelsCaption, &modeCaption, &noteLabel, &providerCaption,
+                          &endpointCaption, &separationTokenCaption, &costCaption})
     {
         styleCaption(*caption);
         addAndMakeVisible(caption);
     }
+    for (auto* wrapped : {&privacyLabel, &licenceLabel, &costLabel})
+    {
+        styleWrapped(*wrapped, palette::textDim);
+        addAndMakeVisible(wrapped);
+    }
+    for (auto* wrapped : {&noticeLabel, &checkLabel})
+    {
+        styleWrapped(*wrapped, palette::text);
+        addAndMakeVisible(wrapped);
+    }
     storeProblem.setColour(juce::Label::textColourId, palette::selected);
     addAndMakeVisible(storeProblem);
-    tokenLabel.setColour(juce::Label::textColourId, palette::text);
-    addAndMakeVisible(tokenLabel);
+    for (auto* status : {&tokenLabel, &separationTokenLabel, &endpointStatusLabel})
+    {
+        status->setColour(juce::Label::textColourId, palette::text);
+        addAndMakeVisible(status);
+    }
 
     rootList.setModel(roots.get());
     rootList.setColour(juce::ListBox::backgroundColourId, palette::background);
@@ -88,27 +150,49 @@ SettingsPanel::SettingsPanel(SettingsStore& store, TokenPlace place)
     addButton.onClick = [this] { pressAddFolder(); };
     removeButton.onClick = [this] { pressRemove(); };
     rescanButton.onClick = [this] { pressRescan(); };
-    for (auto* button : {&addButton, &removeButton, &rescanButton, &saveTokenButton})
+    noticeOkButton.onClick = [this] { pressNoticeOk(); };
+    saveEndpointButton.onClick = [this] { pressSaveEndpoint(); };
+    saveSeparationTokenButton.onClick = [this] { pressSaveSeparationToken(); };
+    checkButton.onClick = [this] { pressCheckConnection(); };
+    for (auto* button : {&addButton, &removeButton, &rescanButton, &saveTokenButton, &noticeOkButton,
+                         &saveEndpointButton, &saveSeparationTokenButton, &checkButton})
         addAndMakeVisible(button);
 
-    // The secret is hidden as it is typed; neither field is ever filled from a stored token.
-    secretField.setPasswordCharacter((juce::juce_wchar)0x2022);
-    for (auto* field : {&idField, &secretField})
+    // Secrets are hidden as they are typed; no field is ever filled from a stored token.
+    secretField.setPasswordCharacter(secretBullet[0]);
+    separationTokenField.setPasswordCharacter(secretBullet[0]);
+    for (auto* field : {&idField, &secretField, &endpointField, &separationTokenField, &priceField})
     {
-        field->setColour(juce::TextEditor::backgroundColourId, palette::background);
-        field->setColour(juce::TextEditor::textColourId, palette::text);
-        field->setColour(juce::TextEditor::outlineColourId, palette::outline);
+        styleField(*field);
         addAndMakeVisible(field);
     }
     idField.setTextToShowWhenEmpty("paste the token id (ak-...)", palette::textDim);
     secretField.setTextToShowWhenEmpty("paste the token secret (as-...)", palette::textDim);
+    separationTokenField.setTextToShowWhenEmpty("paste the token the server was started with", palette::textDim);
+    priceField.setTextToShowWhenEmpty("USD per GPU second", palette::textDim);
+    priceField.setInputRestrictions(12, "0123456789.");
     saveTokenButton.onClick = [this] { pressSaveToken(); };
+    endpointField.onReturnKey = [this] { pressSaveEndpoint(); };
+    separationTokenField.onReturnKey = [this] { pressSaveSeparationToken(); };
+    priceField.onReturnKey = [this] { enterPrice(priceField.getText()); };
+    priceField.onFocusLost = [this] { enterPrice(priceField.getText()); };
 
-    const auto sets = modelSetNames();
-    for (int i = 0; i < sets.size(); ++i)
-        modelsBox.addItem(sets[i], i + 1);
+    for (auto provider : providers)
+        providerBox.addItem(providerName(provider), providerId(provider));
+    providerBox.onChange = [this] {
+        const auto index = providerBox.getSelectedId() - 1;
+        if (juce::isPositiveAndBelow(index, (int)providers.size()))
+            chooseProvider(providers[(size_t)index]);
+    };
+    costModeBox.addItem("GPU time only", costNoneId);
+    costModeBox.addItem("Price per GPU second (USD)", costPerGpuSecondId);
+    costModeBox.onChange = [this] {
+        chooseCostMode(costModeBox.getSelectedId() == costPerGpuSecondId ? CostModel::Mode::perGpuSecond
+                                                                         : CostModel::Mode::none);
+    };
     modelsBox.onChange = [this] { chooseModels(modelsBox.getText()); };
-    addAndMakeVisible(modelsBox);
+    for (auto* box : {&providerBox, &modelsBox, &costModeBox})
+        addAndMakeVisible(box);
 
     previewOnToggle.setColour(juce::ToggleButton::textColourId, palette::text);
     previewOnToggle.onClick = [this] { setPreviewOnAtStart(previewOnToggle.getToggleState()); };
@@ -123,9 +207,17 @@ SettingsPanel::SettingsPanel(SettingsStore& store, TokenPlace place)
     fullButton.onClick = [this] { choosePreviewMode(PreviewMode::full); };
     deckButton.onClick = [this] { choosePreviewMode(PreviewMode::deck); };
 
+    // The constructor's `place` was moved into the member; read the member.
+    const auto& home = this->place.home;
+    juce::String problem;
+    storedEndpoint = readSeparationEndpoint(home, problem).value_or(juce::String());
+    endpointField.setText(storedEndpoint, juce::dontSendNotification);
+    showEndpoint(storedEndpoint.isNotEmpty() || separationEndpointFile(home).exists() || home == juce::File()
+                     ? problem
+                     : juce::String("No server set: enter its address and press Save"));
     showStore();
     refreshTokenStatus();
-    setSize(rowHeight() * panelWidthInRows, rowHeight() * panelRows);
+    setSize(rowHeight() * panelWidthInRows, naturalHeight());
 }
 
 SettingsPanel::~SettingsPanel()
@@ -139,22 +231,62 @@ void SettingsPanel::showStore()
     storeProblem.setText(store.problem(), juce::dontSendNotification);
     rootList.updateContent();
     rootList.repaint();
-    modelsBox.setText(settings.models, juce::dontSendNotification);
     previewOnToggle.setToggleState(settings.previewOn, juce::dontSendNotification);
     (settings.previewMode == PreviewMode::deck ? deckButton : fullButton).setToggleState(true, juce::dontSendNotification);
-    showCost();
+    showSeparation();
 }
 
-void SettingsPanel::showCost()
+void SettingsPanel::showSeparation()
 {
-    const auto cost = costFor(60.0, store.get().models);
-    costLabel.setText(cost ? describeCostPerMinute(*cost) : juce::String(), juce::dontSendNotification);
+    const auto& settings = store.get();
+    noticeLabel.setText(separationNoticeText(settings.provider), juce::dontSendNotification);
+    providerBox.setSelectedId(providerId(settings.provider), juce::dontSendNotification);
+    endpointField.setTextToShowWhenEmpty(endpointHint(settings.provider), palette::textDim);
+    privacyLabel.setText(privacyText(settings.provider), juce::dontSendNotification);
+
+    modelsBox.clear(juce::dontSendNotification);
+    const auto sets = offeredModelSets(settings, storedEndpoint);
+    for (int i = 0; i < sets.size(); ++i)
+        modelsBox.addItem(sets[i], i + 1);
+    modelsBox.setText(settings.models, juce::dontSendNotification);
+    licenceLabel.setText(licenceLine(settings, storedEndpoint), juce::dontSendNotification);
+
+    const bool priced = settings.costMode == CostModel::Mode::perGpuSecond;
+    costModeBox.setSelectedId(priced ? costPerGpuSecondId : costNoneId, juce::dontSendNotification);
+    priceField.setEnabled(priced);
+    if (!priceField.hasKeyboardFocus(false))
+        priceField.setText(priceText(settings.usdPerGpuSecond), juce::dontSendNotification);
+    costLabel.setText(costLine(settings, storedEndpoint), juce::dontSendNotification);
+}
+
+void SettingsPanel::showEndpoint(const juce::String& status)
+{
+    auto text = status;
+    if (text.isEmpty() && storedEndpoint.isNotEmpty())
+        text = "Saved: " + storedEndpoint;
+    const bool plain = isPlainHttpEndpoint(storedEndpoint);
+    if (plain && status.isEmpty())
+        text << " (" << plainHttpWarning << ")";
+    endpointStatusLabel.setText(text, juce::dontSendNotification);
+    endpointStatusLabel.setColour(juce::Label::textColourId, plain || status.isNotEmpty() ? palette::selected : palette::text);
 }
 
 void SettingsPanel::say(const juce::String& text)
 {
     noteLabel.setText(text, juce::dontSendNotification);
+    const bool problemLineChanged = storeProblem.getText().isEmpty() != store.problem().isEmpty();
     storeProblem.setText(store.problem(), juce::dontSendNotification);
+    if (problemLineChanged)
+        naturalHeightChanged();
+}
+
+void SettingsPanel::naturalHeightChanged()
+{
+    if (onNaturalHeightChanged)
+        onNaturalHeightChanged();
+    else
+        setSize(getWidth(), naturalHeight());
+    resized();
 }
 
 void SettingsPanel::pressAddFolder()
@@ -232,7 +364,7 @@ void SettingsPanel::pressSaveToken()
 
 void SettingsPanel::chooseModels(const juce::String& set)
 {
-    if (!checkpointRunsFor(set))
+    if (!offeredModelSets(store.get(), storedEndpoint).contains(set))
         return say("Unknown model set " + set);
     store.update([&set](Settings& s) { s.models = set; });
     showStore();
@@ -251,6 +383,129 @@ void SettingsPanel::choosePreviewMode(PreviewMode mode)
     store.update([mode](Settings& s) { s.previewMode = mode; });
     showStore();
     say(juce::String("The preview starts in ") + (mode == PreviewMode::deck ? "DECK" : "FULL") + " at the next start");
+}
+
+void SettingsPanel::chooseProvider(SeparationProvider provider)
+{
+    store.update([provider](Settings& s) { applyProvider(s, provider); });
+    showStore();
+    say("The server runs on: " + providerName(provider));
+}
+
+void SettingsPanel::enterEndpoint(const juce::String& text)
+{
+    endpointField.setText(text, juce::dontSendNotification);
+}
+
+void SettingsPanel::pressSaveEndpoint()
+{
+    juce::String stored, problem;
+    if (!saveSeparationEndpoint(place.home, endpointField.getText(), stored, problem))
+    {
+        showEndpoint("Not saved: " + problem);
+        return say("Server address not saved: " + problem);
+    }
+    storedEndpoint = stored;
+    endpointField.setText(stored, juce::dontSendNotification);
+    showEndpoint({});
+    showStore();
+    say("Server address saved to ~/.config/a3-tunes/separation.endpoint");
+}
+
+void SettingsPanel::enterSeparationToken(const juce::String& value)
+{
+    separationTokenField.setText(value, juce::dontSendNotification);
+}
+
+void SettingsPanel::pressSaveSeparationToken()
+{
+    const auto value = separationTokenField.getText().trim();
+    // The token never stays in the window, saved or not.
+    separationTokenField.clear();
+    if (value.isEmpty())
+        return say("Paste the server token first; nothing saved");
+    if (place.home == juce::File())
+        return say("No home folder: the token cannot be saved; nothing saved");
+    juce::String problem;
+    if (!saveSeparationToken(place.home, {value}, problem))
+        return say("Server token not saved: " + problem); // names files and rules, never the value
+    refreshTokenStatus();
+    say("Server token saved to ~/.config/a3-tunes/separation.token (readable by you only)");
+}
+
+void SettingsPanel::pressCheckConnection()
+{
+    if (checkRunning)
+        return;
+    juce::String problem;
+    const auto endpoint = resolveSeparationEndpoint({}, place.environment, place.home, problem);
+    if (!endpoint)
+    {
+        checkLabel.setText("Not checked: " + problem, juce::dontSendNotification);
+        return;
+    }
+    checkRunning = true;
+    checkButton.setEnabled(false);
+    checkLabel.setText("Checking " + endpoint->toString() + " ...", juce::dontSendNotification);
+
+    // Up to 30 s to connect and 120 s to answer: never on the message thread. The thread owns its
+    // copies; the answer comes back through the message queue to a panel that may be gone by then.
+    auto makeClient = place.makeClient ? place.makeClient : SeparationClientFactory(makeHttpSeparationClient);
+    juce::Component::SafePointer<SettingsPanel> self(this);
+    std::thread([makeClient, asked = *endpoint, self] {
+        const auto answer = makeClient(asked)->info();
+        juce::MessageManager::callAsync([self, asked, answer] {
+            if (auto* panel = self.getComponent())
+                panel->checkFinished(asked.baseUrl, asked.token, answer);
+        });
+    }).detach();
+}
+
+void SettingsPanel::checkFinished(const juce::String& endpoint, const juce::String& token,
+                                  const std::variant<ServiceInfo, ServiceError>& answer)
+{
+    checkRunning = false;
+    checkButton.setEnabled(true);
+    if (const auto* error = std::get_if<ServiceError>(&answer))
+    {
+        checkLabel.setText(describeCheckFailure(*error, token), juce::dontSendNotification);
+        return;
+    }
+    const auto& info = std::get<ServiceInfo>(answer);
+    store.update([&](Settings& s) { rememberCheck(s, endpoint, info); });
+    showStore();
+    checkLabel.setText(describeCheckSuccess(info, store.get().models), juce::dontSendNotification);
+}
+
+void SettingsPanel::chooseCostMode(CostModel::Mode mode)
+{
+    store.update([mode](Settings& s) { s.costMode = mode; });
+    showStore();
+    say(mode == CostModel::Mode::none ? "Cost: GPU time only" : "Cost: priced per GPU second");
+}
+
+void SettingsPanel::enterPrice(const juce::String& text)
+{
+    priceField.setText(text, juce::dontSendNotification);
+    const auto trimmed = text.trim();
+    const auto usd = trimmed.getDoubleValue();
+    const bool number = trimmed.containsOnly("0123456789.") && trimmed.containsAnyOf("123456789")
+                        && trimmed.indexOfChar('.') == trimmed.lastIndexOfChar('.');
+    if (!number || usd <= 0 || usd > 1)
+    {
+        showSeparation();
+        return say("A price per GPU second is a number like 0.000306 (USD); not saved");
+    }
+    store.update([usd](Settings& s) { s.usdPerGpuSecond = usd; });
+    showSeparation();
+    say("Price saved: $" + priceText(usd) + " per GPU second");
+}
+
+void SettingsPanel::pressNoticeOk()
+{
+    store.update([](Settings& s) { s.separationNoticeSeen = true; });
+    showStore();
+    naturalHeightChanged();
 }
 
 int SettingsPanel::rootCount() const
@@ -293,11 +548,81 @@ juce::String SettingsPanel::secretFieldText() const
     return secretField.getText();
 }
 
+bool SettingsPanel::noticeShown() const
+{
+    return separationNoticeDue(store.get());
+}
+
+juce::String SettingsPanel::endpointFieldText() const
+{
+    return endpointField.getText();
+}
+
+juce::String SettingsPanel::endpointStatus() const
+{
+    return endpointStatusLabel.getText();
+}
+
+juce::String SettingsPanel::privacyShown() const
+{
+    return privacyLabel.getText();
+}
+
+juce::String SettingsPanel::separationTokenStatus() const
+{
+    return separationTokenLabel.getText();
+}
+
+juce::String SettingsPanel::separationTokenFieldText() const
+{
+    return separationTokenField.getText();
+}
+
+bool SettingsPanel::separationTokenFieldHides() const
+{
+    return separationTokenField.getPasswordCharacter() != 0;
+}
+
+juce::String SettingsPanel::checkText() const
+{
+    return checkLabel.getText();
+}
+
+juce::String SettingsPanel::licenceText() const
+{
+    return licenceLabel.getText();
+}
+
+juce::StringArray SettingsPanel::modelSetChoices() const
+{
+    juce::StringArray choices;
+    for (int i = 0; i < modelsBox.getNumItems(); ++i)
+        choices.add(modelsBox.getItemText(i));
+    return choices;
+}
+
+juce::String SettingsPanel::priceFieldText() const
+{
+    return priceField.getText();
+}
+
+bool SettingsPanel::priceFieldEnabled() const
+{
+    return priceField.isEnabled();
+}
+
 void SettingsPanel::refreshTokenStatus()
 {
     juce::String problem;
     const auto source = tokenSource(place.environment, place.home, problem);
     tokenLabel.setText("Modal token: " + describeTokenSource(source, problem), juce::dontSendNotification);
+    juce::String separationProblem;
+    const auto separationSource = separationTokenSource(place.environment, place.home, separationProblem);
+    // Nothing stored and nothing in the environment: say what to do here, not the CLI's command.
+    const bool neverSet = separationSource == SeparationTokenSource::missing && !separationTokenFile(place.home).exists();
+    separationTokenLabel.setText(neverSet ? juce::String("Server token: not set; paste it below and press Save token")
+                                          : "Server token: " + describeSeparationTokenSource(separationSource, separationProblem),
+                                 juce::dontSendNotification);
 }
 
 void SettingsPanel::paint(juce::Graphics& g)
@@ -305,59 +630,166 @@ void SettingsPanel::paint(juce::Graphics& g)
     g.fillAll(palette::panel);
 }
 
-void SettingsPanel::resized()
+// The content top to bottom, one entry per line; resized() places them and naturalHeight() adds
+// them up, so the two never disagree.
+std::vector<SettingsPanel::Line> SettingsPanel::lines()
 {
     const auto row = rowHeight();
     const auto margin = juce::roundToInt((float)row * marginPerRow);
     const auto fieldInset = (int)((float)row * fieldInsetPerRow);
-    // The content keeps the width it was designed for: a full-screen window adds room, not wider fields.
-    auto area = getLocalBounds().withWidth(std::min(getWidth(), row * panelWidthInRows)).reduced(margin);
-    const auto line = [&area, row] { return area.removeFromTop(row); };
-    const auto captioned = [&](juce::Label& caption) {
-        auto r = line();
-        caption.setBounds(r.removeFromLeft(juce::roundToInt((float)r.getWidth() * captionShare)));
-        return r;
+    const auto gap = [](int height) { return Line{height, [](juce::Rectangle<int>) {}}; };
+    // The lambdas keep pointers to the panel's own members, which outlive every Line.
+    const auto one = [row](juce::Component& c) { return Line{row, [p = &c](juce::Rectangle<int> r) { p->setBounds(r); }}; };
+    const auto rows = [row](juce::Component& c, int count) {
+        return Line{row * count, [p = &c](juce::Rectangle<int> r) { p->setBounds(r); }};
     };
-    const auto buttonsIn = [margin](juce::Rectangle<int> r, std::initializer_list<juce::Button*> buttons) {
-        const auto width = (r.getWidth() - margin * ((int)buttons.size() - 1)) / (int)buttons.size();
-        for (auto* button : buttons)
-        {
-            button->setBounds(r.removeFromLeft(width));
-            r.removeFromLeft(margin);
-        }
+    const auto captioned = [row](juce::Label& caption, std::function<void(juce::Rectangle<int>)> rest) {
+        return Line{row, [p = &caption, rest](juce::Rectangle<int> r) {
+                        p->setBounds(r.removeFromLeft(juce::roundToInt((float)r.getWidth() * captionShare)));
+                        rest(r);
+                    }};
+    };
+    const auto field = [fieldInset](juce::Component& c) {
+        return [p = &c, fieldInset](juce::Rectangle<int> r) { p->setBounds(r.reduced(0, fieldInset)); };
+    };
+    // A field with a button at its right end, a third of the row wide.
+    const auto fieldAndButton = [fieldInset, margin](juce::Component& f, juce::Button& b) {
+        return [pf = &f, pb = &b, fieldInset, margin](juce::Rectangle<int> r) {
+            pb->setBounds(r.removeFromRight(r.getWidth() / 3));
+            r.removeFromRight(margin / 2);
+            pf->setBounds(r.reduced(0, fieldInset));
+        };
+    };
+    // Copied into a vector: an initializer_list's array would be gone when the line is placed.
+    const auto buttonsIn = [margin](std::initializer_list<juce::Button*> list) {
+        return [margin, buttons = std::vector<juce::Button*>(list)](juce::Rectangle<int> r) {
+            const auto width = (r.getWidth() - margin * ((int)buttons.size() - 1)) / (int)buttons.size();
+            for (auto* button : buttons)
+            {
+                button->setBounds(r.removeFromLeft(width));
+                r.removeFromLeft(margin);
+            }
+        };
+    };
+    const auto rightThird = [](juce::Button& b) {
+        return [p = &b](juce::Rectangle<int> r) { p->setBounds(r.removeFromRight(r.getWidth() / 3)); };
+    };
+    const auto leftThird = [](juce::Button& b) {
+        return [p = &b](juce::Rectangle<int> r) { p->setBounds(r.removeFromLeft(r.getWidth() / 3)); };
     };
 
-    storeProblem.setBounds(store.problem().isEmpty() ? juce::Rectangle<int>() : line());
-    libraryHeading.setBounds(line());
-    rootList.setRowHeight(row);
-    rootList.setBounds(area.removeFromTop(row * listRows));
-    area.removeFromTop(margin / 2);
-    buttonsIn(line(), {&addButton, &removeButton, &rescanButton});
+    std::vector<Line> all;
+    all.push_back(gap(margin));
+    if (store.problem().isNotEmpty())
+        all.push_back(one(storeProblem));
+    all.push_back(one(libraryHeading));
+    all.push_back(rows(rootList, listRows));
+    all.push_back(gap(margin / 2));
+    all.push_back({row, buttonsIn({&addButton, &removeButton, &rescanButton})});
 
-    area.removeFromTop(row / 2);
-    separationHeading.setBounds(line());
-    tokenLabel.setBounds(line());
-    idField.setBounds(captioned(idCaption).reduced(0, fieldInset));
-    secretField.setBounds(captioned(secretCaption).reduced(0, fieldInset));
-    auto saveRow = line();
-    saveTokenButton.setBounds(saveRow.removeFromRight(saveRow.getWidth() / 3));
-    modelsBox.setBounds(captioned(modelsCaption).reduced(0, fieldInset));
-    costLabel.setBounds(line());
+    all.push_back(gap(row / 2));
+    all.push_back(one(separationHeading));
+    if (noticeShown())
+    {
+        all.push_back(rows(noticeLabel, noticeRows));
+        all.push_back({row, rightThird(noticeOkButton)});
+        all.push_back(gap(row / 2));
+    }
+    all.push_back(captioned(providerCaption, field(providerBox)));
+    all.push_back(captioned(endpointCaption, fieldAndButton(endpointField, saveEndpointButton)));
+    all.push_back(one(endpointStatusLabel));
+    all.push_back(rows(privacyLabel, privacyRows));
+    all.push_back(one(separationTokenLabel));
+    all.push_back(captioned(separationTokenCaption, fieldAndButton(separationTokenField, saveSeparationTokenButton)));
+    all.push_back({row, leftThird(checkButton)});
+    all.push_back(rows(checkLabel, checkRows));
+    all.push_back(captioned(modelsCaption, field(modelsBox)));
+    all.push_back(rows(licenceLabel, licenceRows));
+    all.push_back(captioned(costCaption, [this, fieldInset, margin](juce::Rectangle<int> r) {
+        priceField.setBounds(r.removeFromRight(r.getWidth() / 3).reduced(0, fieldInset));
+        r.removeFromRight(margin / 2);
+        costModeBox.setBounds(r.reduced(0, fieldInset));
+    }));
+    all.push_back(rows(costLabel, costRows));
 
-    area.removeFromTop(row / 2);
-    previewHeading.setBounds(line());
-    previewOnToggle.setBounds(line());
-    auto modeRow = captioned(modeCaption);
-    buttonsIn(modeRow.removeFromLeft(modeRow.getWidth() / 2), {&fullButton, &deckButton});
-    noteLabel.setBounds(area.removeFromBottom(row));
+    all.push_back(gap(row / 2));
+    all.push_back(one(oldPathHeading));
+    all.push_back(one(tokenLabel));
+    all.push_back(captioned(idCaption, field(idField)));
+    all.push_back(captioned(secretCaption, field(secretField)));
+    all.push_back({row, rightThird(saveTokenButton)});
+
+    all.push_back(gap(row / 2));
+    all.push_back(one(previewHeading));
+    all.push_back(one(previewOnToggle));
+    const auto modeButtons = buttonsIn({&fullButton, &deckButton});
+    all.push_back(captioned(modeCaption, [modeButtons](juce::Rectangle<int> r) { modeButtons(r.removeFromLeft(r.getWidth() / 2)); }));
+    all.push_back(gap(row / 2));
+    all.push_back(one(noteLabel));
+    all.push_back(gap(margin));
+    return all;
 }
+
+int SettingsPanel::naturalHeight()
+{
+    int height = 0;
+    for (const auto& line : lines())
+        height += line.height;
+    return height;
+}
+
+void SettingsPanel::resized()
+{
+    const auto margin = juce::roundToInt((float)rowHeight() * marginPerRow);
+    // The content keeps the width it was designed for: a full-screen window adds room, not wider fields.
+    auto area = getLocalBounds().withWidth(std::min(getWidth(), rowHeight() * panelWidthInRows)).reduced(margin, 0);
+    rootList.setRowHeight(rowHeight());
+    if (store.problem().isEmpty())
+        storeProblem.setBounds({});
+    noticeLabel.setVisible(noticeShown());
+    noticeOkButton.setVisible(noticeShown());
+    for (const auto& line : lines())
+        line.place(area.removeFromTop(line.height));
+}
+
+// The panel in a vertical scroller: as wide as the window (less the scroll bar when one is
+// needed), as tall as its content or the window, whichever is more.
+class SettingsWindow::Scroller : public juce::Viewport
+{
+public:
+    explicit Scroller(SettingsPanel* panel) : panel(*panel)
+    {
+        setScrollBarsShown(true, false, false, false);
+        setViewedComponent(panel, true);
+        panel->onNaturalHeightChanged = [this] { fit(); };
+    }
+
+    void resized() override
+    {
+        juce::Viewport::resized();
+        fit();
+    }
+
+    void fit()
+    {
+        const auto natural = panel.naturalHeight();
+        const auto width = getWidth() - (natural > getHeight() ? getScrollBarThickness() : 0);
+        panel.setSize(std::max(0, width), std::max(getHeight(), natural));
+    }
+
+private:
+    SettingsPanel& panel;
+};
 
 SettingsWindow::SettingsWindow(SettingsStore& store, TokenPlace place)
     : juce::DocumentWindow("A3 Tunes Settings", palette::panel, juce::DocumentWindow::closeButton, false)
 {
     setUsingNativeTitleBar(true);
     content = new SettingsPanel(store, std::move(place));
-    setContentOwned(content, true);
+    auto* scroller = new Scroller(content);
+    scroller->setSize(rowHeight() * panelWidthInRows + scroller->getScrollBarThickness(),
+                      std::min(content->naturalHeight(), rowHeight() * openingRows));
+    setContentOwned(scroller, true);
     setResizable(true, false);
 }
 

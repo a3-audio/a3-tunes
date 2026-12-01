@@ -4,26 +4,37 @@
 
 #include "Settings.h"
 
+#include <SeparationServer.h>
+
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include <functional>
 #include <memory>
+#include <variant>
+#include <vector>
 
-// Where the token lives and what the environment says of it: the program's own, a test's temp home.
+// Where the tokens and the server address live and what the environment says of them: the
+// program's own, a test's temp home; and how a separation client is made (a test's fake).
 struct TokenPlace
 {
-    juce::File home;                   // empty: no token can be saved here
-    juce::StringPairArray environment; // read for MODAL_TOKEN_ID / MODAL_TOKEN_SECRET
+    juce::File home;                   // empty: nothing can be saved here
+    juce::StringPairArray environment; // read for A3SEP_TOKEN and MODAL_TOKEN_ID / MODAL_TOKEN_SECRET
+    SeparationClientFactory makeClient; // empty: the real client over libcurl
 };
 
 // The Settings window's content, three sections:
 //   LIBRARY     the folders (settings.json owns them): Add folder (an async chooser), Remove, Rescan
-//   SEPARATION  the Modal token: where it is found, two fields to paste id and secret (the secret
-//               hidden), saved through saveToken and cleared; never shown, never in settings.json,
-//               never on a status line. The model set prepare takes, with the cost per minute.
+//   SEPARATION  a one-time notice (licences, privacy, cost; acknowledged once, saved); the provider
+//               (help texts and cost preset); the server address, saved to separation.endpoint
+//               (the file the CLI reads, one rule for http); the server token, one hidden field
+//               saved through saveSeparationToken and cleared, never shown, never in settings.json;
+//               Check connection (the server's info, asked off the message thread); the model set
+//               with its licences; the cost estimate from the cost model; and, while prepare's old
+//               path (--separator-tool) exists, the Modal token for it.
 //   PREVIEW     3D on at start, FULL | DECK at start (the transport keys stay; these are defaults).
 // Every change is saved at once through the store; a store that may not write says so at the top.
-// The owner hears about the folders (onRootsChanged, onRescan).
+// The owner hears about the folders (onRootsChanged, onRescan). The panel is taller than a window
+// may be: SettingsWindow scrolls it.
 class SettingsPanel : public juce::Component
 {
 public:
@@ -32,6 +43,8 @@ public:
 
     std::function<void()> onRootsChanged;
     std::function<void()> onRescan;
+    // The height the panel needs changed (the notice went, a problem line came).
+    std::function<void()> onNaturalHeightChanged;
 
     // What the controls do, callable from a test; the chooser's result goes to addRoot.
     void pressAddFolder();
@@ -44,6 +57,15 @@ public:
     void chooseModels(const juce::String& set);
     void setPreviewOnAtStart(bool);
     void choosePreviewMode(PreviewMode);
+    void chooseProvider(SeparationProvider);
+    void enterEndpoint(const juce::String&);
+    void pressSaveEndpoint();
+    void enterSeparationToken(const juce::String&);
+    void pressSaveSeparationToken();
+    void pressCheckConnection(); // returns at once; the answer arrives on the message thread
+    void chooseCostMode(CostModel::Mode);
+    void enterPrice(const juce::String&); // as typed, then committed (Return or focus lost)
+    void pressNoticeOk();
 
     int rootCount() const;
     juce::String rootText(int row) const;
@@ -55,15 +77,41 @@ public:
     juce::String idFieldText() const;
     juce::String secretFieldText() const;
 
+    bool noticeShown() const;
+    juce::String endpointFieldText() const;
+    juce::String endpointStatus() const;
+    juce::String privacyShown() const;
+    juce::String separationTokenStatus() const;
+    juce::String separationTokenFieldText() const;
+    bool separationTokenFieldHides() const;
+    bool checking() const { return checkRunning; }
+    juce::String checkText() const;
+    juce::String licenceText() const;
+    juce::StringArray modelSetChoices() const;
+    juce::String priceFieldText() const;
+    bool priceFieldEnabled() const;
+    // The height the content needs at the panel's width (rows, not the window, decide it).
+    int naturalHeight();
+
     void refreshTokenStatus();
     void paint(juce::Graphics&) override;
     void resized() override;
 
 private:
     class Roots;
+    struct Line
+    {
+        int height = 0;
+        std::function<void(juce::Rectangle<int>)> place;
+    };
+    std::vector<Line> lines();
     void say(const juce::String&);
     void showStore();
-    void showCost();
+    void showSeparation();
+    void showEndpoint(const juce::String& status);
+    void checkFinished(const juce::String& endpoint, const juce::String& token,
+                       const std::variant<ServiceInfo, ServiceError>& answer);
+    void naturalHeightChanged();
 
     SettingsStore& store;
     TokenPlace place;
@@ -74,11 +122,23 @@ private:
     juce::Label libraryHeading{{}, "LIBRARY"}, separationHeading{{}, "SEPARATION"}, previewHeading{{}, "PREVIEW"};
     juce::ListBox rootList;
     juce::TextButton addButton{"Add folder..."}, removeButton{"Remove"}, rescanButton{"Rescan"};
+    juce::Label noticeLabel;
+    juce::TextButton noticeOkButton{"OK, understood"};
+    juce::Label providerCaption{{}, "Server runs on"}, endpointCaption{{}, "Server address"}, endpointStatusLabel,
+        privacyLabel, separationTokenLabel, separationTokenCaption{{}, "Server token"}, checkLabel;
+    juce::ComboBox providerBox;
+    juce::TextEditor endpointField, separationTokenField;
+    juce::TextButton saveEndpointButton{"Save"}, saveSeparationTokenButton{"Save token"},
+        checkButton{"Check connection"};
+    juce::Label modelsCaption{{}, "Model set"}, licenceLabel, costCaption{{}, "Cost estimate"}, costLabel;
+    juce::ComboBox modelsBox, costModeBox;
+    juce::TextEditor priceField;
+    juce::String storedEndpoint; // what separation.endpoint holds; empty when none is set
+    bool checkRunning = false;
+    juce::Label oldPathHeading{{}, "OLD PATH: MODAL TOKEN (a3tunes prepare --separator-tool only)"};
     juce::Label tokenLabel, idCaption{{}, "Token id"}, secretCaption{{}, "Token secret"};
     juce::TextEditor idField, secretField;
     juce::TextButton saveTokenButton{"Save token"};
-    juce::Label modelsCaption{{}, "Model set"}, costLabel;
-    juce::ComboBox modelsBox;
     juce::ToggleButton previewOnToggle{"3D preview on at start"};
     juce::Label modeCaption{{}, "Preview mode at start"};
     juce::TextButton fullButton{"FULL"}, deckButton{"DECK"};
@@ -95,7 +155,8 @@ public:
     void closeButtonPressed() override;
 
 private:
-    SettingsPanel* content = nullptr; // owned by the window
+    class Scroller;
+    SettingsPanel* content = nullptr; // owned by the scroller, which the window owns
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(SettingsWindow)
 };
