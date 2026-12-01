@@ -36,6 +36,7 @@ More: [installing A³](https://a3-audio.github.io/a3-doc/configuration/install.h
 ```sh
 a3tunes prepare <audio> --out <dir> [--models <set>] [--dry-run] [--force] [--tools-dir <dir>]
 a3tunes add-waveform <file-or-dir> [--dry-run] [--columns-per-second N]
+a3tunes events <library> [--replace] [--dry-run] [--rules v1|v2|v3] [--only <set>] [--cache <analysis.xml>]
 a3tunes setup --separator <a3-stem-separator checkout> [--venv <dir>] [--tools-dir <dir>]
 a3tunes token set  # store the Modal token id and secret, typed without echo
 a3tunes token check
@@ -96,7 +97,33 @@ only gains the pointer to the new attachment, but the file is replaced, through 
 beside it and an atomic rename. Make a copy of the library before the first run, and try
 `--dry-run` first: it does the whole computation and the checks, and writes nothing.
 
-What a failure leaves depends on whether the stems were already paid for:
+`events` prepares the A³ Motion events of every set in a StemDeck library, one set at a time, in
+process (a3-analysis' rules, the C++ port of StemDeck's `stemdeck-prepare-events`; no Python, no
+ffmpeg). The library is scanned as StemDeck scans it (loose stems, NI Stems, `.a3mkv`; an `originals`
+folder is no set). Each set needs a grid: an `.a3mkv` carries its own, a loose or NI set takes it
+from StemDeck's analysis cache (`--cache`, default `~/.config/StemDeck/analysis.xml`); without one
+it is skipped. The rules (`--rules`, default `v3`) read the stems' levels from
+`<name>.a3analysis.json` beside the set, or measure them and store that file.
+- A loose or NI set's events go to `<first stem>.a3events.json`; an `.a3mkv`'s go into its
+  sidecar `<name>.a3events.json` beside it, **never into the `.a3mkv`** (only the sidecar's events
+  section changes; its other sections stay).
+- A set that has events is kept as it is; `--replace` redoes the prepared events and keeps every
+  hand event (and an `.a3mkv`'s positions and widths); no prepared event lands within two beats of
+  a hand event on its stem, and a set holds at most 512 events. A replace that leaves no event
+  removes the events file (an `.a3mkv`'s sidecar then hides the file's own prepared events, or goes
+  when it has nothing else to say).
+- A damaged or newer events file, `.a3mkv` or sidecar, a sidecar of another track, and a v1 events
+  file under an `.a3mkv`'s sidecar name are left alone and reported.
+- `--dry-run` writes nothing at all, not even the levels file.
+
+One line per set (StemDeck's wording), then `done N (...), skipped N (...), failed N (...)`.
+Failed means a set that should have been prepared and was not: stems that cannot be measured, no
+length, a refused write, an interrupt. Exit 0 when none failed, 2 otherwise (and for a library that
+is no folder, or `--only` naming no set). Ctrl-C or SIGTERM stops the run: every file is written
+whole through a temporary and a rename or not at all, and the sets not visited are counted. Try
+`--dry-run` on a library first.
+
+What a `prepare` failure leaves depends on whether the stems were already paid for:
 - before the separator was started (bad input or `--out`, missing tool, no token): nothing;
 - inside the separation step: no `.a3mkv` and no kept stems. This includes failures after Modal
   has run and billed, such as `the separator wrote no single file for stem N` or
@@ -293,6 +320,6 @@ Both are pinned at the commits recorded in this repo.
 
 ## Status
 
-`prepare`, `add-waveform`, `setup` and `token` work; `a3tunes-gui` lists, opens and plays (see GUI).
+`prepare`, `add-waveform`, `events`, `setup` and `token` work; `a3tunes-gui` lists, opens and plays (see GUI).
 `prepare` has not yet been tried against a real Modal deployment (no network in the tests: the
 separator and the event tool are faked there).
