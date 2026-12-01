@@ -124,7 +124,7 @@ struct Library : ::testing::Test
     // An .a3mkv of the groove (or `sample`) with a3t's own writer; its grid is the groove's.
     juce::File a3mkv(const juce::String& name, const std::vector<a3t::Event>& events = {}, bool grid = true,
                      double seconds = grooveSeconds, const Sample& sample = groove(),
-                     const juce::String& below = "Artist/Album")
+                     const juce::String& below = "Artist/Album", const juce::String& title = {})
     {
         const auto dir = folder(below);
         const auto sources = temp.dir.getChildFile("sources-" + juce::Uuid().toString());
@@ -143,7 +143,7 @@ struct Library : ::testing::Test
             request.data.stems[(size_t)s].label = labels[s];
         }
         request.data.uuid = a3t::newUuid();
-        request.data.track.title = name;
+        request.data.track.title = title.isNotEmpty() ? title : name;
         request.data.track.artist = "Artist";
         if (grid)
         {
@@ -515,11 +515,71 @@ TEST_F(Library, ADamagedNewerOrForeignSidecarIsLeftAloneEvenWithReplace)
 
 TEST_F(Library, AnA3mkvWithoutAGridIsSkipped)
 {
-    const auto track = a3mkv("Track", {}, false);
+    a3mkv("Track", {}, false);
+    a3mkv("WithEvents", {shotAt(1, 8.0, a3t::Origin::hand)}, false);
     const auto before = snapshot();
     EXPECT_EQ(run(), 0) << out << err;
     EXPECT_EQ(snapshot(), before);
-    EXPECT_NE(out.find("skipped Track: no grid"), std::string::npos) << out;
+    EXPECT_NE(out.find("skipped Track: no grid (none in the .a3mkv or its sidecar)"), std::string::npos) << out;
+    EXPECT_NE(out.find("skipped WithEvents: no grid (none in the .a3mkv or its sidecar)"), std::string::npos)
+        << "the grid is asked before the events, as the Python asks: " << out;
+}
+
+TEST_F(Library, ASilentA3mkvWithoutEventsHasNothingToPrepareAndGetsNoSidecar)
+{
+    const auto track = a3mkv("Track", {}, true, grooveSeconds, silence());
+    EXPECT_EQ(run(), 0) << out << err;
+    EXPECT_FALSE(a3t::sidecarFileFor(track).exists());
+    EXPECT_NE(out.find("Track: nothing to prepare"), std::string::npos) << out;
+}
+
+TEST_F(Library, AnA3mkvsSeedsAreNamedAfterItsFileNotItsTitle)
+{
+    const auto track = a3mkv("Track", {}, true, grooveSeconds, groove(), "Artist/Album", "Another Title");
+    EXPECT_EQ(run(), 0) << out << err;
+    const auto played = playedEvents(track);
+    ASSERT_FALSE(played.empty());
+    EXPECT_EQ(played, expected(track)) << "seedNameFor(file): \"Track\", as a loose set's seeds follow its file";
+}
+
+TEST_F(Library, AHandShotOnTheRulesOwnSlotOfAnA3mkvKeepsThePreparedOnesAway)
+{
+    // where the rules would put their first shot, the DJ has put his own
+    const auto probe = a3mkv("Probe");
+    const auto fresh = expected(probe);
+    ASSERT_FALSE(fresh.empty());
+    probe.deleteFile();
+    auto hand = fresh.front();
+    hand.origin = a3t::Origin::hand;
+    hand.shape = a3t::Shape::scat;
+    const auto track = a3mkv("Track", {hand});
+
+    EXPECT_EQ(run({"--replace"}), 0) << out << err;
+    for (const auto& e : playedEvents(track))
+        if (e.origin == a3t::Origin::prepared && e.stem == hand.stem)
+            EXPECT_GE(std::abs(e.beat - hand.beat), eventrules::minGapBeats) << "beat " << e.beat;
+    EXPECT_EQ(playedEvents(track), sorted([&] {
+                  auto want = expected(track, eventrules::RuleSet::v3, {{hand.stem, hand.beat}});
+                  want.push_back(hand);
+                  return want;
+              }()));
+}
+
+TEST_F(Library, AnInterruptAfterTheRulesWritesNoSidecar)
+{
+    const auto track = a3mkv("Track");
+    const auto set = setOf(track);
+    bool rulesDone = false;
+    prepareevents::Progress progress;
+    progress.onStage = [&](prepareevents::Stage stage) { rulesDone = rulesDone || stage == prepareevents::Stage::rules; };
+    progress.shouldAbort = [&] { return rulesDone; };
+    BeatGrid grid;
+    grid.bpm = grooveBpm;
+    grid.firstBeat = grooveFirstBeat;
+
+    const auto result = eventsbatch::prepareA3mkvSet(set, grid, {}, formats, progress);
+    EXPECT_EQ(result.outcome, eventsbatch::Outcome::interrupted) << result.line;
+    EXPECT_FALSE(a3t::sidecarFileFor(track).exists());
 }
 
 TEST_F(Library, ADamagedA3mkvIsLeftAlone)
