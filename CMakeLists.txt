@@ -92,16 +92,14 @@ add_library(a3tunes-http STATIC src/HttpTransport.cpp src/CurlHttpTransport.cpp)
 target_include_directories(a3tunes-http PUBLIC src)
 target_link_libraries(a3tunes-http PRIVATE PkgConfig::A3TUNES_CURL)
 
+# The separation service's client (Plan 13.6 D: token, client, cost) is part of core: prepare
+# separates through it, and it builds on core's own types (Separator.h's job and result, the
+# owner-only files). So every program linking core links libcurl through a3tunes-http.
 add_library(a3tunes-core STATIC src/Options.cpp src/OwnerOnlyFile.cpp src/ModalToken.cpp src/TokenCommand.cpp src/ToolRunner.cpp src/Separator.cpp
-    src/InputTags.cpp src/AddWaveform.cpp src/Analysis.cpp src/PreparedEvents.cpp src/Prepare.cpp)
+    src/InputTags.cpp src/AddWaveform.cpp src/Analysis.cpp src/PreparedEvents.cpp src/Prepare.cpp
+    src/SeparationToken.cpp src/SeparationCost.cpp src/SeparationService.cpp)
 target_include_directories(a3tunes-core PUBLIC src)
-target_link_libraries(a3tunes-core PUBLIC a3tunes-juce a3tunes-waveform a3t a3-analysis)
-
-# The separation service's client (Plan 13.6 D). Its own library, so only a target that talks to
-# the service links libcurl: so far the tests alone (13.6f puts it behind prepare).
-add_library(a3tunes-service STATIC src/SeparationToken.cpp src/SeparationCost.cpp src/SeparationService.cpp)
-target_include_directories(a3tunes-service PUBLIC src)
-target_link_libraries(a3tunes-service PUBLIC a3tunes-core a3tunes-http)
+target_link_libraries(a3tunes-core PUBLIC a3tunes-juce a3tunes-waveform a3tunes-http a3t a3-analysis)
 
 add_executable(a3tunes src/Main.cpp)
 target_link_libraries(a3tunes PRIVATE a3tunes-core a3t-read)
@@ -119,7 +117,7 @@ add_executable(a3tunes-tests tests/OptionsTest.cpp tests/AnalysisSmokeTest.cpp t
     tests/SeparationTokenTest.cpp tests/SeparationCostTest.cpp tests/SeparationServiceTest.cpp tests/SeparationClientTest.cpp
     tests/SeparationSocketTest.cpp tests/SimSeparationService.cpp)
 target_include_directories(a3tunes-tests PRIVATE tests)
-target_link_libraries(a3tunes-tests PRIVATE a3tunes-core a3tunes-http a3tunes-service a3-analysis a3t-read GTest::gtest_main)
+target_link_libraries(a3tunes-tests PRIVATE a3tunes-core a3-analysis a3t-read GTest::gtest_main)
 target_compile_definitions(a3tunes-tests PRIVATE A3T_FAKE_TOOLS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fake-tools"
     A3TUNES_PATH="$<TARGET_FILE:a3tunes>"
     A3TUNES_TEST_DISK_DIR="${CMAKE_CURRENT_BINARY_DIR}"
@@ -138,7 +136,8 @@ if(A3TUNES_GUI)
     # a3-analysis: the event editing core (EventDocument, PathRecorder, SphereRec) and the editor's panel
     # (a3-analysis-ui); a3t: the writer, for saving the events (SaveEvents); a3-library: the sphere views
     # (a3-spatial-view) and the 3D preview's engine (a3-spatial).
-    # a3tunes-core: prepare's limits (DroppedFile), the token's store and the model sets (Settings).
+    # a3tunes-core: prepare's limits (DroppedFile), the token's store and the model sets (Settings);
+    # through it libcurl, which the GUI's separation (13.6h, 15.3) talks over.
     target_link_libraries(a3tunes-ui PUBLIC a3tunes-juce a3tunes-waveform a3tunes-core a3-analysis a3-analysis-ui
         a3t-read a3t a3-spatial-view a3-spatial)
 
