@@ -1,0 +1,767 @@
+// SPDX-FileCopyrightText: 2026 Raphael Eismann
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "EventsBatch.h"
+#include "Options.h"
+#include "TestAudio.h"
+#include "ui/TinyA3mkv.h"
+
+#include "A3tAdapter.h"
+#include "EventRules/RuleConstants.h"
+#include "StemEventsFile.h"
+#include "StemLevelsFile.h"
+
+#include <a3t/Reader.h>
+#include <a3t/Sidecar.h>
+#include <a3t/Writer.h>
+
+#include <gtest/gtest.h>
+
+#include <cmath>
+#include <csignal>
+#include <map>
+#include <sstream>
+
+#include <sys/wait.h>
+#include <unistd.h>
+
+namespace
+{
+constexpr double grooveSeconds = 20.0;
+constexpr double grooveBpm = 120.0;
+constexpr double grooveFirstBeat = 0.25; // testaudio::groove's
+const char* const labels[] = {"drums", "bass", "other", "vocals"};
+
+using Sample = std::function<float(int slot, double seconds)>;
+
+Sample groove()
+{
+    return [](int slot, double t) { return testaudio::groove(slot, t); };
+}
+
+Sample silence()
+{
+    return [](int, double) { return 0.0f; };
+}
+
+bool writeStem(const juce::File& file, int slot, double seconds, const Sample& sample)
+{
+    const testaudio::Format format;
+    return testaudio::write(file, seconds, format,
+                            [&](int, juce::int64 i) { return sample(slot, (double)i / format.sampleRate); });
+}
+
+a3t::Event shotAt(int stem, double beat, a3t::Origin origin)
+{
+    auto e = tiny::shot(stem, beat);
+    e.origin = origin;
+    e.bars = 2.0;
+    e.seed = 1234;
+    return e;
+}
+
+a3t::Event positionAt(int stem, double beat)
+{
+    a3t::Event e;
+    e.type = a3t::EventType::setpos;
+    e.stem = stem;
+    e.beat = beat;
+    e.azimuth = 45.0;
+    e.elevation = 10.0;
+    e.origin = a3t::Origin::hand;
+    return e;
+}
+
+std::vector<a3t::Event> sorted(std::vector<a3t::Event> events)
+{
+    a3t::sortEvents(events);
+    return events;
+}
+
+std::vector<a3t::Event> asA3t(const std::vector<stemevents::Event>& events)
+{
+    std::vector<a3t::Event> out;
+    for (const auto& e : events)
+        out.push_back(a3tadapter::toA3tShot(e));
+    return out;
+}
+
+int countOf(const std::string& text, const std::string& word)
+{
+    int n = 0;
+    for (auto at = text.find(word); at != std::string::npos; at = text.find(word, at + word.size()))
+        ++n;
+    return n;
+}
+
+struct Library : ::testing::Test
+{
+    tiny::TempDir temp;
+    juce::AudioFormatManager formats;
+    std::string out, err;
+
+    Library() { formats.registerBasicFormats(); }
+
+    juce::File root() const { return temp.dir.getChildFile("lib"); }
+    juce::File cacheFile() const { return temp.dir.getChildFile("analysis.xml"); }
+    juce::File folder(const juce::String& below = "Artist/Album") const
+    {
+        const auto dir = root().getChildFile(below);
+        dir.createDirectory();
+        return dir;
+    }
+
+    // "<name> - N - <label>.flac", four slots, in Artist/Album.
+    juce::File loose(const juce::String& name, double seconds = grooveSeconds, const Sample& sample = groove(),
+                     const juce::String& below = "Artist/Album")
+    {
+        const auto dir = folder(below);
+        for (int s = 0; s < 4; ++s)
+            EXPECT_TRUE(writeStem(dir.getChildFile(name + " - " + juce::String(s + 1) + " - " + labels[s] + ".flac"), s,
+                                  seconds, sample));
+        return dir.getChildFile(name + " - 1 - drums.flac");
+    }
+
+    // An .a3mkv of the groove (or `sample`) with a3t's own writer; its grid is the groove's.
+    juce::File a3mkv(const juce::String& name, const std::vector<a3t::Event>& events = {}, bool grid = true,
+                     double seconds = grooveSeconds, const Sample& sample = groove(),
+                     const juce::String& below = "Artist/Album")
+    {
+        const auto dir = folder(below);
+        const auto sources = temp.dir.getChildFile("sources-" + juce::Uuid().toString());
+        sources.createDirectory();
+        a3t::WriteRequest request;
+        const auto original = sources.getChildFile("original.flac");
+        EXPECT_TRUE(writeStem(original, 0, seconds, [&](int, double t) {
+            return 0.25f * (sample(0, t) + sample(1, t) + sample(2, t) + sample(3, t));
+        }));
+        request.original = original;
+        for (int s = 0; s < 4; ++s)
+        {
+            const auto stem = sources.getChildFile("stem" + juce::String(s) + ".flac");
+            EXPECT_TRUE(writeStem(stem, s, seconds, sample));
+            request.stems.push_back(stem);
+            request.data.stems[(size_t)s].label = labels[s];
+        }
+        request.data.uuid = a3t::newUuid();
+        request.data.track.title = name;
+        request.data.track.artist = "Artist";
+        if (grid)
+        {
+            a3t::Grid g;
+            g.bpm = grooveBpm;
+            g.firstBeat = grooveFirstBeat;
+            request.data.analysis.grid = g;
+        }
+        request.data.events = events;
+        request.output = dir.getChildFile(name + ".a3mkv");
+        const auto written = a3t::writeTrack(request);
+        sources.deleteRecursively();
+        EXPECT_TRUE(written.ok) << written.error;
+        return request.output;
+    }
+
+    std::vector<StemSet> scan() { return StemSet::scanFolder(root(), formats); }
+
+    StemSet setOf(const juce::File& firstFile)
+    {
+        for (const auto& set : scan())
+            if (set.firstFile() == firstFile)
+                return set;
+        ADD_FAILURE() << "no set with " << firstFile.getFullPathName();
+        return {};
+    }
+
+    // The grid StemDeck's analysis would have stored for the loose set of `firstFile`.
+    void giveGrid(const juce::File& firstFile, double bpm = grooveBpm, double firstBeat = grooveFirstBeat)
+    {
+        AnalysisCache cache(cacheFile());
+        BeatGrid grid;
+        grid.bpm = bpm;
+        grid.firstBeat = firstBeat;
+        cache.store(setOf(firstFile), grid);
+        cache.flush();
+    }
+
+    int run(std::vector<const char*> extra = {}, const std::function<bool()>& cancelled = [] { return false; })
+    {
+        juce::StringArray args;
+        args.add(root().getFullPathName());
+        args.add("--cache");
+        args.add(cacheFile().getFullPathName());
+        for (auto* a : extra)
+            args.add(a);
+        juce::String error;
+        const auto options = parseEvents(args, error);
+        EXPECT_TRUE(options.has_value()) << error;
+        if (!options)
+            return -1;
+        std::ostringstream o, e;
+        const auto code = prepareLibraryEvents(*options, cancelled, o, e);
+        out = o.str();
+        err = e.str();
+        return code;
+    }
+
+    // What the rules give the set of `firstFile`, seeded after it, as the a3t format holds them.
+    std::vector<a3t::Event> expected(const juce::File& firstFile, eventrules::RuleSet rules = eventrules::RuleSet::v3,
+                                     const std::vector<eventrules::KeptSlot>& kept = {})
+    {
+        prepareevents::Options options;
+        options.rules = rules;
+        options.storeLevels = false;
+        BeatGrid grid;
+        grid.bpm = grooveBpm;
+        grid.firstBeat = grooveFirstBeat;
+        const auto prepared = prepareevents::prepareShots(setOf(firstFile), grid, prepareevents::seedNameFor(firstFile),
+                                                          kept, options, formats);
+        EXPECT_EQ(prepared.verdict, prepareevents::Verdict::ready) << prepared.message;
+        std::vector<a3t::Event> events;
+        for (const auto& shot : prepared.shots)
+            events.push_back(prepareevents::toA3tEvent(shot));
+        return sorted(events);
+    }
+
+    std::vector<a3t::Event> looseEvents(const juce::File& firstFile)
+    {
+        const auto loaded = stemevents::loadStrict(stemevents::fileFor(firstFile));
+        EXPECT_EQ(loaded.status, stemevents::Status::ok);
+        return sorted(asA3t(loaded.list.events()));
+    }
+
+    // The events a deck plays for the .a3mkv: its own, overlaid by its sidecar.
+    static std::vector<a3t::Event> playedEvents(const juce::File& track)
+    {
+        const auto opened = a3t::openTrackWithSidecar(track);
+        EXPECT_EQ(opened.status, a3t::Status::ok);
+        return sorted(opened.data.events);
+    }
+
+    static std::vector<a3t::Event> ownEvents(const juce::File& track)
+    {
+        return sorted(a3t::openTrack(track).data.events);
+    }
+
+    void writeLooseEvents(const juce::File& firstFile, const std::vector<a3t::Event>& events)
+    {
+        stemevents::EventList list;
+        for (const auto& e : events)
+            list.add(a3tadapter::shotAsIs(e));
+        ASSERT_TRUE(stemevents::save(stemevents::fileFor(firstFile), list));
+    }
+
+    // Every file under the temp dir, with its bytes.
+    std::map<juce::String, juce::MemoryBlock> snapshot() const
+    {
+        std::map<juce::String, juce::MemoryBlock> files;
+        for (const auto& entry : juce::RangedDirectoryIterator(temp.dir, true, "*", juce::File::findFiles))
+        {
+            juce::MemoryBlock bytes;
+            entry.getFile().loadFileAsData(bytes);
+            files[entry.getFile().getFullPathName()] = bytes;
+        }
+        return files;
+    }
+
+    static juce::String bytes(const juce::File& file) { return file.loadFileAsString(); }
+};
+
+bool hasPreparedShot(const std::vector<a3t::Event>& events)
+{
+    for (const auto& e : events)
+        if (e.type == a3t::EventType::shot && e.origin == a3t::Origin::prepared)
+            return true;
+    return false;
+}
+} // namespace
+
+// ---- loose sets: their events file, as stemdeck-prepare-events writes it ----
+
+TEST_F(Library, ALooseSetWithAGridGetsTheV3EventsBesideItsFirstStem)
+{
+    const auto first = loose("Song");
+    giveGrid(first);
+
+    EXPECT_EQ(run(), 0) << out << err;
+    const auto events = looseEvents(first);
+    ASSERT_FALSE(events.empty()) << "the groove moves something";
+    EXPECT_EQ(events, expected(first));
+    EXPECT_NE(out.find("Song: wrote Song - 1 - drums.a3events.json (0 hand kept, "), std::string::npos) << out;
+    EXPECT_TRUE(stemlevels::fileFor(first).existsAsFile()) << "a rerun reads the levels, as the Python's";
+}
+
+TEST_F(Library, TheRulesOptionChoosesTheRuleSet)
+{
+    const auto first = loose("Song", 40.0); // v1 counts 16-bar phrases: 20 bars give it one
+    giveGrid(first);
+
+    EXPECT_EQ(run({"--rules", "v1"}), 0) << out << err;
+    EXPECT_EQ(looseEvents(first), expected(first, eventrules::RuleSet::v1));
+    EXPECT_NE(expected(first, eventrules::RuleSet::v1), expected(first, eventrules::RuleSet::v3));
+}
+
+TEST_F(Library, ALooseSetWithEventsIsKeptWithoutReplace)
+{
+    const auto first = loose("Song");
+    giveGrid(first);
+    writeLooseEvents(first, {shotAt(1, 8.0, a3t::Origin::prepared)});
+    const auto before = bytes(stemevents::fileFor(first));
+
+    EXPECT_EQ(run(), 0) << out << err;
+    EXPECT_EQ(bytes(stemevents::fileFor(first)), before);
+    EXPECT_NE(out.find("kept: Song already has events; use --replace to redo the prepared ones"), std::string::npos) << out;
+    EXPECT_FALSE(stemlevels::fileFor(first).existsAsFile()) << "a kept set is not measured";
+}
+
+TEST_F(Library, ReplaceKeepsTheHandEventsOfALooseSetAndRedoesThePreparedOnes)
+{
+    const auto first = loose("Song");
+    giveGrid(first);
+    const auto hand = shotAt(2, 9.0, a3t::Origin::hand);
+    writeLooseEvents(first, {hand, shotAt(1, 3.0, a3t::Origin::prepared)});
+
+    EXPECT_EQ(run({"--replace"}), 0) << out << err;
+    auto want = expected(first, eventrules::RuleSet::v3, {{2, 9.0}});
+    want.push_back(a3tadapter::toA3tShot(a3tadapter::shotAsIs(hand)));
+    EXPECT_EQ(looseEvents(first), sorted(want));
+}
+
+TEST_F(Library, AReplaceThatLeavesNoEventDeletesTheLooseEventsFile)
+{
+    const auto first = loose("Song", grooveSeconds, silence());
+    giveGrid(first);
+    writeLooseEvents(first, {shotAt(1, 8.0, a3t::Origin::prepared)});
+
+    EXPECT_EQ(run({"--replace"}), 0) << out << err;
+    EXPECT_FALSE(stemevents::fileFor(first).existsAsFile()) << "D8: deleted, not an empty list";
+    EXPECT_NE(out.find("Song: removed Song - 1 - drums.a3events.json (0 hand kept, 0 prepared)"), std::string::npos) << out;
+}
+
+TEST_F(Library, ADamagedOrNewerLooseEventsFileIsLeftAloneEvenWithReplace)
+{
+    const auto damaged = loose("Damaged");
+    const auto newer = loose("Newer");
+    giveGrid(damaged);
+    giveGrid(newer);
+    ASSERT_TRUE(stemevents::fileFor(damaged).replaceWithText("{ not json"));
+    ASSERT_TRUE(stemevents::fileFor(newer).replaceWithText(R"({"version": 99, "events": []})"));
+
+    EXPECT_EQ(run({"--replace"}), 0) << out << err;
+    EXPECT_EQ(bytes(stemevents::fileFor(damaged)), "{ not json");
+    EXPECT_EQ(bytes(stemevents::fileFor(newer)), R"({"version": 99, "events": []})");
+    EXPECT_NE(out.find("skipped Damaged: damaged events file, left alone"), std::string::npos) << out;
+    EXPECT_NE(out.find("skipped Newer: newer events file, left alone"), std::string::npos) << out;
+}
+
+TEST_F(Library, ALooseSetWithoutAGridIsSkippedAndNothingIsWritten)
+{
+    const auto first = loose("Song");
+    const auto before = snapshot();
+
+    EXPECT_EQ(run(), 0) << out << err;
+    EXPECT_EQ(snapshot(), before);
+    EXPECT_NE(out.find("skipped Song: no grid"), std::string::npos) << out;
+}
+
+TEST_F(Library, SilentOrShortStemsGiveNothingToPrepareAndNoFile)
+{
+    const auto silent = loose("Silent", grooveSeconds, silence());
+    const auto shortOne = loose("Short", 2.0);
+    giveGrid(silent);
+    giveGrid(shortOne);
+
+    EXPECT_EQ(run(), 0) << out << err;
+    EXPECT_FALSE(stemevents::fileFor(silent).existsAsFile());
+    EXPECT_FALSE(stemevents::fileFor(shortOne).existsAsFile());
+    EXPECT_NE(out.find("Silent: nothing to prepare"), std::string::npos) << out;
+    EXPECT_NE(out.find("Short: nothing to prepare"), std::string::npos) << out;
+}
+
+TEST_F(Library, OnlyTouchesTheNamedSet)
+{
+    const auto song = loose("Song");
+    const auto other = loose("Other");
+    giveGrid(song);
+    giveGrid(other);
+
+    EXPECT_EQ(run({"--only", "Other"}), 0) << out << err;
+    EXPECT_FALSE(stemevents::fileFor(song).existsAsFile());
+    EXPECT_TRUE(stemevents::fileFor(other).existsAsFile());
+}
+
+TEST_F(Library, AnOriginalsFolderIsNotASet)
+{
+    const auto first = loose("Song", grooveSeconds, groove(), "Artist/originals");
+    EXPECT_EQ(run(), 0) << out << err;
+    EXPECT_FALSE(stemevents::fileFor(first).existsAsFile());
+    EXPECT_EQ(out.find("Song"), std::string::npos) << out;
+}
+
+// ---- .a3mkv: the sidecar beside it, never the file ----
+
+TEST_F(Library, AnA3mkvWithoutEventsGetsThemInItsSidecarAndTheFileStaysAsItWas)
+{
+    const auto track = a3mkv("Track");
+    juce::MemoryBlock before;
+    track.loadFileAsData(before);
+
+    EXPECT_EQ(run(), 0) << out << err;
+    juce::MemoryBlock after;
+    track.loadFileAsData(after);
+    EXPECT_EQ(after, before) << "the .a3mkv itself is never written";
+
+    const auto sidecar = a3t::loadSidecar(a3t::sidecarFileFor(track));
+    ASSERT_EQ(sidecar.status, a3t::Status::ok);
+    EXPECT_EQ(sidecar.sidecar.basedOnUuid, a3t::openTrack(track).data.uuid) << "it names its track";
+    ASSERT_TRUE(sidecar.sidecar.events.has_value());
+    const auto played = playedEvents(track);
+    ASSERT_FALSE(played.empty());
+    EXPECT_EQ(played, expected(track));
+    EXPECT_NE(out.find("Track: wrote Track.a3events.json (0 hand kept, "), std::string::npos) << out;
+}
+
+TEST_F(Library, AnA3mkvWithEventsIsKeptWithoutReplaceAndGetsNoSidecar)
+{
+    const auto track = a3mkv("Track", {shotAt(1, 8.0, a3t::Origin::prepared)});
+    EXPECT_EQ(run(), 0) << out << err;
+    EXPECT_FALSE(a3t::sidecarFileFor(track).exists());
+    EXPECT_NE(out.find("kept: Track already has events; use --replace to redo the prepared ones"), std::string::npos)
+        << out;
+}
+
+TEST_F(Library, ReplaceOnAnA3mkvKeepsHandShotsAndPositionsAndRedoesThePreparedShots)
+{
+    const auto hand = shotAt(2, 9.0, a3t::Origin::hand);
+    const auto position = positionAt(1, 4.0);
+    const auto stale = shotAt(3, 30.0, a3t::Origin::prepared);
+    const auto track = a3mkv("Track", {hand, position, stale});
+
+    EXPECT_EQ(run({"--replace"}), 0) << out << err;
+    auto want = expected(track, eventrules::RuleSet::v3, {{2, 9.0}});
+    want.push_back(hand);
+    want.push_back(position);
+    EXPECT_EQ(playedEvents(track), sorted(want));
+    for (const auto& e : playedEvents(track))
+        if (e.origin == a3t::Origin::prepared && e.stem == 2)
+            EXPECT_GE(std::abs(e.beat - 9.0), eventrules::minGapBeats) << "no prepared shot beside the hand one";
+}
+
+TEST_F(Library, ReplaceOnAnA3mkvReadsTheSidecarsEventsAndKeepsItsOtherSections)
+{
+    const auto track = a3mkv("Track");
+    a3t::Sidecar sidecar;
+    sidecar.basedOnUuid = a3t::openTrack(track).data.uuid;
+    sidecar.basedOnRevision = a3t::openTrack(track).data.revision;
+    const auto hand = shotAt(0, 12.0, a3t::Origin::hand);
+    sidecar.events = std::vector<a3t::Event>{hand, shotAt(3, 20.0, a3t::Origin::prepared)};
+    sidecar.trackFields.set("rating", 4);
+    ASSERT_TRUE(a3t::saveSidecar(a3t::sidecarFileFor(track), sidecar));
+
+    EXPECT_EQ(run({"--replace"}), 0) << out << err;
+    const auto loaded = a3t::loadSidecar(a3t::sidecarFileFor(track));
+    ASSERT_EQ(loaded.status, a3t::Status::ok);
+    EXPECT_EQ((int)loaded.sidecar.trackFields["rating"], 4) << "the rig's other changes stay";
+    auto want = expected(track, eventrules::RuleSet::v3, {{0, 12.0}});
+    want.push_back(hand);
+    EXPECT_EQ(playedEvents(track), sorted(want));
+}
+
+TEST_F(Library, AReplaceThatLeavesNothingHidesTheA3mkvsOwnPreparedShotsInItsSidecar)
+{
+    const auto track = a3mkv("Track", {shotAt(1, 8.0, a3t::Origin::prepared)}, true, grooveSeconds, silence());
+
+    EXPECT_EQ(run({"--replace"}), 0) << out << err;
+    EXPECT_TRUE(playedEvents(track).empty()) << "the file's stale prepared shot no longer plays";
+    EXPECT_EQ(ownEvents(track).size(), 1u) << "the file itself is never written";
+}
+
+TEST_F(Library, AReplaceThatLeavesNothingDeletesASidecarThatHeldOnlyThat)
+{
+    const auto track = a3mkv("Track", {}, true, grooveSeconds, silence());
+    a3t::Sidecar sidecar;
+    sidecar.basedOnUuid = a3t::openTrack(track).data.uuid;
+    sidecar.events = std::vector<a3t::Event>{shotAt(1, 8.0, a3t::Origin::prepared)};
+    ASSERT_TRUE(a3t::saveSidecar(a3t::sidecarFileFor(track), sidecar));
+
+    EXPECT_EQ(run({"--replace"}), 0) << out << err;
+    EXPECT_FALSE(a3t::sidecarFileFor(track).exists()) << "D8: nothing left to say, so no sidecar";
+    EXPECT_NE(out.find("Track: removed Track.a3events.json (0 hand kept, 0 prepared)"), std::string::npos) << out;
+}
+
+TEST_F(Library, ADamagedNewerOrForeignSidecarIsLeftAloneEvenWithReplace)
+{
+    const auto damaged = a3mkv("Damaged");
+    const auto newer = a3mkv("Newer");
+    const auto foreign = a3mkv("Foreign");
+    const auto v1 = a3mkv("Vone");
+    ASSERT_TRUE(a3t::sidecarFileFor(damaged).replaceWithText("{ not json"));
+    ASSERT_TRUE(a3t::sidecarFileFor(newer).replaceWithText(R"({"version": 99, "based_on": {"uuid": "x", "revision": 1}})"));
+    a3t::Sidecar other;
+    other.basedOnUuid = a3t::newUuid();
+    other.trackFields.set("rating", 2);
+    ASSERT_TRUE(a3t::saveSidecar(a3t::sidecarFileFor(foreign), other));
+    writeLooseEvents(v1.getSiblingFile("Vone.flac"), {shotAt(1, 8.0, a3t::Origin::hand)}); // Vone.a3events.json, v1
+    const auto before = snapshot();
+
+    EXPECT_EQ(run({"--replace"}), 0) << out << err;
+    EXPECT_EQ(snapshot(), before);
+    EXPECT_NE(out.find("skipped Damaged: damaged sidecar, left alone (Damaged.a3events.json)"), std::string::npos) << out;
+    EXPECT_NE(out.find("skipped Newer: newer sidecar, left alone (Newer.a3events.json)"), std::string::npos) << out;
+    EXPECT_NE(out.find("skipped Foreign: sidecar of another track, left alone (Foreign.a3events.json)"), std::string::npos)
+        << out;
+    EXPECT_NE(out.find("skipped Vone: a v1 events file has the sidecar's name, left alone (Vone.a3events.json)"),
+              std::string::npos)
+        << out;
+}
+
+TEST_F(Library, AnA3mkvWithoutAGridIsSkipped)
+{
+    const auto track = a3mkv("Track", {}, false);
+    const auto before = snapshot();
+    EXPECT_EQ(run(), 0) << out << err;
+    EXPECT_EQ(snapshot(), before);
+    EXPECT_NE(out.find("skipped Track: no grid"), std::string::npos) << out;
+}
+
+TEST_F(Library, ADamagedA3mkvIsLeftAlone)
+{
+    const auto track = a3mkv("Track");
+    // a3t.json unreadable: the audio still plays, the metadata is gone (a3t::Status::damaged)
+    const auto bare = temp.dir.getChildFile("bare.a3mkv");
+    ASSERT_TRUE(testaudio::runTool({"ffmpeg", "-v", "error", "-y", "-i", track.getFullPathName(), "-map", "0:a",
+                                    "-c", "copy", "-f", "matroska", bare.getFullPathName()}))
+        << "needs ffmpeg";
+    ASSERT_TRUE(bare.moveFileTo(track));
+    ASSERT_EQ(a3t::openTrack(track).status, a3t::Status::damaged);
+    const auto before = snapshot();
+
+    EXPECT_EQ(run({"--replace"}), 0) << out << err;
+    EXPECT_EQ(snapshot(), before);
+    EXPECT_NE(out.find("skipped Track: damaged .a3mkv, left alone"), std::string::npos) << out;
+}
+
+// ---- the whole run ----
+
+TEST_F(Library, ADryRunWritesNothingAtAllAndSaysWhatItWouldWrite)
+{
+    const auto first = loose("Song");
+    giveGrid(first);
+    const auto track = a3mkv("Track");
+    const auto replaced = a3mkv("Replaced", {shotAt(1, 8.0, a3t::Origin::prepared)});
+    const auto before = snapshot();
+
+    EXPECT_EQ(run({"--dry-run", "--replace"}), 0) << out << err;
+    EXPECT_EQ(snapshot(), before) << "no events, no sidecar, no levels file";
+    EXPECT_NE(out.find("Song: would write Song - 1 - drums.a3events.json"), std::string::npos) << out;
+    EXPECT_NE(out.find("Track: would write Track.a3events.json"), std::string::npos) << out;
+    EXPECT_NE(out.find("Replaced: would write Replaced.a3events.json"), std::string::npos) << out;
+}
+
+TEST_F(Library, OneLineASetThenTheSummaryByGroupAndReason)
+{
+    giveGrid(loose("Alpha"));
+    loose("Beta"); // no grid
+    a3mkv("Gamma", {shotAt(1, 8.0, a3t::Origin::prepared)});
+    giveGrid(loose("Delta", grooveSeconds, silence()));
+
+    EXPECT_EQ(run(), 0) << out << err;
+    std::vector<std::string> lines;
+    std::istringstream stream(out);
+    for (std::string line; std::getline(stream, line);)
+        lines.push_back(line);
+    ASSERT_EQ(lines.size(), 5u) << out;
+    EXPECT_EQ(lines.back(), "done 2 (1 wrote, 1 nothing to prepare), skipped 2 (1 kept, 1 no grid), failed 0");
+}
+
+TEST_F(Library, ASetWhoseStemsCannotBeReadFailsTheRunAndTheRestGoesOn)
+{
+    const auto bad = loose("Bad");
+    // the levels need every stem: the last one is no audio now (its length still comes from the first)
+    ASSERT_TRUE(bad.getSiblingFile("Bad - 4 - vocals.flac").replaceWithText("not audio"));
+    giveGrid(bad);
+    const auto good = loose("Good");
+    giveGrid(good);
+
+    EXPECT_EQ(run(), 2) << out << err;
+    EXPECT_FALSE(stemevents::fileFor(bad).existsAsFile());
+    EXPECT_TRUE(stemevents::fileFor(good).existsAsFile()) << "one failure does not stop the run";
+    EXPECT_NE(out.find("skipped Bad: "), std::string::npos) << out;
+    EXPECT_NE(out.find("failed 1 (1 no analysis)"), std::string::npos) << out;
+}
+
+TEST_F(Library, ALibraryThatIsNoFolderIsAnError)
+{
+    juce::String error;
+    auto options = parseEvents(juce::StringArray{temp.dir.getChildFile("nope").getFullPathName()}, error);
+    ASSERT_TRUE(options.has_value()) << error;
+    std::ostringstream o, e;
+    EXPECT_EQ(prepareLibraryEvents(*options, [] { return false; }, o, e), 2);
+    EXPECT_NE(e.str().find("not a folder"), std::string::npos) << e.str();
+}
+
+TEST_F(Library, OnlyWithoutSuchASetIsAnError)
+{
+    giveGrid(loose("Song"));
+    EXPECT_EQ(run({"--only", "Nope"}), 2) << out << err;
+    EXPECT_NE(err.find("no set called Nope"), std::string::npos) << err;
+    EXPECT_FALSE(stemevents::fileFor(root().getChildFile("Artist/Album/Song - 1 - drums.flac")).existsAsFile());
+}
+
+TEST_F(Library, AnInterruptMidRunLeavesNoPartialFileAndStopsTheRun)
+{
+    const auto first = loose("Alpha");
+    const auto second = loose("Beta");
+    const auto third = loose("Gamma");
+    for (const auto& f : {first, second, third})
+        giveGrid(f);
+    // trips while Beta's stems are being measured: Alpha is written whole, Beta not at all
+    int askedAfterAlpha = 0;
+    const auto cancelled = [&] { return stemevents::fileFor(first).existsAsFile() && ++askedAfterAlpha > 3; };
+
+    EXPECT_EQ(run({}, cancelled), 2) << out << err;
+    EXPECT_EQ(looseEvents(first), expected(first));
+    EXPECT_FALSE(stemevents::fileFor(second).existsAsFile());
+    EXPECT_FALSE(stemlevels::fileFor(second).existsAsFile()) << "no levels file half measured";
+    EXPECT_FALSE(stemevents::fileFor(third).existsAsFile());
+    EXPECT_EQ(out.find("Gamma"), std::string::npos) << "the run stops: " << out;
+    EXPECT_NE(out.find("Beta: aborted, nothing written"), std::string::npos) << out;
+    EXPECT_NE(out.find("interrupted"), std::string::npos) << out;
+    for (const auto& [path, data] : snapshot())
+        EXPECT_FALSE(path.containsIgnoreCase("temp")) << "a temporary left behind: " << path;
+}
+
+TEST_F(Library, AnInterruptJustBeforeASidecarWriteLeavesTheTrackAsItWas)
+{
+    const auto track = a3mkv("Track", {shotAt(1, 8.0, a3t::Origin::prepared)});
+    const auto before = snapshot();
+    bool levelsMeasured = false;
+    // the levels file is written after measuring, before the rules and the write: trip on it
+    const auto cancelled = [&] {
+        levelsMeasured = levelsMeasured || stemlevels::fileFor(track).existsAsFile();
+        return levelsMeasured;
+    };
+
+    EXPECT_EQ(run({"--replace"}, cancelled), 2) << out << err;
+    EXPECT_FALSE(a3t::sidecarFileFor(track).exists());
+    juce::MemoryBlock bytesNow;
+    track.loadFileAsData(bytesNow);
+    EXPECT_EQ(bytesNow, before.at(track.getFullPathName()));
+    EXPECT_NE(out.find("Track: aborted, nothing written"), std::string::npos) << out;
+}
+
+TEST_F(Library, TwoRunsOnTheSameLibraryWriteTheSameBytes)
+{
+    const auto first = loose("Song");
+    giveGrid(first);
+    const auto track = a3mkv("Track", {shotAt(2, 9.0, a3t::Origin::hand)});
+
+    EXPECT_EQ(run({"--replace"}), 0) << out << err;
+    const auto once = snapshot();
+    EXPECT_EQ(run({"--replace"}), 0) << out << err;
+    EXPECT_EQ(snapshot(), once);
+    EXPECT_EQ(countOf(out, ": unchanged ("), 2) << out;
+
+    // and a fresh run from scratch gives the same bytes
+    stemevents::fileFor(first).deleteFile();
+    stemlevels::fileFor(first).deleteFile();
+    a3t::sidecarFileFor(track).deleteFile();
+    stemlevels::fileFor(track).deleteFile();
+    EXPECT_EQ(run({"--replace"}), 0) << out << err;
+    EXPECT_EQ(snapshot(), once);
+}
+
+TEST_F(Library, ANonPreparedEventCountsAgainstTheCapOfAnA3mkv)
+{
+    std::vector<a3t::Event> events;
+    for (int i = 0; i < a3t::maxEvents - 1; ++i)
+        events.push_back(positionAt(i % 4, 0.5 * i));
+    const auto track = a3mkv("Track", events);
+
+    EXPECT_EQ(run({"--replace"}), 0) << out << err;
+    const auto played = playedEvents(track);
+    EXPECT_LE((int)played.size(), a3t::maxEvents);
+    EXPECT_EQ((int)played.size(), a3t::maxEvents) << "one room left, one prepared shot";
+    EXPECT_TRUE(hasPreparedShot(played));
+}
+
+// ---- the program ----
+
+TEST(EventsCommand, TheProgramRunsTheBatchAndReportsItsExitCode)
+{
+    tiny::TempDir temp;
+    const auto library = temp.dir.getChildFile("lib");
+    ASSERT_TRUE(library.createDirectory());
+    juce::ChildProcess child;
+    ASSERT_TRUE(child.start(juce::StringArray{A3TUNES_PATH, "events", library.getFullPathName(), "--cache",
+                                              temp.dir.getChildFile("analysis.xml").getFullPathName()}));
+    const auto text = child.readAllProcessOutput();
+    ASSERT_TRUE(child.waitForProcessToFinish(10000));
+    EXPECT_EQ(child.getExitCode(), 0u) << text;
+    EXPECT_TRUE(text.contains("done 0, skipped 0, failed 0")) << text;
+
+    juce::ChildProcess missing;
+    ASSERT_TRUE(missing.start(juce::StringArray{A3TUNES_PATH, "events", temp.dir.getChildFile("nope").getFullPathName()}));
+    const auto refused = missing.readAllProcessOutput();
+    ASSERT_TRUE(missing.waitForProcessToFinish(10000));
+    EXPECT_EQ(missing.getExitCode(), 2u) << refused;
+    EXPECT_TRUE(refused.contains("not a folder")) << refused;
+}
+
+// A real SIGINT to the program while it measures the second set: the set in hand is dropped whole,
+// the run stops, and the exit code says so.
+TEST_F(Library, SigintStopsTheProgramBetweenWholeFiles)
+{
+    std::vector<juce::File> firsts;
+    for (const auto* name : {"A1", "A2", "A3", "A4", "A5", "A6"})
+    {
+        firsts.push_back(loose(name, 30.0));
+        giveGrid(firsts.back());
+    }
+
+    int pipeEnds[2];
+    ASSERT_EQ(pipe(pipeEnds), 0);
+    const auto pid = fork();
+    ASSERT_GE(pid, 0);
+    if (pid == 0)
+    {
+        dup2(pipeEnds[1], STDOUT_FILENO);
+        close(pipeEnds[0]);
+        const auto library = root().getFullPathName().toStdString();
+        const auto cache = cacheFile().getFullPathName().toStdString();
+        execl(A3TUNES_PATH, A3TUNES_PATH, "events", library.c_str(), "--cache", cache.c_str(), (char*)nullptr);
+        _exit(127);
+    }
+    close(pipeEnds[1]);
+
+    std::string text;
+    char c = 0;
+    while (read(pipeEnds[0], &c, 1) == 1)
+    {
+        text += c;
+        if (c == '\n' && text.find("A1: wrote") != std::string::npos)
+            break;
+    }
+    kill(pid, SIGINT);
+    while (read(pipeEnds[0], &c, 1) == 1)
+        text += c;
+    close(pipeEnds[0]);
+    int status = 0;
+    ASSERT_EQ(waitpid(pid, &status, 0), pid);
+    ASSERT_TRUE(WIFEXITED(status)) << "the handler turns SIGINT into a clean stop, not a kill: " << text;
+    EXPECT_EQ(WEXITSTATUS(status), 2) << text;
+    EXPECT_NE(text.find("A1: wrote"), std::string::npos) << text;
+    EXPECT_NE(text.find(": aborted, nothing written"), std::string::npos) << text;
+    EXPECT_NE(text.find("not visited"), std::string::npos) << text;
+
+    int written = 0;
+    for (const auto& first : firsts)
+    {
+        const auto file = stemevents::fileFor(first);
+        if (!file.existsAsFile())
+            continue;
+        ++written;
+        EXPECT_EQ(stemevents::loadStrict(file).status, stemevents::Status::ok) << "whole: " << file.getFileName();
+    }
+    EXPECT_LT(written, 6) << text;
+    for (const auto& [path, data] : snapshot())
+        EXPECT_FALSE(path.containsIgnoreCase("temp")) << "a temporary left behind: " << path;
+}

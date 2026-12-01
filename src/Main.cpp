@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Raphael Eismann
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "AddWaveform.h"
+#include "EventsBatch.h"
 #include "Options.h"
 #include "Prepare.h"
 #include "Separator.h"
@@ -26,6 +27,9 @@ const char* usage =
     "                  separate with the stemseparator program on your Modal account instead\n"
     "  add-waveform <file-or-dir> [--dry-run] [--columns-per-second N]\n"
     "                  store the waveform in .a3mkv files that lack one (rewrites each file)\n"
+    "  events <library> [--replace] [--dry-run] [--rules v1|v2|v3] [--only <set>] [--cache <analysis.xml>]\n"
+    "                  prepare the events of every set in a library, one set at a time; hand events are\n"
+    "                  kept; an .a3mkv's go into its sidecar, never into the file\n"
     "  server set <url>  store the separation server's address (https://...)\n"
     "  server check    ask the separation server what it serves\n"
     "  token set       store the separation server's token (typed, never echoed)\n"
@@ -124,6 +128,19 @@ int runAddWaveform(const juce::StringArray& args)
     return addWaveform(*options, interruptRequested, std::cout, std::cerr);
 }
 
+int runEvents(const juce::StringArray& args)
+{
+    juce::String error;
+    const auto options = parseEvents(args, error);
+    if (!options)
+    {
+        std::fprintf(stderr, "a3tunes events: %s\n", error.toRawUTF8());
+        return exitFailure;
+    }
+    installInterruptHandlers();
+    return prepareLibraryEvents(*options, interruptRequested, std::cout, std::cerr);
+}
+
 int runToken(const juce::StringArray& args)
 {
     const auto home = juce::File::getSpecialLocation(juce::File::userHomeDirectory);
@@ -174,6 +191,8 @@ int main(int argc, char** argv)
         return runServer(args);
     if (command == "add-waveform")
         return runAddWaveform(args);
+    if (command == "events")
+        return runEvents(args);
     if (command == "setup")
         return runSetup(args);
 

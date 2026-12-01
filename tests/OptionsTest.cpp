@@ -146,3 +146,56 @@ TEST(ParseOptions, RelativePathsResolveAgainstTheWorkingDirectory)
     ASSERT_TRUE(setup.has_value()) << error;
     EXPECT_EQ(setup->checkout, cwd.getChildFile("sep"));
 }
+
+TEST(ParseEvents, TheLibraryIsRequired)
+{
+    juce::String error;
+    EXPECT_FALSE(parseEvents(args({"--replace"}), error).has_value());
+    EXPECT_TRUE(error.contains("<library>")) << error;
+}
+
+TEST(ParseEvents, DefaultsAreV3NoReplaceNoDryRunAndStemDecksCache)
+{
+    juce::String error;
+    auto o = parseEvents(args({"/tmp/lib"}), error);
+    ASSERT_TRUE(o.has_value()) << error;
+    EXPECT_EQ(o->library.getFullPathName(), "/tmp/lib");
+    EXPECT_FALSE(o->replace);
+    EXPECT_FALSE(o->dryRun);
+    EXPECT_EQ(o->rules, eventrules::RuleSet::v3);
+    EXPECT_TRUE(o->only.isEmpty());
+    EXPECT_EQ(o->cache, defaultAnalysisCache());
+    EXPECT_TRUE(defaultAnalysisCache().getFullPathName().endsWith("/.config/StemDeck/analysis.xml"));
+}
+
+TEST(ParseEvents, FlagsAndValuesAreParsed)
+{
+    juce::String error;
+    auto o = parseEvents(args({"--dry-run", "/tmp/lib", "--replace", "--rules", "v2", "--only", "Song", "--cache", "/tmp/a.xml"}),
+                         error);
+    ASSERT_TRUE(o.has_value()) << error;
+    EXPECT_TRUE(o->dryRun);
+    EXPECT_TRUE(o->replace);
+    EXPECT_EQ(o->rules, eventrules::RuleSet::v2);
+    EXPECT_EQ(o->only, "Song");
+    EXPECT_EQ(o->cache.getFullPathName(), "/tmp/a.xml");
+    EXPECT_EQ(parseEvents(args({"/tmp/lib", "--rules", "v1"}), error)->rules, eventrules::RuleSet::v1);
+}
+
+TEST(ParseEvents, AnUnknownRuleSetIsAUsageError)
+{
+    juce::String error;
+    EXPECT_FALSE(parseEvents(args({"/tmp/lib", "--rules", "v9"}), error).has_value());
+    EXPECT_TRUE(error.contains("v9")) << error;
+}
+
+TEST(ParseEvents, UnknownOptionsSecondLibrariesAndMissingValuesAreErrors)
+{
+    juce::String error;
+    EXPECT_FALSE(parseEvents(args({"/tmp/lib", "--explain"}), error).has_value());
+    EXPECT_TRUE(error.contains("--explain")) << error;
+    EXPECT_FALSE(parseEvents(args({"/tmp/lib", "/tmp/other"}), error).has_value());
+    EXPECT_TRUE(error.contains("/tmp/other")) << error;
+    EXPECT_FALSE(parseEvents(args({"/tmp/lib", "--only"}), error).has_value());
+    EXPECT_TRUE(error.contains("--only")) << error;
+}

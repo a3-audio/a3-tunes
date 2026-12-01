@@ -4,6 +4,8 @@
 
 #include <juce_core/juce_core.h>
 
+#include "EventRules/Rules.h"
+
 #include <optional>
 
 struct PrepareOptions
@@ -42,3 +44,19 @@ struct AddWaveformOptions
 
 // Arguments after the "add-waveform" word. On failure returns nullopt and sets `error`.
 std::optional<AddWaveformOptions> parseAddWaveform(const juce::StringArray& args, juce::String& error);
+
+struct EventsOptions
+{
+    juce::File library;                                    // a folder, scanned recursively
+    bool replace = false;                                  // --replace: redo the prepared events, keep the hand ones
+    bool dryRun = false;                                   // --dry-run: write nothing, not even the levels
+    eventrules::RuleSet rules = eventrules::RuleSet::v3;   // --rules v1|v2|v3
+    juce::String only;                                     // --only <set>: that set alone
+    juce::File cache;                                      // --cache: StemDeck's analysis.xml, the loose sets' grids
+};
+
+// StemDeck's analysis cache, where the loose sets' grids are: ~/.config/StemDeck/analysis.xml.
+juce::File defaultAnalysisCache();
+
+// Arguments after the "events" word. On failure returns nullopt and sets `error`.
+std::optional<EventsOptions> parseEvents(const juce::StringArray& args, juce::String& error);

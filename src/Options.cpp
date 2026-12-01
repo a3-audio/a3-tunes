@@ -169,3 +169,75 @@ std::optional<AddWaveformOptions> parseAddWaveform(const juce::StringArray& args
     }
     return options;
 }
+
+juce::File defaultAnalysisCache()
+{
+    return juce::File::getSpecialLocation(juce::File::userHomeDirectory).getChildFile(".config/StemDeck/analysis.xml");
+}
+
+namespace
+{
+std::optional<eventrules::RuleSet> ruleSetNamed(const juce::String& name)
+{
+    if (name == "v1")
+        return eventrules::RuleSet::v1;
+    if (name == "v2")
+        return eventrules::RuleSet::v2;
+    if (name == "v3")
+        return eventrules::RuleSet::v3;
+    return std::nullopt;
+}
+} // namespace
+
+std::optional<EventsOptions> parseEvents(const juce::StringArray& args, juce::String& error)
+{
+    EventsOptions options;
+    options.cache = defaultAnalysisCache();
+    bool haveLibrary = false;
+    for (int i = 0; i < args.size(); ++i)
+    {
+        const auto& arg = args[i];
+        juce::String value;
+        if (arg == "--replace")
+            options.replace = true;
+        else if (arg == "--dry-run")
+            options.dryRun = true;
+        else if (arg == "--rules" || arg == "--only" || arg == "--cache")
+        {
+            if (!takeValue(args, i, value, error))
+                return std::nullopt;
+            if (arg == "--only")
+                options.only = value;
+            else if (arg == "--cache")
+                options.cache = resolvePath(value);
+            else if (const auto rules = ruleSetNamed(value))
+                options.rules = *rules;
+            else
+            {
+                error = "--rules is v1, v2 or v3, not " + value;
+                return std::nullopt;
+            }
+        }
+        else if (arg.startsWith("--"))
+        {
+            error = "unknown option " + arg;
+            return std::nullopt;
+        }
+        else if (haveLibrary)
+        {
+            error = "only one library folder is allowed, got a second: " + arg;
+            return std::nullopt;
+        }
+        else
+        {
+            options.library = resolvePath(arg);
+            haveLibrary = true;
+        }
+    }
+    if (!haveLibrary)
+    {
+        error = "missing <library>";
+        return std::nullopt;
+    }
+    return options;
+}
