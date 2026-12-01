@@ -261,8 +261,13 @@ or DECK (as the deck plays it: a stem rests in the steady bed and only a shot li
 pipewire-jack, at 44.1 kHz. Without a JACK server the window works, silent, and the status line says why.
 With 3D on, the stems play through the 3D preview, by default binaurally on the phones (two channels).
 Settings, OUTPUT switches the preview to **speakers** instead: one speaker layout's main zone, decoded
-as A3 Core decodes it (IEM's AllRAD decoder via a3-library), on the first channels of the audio device,
-one output per channel, sub first. The layouts are A3 Core's (`/usr/share/a3-engine/spatial` and the
+as A3 Core decodes it (IEM's AllRAD decoder via a3-library). The speakers get JACK ports of their own,
+client `A3 Tunes`, named as A3 Core names a zone's (`main_sub`, `main_top_1`, ...), and Settings shows a
+row per output with the playback port it is linked to: by default output n on the graph's playback port
+n (1:1 onto the card), or any port chosen there. The links are kept: a card unplugged and plugged in
+again, or a restarted PipeWire, gets them back. Where that client cannot open, the speakers play on the
+first channels of the audio device instead, one output per channel, sub first, and Settings says why.
+The layouts are A3 Core's (`/usr/share/a3-engine/spatial` and the
 ones saved on its SPEAKERS page, `~/.config/a3/engine/spatial/<name>/`) and A3 Tunes' own in
 `~/.config/a3-tunes/layouts/<name>/`, in the same files (`main.decoder.json`, `main.parameters.json`,
 optionally `variant.json` with a `name`). On speakers the original and the 3D-off sum play as the
@@ -272,8 +277,8 @@ layouts is said in plain words in Settings and the phones play on. The transport
 SPEAKERS.
 
 Known limits of this version:
-- No tag editing. The speakers play on the device's first channels in order; naming JACK ports and
-  routing them freely is not there yet, and neither is a layout editor in Tunes.
+- No tag editing, and no layout editor in Tunes. The speakers' port list offers the graph's playback
+  ports (a sound card's), not other programs' inputs.
 - Memory: decoded tracks are held as float, only those of the active mode. A mode switch decodes the other
   set while the first plays, so for a moment both are held. A track whose larger set would need more than
   1.5 GiB (`previewBudgetBytes` in `src/ui/LoadedTrack.h`; about 19 minutes of four stereo stems) is refused
