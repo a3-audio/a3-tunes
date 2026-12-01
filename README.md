@@ -276,9 +276,21 @@ outputs or not at all: a device with fewer channels, a layout that cannot be rea
 layouts is said in plain words in Settings and the phones play on. The transport shows PHONES or
 SPEAKERS.
 
+**Layout editor.** Settings, OUTPUT has New layout..., Edit layout... and Delete layout...: a machine
+without A3 Core designs its own layouts there. The editor is IEM's own AllRADecoder editor (its table, 3D
+view and energy map, as on A3 Core's SPEAKERS page) in a window of its own, with the layout's name, the
+sub's channel and the crossover above it. Save makes the decoder with IEM and writes the layout to
+`~/.config/a3-tunes/layouts/<name>/` in A3 Core's files: staged first and read back as the speakers
+would read it, so a layout that would not load is never left behind and the reason is shown. A name with
+a slash or a dot, or one that is taken, is refused. A3 Core's layouts are only ever a start: Edit layout...
+on one saves a copy among Tunes' own, never into A3 Core's folders. Saving one of Tunes' own under its own
+name replaces it (and, when it plays, the new one plays at once); another name keeps both. Delete
+layout... takes only Tunes' own, never the one playing, and always asks first, naming the folder. IEM's
+noise buttons play nothing here: test noise is A3 Core's.
+
 Known limits of this version:
-- No tag editing, and no layout editor in Tunes. The speakers' port list offers the graph's playback
-  ports (a sound card's), not other programs' inputs.
+- No tag editing. The speakers' port list offers the graph's playback ports (a sound card's), not other
+  programs' inputs. The layout editor writes the main zone only, and its noise buttons play nothing.
 - Memory: decoded tracks are held as float, only those of the active mode. A mode switch decodes the other
   set while the first plays, so for a moment both are held. A track whose larger set would need more than
   1.5 GiB (`previewBudgetBytes` in `src/ui/LoadedTrack.h`; about 19 minutes of four stereo stems) is refused
