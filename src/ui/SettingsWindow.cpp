@@ -2,12 +2,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "SettingsWindow.h"
 
+#include "LayoutEditor.h"
 #include "Palette.h"
 #include "SeparationSettings.h"
 #include "SpeakerOutput.h"
 
 #include <ModalToken.h>
 #include <SeparationToken.h>
+#include <ZoneFiles.h>
 
 #include <algorithm>
 #include <iterator>
@@ -223,6 +225,17 @@ SettingsPanel::SettingsPanel(SettingsStore& store, TokenPlace place, SpeakerOutp
     layoutBox.setTextWhenNothingSelected("none on this machine");
     layoutBox.onChange = [this] { chooseLayout(layoutBox.getSelectedId() - 1); };
     addAndMakeVisible(layoutBox);
+    newLayoutButton.onClick = [this] { pressNewLayout(); };
+    editLayoutButton.onClick = [this] { pressEditLayout(); };
+    deleteLayoutButton.onClick = [this] { pressDeleteLayout(); };
+    for (auto* button : {&newLayoutButton, &editLayoutButton, &deleteLayoutButton})
+        addAndMakeVisible(button);
+    confirm = [](const juce::String& question, std::function<void(bool)> answer) {
+        juce::AlertWindow::showAsync(juce::MessageBoxOptions::makeOptionsOkCancel(
+                                         juce::MessageBoxIconType::QuestionIcon, "Delete speaker layout", question,
+                                         "Delete", "Cancel"),
+                                     [answer](int button) { answer(button == 1); });
+    };
 
     // The constructor's `place` was moved into the member; read the member.
     const auto& home = this->place.home;
@@ -241,6 +254,7 @@ SettingsPanel::SettingsPanel(SettingsStore& store, TokenPlace place, SpeakerOutp
 SettingsPanel::~SettingsPanel()
 {
     rootList.setModel(nullptr);
+    layoutWindow.reset();
 }
 
 void SettingsPanel::showStore()
@@ -555,12 +569,15 @@ void SettingsPanel::showOutput()
     if (layoutBox.getSelectedId() == 0 && !shownLayouts.empty())
         layoutBox.setSelectedId(1, juce::dontSendNotification);
     layoutBox.setEnabled(!shownLayouts.empty());
+    newLayoutButton.setEnabled(output != nullptr);
+    editLayoutButton.setEnabled(layoutEditable());
+    deleteLayoutButton.setEnabled(layoutDeletable());
 
     juce::String text;
     if (output == nullptr)
         text = "The output cannot be chosen here: the phones play.";
     else if (shownLayouts.empty())
-        text = noLayoutsText;
+        text = noLayoutsText + " New layout... designs one.";
     else
         text = "Heard on: " + output->summary() + ".";
     const bool refused = output != nullptr && output->problem().isNotEmpty();
@@ -625,6 +642,117 @@ void SettingsPanel::showPorts()
 void SettingsPanel::refreshOutput()
 {
     showOutput();
+}
+
+const SpeakerLayout* SettingsPanel::shownLayout() const
+{
+    const auto index = layoutBox.getSelectedId() - 1;
+    return juce::isPositiveAndBelow(index, (int)shownLayouts.size()) ? &shownLayouts[(size_t)index] : nullptr;
+}
+
+bool SettingsPanel::layoutEditable() const
+{
+    return output != nullptr && shownLayout() != nullptr;
+}
+
+bool SettingsPanel::layoutDeletable() const
+{
+    const auto* layout = shownLayout();
+    return output != nullptr && layout != nullptr && !layout->fromCore
+           && a3::isOwnZoneVariant(layout->directory, output->layoutPlaces().tunes);
+}
+
+void SettingsPanel::pressNewLayout()
+{
+    openLayoutEditor(nullptr);
+}
+
+void SettingsPanel::pressEditLayout()
+{
+    if (const auto* layout = shownLayout(); layout != nullptr)
+        openLayoutEditor(layout);
+}
+
+// One editor at a time: an open one is brought to the front, not replaced (it may hold unsaved work).
+void SettingsPanel::openLayoutEditor(const SpeakerLayout* start)
+{
+    if (output == nullptr)
+        return say("Layouts cannot be edited here");
+    if (layoutWindow != nullptr)
+    {
+        layoutWindow->toFront(true);
+        return say("A layout editor is open: save or close it first");
+    }
+    const auto& root = output->layoutPlaces().tunes;
+    LayoutEditTarget target{{}, {}, false, root};
+    if (start != nullptr)
+        target = {start->directory, start->name, !start->fromCore && a3::isOwnZoneVariant(start->directory, root), root};
+    layoutWindow = std::make_unique<LayoutEditorWindow>(target);
+    layoutWindow->editor().onSaved = [this](const juce::File& saved, bool replaced) { layoutSaved(saved, replaced); };
+    layoutWindow->onClose = [this] {
+        juce::MessageManager::callAsync([panel = juce::Component::SafePointer<SettingsPanel>(this)] {
+            if (panel != nullptr)
+                panel->closeLayoutEditor();
+        });
+    };
+    layoutWindow->setVisible(true);
+    say(start == nullptr ? juce::String("Layout editor: a new layout") : "Layout editor: " + start->name);
+}
+
+void SettingsPanel::closeLayoutEditor()
+{
+    layoutWindow.reset();
+}
+
+// The list walked again; a replaced layout that plays is built again from its new files.
+void SettingsPanel::layoutSaved(const juce::File& saved, bool replaced)
+{
+    if (replaced && output != nullptr && !output->reload(saved, store.get().output))
+    {
+        showOutput();
+        return say("Layout saved, but it could not be played");
+    }
+    showOutput();
+    say("Layout saved: " + a3::zoneVariantName(saved, {}));
+}
+
+void SettingsPanel::pressDeleteLayout()
+{
+    const auto* layout = shownLayout();
+    if (layout == nullptr)
+        return;
+    if (!layoutDeletable())
+        return say("Only A3 Tunes' own layouts can be deleted; A3 Core's are never touched");
+    if (output->speakersOn() && output->playingLayout().directory == layout->directory)
+        return say(layout->name + " plays now: choose another layout or the phones first");
+    const auto chosen = *layout; // a copy: the list is walked anew while the question is open
+    confirm("Delete the speaker layout " + chosen.name + "? Its folder " + chosen.directory.getFullPathName()
+                + " and everything in it is removed. This cannot be undone.",
+            [panel = juce::Component::SafePointer<SettingsPanel>(this), chosen](bool yes) {
+                if (panel == nullptr)
+                    return;
+                if (!yes)
+                    return panel->say("Not deleted: " + chosen.name);
+                panel->deleteLayout(chosen);
+            });
+}
+
+void SettingsPanel::deleteLayout(const SpeakerLayout& layout)
+{
+    if (output->speakersOn() && output->playingLayout().directory == layout.directory)
+        return say(layout.name + " plays now: choose another layout or the phones first");
+    if (const auto deleted = a3::deleteZoneVariant(layout.directory, output->layoutPlaces().tunes); deleted.failed())
+    {
+        showOutput();
+        return say("Not deleted: " + deleted.getErrorMessage());
+    }
+    if (store.get().output.layout == layout.directory)
+        store.update([](Settings& s) {
+            s.output.layout = juce::File();
+            s.output.ports.clear();
+        });
+    showOutput();
+    say("Deleted the layout " + layout.name);
 }
 
 void SettingsPanel::choosePort(int row, const juce::String& peer)
@@ -982,6 +1110,7 @@ std::vector<SettingsPanel::Line> SettingsPanel::lines()
     const auto outputButtons = buttonsIn({&phonesButton, &speakersButton});
     all.push_back(captioned(outputCaption, outputButtons));
     all.push_back(captioned(layoutCaption, field(layoutBox)));
+    all.push_back({row, buttonsIn({&newLayoutButton, &editLayoutButton, &deleteLayoutButton})});
     for (auto& port : ports)
         all.push_back(captioned(*port.caption, field(*port.box)));
     all.push_back(rows(outputStatusLabel, outputStatusRows));

@@ -42,10 +42,15 @@ struct TokenPlace
 //               playback port it is linked to: by default output n on the graph's playback port n;
 //               a choice links at once and is saved (the default is not: it follows the card). A
 //               saved port that is not in the graph now stays chosen and is shown as missing.
+//               New layout... / Edit layout... open IEM's AllRADecoder editor in a window of its own
+//               (LayoutEditor.h): a layout is designed there and saved among Tunes' own; A3 Core's
+//               are only ever a start, never written. Delete layout... removes one of Tunes' own
+//               after asking, naming its folder; A3 Core's and the one playing are never deleted.
 // Every change is saved at once through the store; a store that may not write says so at the top.
 // The owner hears about the folders (onRootsChanged, onRescan). The panel is taller than a window
 // may be: SettingsWindow scrolls it.
 class SpeakerOutput;
+class LayoutEditorWindow;
 
 class SettingsPanel : public juce::Component
 {
@@ -84,6 +89,18 @@ public:
     void choosePort(int row, const juce::String& peer); // in portRows(); empty: not linked
     // The playback ports walked again (the window is shown again: a card may have come or gone).
     void refreshOutput();
+    // The layout editor: a new layout, or the one shown under Speaker layout as its start.
+    void pressNewLayout();
+    void pressEditLayout();
+    // Asks (confirm) before it deletes the layout shown, one of Tunes' own only.
+    void pressDeleteLayout();
+    void closeLayoutEditor();
+    LayoutEditorWindow* layoutEditor() const { return layoutWindow.get(); }
+    bool layoutEditable() const;
+    bool layoutDeletable() const;
+    // How a question is asked: the question, then the answer (true: go ahead). By default an
+    // asynchronous OK/Cancel box; a test answers itself.
+    std::function<void(const juce::String& question, std::function<void(bool)> answer)> confirm;
 
     int rootCount() const;
     juce::String rootText(int row) const;
@@ -146,6 +163,10 @@ private:
     void showOutput();
     void showPorts();
     bool applyOutput(const OutputSettings&);
+    const SpeakerLayout* shownLayout() const; // the one the layout box shows; null when none
+    void openLayoutEditor(const SpeakerLayout* start);
+    void layoutSaved(const juce::File& saved, bool replaced);
+    void deleteLayout(const SpeakerLayout&);
 
     SettingsStore& store;
     TokenPlace place;
@@ -182,6 +203,9 @@ private:
         outputStatusLabel;
     juce::TextButton phonesButton{"Phones (binaural)"}, speakersButton{"Speakers"};
     juce::ComboBox layoutBox;
+    juce::TextButton newLayoutButton{"New layout..."}, editLayoutButton{"Edit layout..."},
+        deleteLayoutButton{"Delete layout..."};
+    std::unique_ptr<LayoutEditorWindow> layoutWindow;
     struct PortRow
     {
         std::unique_ptr<juce::Label> caption;

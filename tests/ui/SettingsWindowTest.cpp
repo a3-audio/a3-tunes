@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Raphael Eismann
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The Settings window as the main window opens it, in a temp home: folders, token, defaults.
+#include "ui/LayoutEditor.h"
 #include "ui/LibraryIndex.h"
 #include "ui/LibraryList.h"
 #include "ui/MainWindow.h"
@@ -966,6 +967,201 @@ TEST(SettingsWindow, ThePortRowsKeepTheRowsAtAnyWindowSize)
     }
 }
 
+// ---- Layout editor (Plan 15.4d) ------------------------------------------------------------------
+
+namespace
+{
+// The questions the panel asked, answered with `answer`.
+struct Asked
+{
+    bool answer = false;
+    juce::StringArray questions;
+
+    void attach(SettingsPanel& panel)
+    {
+        panel.confirm = [this](const juce::String& question, std::function<void(bool)> reply) {
+            questions.add(question);
+            reply(answer);
+        };
+    }
+};
+
+int choiceIndex(SettingsPanel& panel, const juce::String& text)
+{
+    return panel.layoutChoices().indexOf(text);
+}
+} // namespace
+
+// New layout... opens IEM's editor in a window; what it saves is listed at once and plays when chosen.
+TEST(SettingsWindow, ANewLayoutIsSavedListedAndCanBeChosen)
+{
+    Home h;
+    h.installLayouts();
+    MainWindow window({}, h.index, h.place());
+    FakeCard card;
+    window.attachOutputDevice(card.hooks());
+    window.openSettings();
+    auto& panel = *window.settingsPanel();
+    ASSERT_EQ(panel.layoutEditor(), nullptr);
+    panel.pressNewLayout();
+    ASSERT_NE(panel.layoutEditor(), nullptr);
+    EXPECT_TRUE(panel.layoutEditor()->isVisible());
+    auto& editor = panel.layoutEditor()->editor();
+    EXPECT_EQ(editor.target().root, h.layouts.tunes);
+    editor.setLoudspeakers(speakerfix::loudspeakersOf("default-4.1"));
+    editor.chooseSub(1);
+    editor.enterName("Club");
+    ASSERT_TRUE(editor.pressSave()) << editor.message();
+    EXPECT_EQ(panel.note(), "Layout saved: Club");
+    const auto index = choiceIndex(panel, "Club (5 outputs, A3 Tunes)");
+    ASSERT_GE(index, 0) << panel.layoutChoices().joinIntoString(" | ");
+
+    panel.chooseOutput(OutputKind::speakers);
+    panel.chooseLayout(index);
+    EXPECT_EQ(window.output().playingLayout().name, "Club");
+    EXPECT_EQ(h.saved().output.layout, h.layouts.tunes.getChildFile("Club"));
+
+    panel.pressNewLayout();
+    EXPECT_EQ(&panel.layoutEditor()->editor(), &editor) << "one editor at a time: the open one comes to the front";
+    panel.layoutEditor()->closeButtonPressed();
+    ASSERT_TRUE(uitest::pumpUntil([&] { return panel.layoutEditor() == nullptr; }));
+}
+
+// Edit layout... on A3 Core's layout starts from it and saves a copy among Tunes' own; Core's folders
+// are never written.
+TEST(SettingsWindow, EditingACoreLayoutSavesACopyAndNeverWritesTheCores)
+{
+    Home h;
+    h.installLayouts();
+    const auto coreBefore = speakerfix::filesIn(h.layouts.coreInstalled);
+    MainWindow window({}, h.index, h.place());
+    window.openSettings();
+    auto& panel = *window.settingsPanel();
+    panel.chooseLayout(0);
+    EXPECT_TRUE(panel.layoutEditable());
+    EXPECT_FALSE(panel.layoutDeletable()) << "A3 Core's layout";
+    panel.pressEditLayout();
+    ASSERT_NE(panel.layoutEditor(), nullptr);
+    auto& editor = panel.layoutEditor()->editor();
+    EXPECT_EQ(editor.target().source, h.layouts.coreInstalled);
+    EXPECT_FALSE(editor.target().sourceIsOwn);
+    editor.enterName("Default copy");
+    ASSERT_TRUE(editor.pressSave()) << editor.message();
+    EXPECT_EQ(speakerfix::filesIn(h.layouts.coreInstalled), coreBefore);
+    EXPECT_TRUE(speakerfix::entriesIn(h.layouts.coreUser).isEmpty());
+    EXPECT_GE(choiceIndex(panel, "Default copy (5 outputs, A3 Tunes)"), 0) << panel.layoutChoices().joinIntoString(" | ");
+}
+
+// Delete layout... always asks, naming the folder; only Tunes' own, never A3 Core's, never the one
+// playing.
+TEST(SettingsWindow, DeletingAsksNamesTheFolderAndTakesOnlyTunesOwn)
+{
+    Home h;
+    h.installLayouts();
+    const auto booth = h.layouts.tunes.getChildFile("booth");
+    MainWindow window({}, h.index, h.place());
+    FakeCard card;
+    window.attachOutputDevice(card.hooks());
+    window.openSettings();
+    auto& panel = *window.settingsPanel();
+    Asked asked;
+    asked.attach(panel);
+
+    panel.chooseLayout(0);
+    panel.pressDeleteLayout();
+    EXPECT_TRUE(asked.questions.isEmpty()) << "A3 Core's layout is never offered";
+    EXPECT_TRUE(h.layouts.coreInstalled.getChildFile("main.decoder.json").existsAsFile());
+    EXPECT_TRUE(panel.note().contains("never touched")) << panel.note();
+
+    panel.chooseOutput(OutputKind::speakers);
+    panel.chooseLayout(1);
+    ASSERT_EQ(window.output().playingLayout().directory, booth);
+    panel.pressDeleteLayout();
+    EXPECT_TRUE(asked.questions.isEmpty()) << "the layout playing is not deleted";
+    EXPECT_TRUE(panel.note().contains("plays now")) << panel.note();
+    panel.chooseOutput(OutputKind::phones);
+
+    ASSERT_TRUE(panel.layoutDeletable());
+    asked.answer = false;
+    panel.pressDeleteLayout();
+    ASSERT_EQ(asked.questions.size(), 1);
+    EXPECT_TRUE(asked.questions[0].contains(booth.getFullPathName())) << asked.questions[0];
+    EXPECT_TRUE(asked.questions[0].contains("Booth 6.1")) << asked.questions[0];
+    EXPECT_TRUE(booth.isDirectory()) << "No keeps it";
+
+    asked.answer = true;
+    panel.pressDeleteLayout();
+    EXPECT_EQ(asked.questions.size(), 2);
+    EXPECT_FALSE(booth.exists());
+    EXPECT_EQ(panel.layoutChoices(), juce::StringArray{"Default 4.1 (5 outputs, A3 Core)"});
+    EXPECT_EQ(h.saved().output.layout, juce::File()) << "the settings do not keep a deleted layout";
+    EXPECT_TRUE(h.layouts.coreInstalled.getChildFile("main.decoder.json").existsAsFile());
+}
+
+// Saving over the layout that plays: the speakers play the new files at once.
+TEST(SettingsWindow, ReplacingTheLayoutThatPlaysPlaysTheNewOne)
+{
+    Home h;
+    h.installLayouts();
+    MainWindow window({}, h.index, h.place());
+    FakeCard card;
+    window.attachOutputDevice(card.hooks());
+    window.openSettings();
+    auto& panel = *window.settingsPanel();
+    panel.chooseOutput(OutputKind::speakers);
+    panel.chooseLayout(1);
+    ASSERT_EQ(window.output().playingLayout().outputs, 7);
+    panel.pressEditLayout();
+    ASSERT_NE(panel.layoutEditor(), nullptr);
+    auto& editor = panel.layoutEditor()->editor();
+    EXPECT_TRUE(editor.target().sourceIsOwn);
+    editor.setLoudspeakers(speakerfix::loudspeakersOf("default-4.1"));
+    ASSERT_TRUE(editor.pressSave()) << editor.message();
+    EXPECT_TRUE(window.output().speakersOn());
+    EXPECT_EQ(window.output().playingLayout().outputs, 5) << "the new files play";
+    EXPECT_EQ(card.opened.back(), 5);
+    EXPECT_EQ(panel.layoutChoices()[1], "Booth 6.1 (5 outputs, A3 Tunes)") << "variant.json keeps the folder's name";
+}
+
+TEST(SettingsWindow, TheLayoutKeysKeepTheRowsAtAnyWindowSize)
+{
+    Home h;
+    h.installLayouts();
+    MainWindow window({}, h.index, h.place());
+    window.openSettings();
+    auto& panel = *window.settingsPanel();
+    const auto openingWidth = panel.getWidth();
+    auto* scroller = panel.findParentComponentOfClass<juce::Viewport>();
+    ASSERT_NE(scroller, nullptr);
+    std::vector<juce::TextButton*> keys;
+    for (auto* child : panel.getChildren())
+        if (auto* button = dynamic_cast<juce::TextButton*>(child); button != nullptr && button->getButtonText().endsWith("layout..."))
+            keys.push_back(button);
+    ASSERT_EQ(keys.size(), 3u);
+    for (const auto size : {juce::Point<int>(648, 594), juce::Point<int>(1280, 800), juce::Point<int>(1920, 1080),
+                            juce::Point<int>(480, 700)})
+    {
+        scroller->setSize(size.x, size.y);
+        int rowHeight = 0;
+        for (auto* child : panel.getChildren())
+            if (dynamic_cast<juce::ComboBox*>(child) != nullptr && child->isVisible())
+                rowHeight = child->getHeight();
+        for (auto* key : keys)
+        {
+            EXPECT_TRUE(key->isVisible());
+            EXPECT_GE(key->getHeight(), rowHeight - 2) << size.x << "x" << size.y;
+            EXPECT_LE(key->getHeight(), rowHeight + 2 * rowHeight / 10 + 2) << "a row, not more: " << size.x << "x" << size.y;
+            EXPECT_LE(key->getRight(), openingWidth) << size.x << "x" << size.y;
+            EXPECT_GT(key->getWidth(), openingWidth / 6) << "room for its word: " << size.x << "x" << size.y;
+            const auto font = juce::LookAndFeel::getDefaultLookAndFeel().getTextButtonFont(*key, key->getHeight());
+            EXPECT_LE(juce::GlyphArrangement::getStringWidthInt(font, key->getButtonText()), key->getWidth())
+                << key->getButtonText() << " fits at " << size.x << "x" << size.y;
+        }
+        EXPECT_EQ(keys[0]->getY(), keys[2]->getY()) << "one line";
+        EXPECT_LE(panel.getWidth(), size.x) << "no sideways scrolling";
+    }
+}
+
 namespace
 {
 void writeOutputPicture(SettingsPanel& panel, const juce::File& out)
@@ -1077,5 +1273,26 @@ TEST(SettingsWindow, OutputPicturesWhenAsked)
         auto& panel = *window.settingsPanel();
         panel.chooseOutput(OutputKind::speakers);
         writeOutputPicture(panel, folder.getChildFile("output-too-few-channels.png"));
+    }
+    {
+        // The layout keys (15.4d), on phones with layouts of both kinds, at the layout tests' sizes.
+        Home h;
+        h.installLayouts();
+        MainWindow window({}, h.index, h.place());
+        FakeCard card;
+        window.attachOutputDevice(card.hooks());
+        window.openSettings();
+        auto& panel = *window.settingsPanel();
+        panel.chooseLayout(1);
+        writeOutputPicture(panel, folder.getChildFile("output-layout-keys.png"));
+        auto* scroller = panel.findParentComponentOfClass<juce::Viewport>();
+        ASSERT_NE(scroller, nullptr);
+        for (const auto size : {juce::Point<int>(648, 594), juce::Point<int>(1280, 800), juce::Point<int>(1920, 1080),
+                                juce::Point<int>(480, 700)})
+        {
+            scroller->setSize(size.x, size.y);
+            scroller->setViewPosition(0, panel.getHeight());
+            writePicture(*scroller, folder.getChildFile("output-layout-keys-" + juce::String(size.x) + "x" + juce::String(size.y) + ".png"));
+        }
     }
 }
