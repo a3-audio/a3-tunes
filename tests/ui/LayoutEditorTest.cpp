@@ -111,7 +111,7 @@ TEST(LayoutEditor, NamesThatCollideOrHoldAPathAreRefused)
     speakerfix::copyLayout("booth-6.1", m.places.tunes.getChildFile("Booth"));
     LayoutEditor editor(m.fresh());
     editor.setLoudspeakers(speakerfix::loudspeakersOf("default-4.1"));
-    for (const auto* name : {"", "Booth", "booth", "5.1", "../escape", "a/b", ".hidden"})
+    for (const auto* name : {"", "Booth", "booth", "../escape", "a/b", ".hidden", "a..b"})
     {
         editor.enterName(name);
         EXPECT_FALSE(editor.pressSave()) << name;
@@ -122,6 +122,30 @@ TEST(LayoutEditor, NamesThatCollideOrHoldAPathAreRefused)
     EXPECT_EQ(speakerfix::entriesIn(m.places.tunes), juce::StringArray{"Booth"});
     EXPECT_EQ(speakerfix::entriesIn(m.places.tunes.getParentDirectory()), juce::StringArray{"layouts"})
         << "nothing escaped the folder";
+}
+
+// A dot inside a name is fine ("Club 5.1"): the layout is saved, found, replaced under its name and listed.
+TEST(LayoutEditor, ANameWithAnInnerDotIsSavedFoundAndReplaced)
+{
+    Machine m;
+    LayoutEditor editor(m.fresh());
+    bool replacedOne = true;
+    editor.onSaved = [&](const juce::File&, bool replaced) { replacedOne = replaced; };
+    editor.setLoudspeakers(speakerfix::loudspeakersOf("default-4.1"));
+    editor.enterName("Club 5.1");
+    ASSERT_TRUE(editor.pressSave()) << editor.message();
+    EXPECT_FALSE(replacedOne);
+    EXPECT_EQ(speakerfix::entriesIn(m.places.tunes), juce::StringArray{"Club 5.1"});
+    const auto found = findSpeakerLayouts(m.places);
+    ASSERT_EQ(found.size(), 1u);
+    EXPECT_EQ(found[0].describe(), "Club 5.1 (4 outputs, A3 Tunes)");
+
+    LayoutEditor again({m.places.tunes.getChildFile("Club 5.1"), "Club 5.1", true, m.places.tunes});
+    again.onSaved = [&](const juce::File&, bool replaced) { replacedOne = replaced; };
+    again.setLoudspeakers(speakerfix::loudspeakersOf("default-4.1"));
+    ASSERT_TRUE(again.pressSave()) << again.message();
+    EXPECT_TRUE(replacedOne);
+    EXPECT_EQ(speakerfix::entriesIn(m.places.tunes), juce::StringArray{"Club 5.1"});
 }
 
 // A3 Core's layout is a start: its folder is never written, the copy is a new layout of Tunes' own.
@@ -275,7 +299,7 @@ TEST(LayoutEditor, PicturesWhenAsked)
                              + juce::String(area.getY()) + "' -frames:v 1 '" + out.getFullPathName() + "'";
         [[maybe_unused]] const auto result = std::system(command.toRawUTF8());
     }
-    window.editor().enterName("5.1");
+    window.editor().enterName(".hidden");
     window.editor().pressSave();
     write("layout-editor-refused.png");
 }

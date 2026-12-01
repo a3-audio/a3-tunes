@@ -282,8 +282,8 @@ view and energy map, as on A3 Core's SPEAKERS page) in a window of its own, with
 sub's channel and the crossover above it. Save makes the decoder with IEM and writes the layout to
 `~/.config/a3-tunes/layouts/<name>/` in A3 Core's files: staged first and read back as the speakers
 would read it, so a layout that would not load is never left behind and the reason is shown. A name with
-a slash or a dot, or one that is taken, is refused. A3 Core's layouts are only ever a start: Edit layout...
-on one saves a copy among Tunes' own, never into A3 Core's folders. Saving one of Tunes' own under its own
+a slash, a leading dot or two dots in a row, or one that is taken, is refused ("Club 5.1" is fine).
+A3 Core's layouts are only ever a start: Edit layout... on one saves a copy among Tunes' own, never into A3 Core's folders. Saving one of Tunes' own under its own
 name replaces it (and, when it plays, the new one plays at once); another name keeps both. Delete
 layout... takes only Tunes' own, never the one playing, and always asks first, naming the folder. IEM's
 noise buttons play nothing here: test noise is A3 Core's.
