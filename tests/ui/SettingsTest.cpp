@@ -58,11 +58,34 @@ TEST(Settings, ARoundTripKeepsEveryField)
     settings.previewOn = false;
     settings.previewMode = PreviewMode::deck;
     settings.models = "sw4";
+    settings.provider = SeparationProvider::modal;
+    settings.costMode = CostModel::Mode::perGpuSecond;
+    settings.usdPerGpuSecond = 0.000306;
+    settings.checkedEndpoint = "https://sep.example.org";
+    settings.knownSets = {{"space4", 3, true, "scnet_xl_ihf: none stated"}, {"sw4", 1, false, "bs_roformer_sw: unclear"}};
+    settings.checkedCostHint = {0.25, true};
+    settings.separationNoticeSeen = true;
     juce::String problem;
     ASSERT_TRUE(saveSettings(file, settings, problem)) << problem;
     const auto loaded = loadSettings(file);
     EXPECT_TRUE(loaded.writable);
     EXPECT_EQ(loaded.settings, settings);
+    const std::vector<std::function<void(Settings&)>> changes{
+        [](Settings& c) { c.provider = SeparationProvider::gpuHost; },
+        [](Settings& c) { c.costMode = CostModel::Mode::none; },
+        [](Settings& c) { c.usdPerGpuSecond = 0.001; },
+        [](Settings& c) { c.checkedEndpoint = "https://other.example.org"; },
+        [](Settings& c) { c.knownSets.pop_back(); },
+        [](Settings& c) { c.knownSets[0].licences = "other"; },
+        [](Settings& c) { c.checkedCostHint.measured = false; },
+        [](Settings& c) { c.separationNoticeSeen = false; },
+    };
+    for (size_t i = 0; i < changes.size(); ++i)
+    {
+        auto changed = settings;
+        changes[i](changed);
+        EXPECT_NE(changed, settings) << "change " << i << " takes part in ==";
+    }
     EXPECT_EQ((int)juce::JSON::parse(file.loadFileAsString())["version"], settingsVersion);
 }
 
@@ -88,7 +111,8 @@ TEST(Settings, ACorruptFileIsKeptAndTheRunUsesTheDefaults)
         "{not json",
         "[1, 2]",
         "{\"library\": {}}",
-        "{\"version\": 2, \"preview\": {\"on\": false}}",
+        "{\"version\": 3, \"preview\": {\"on\": false}}",
+        "{\"version\": 0, \"preview\": {\"on\": false}}",
         "{\"version\": 1, \"library\": {\"roots\": \"/music\"}}",
     };
     for (const auto& text : cases)
@@ -164,4 +188,88 @@ TEST(Settings, TheStoreSavesEveryChangeAndNeverOverACorruptFile)
     EXPECT_FALSE(memory.update([](Settings& s) { s.models = "sw4"; })) << "in memory only";
     EXPECT_EQ(memory.get().models, "sw4");
     EXPECT_TRUE(settingsFolderIn({}) == juce::File());
+}
+
+// A settings file of the first version (Tunes 03.3) is read whole: every field it has keeps its
+// value, the separation fields get their defaults, and the next save writes version 2.
+TEST(Settings, AVersionOneFileIsTakenOverWithoutLosingAnything)
+{
+    tiny::TempDir temp;
+    const auto file = settingsFileIn(temp.dir.getChildFile("config"));
+    const auto loaded = loadKept(file, "{\"version\": 1, \"library\": {\"roots\": [\"/music/a\", \"/music/b\"], "
+                                       "\"rootsImported\": true}, \"preview\": {\"on\": false, \"mode\": \"deck\"}, "
+                                       "\"separation\": {\"models\": \"sw4\"}}");
+    EXPECT_TRUE(loaded.writable) << loaded.problem;
+    EXPECT_TRUE(loaded.problem.isEmpty()) << loaded.problem;
+    Settings expected;
+    expected.libraryRoots = {juce::File("/music/a"), juce::File("/music/b")};
+    expected.rootsImported = true;
+    expected.previewOn = false;
+    expected.previewMode = PreviewMode::deck;
+    expected.models = "sw4";
+    EXPECT_EQ(loaded.settings, expected);
+    EXPECT_EQ(loaded.settings.provider, SeparationProvider::ownServer);
+    EXPECT_EQ(loaded.settings.costMode, CostModel::Mode::none);
+    EXPECT_FALSE(loaded.settings.separationNoticeSeen) << "a user of version 1 has not seen the notice";
+
+    SettingsStore store(file);
+    ASSERT_TRUE(store.update([](Settings& s) { s.separationNoticeSeen = true; })) << store.problem();
+    const auto json = juce::JSON::parse(file.loadFileAsString());
+    EXPECT_EQ((int)json["version"], 2);
+    auto again = loadSettings(file).settings;
+    EXPECT_TRUE(again.separationNoticeSeen);
+    again.separationNoticeSeen = false;
+    EXPECT_EQ(again, expected) << "nothing of version 1 lost on the way to version 2";
+}
+
+TEST(Settings, TheNoticeFlagPersistsAndNeverResetsItself)
+{
+    tiny::TempDir temp;
+    const auto file = settingsFileIn(temp.dir.getChildFile("config"));
+    {
+        SettingsStore store(file);
+        EXPECT_FALSE(store.get().separationNoticeSeen);
+        EXPECT_TRUE(store.update([](Settings& s) { s.separationNoticeSeen = true; }));
+    }
+    {
+        SettingsStore store(file);
+        EXPECT_TRUE(store.get().separationNoticeSeen);
+        EXPECT_TRUE(store.update([](Settings& s) { s.models = "sw4"; }));
+    }
+    EXPECT_TRUE(loadSettings(file).settings.separationNoticeSeen) << "another change keeps the flag";
+}
+
+TEST(Settings, UnknownSeparationValuesFallBackFieldByField)
+{
+    tiny::TempDir temp;
+    const auto file = settingsFileIn(temp.dir.getChildFile("config"));
+    const auto loaded = loadKept(
+        file, "{\"version\": 2, \"separation\": {\"provider\": \"sideways\", \"cost\": {\"mode\": \"free\", "
+              "\"usdPerGpuSecond\": -3}, \"noticeSeen\": \"yes\", \"lastCheck\": {\"endpoint\": \"https://s.example.org\", "
+              "\"costHint\": {\"factor\": -1}, \"modelSets\": [{\"name\": \"a b\", \"checkpointRuns\": 3}, "
+              "{\"name\": \"space4\", \"checkpointRuns\": 0}, {\"name\": \"sw4\", \"checkpointRuns\": 1}, 7]}}}");
+    EXPECT_TRUE(loaded.writable) << loaded.problem;
+    const auto& s = loaded.settings;
+    EXPECT_EQ(s.provider, SeparationProvider::ownServer);
+    EXPECT_EQ(s.costMode, CostModel::Mode::none);
+    EXPECT_EQ(s.usdPerGpuSecond, 0.0);
+    EXPECT_FALSE(s.separationNoticeSeen) << "only a JSON true counts as acknowledged";
+    EXPECT_EQ(s.checkedEndpoint, "https://s.example.org");
+    EXPECT_EQ(s.checkedCostHint.gpuSecondsPerAudioSecondPerRun, 0.0);
+    ASSERT_EQ(s.knownSets.size(), 1u) << "only the well-formed set is kept";
+    EXPECT_EQ(s.knownSets[0].name, "sw4");
+}
+
+TEST(Settings, NoSecretIsEverWrittenToTheFile)
+{
+    tiny::TempDir temp;
+    const auto file = settingsFileIn(temp.dir.getChildFile("config"));
+    Settings settings;
+    settings.checkedEndpoint = "https://sep.example.org";
+    settings.knownSets = {{"space4", 3, true, "x"}};
+    juce::String problem;
+    ASSERT_TRUE(saveSettings(file, settings, problem)) << problem;
+    const auto text = file.loadFileAsString();
+    for (const auto* word : {"token", "secret", "Bearer", "password"})
+        EXPECT_FALSE(text.containsIgnoreCase(word)) << word << " in " << text;
 }

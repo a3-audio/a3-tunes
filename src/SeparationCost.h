@@ -9,6 +9,10 @@
 
 #include <optional>
 
+// The server's cost hint until a server is asked: a3-stem-separator's cost.GPU_SECONDS_PER_AUDIO_SECOND,
+// the figure /v1/info reports with measured=false.
+constexpr double unmeasuredGpuSecondsPerAudioSecondPerRun = 0.3;
+
 struct CostModel
 {
     enum class Mode

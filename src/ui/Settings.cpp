@@ -4,6 +4,8 @@
 
 #include <OwnerOnlyFile.h>
 
+#include <cmath>
+
 namespace
 {
 juce::String modeWord(PreviewMode mode)
@@ -18,6 +20,140 @@ std::optional<PreviewMode> modeOfWord(const juce::String& word)
     if (word == "deck")
         return PreviewMode::deck;
     return std::nullopt;
+}
+
+const juce::String setNameCharacters = "abcdefghijklmnopqrstuvwxyz0123456789_-";
+constexpr int longestSetName = 64;
+constexpr int longestLicences = 4000;
+constexpr int mostCheckpointRuns = 64;
+constexpr double highestUsdPerGpuSecond = 1.0;
+constexpr double highestCostFactor = 100.0;
+
+bool isSetName(const juce::String& name)
+{
+    return name.isNotEmpty() && name.length() <= longestSetName && name.containsOnly(setNameCharacters);
+}
+
+juce::String providerWord(SeparationProvider provider)
+{
+    switch (provider)
+    {
+        case SeparationProvider::modal: return "modal";
+        case SeparationProvider::gpuHost: return "gpu-host";
+        case SeparationProvider::ownServer: break;
+    }
+    return "own-server";
+}
+
+std::optional<SeparationProvider> providerOfWord(const juce::String& word)
+{
+    for (auto provider : {SeparationProvider::ownServer, SeparationProvider::modal, SeparationProvider::gpuHost})
+        if (word == providerWord(provider))
+            return provider;
+    return std::nullopt;
+}
+
+juce::String costModeWord(CostModel::Mode mode)
+{
+    return mode == CostModel::Mode::perGpuSecond ? "per-gpu-second" : "none";
+}
+
+std::optional<CostModel::Mode> costModeOfWord(const juce::String& word)
+{
+    if (word == "none")
+        return CostModel::Mode::none;
+    if (word == "per-gpu-second")
+        return CostModel::Mode::perGpuSecond;
+    return std::nullopt;
+}
+
+// A number within [low, high], else nullopt (a string, NaN, out of range).
+std::optional<double> numberWithin(const juce::var& value, double low, double high)
+{
+    if (!value.isDouble() && !value.isInt() && !value.isInt64())
+        return std::nullopt;
+    const auto number = (double)value;
+    if (!std::isfinite(number) || number < low || number > high)
+        return std::nullopt;
+    return number;
+}
+
+std::optional<KnownModelSet> knownSetFrom(const juce::var& entry)
+{
+    if (entry.getDynamicObject() == nullptr)
+        return std::nullopt;
+    KnownModelSet set;
+    set.name = entry["name"].toString();
+    const auto runs = numberWithin(entry["checkpointRuns"], 1, mostCheckpointRuns);
+    if (!isSetName(set.name) || !runs || *runs != std::floor(*runs))
+        return std::nullopt;
+    set.checkpointRuns = (int)*runs;
+    set.isDefault = entry["default"].isBool() && (bool)entry["default"];
+    set.licences = entry["licences"].toString().substring(0, longestLicences);
+    return set;
+}
+
+void readSeparation(const juce::var& separation, Settings& settings)
+{
+    if (separation.isVoid())
+        return;
+    const auto models = separation.getProperty("models", settings.models).toString();
+    if (isSetName(models))
+        settings.models = models;
+    if (const auto provider = providerOfWord(separation["provider"].toString()))
+        settings.provider = *provider;
+    const auto& cost = separation["cost"];
+    if (const auto mode = costModeOfWord(cost["mode"].toString()))
+        settings.costMode = *mode;
+    if (const auto usd = numberWithin(cost["usdPerGpuSecond"], 0, highestUsdPerGpuSecond))
+        settings.usdPerGpuSecond = *usd;
+    // Only a JSON true acknowledges the notice: anything else shows it once more.
+    settings.separationNoticeSeen = separation["noticeSeen"].isBool() && (bool)separation["noticeSeen"];
+
+    const auto& check = separation["lastCheck"];
+    if (check.getDynamicObject() == nullptr)
+        return;
+    settings.checkedEndpoint = check["endpoint"].toString().substring(0, 2048);
+    if (const auto factor = numberWithin(check["costHint"]["factor"], 0, highestCostFactor))
+    {
+        settings.checkedCostHint.gpuSecondsPerAudioSecondPerRun = *factor;
+        settings.checkedCostHint.measured = check["costHint"]["measured"].isBool() && (bool)check["costHint"]["measured"];
+    }
+    if (const auto* sets = check["modelSets"].getArray())
+        for (const auto& entry : *sets)
+            if (const auto set = knownSetFrom(entry); set && (int)settings.knownSets.size() < maxKnownModelSets)
+                settings.knownSets.push_back(*set);
+}
+
+juce::var separationJson(const Settings& settings)
+{
+    auto cost = std::make_unique<juce::DynamicObject>();
+    cost->setProperty("mode", costModeWord(settings.costMode));
+    cost->setProperty("usdPerGpuSecond", settings.usdPerGpuSecond);
+    auto hint = std::make_unique<juce::DynamicObject>();
+    hint->setProperty("factor", settings.checkedCostHint.gpuSecondsPerAudioSecondPerRun);
+    hint->setProperty("measured", settings.checkedCostHint.measured);
+    juce::Array<juce::var> sets;
+    for (const auto& set : settings.knownSets)
+    {
+        auto entry = std::make_unique<juce::DynamicObject>();
+        entry->setProperty("name", set.name);
+        entry->setProperty("checkpointRuns", set.checkpointRuns);
+        entry->setProperty("default", set.isDefault);
+        entry->setProperty("licences", set.licences);
+        sets.add(juce::var(entry.release()));
+    }
+    auto check = std::make_unique<juce::DynamicObject>();
+    check->setProperty("endpoint", settings.checkedEndpoint);
+    check->setProperty("costHint", hint.release());
+    check->setProperty("modelSets", sets);
+    auto separation = std::make_unique<juce::DynamicObject>();
+    separation->setProperty("models", settings.models);
+    separation->setProperty("provider", providerWord(settings.provider));
+    separation->setProperty("cost", cost.release());
+    separation->setProperty("noticeSeen", settings.separationNoticeSeen);
+    separation->setProperty("lastCheck", check.release());
+    return juce::var(separation.release());
 }
 
 LoadedSettings unreadable(const juce::File& file, const juce::String& why)
@@ -45,9 +181,10 @@ std::optional<Settings> settingsFrom(const juce::var& root, juce::String& why)
         why = "has no version";
         return std::nullopt;
     }
-    if ((int)version != settingsVersion)
+    if ((int)version < oldestSettingsVersion || (int)version > settingsVersion)
     {
-        why = "has settings version " + version.toString() + ", not " + juce::String(settingsVersion);
+        why = "has settings version " + version.toString() + ", not " + juce::String(oldestSettingsVersion) + " to "
+              + juce::String(settingsVersion);
         return std::nullopt;
     }
 
@@ -71,12 +208,7 @@ std::optional<Settings> settingsFrom(const juce::var& root, juce::String& why)
         if (const auto mode = modeOfWord(preview.getProperty("mode", "full").toString()))
             settings.previewMode = *mode;
     }
-    if (const auto& separation = root["separation"]; !separation.isVoid())
-    {
-        const auto models = separation.getProperty("models", settings.models).toString();
-        if (models.isNotEmpty() && models.containsOnly("abcdefghijklmnopqrstuvwxyz0123456789_-"))
-            settings.models = models;
-    }
+    readSeparation(root["separation"], settings);
     return settings;
 }
 
@@ -91,13 +223,11 @@ juce::String jsonOf(const Settings& settings)
     auto preview = std::make_unique<juce::DynamicObject>();
     preview->setProperty("on", settings.previewOn);
     preview->setProperty("mode", modeWord(settings.previewMode));
-    auto separation = std::make_unique<juce::DynamicObject>();
-    separation->setProperty("models", settings.models);
     auto root = std::make_unique<juce::DynamicObject>();
     root->setProperty("version", settingsVersion);
     root->setProperty("library", library.release());
     root->setProperty("preview", preview.release());
-    root->setProperty("separation", separation.release());
+    root->setProperty("separation", separationJson(settings));
     return juce::JSON::toString(juce::var(root.release())) + "\n";
 }
 } // namespace
@@ -105,7 +235,12 @@ juce::String jsonOf(const Settings& settings)
 bool Settings::operator==(const Settings& other) const
 {
     return libraryRoots == other.libraryRoots && rootsImported == other.rootsImported && previewOn == other.previewOn
-           && previewMode == other.previewMode && models == other.models;
+           && previewMode == other.previewMode && models == other.models && provider == other.provider
+           && costMode == other.costMode && usdPerGpuSecond == other.usdPerGpuSecond
+           && checkedEndpoint == other.checkedEndpoint && knownSets == other.knownSets
+           && checkedCostHint.gpuSecondsPerAudioSecondPerRun == other.checkedCostHint.gpuSecondsPerAudioSecondPerRun
+           && checkedCostHint.measured == other.checkedCostHint.measured
+           && separationNoticeSeen == other.separationNoticeSeen;
 }
 
 juce::File settingsFolderIn(const juce::File& home)

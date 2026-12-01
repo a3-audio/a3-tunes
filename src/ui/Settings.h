@@ -4,18 +4,52 @@
 // of the defaults the window starts with. Versioned JSON; a missing file is the defaults. A file
 // that cannot be read as this version (corrupt, newer, too large) is never written over: the run
 // goes on with the defaults and says so. Written as the token is: a fresh 0600 file in the 0700
-// folder, then renamed over the old one. The Modal token is never in it (ModalToken has its own
-// file).
+// folder, then renamed over the old one. No token is ever in it (SeparationToken and ModalToken
+// have their own files), and neither is the separation server's address: that lives in
+// separation.endpoint (SeparationServer.h), which the CLI reads too.
+//
+// Version 2 (Plan 13.6h) adds the separation fields. A version 1 file is read whole, its missing
+// fields take their defaults, and the next save writes version 2; an older Tunes then refuses the
+// file without writing over it (its version check), so neither side loses anything.
 #pragma once
 
 #include "PreviewMode.h"
 
+#include <SeparationCost.h>
+
 #include <juce_core/juce_core.h>
 
 #include <functional>
+#include <vector>
 
-constexpr int settingsVersion = 1;
+constexpr int settingsVersion = 2;
+constexpr int oldestSettingsVersion = 1;
 constexpr juce::int64 maxSettingsBytes = 64 << 10;
+
+// Where the separation server runs; fills the help texts and the cost preset only (Plan 13.6 C).
+enum class SeparationProvider
+{
+    ownServer, // the image under Docker on the user's own GPU machine or dedicated server
+    modal,     // the image deployed into the user's own Modal account (C.1)
+    gpuHost    // any other host that runs the image (an hourly GPU cloud, ...)
+};
+
+// One model set as the last successful "Check connection" read it, so the model box offers the
+// server's sets and their licences without asking it again.
+struct KnownModelSet
+{
+    juce::String name;
+    int checkpointRuns = 0;
+    bool isDefault = false;
+    juce::String licences; // "model: licence; ..." as the server states them
+
+    bool operator==(const KnownModelSet& other) const
+    {
+        return name == other.name && checkpointRuns == other.checkpointRuns && isDefault == other.isDefault
+               && licences == other.licences;
+    }
+};
+constexpr int maxKnownModelSets = 64;
 
 struct Settings
 {
@@ -26,6 +60,17 @@ struct Settings
     bool previewOn = true;                      // the 3D key at start
     PreviewMode previewMode = PreviewMode::full; // FULL | DECK at start
     juce::String models = "space4";             // what `prepare --models` takes
+
+    SeparationProvider provider = SeparationProvider::ownServer;
+    CostModel::Mode costMode = CostModel::Mode::none;
+    double usdPerGpuSecond = 0; // used when costMode is perGpuSecond
+    // The last successful check: which address it asked (the sets are offered only while the
+    // address is still that one), its model sets and its cost hint.
+    juce::String checkedEndpoint;
+    std::vector<KnownModelSet> knownSets;
+    CostHint checkedCostHint;
+    // The one-time notice (models' licences, privacy, cost) was acknowledged; never shown again.
+    bool separationNoticeSeen = false;
 
     bool operator==(const Settings&) const;
     bool operator!=(const Settings& other) const { return !(*this == other); }
