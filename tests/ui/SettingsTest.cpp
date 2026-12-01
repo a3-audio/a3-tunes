@@ -46,6 +46,8 @@ TEST(Settings, AMissingFileIsTheDefaults)
     EXPECT_EQ(loaded.settings.models, "space4");
     EXPECT_TRUE(loaded.settings.libraryRoots.isEmpty());
     EXPECT_FALSE(loaded.settings.rootsImported);
+    EXPECT_EQ(loaded.settings.output.kind, OutputKind::phones);
+    EXPECT_EQ(loaded.settings.output.layout, juce::File());
 }
 
 TEST(Settings, ARoundTripKeepsEveryField)
@@ -65,6 +67,7 @@ TEST(Settings, ARoundTripKeepsEveryField)
     settings.knownSets = {{"space4", 3, true, "scnet_xl_ihf: none stated"}, {"sw4", 1, false, "bs_roformer_sw: unclear"}};
     settings.checkedCostHint = {0.25, true};
     settings.separationNoticeSeen = true;
+    settings.output = {OutputKind::speakers, juce::File("/home/u/.config/a3/engine/spatial/room")};
     juce::String problem;
     ASSERT_TRUE(saveSettings(file, settings, problem)) << problem;
     const auto loaded = loadSettings(file);
@@ -79,6 +82,8 @@ TEST(Settings, ARoundTripKeepsEveryField)
         [](Settings& c) { c.knownSets[0].licences = "other"; },
         [](Settings& c) { c.checkedCostHint.measured = false; },
         [](Settings& c) { c.separationNoticeSeen = false; },
+        [](Settings& c) { c.output.kind = OutputKind::phones; },
+        [](Settings& c) { c.output.layout = juce::File("/usr/share/a3-engine/spatial"); },
     };
     for (size_t i = 0; i < changes.size(); ++i)
     {
@@ -111,7 +116,7 @@ TEST(Settings, ACorruptFileIsKeptAndTheRunUsesTheDefaults)
         "{not json",
         "[1, 2]",
         "{\"library\": {}}",
-        "{\"version\": 3, \"preview\": {\"on\": false}}",
+        "{\"version\": 4, \"preview\": {\"on\": false}}",
         "{\"version\": 0, \"preview\": {\"on\": false}}",
         "{\"version\": 1, \"library\": {\"roots\": \"/music\"}}",
     };
@@ -215,11 +220,73 @@ TEST(Settings, AVersionOneFileIsTakenOverWithoutLosingAnything)
     SettingsStore store(file);
     ASSERT_TRUE(store.update([](Settings& s) { s.separationNoticeSeen = true; })) << store.problem();
     const auto json = juce::JSON::parse(file.loadFileAsString());
-    EXPECT_EQ((int)json["version"], 2);
+    EXPECT_EQ((int)json["version"], settingsVersion);
     auto again = loadSettings(file).settings;
     EXPECT_TRUE(again.separationNoticeSeen);
     again.separationNoticeSeen = false;
-    EXPECT_EQ(again, expected) << "nothing of version 1 lost on the way to version 2";
+    EXPECT_EQ(again, expected) << "nothing of version 1 lost on the way to version " << settingsVersion;
+}
+
+// A version 2 file (Tunes with the separation settings) is read whole: every field keeps its value,
+// the output takes its default (phones, no layout), and the next save writes version 3, which
+// reads back the same.
+TEST(Settings, AVersionTwoFileIsTakenOverWithoutLosingAnything)
+{
+    tiny::TempDir temp;
+    const auto file = settingsFileIn(temp.dir.getChildFile("config"));
+    const auto loaded = loadKept(
+        file, "{\"version\": 2, \"library\": {\"roots\": [\"/music/a\"], \"rootsImported\": true}, "
+              "\"preview\": {\"on\": false, \"mode\": \"deck\"}, \"separation\": {\"models\": \"sw4\", "
+              "\"provider\": \"modal\", \"cost\": {\"mode\": \"per-gpu-second\", \"usdPerGpuSecond\": 0.000306}, "
+              "\"noticeSeen\": true, \"lastCheck\": {\"endpoint\": \"https://sep.example.org\", \"costHint\": "
+              "{\"factor\": 0.25, \"measured\": true}, \"modelSets\": [{\"name\": \"sw4\", \"checkpointRuns\": 1, "
+              "\"default\": true, \"licences\": \"bs_roformer_sw: unclear\"}]}}}");
+    EXPECT_TRUE(loaded.writable) << loaded.problem;
+    EXPECT_TRUE(loaded.problem.isEmpty()) << loaded.problem;
+    Settings expected;
+    expected.libraryRoots = {juce::File("/music/a")};
+    expected.rootsImported = true;
+    expected.previewOn = false;
+    expected.previewMode = PreviewMode::deck;
+    expected.models = "sw4";
+    expected.provider = SeparationProvider::modal;
+    expected.costMode = CostModel::Mode::perGpuSecond;
+    expected.usdPerGpuSecond = 0.000306;
+    expected.separationNoticeSeen = true;
+    expected.checkedEndpoint = "https://sep.example.org";
+    expected.checkedCostHint = {0.25, true};
+    expected.knownSets = {{"sw4", 1, true, "bs_roformer_sw: unclear"}};
+    EXPECT_EQ(loaded.settings, expected);
+    EXPECT_EQ(loaded.settings.output, OutputSettings{});
+
+    SettingsStore store(file);
+    ASSERT_TRUE(store.update([](Settings& s) { s.output.kind = OutputKind::speakers; })) << store.problem();
+    EXPECT_EQ((int)juce::JSON::parse(file.loadFileAsString())["version"], 3);
+    auto again = loadSettings(file).settings;
+    EXPECT_EQ(again.output.kind, OutputKind::speakers);
+    again.output = {};
+    EXPECT_EQ(again, expected) << "nothing of version 2 lost on the way to version 3";
+}
+
+// An output this version cannot use falls back by itself: an unknown kind is phones, a layout
+// that is not an absolute path is none; the rest of the file is read as it is.
+TEST(Settings, UnknownOutputValuesFallBackFieldByField)
+{
+    tiny::TempDir temp;
+    const auto file = settingsFileIn(temp.dir.getChildFile("config"));
+    const auto unknownKind = loadKept(file, "{\"version\": 3, \"output\": {\"kind\": \"loud\", \"layout\": \"/l/a\"}, "
+                                            "\"preview\": {\"on\": false}}");
+    EXPECT_TRUE(unknownKind.writable) << unknownKind.problem;
+    EXPECT_EQ(unknownKind.settings.output.kind, OutputKind::phones);
+    EXPECT_EQ(unknownKind.settings.output.layout, juce::File("/l/a"));
+    EXPECT_FALSE(unknownKind.settings.previewOn);
+    for (const juce::String layout : {"\"relative/room\"", "3", "[\"/l/a\"]"})
+    {
+        const auto loaded = loadKept(file, "{\"version\": 3, \"output\": {\"kind\": \"speakers\", \"layout\": " + layout + "}}");
+        EXPECT_TRUE(loaded.writable) << layout;
+        EXPECT_EQ(loaded.settings.output.kind, OutputKind::speakers) << layout;
+        EXPECT_EQ(loaded.settings.output.layout, juce::File()) << layout;
+    }
 }
 
 TEST(Settings, TheNoticeFlagPersistsAndNeverResetsItself)

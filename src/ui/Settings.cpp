@@ -156,6 +156,30 @@ juce::var separationJson(const Settings& settings)
     return juce::var(separation.release());
 }
 
+juce::String outputKindWord(OutputKind kind)
+{
+    return kind == OutputKind::speakers ? "speakers" : "phones";
+}
+
+// An unknown kind is the phones (always there); a layout that is not an absolute path is none.
+void readOutput(const juce::var& output, Settings& settings)
+{
+    if (output.getDynamicObject() == nullptr)
+        return;
+    settings.output.kind = output["kind"].toString() == "speakers" ? OutputKind::speakers : OutputKind::phones;
+    const auto& layout = output["layout"];
+    if (layout.isString() && juce::File::isAbsolutePath(layout.toString()))
+        settings.output.layout = juce::File(layout.toString());
+}
+
+juce::var outputJson(const OutputSettings& output)
+{
+    auto object = std::make_unique<juce::DynamicObject>();
+    object->setProperty("kind", outputKindWord(output.kind));
+    object->setProperty("layout", output.layout == juce::File() ? juce::String() : output.layout.getFullPathName());
+    return juce::var(object.release());
+}
+
 LoadedSettings unreadable(const juce::File& file, const juce::String& why)
 {
     LoadedSettings loaded;
@@ -209,6 +233,7 @@ std::optional<Settings> settingsFrom(const juce::var& root, juce::String& why)
             settings.previewMode = *mode;
     }
     readSeparation(root["separation"], settings);
+    readOutput(root["output"], settings);
     return settings;
 }
 
@@ -228,6 +253,7 @@ juce::String jsonOf(const Settings& settings)
     root->setProperty("library", library.release());
     root->setProperty("preview", preview.release());
     root->setProperty("separation", separationJson(settings));
+    root->setProperty("output", outputJson(settings.output));
     return juce::JSON::toString(juce::var(root.release())) + "\n";
 }
 } // namespace
@@ -240,7 +266,7 @@ bool Settings::operator==(const Settings& other) const
            && checkedEndpoint == other.checkedEndpoint && knownSets == other.knownSets
            && checkedCostHint.gpuSecondsPerAudioSecondPerRun == other.checkedCostHint.gpuSecondsPerAudioSecondPerRun
            && checkedCostHint.measured == other.checkedCostHint.measured
-           && separationNoticeSeen == other.separationNoticeSeen;
+           && separationNoticeSeen == other.separationNoticeSeen && output == other.output;
 }
 
 juce::File settingsFolderIn(const juce::File& home)

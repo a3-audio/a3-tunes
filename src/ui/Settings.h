@@ -8,9 +8,10 @@
 // have their own files), and neither is the separation server's address: that lives in
 // separation.endpoint (SeparationServer.h), which the CLI reads too.
 //
-// Version 2 (Plan 13.6h) adds the separation fields. A version 1 file is read whole, its missing
-// fields take their defaults, and the next save writes version 2; an older Tunes then refuses the
-// file without writing over it (its version check), so neither side loses anything.
+// Version 2 (Plan 13.6h) adds the separation fields, version 3 (Plan 15.4b) the output. An older
+// file is read whole, its missing fields take their defaults, and the next save writes version 3;
+// an older Tunes then refuses the file without writing over it (its version check), so neither
+// side loses anything.
 #pragma once
 
 #include "PreviewMode.h"
@@ -22,7 +23,7 @@
 #include <functional>
 #include <vector>
 
-constexpr int settingsVersion = 2;
+constexpr int settingsVersion = 3;
 constexpr int oldestSettingsVersion = 1;
 constexpr juce::int64 maxSettingsBytes = 64 << 10;
 
@@ -51,6 +52,22 @@ struct KnownModelSet
 };
 constexpr int maxKnownModelSets = 64;
 
+// Where the preview is heard (SpeakerOutput.h): the phones, binaural, or the speakers of one layout.
+enum class OutputKind
+{
+    phones,
+    speakers
+};
+
+struct OutputSettings
+{
+    OutputKind kind = OutputKind::phones;
+    juce::File layout; // the layout's folder (SpeakerLayouts.h); none: the first one found, when speakers are chosen
+
+    bool operator==(const OutputSettings& other) const { return kind == other.kind && layout == other.layout; }
+    bool operator!=(const OutputSettings& other) const { return !(*this == other); }
+};
+
 struct Settings
 {
     juce::Array<juce::File> libraryRoots;
@@ -71,6 +88,8 @@ struct Settings
     CostHint checkedCostHint;
     // The one-time notice (models' licences, privacy, cost) was acknowledged; never shown again.
     bool separationNoticeSeen = false;
+
+    OutputSettings output;
 
     bool operator==(const Settings&) const;
     bool operator!=(const Settings& other) const { return !(*this == other); }
