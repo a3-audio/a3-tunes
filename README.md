@@ -259,15 +259,26 @@ or DECK (as the deck plays it: a stem rests in the steady bed and only a shot li
 
 **Sound.** Stems are summed to stereo (or the original plays alone) and go out through JACK, i.e.
 pipewire-jack, at 44.1 kHz. Without a JACK server the window works, silent, and the status line says why.
+With 3D on, the stems play through the 3D preview, by default binaurally on the phones (two channels).
+Settings, OUTPUT switches the preview to **speakers** instead: one speaker layout's main zone, decoded
+as A3 Core decodes it (IEM's AllRAD decoder via a3-library), on the first channels of the audio device,
+one output per channel, sub first. The layouts are A3 Core's (`/usr/share/a3-engine/spatial` and the
+ones saved on its SPEAKERS page, `~/.config/a3/engine/spatial/<name>/`) and A3 Tunes' own in
+`~/.config/a3-tunes/layouts/<name>/`, in the same files (`main.decoder.json`, `main.parameters.json`,
+optionally `variant.json` with a `name`). On speakers the original and the 3D-off sum play as the
+stereo pair at the front, 60 degrees wide, through the same decoder. A layout plays on all its
+outputs or not at all: a device with fewer channels, a layout that cannot be read or a machine without
+layouts is said in plain words in Settings and the phones play on. The transport shows PHONES or
+SPEAKERS.
 
 Known limits of this version:
-- There is no binaural or speaker output, no stem separation from
-  the GUI (use `a3tunes prepare`), no tag editing.
+- No tag editing. The speakers play on the device's first channels in order; naming JACK ports and
+  routing them freely is not there yet, and neither is a layout editor in Tunes.
 - Memory: decoded tracks are held as float, only those of the active mode. A mode switch decodes the other
   set while the first plays, so for a moment both are held. A track whose larger set would need more than
   1.5 GiB (`previewBudgetBytes` in `src/ui/LoadedTrack.h`; about 19 minutes of four stereo stems) is refused
   as "too long for the preview in this version".
-- The engine swaps its sources with `std::atomic_load`/`std::atomic_store` on a `shared_ptr`, which
+- The engine swaps its sources (and the preview its speaker decoder) with `std::atomic_load`/`std::atomic_store` on a `shared_ptr`, which
   libstdc++ implements with a small spin-lock pool: short, but not wait-free on the audio thread.
 - JACK is needed for sound; there is no device selection yet.
 - The first scan of a large library reads every file once (seconds per hundred files on a quiet disk, much
