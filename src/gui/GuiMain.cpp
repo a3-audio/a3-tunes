@@ -4,7 +4,8 @@
 //   a3tunes-gui [--library <dir>] [--index <library.json>] [--open <file.a3mkv>] [--screenshot <out.png>] [--smoke]
 // --smoke paints the window once and quits; --screenshot waits until the library scan and the open
 // are done, writes the window's content and quits (0 when it painted, 2 otherwise). Neither opens
-// the audio device. The status line is also written to stdout.
+// the audio device. The status line is also written to stdout. Speakers (Settings, OUTPUT) play on
+// the device's first channels: as many as the layout has outputs, never fewer.
 #include "ui/EditorSession.h"
 #include "ui/GuiOptions.h"
 #include "ui/LibraryIndex.h"
@@ -41,7 +42,9 @@ public:
         const auto environment = processPrepareEnvironment();
         window = std::make_unique<MainWindow>(options->library, index,
                                               SettingsPlace{settingsFolderIn(environment.home),
-                                                            {environment.home, environment.variables}});
+                                                            {environment.home, environment.variables},
+                                                            {},
+                                                            layoutPlacesIn(environment.home)});
         window->onStatus = [](const juce::String& text) { std::cout << "a3tunes-gui: " << text << std::endl; };
         window->onCloseRequested = [] { quit(); };
         window->showOnDesktop();
@@ -96,6 +99,34 @@ private:
         window->showStatus("Audio: JACK, " + device->getName() + ", " + juce::String(device->getCurrentSampleRate(), 0) + " Hz");
         player.setSource(&window->session().engine());
         devices.addAudioCallback(&player);
+        window->attachOutputDevice({[this] { return outputChannels(); }, [this](int count) { return useFirstOutputs(count); }});
+    }
+
+    // The channels the device can open: JUCE's JACK device has as many as the client it is
+    // connected to has ports.
+    int outputChannels()
+    {
+        auto* device = devices.getCurrentAudioDevice();
+        return device != nullptr ? device->getOutputChannelNames().size() : 0;
+    }
+
+    // Plays on channels 1..count (the speakers' outputs 1:1, or the phones' two). The device restarts;
+    // a refusal puts the setup back as it was.
+    juce::String useFirstOutputs(int count)
+    {
+        const auto before = devices.getAudioDeviceSetup();
+        auto setup = before;
+        setup.useDefaultOutputChannels = false;
+        setup.outputChannels.clear();
+        setup.outputChannels.setRange(0, count, true);
+        auto error = devices.setAudioDeviceSetup(setup, true);
+        auto* device = devices.getCurrentAudioDevice();
+        if (error.isEmpty() && (device == nullptr || device->getActiveOutputChannels().countNumberOfSetBits() != count))
+            error = "it opened " + juce::String(device != nullptr ? device->getActiveOutputChannels().countNumberOfSetBits() : 0)
+                    + " of them";
+        if (error.isNotEmpty())
+            devices.setAudioDeviceSetup(before, true);
+        return error;
     }
 
     juce::String startJack()

@@ -6,7 +6,10 @@
 #include "ui/MainWindow.h"
 #include "ui/SettingsWindow.h"
 #include "ui/TransportBar.h"
+#include "ui/SpatialPreview.h"
+#include "ui/SpeakerOutput.h"
 #include "MessagePump.h"
+#include "SpeakerFixtures.h"
 #include "TinyA3mkv.h"
 
 #include <ModalToken.h>
@@ -100,17 +103,27 @@ struct Home
     juce::File music = temp.dir.getChildFile("music");
     juce::File index = home.getChildFile(".local/share/a3-tunes/library.json");
     juce::File settingsFile = home.getChildFile(".config/a3-tunes/settings.json");
+    // Nothing in them: a machine without a3-core and without layouts of its own.
+    LayoutPlaces layouts;
 
     Home()
     {
         home.createDirectory();
         music.createDirectory();
         tiny::write(music, "one");
+        layouts = speakerfix::emptyPlaces(temp.dir.getChildFile("machine"));
     }
 
     SettingsPlace place(SeparationClientFactory makeClient = {}) const
     {
-        return {settingsFolderIn(home), {home, {}, std::move(makeClient)}};
+        return {settingsFolderIn(home), {home, {}, std::move(makeClient)}, {}, layouts};
+    }
+
+    // The Core's Default 4.1 installed, and a 6.1 of Tunes' own.
+    void installLayouts() const
+    {
+        speakerfix::copyLayout("default-4.1", layouts.coreInstalled);
+        speakerfix::copyLayout("booth-6.1", layouts.tunes.getChildFile("booth"));
     }
 
     Settings saved() const
@@ -337,8 +350,8 @@ TEST(SettingsWindow, TheFieldsKeepTheHeightOfTheButtonsAtAnyWindowSize)
                     << "a field is " << child->getHeight() << " px high, the buttons " << buttonHeight << ", at "
                     << size.x << "x" << size.y;
             }
-        // provider, address, server token, model set, cost mode, price; Modal token id and secret
-        EXPECT_EQ(fields, 8);
+        // provider, address, server token, model set, cost mode, price; Modal token id and secret; speaker layout
+        EXPECT_EQ(fields, 9);
     }
 }
 
@@ -657,5 +670,206 @@ TEST(SettingsWindow, TheWindowScrollsTheWholeContentAtAnySize)
             }
         if (panel.naturalHeight() > size.y)
             EXPECT_TRUE(scroller->isVerticalScrollBarShown()) << size.x << "x" << size.y;
+    }
+}
+
+// ---- OUTPUT (Plan 15.4b) ------------------------------------------------------------------------
+
+namespace
+{
+struct FakeCard
+{
+    int channels = 8;
+    std::vector<int> opened;
+
+    OutputDevice hooks()
+    {
+        return {[this] { return channels; },
+                [this](int count) {
+                    opened.push_back(count);
+                    return juce::String();
+                }};
+    }
+};
+} // namespace
+
+TEST(SettingsWindow, WithoutLayoutsTheOutputSaysSoAndOnlyThePhonesAreThere)
+{
+    Home h;
+    MainWindow window({}, h.index, h.place());
+    FakeCard card;
+    window.attachOutputDevice(card.hooks());
+    window.openSettings();
+    auto& panel = *window.settingsPanel();
+    EXPECT_EQ(panel.shownOutput(), OutputKind::phones);
+    EXPECT_FALSE(panel.speakersSelectable());
+    EXPECT_TRUE(panel.layoutChoices().isEmpty());
+    EXPECT_TRUE(panel.outputStatus().contains("No speaker layouts on this machine")) << panel.outputStatus();
+    EXPECT_TRUE(panel.outputStatus().contains("/usr/share/a3-engine/spatial") || panel.outputStatus().contains("A3 Core"))
+        << panel.outputStatus();
+
+    panel.chooseOutput(OutputKind::speakers);
+    EXPECT_EQ(panel.shownOutput(), OutputKind::phones) << "nothing to choose";
+    EXPECT_FALSE(window.output().speakersOn());
+    EXPECT_EQ(h.saved().output, OutputSettings{}) << "nothing saved";
+    EXPECT_EQ(window.transport().outputText(), "PHONES");
+}
+
+TEST(SettingsWindow, ChoosingSpeakersPlaysThemSavesItAndTheTransportShowsIt)
+{
+    Home h;
+    h.installLayouts();
+    MainWindow window({}, h.index, h.place());
+    FakeCard card;
+    window.attachOutputDevice(card.hooks());
+    window.openSettings();
+    auto& panel = *window.settingsPanel();
+    EXPECT_TRUE(panel.speakersSelectable());
+    EXPECT_EQ(panel.layoutChoices(),
+              juce::StringArray({"Default 4.1 (5 outputs, A3 Core)", "Booth 6.1 (7 outputs, A3 Tunes)"}));
+    EXPECT_EQ(window.transport().outputText(), "PHONES");
+
+    panel.chooseOutput(OutputKind::speakers);
+    EXPECT_EQ(panel.shownOutput(), OutputKind::speakers);
+    EXPECT_TRUE(window.output().speakersOn());
+    EXPECT_EQ(card.opened, std::vector<int>{5});
+    EXPECT_EQ(window.transport().outputText(), "SPEAKERS");
+    EXPECT_TRUE(panel.outputStatus().contains("Default 4.1, 5 outputs on channels 1-5")) << panel.outputStatus();
+    EXPECT_EQ(h.saved().output, (OutputSettings{OutputKind::speakers, h.layouts.coreInstalled}));
+
+    panel.chooseLayout(1);
+    EXPECT_EQ(window.output().playingLayout().name, "Booth 6.1");
+    EXPECT_EQ(h.saved().output.layout, h.layouts.tunes.getChildFile("booth"));
+
+    panel.chooseOutput(OutputKind::phones);
+    EXPECT_FALSE(window.output().speakersOn());
+    EXPECT_EQ(window.transport().outputText(), "PHONES");
+    EXPECT_EQ(h.saved().output, (OutputSettings{OutputKind::phones, h.layouts.tunes.getChildFile("booth")}))
+        << "the layout is kept for the next time speakers are chosen";
+}
+
+TEST(SettingsWindow, ACardWithTooFewChannelsIsSaidAndNothingChanges)
+{
+    Home h;
+    h.installLayouts();
+    MainWindow window({}, h.index, h.place());
+    FakeCard card;
+    card.channels = 2;
+    window.attachOutputDevice(card.hooks());
+    window.openSettings();
+    auto& panel = *window.settingsPanel();
+    panel.chooseOutput(OutputKind::speakers);
+    EXPECT_EQ(panel.shownOutput(), OutputKind::phones);
+    EXPECT_FALSE(window.output().speakersOn());
+    EXPECT_TRUE(panel.outputStatus().contains("the audio device has 2 output channels, the layout Default 4.1 needs 5"))
+        << panel.outputStatus();
+    EXPECT_TRUE(card.opened.empty());
+    EXPECT_EQ(h.saved().output, OutputSettings{}) << "a choice that does not play is not saved";
+    EXPECT_EQ(window.transport().outputText(), "PHONES");
+}
+
+// The saved choice is played once the application's device is open; when it cannot be, the phones
+// play, the status line says why, and the file keeps the choice for a machine where it works.
+TEST(SettingsWindow, TheSavedOutputIsPlayedWhenTheDeviceOpens)
+{
+    Home h;
+    h.installLayouts();
+    Settings saved;
+    saved.output = {OutputKind::speakers, h.layouts.tunes.getChildFile("booth")};
+    juce::String problem;
+    ASSERT_TRUE(saveSettings(h.settingsFile, saved, problem)) << problem;
+    {
+        MainWindow window({}, h.index, h.place());
+        EXPECT_FALSE(window.output().speakersOn()) << "no device yet";
+        FakeCard card;
+        window.attachOutputDevice(card.hooks());
+        EXPECT_TRUE(window.output().speakersOn());
+        EXPECT_EQ(window.output().playingLayout().name, "Booth 6.1");
+        EXPECT_EQ(window.transport().outputText(), "SPEAKERS");
+    }
+    {
+        MainWindow window({}, h.index, h.place());
+        FakeCard card;
+        card.channels = 4;
+        window.attachOutputDevice(card.hooks());
+        EXPECT_FALSE(window.output().speakersOn());
+        EXPECT_TRUE(window.status().contains("the audio device has 4 output channels")) << window.status();
+        EXPECT_EQ(h.saved().output, saved.output) << "kept as chosen";
+    }
+}
+
+namespace
+{
+void writeOutputPicture(SettingsPanel& panel, const juce::File& out)
+{
+    panel.setSize(panel.getWidth(), panel.naturalHeight());
+    const auto image = panel.createComponentSnapshot(panel.outputArea(), true, 1.0f);
+    out.deleteFile();
+    juce::FileOutputStream stream(out);
+    ASSERT_TRUE(stream.openedOk());
+    EXPECT_TRUE(juce::PNGImageFormat().writeImageToStream(image, stream));
+}
+} // namespace
+
+// Not a check: with A3TUNES_TEST_PICTURES naming a folder, writes the OUTPUT section as a user meets
+// it: on phones with layouts to choose from, on speakers, on a machine without layouts, and after a
+// card with too few channels refused the choice.
+TEST(SettingsWindow, OutputPicturesWhenAsked)
+{
+    const auto folder = juce::File(juce::SystemStats::getEnvironmentVariable("A3TUNES_TEST_PICTURES", {}));
+    if (folder == juce::File())
+        GTEST_SKIP() << "A3TUNES_TEST_PICTURES is not set";
+    {
+        Home h;
+        h.installLayouts();
+        MainWindow window({}, h.index, h.place());
+        FakeCard card;
+        window.attachOutputDevice(card.hooks());
+        window.openSettings();
+        auto& panel = *window.settingsPanel();
+        writeOutputPicture(panel, folder.getChildFile("output-phones.png"));
+        panel.chooseOutput(OutputKind::speakers);
+        writeOutputPicture(panel, folder.getChildFile("output-speakers.png"));
+        writePicture(window.transport(), folder.getChildFile("transport-speakers.png"));
+    }
+    {
+        Home h;
+        MainWindow window({}, h.index, h.place());
+        FakeCard card;
+        window.attachOutputDevice(card.hooks());
+        window.openSettings();
+        writeOutputPicture(*window.settingsPanel(), folder.getChildFile("output-no-layouts.png"));
+    }
+    {
+        // The whole window at the sizes the layout tests use, scrolled down to OUTPUT, on speakers.
+        Home h;
+        h.installLayouts();
+        MainWindow window({}, h.index, h.place());
+        FakeCard card;
+        window.attachOutputDevice(card.hooks());
+        window.openSettings();
+        auto& panel = *window.settingsPanel();
+        panel.chooseOutput(OutputKind::speakers);
+        auto* scroller = panel.findParentComponentOfClass<juce::Viewport>();
+        ASSERT_NE(scroller, nullptr);
+        for (const auto size : {juce::Point<int>(648, 594), juce::Point<int>(1280, 800), juce::Point<int>(1920, 1080),
+                                juce::Point<int>(480, 700)})
+        {
+            scroller->setSize(size.x, size.y);
+            scroller->setViewPosition(0, panel.getHeight());
+            writePicture(*scroller, folder.getChildFile("output-window-" + juce::String(size.x) + "x" + juce::String(size.y) + ".png"));
+        }
+    }
+    {
+        Home h;
+        h.installLayouts();
+        MainWindow window({}, h.index, h.place());
+        FakeCard card;
+        card.channels = 2;
+        window.attachOutputDevice(card.hooks());
+        window.openSettings();
+        auto& panel = *window.settingsPanel();
+        panel.chooseOutput(OutputKind::speakers);
+        writeOutputPicture(panel, folder.getChildFile("output-too-few-channels.png"));
     }
 }

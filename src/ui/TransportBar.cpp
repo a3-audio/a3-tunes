@@ -31,7 +31,7 @@ TransportBar::TransportBar()
     originalButton.onClick = [this] { pressMode(StripMode::original); };
 
     previewButton.setColour(juce::TextButton::buttonOnColourId, palette::selected);
-    previewButton.setTooltip("3D preview: the stems binaurally, where the events place them (headphones)");
+    previewButton.setTooltip("3D preview: the stems where the events place them, on the phones or the speakers (Settings, OUTPUT)");
     previewButton.setToggleState(true, juce::dontSendNotification);
     previewButton.onClick = [this] { pressPreview(); };
     addAndMakeVisible(previewButton);
@@ -40,12 +40,18 @@ TransportBar::TransportBar()
     previewModeButton.onClick = [this] { pressPreviewMode(); };
     addAndMakeVisible(previewModeButton);
 
-    settingsButton.setTooltip("Library folders, the Modal token, the model set, the preview's defaults (Ctrl+,)");
+    settingsButton.setTooltip("Library folders, separation, the preview's defaults, phones or speakers (Ctrl+,)");
     settingsButton.onClick = [this] { pressSettings(); };
     addAndMakeVisible(settingsButton);
 
     foldButton.onClick = [this] { pressFold(); };
     addChildComponent(foldButton);
+
+    outputLabel.setColour(juce::Label::textColourId, palette::textDim);
+    outputLabel.setJustificationType(juce::Justification::centred);
+    outputLabel.setMinimumHorizontalScale(0.7f);
+    addAndMakeVisible(outputLabel);
+    setOutput("PHONES", "Phones (binaural)");
 
     position.setColour(juce::Label::textColourId, palette::text);
     position.setJustificationType(juce::Justification::centredLeft);
@@ -92,9 +98,18 @@ void TransportBar::pressMode(StripMode mode)
         onMode(mode);
 }
 
+void TransportBar::setOutput(const juce::String& word, const juce::String& line)
+{
+    outputLabel.setText(word, juce::dontSendNotification);
+    outputLabel.setTooltip("Heard on: " + line + " (change it in Settings, OUTPUT)");
+}
+
+// The output word sits in a frame: it reads as a state, not as a key.
 void TransportBar::paint(juce::Graphics& g)
 {
     g.fillAll(palette::panel);
+    g.setColour(palette::outline);
+    g.drawRect(outputLabel.getBounds(), 1);
 }
 
 void TransportBar::resized()
@@ -118,6 +133,9 @@ void TransportBar::resized()
     previewModeButton.setBounds(area.removeFromRight(buttonWidth));
     area.removeFromRight(gap / 2);
     previewButton.setBounds(area.removeFromRight(buttonWidth));
+    area.removeFromRight(gap);
+    outputLabel.setFont(juce::FontOptions((float)getHeight() * textShare * 0.8f));
+    outputLabel.setBounds(area.removeFromRight(buttonWidth));
     area.removeFromRight(gap);
     position.setFont(juce::FontOptions((float)getHeight() * textShare));
     position.setBounds(area);

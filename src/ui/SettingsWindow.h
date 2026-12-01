@@ -3,6 +3,7 @@
 #pragma once
 
 #include "Settings.h"
+#include "SpeakerLayouts.h"
 
 #include <SeparationServer.h>
 
@@ -32,13 +33,21 @@ struct TokenPlace
 //               with its licences; the cost estimate from the cost model; and, while prepare's old
 //               path (--separator-tool) exists, the Modal token for it.
 //   PREVIEW     3D on at start, FULL | DECK at start (the transport keys stay; these are defaults).
+//   OUTPUT      where the preview is heard: Phones (binaural) | Speakers, and the speaker layout
+//               (a3-core's and Tunes' own, SpeakerLayouts.h). A choice is played at once
+//               (SpeakerOutput) and saved only when it plays; one that cannot be played is said in
+//               plain words and nothing changes. Without layouts it says so and Speakers is greyed.
+//               The buttons show what plays, not what was asked for.
 // Every change is saved at once through the store; a store that may not write says so at the top.
 // The owner hears about the folders (onRootsChanged, onRescan). The panel is taller than a window
 // may be: SettingsWindow scrolls it.
+class SpeakerOutput;
+
 class SettingsPanel : public juce::Component
 {
 public:
-    SettingsPanel(SettingsStore&, TokenPlace);
+    // `output` null: the OUTPUT section only says it is not available here.
+    SettingsPanel(SettingsStore&, TokenPlace, SpeakerOutput* output = nullptr);
     ~SettingsPanel() override;
 
     std::function<void()> onRootsChanged;
@@ -66,6 +75,8 @@ public:
     void chooseCostMode(CostModel::Mode);
     void enterPrice(const juce::String&); // as typed, then committed (Return or focus lost)
     void pressNoticeOk();
+    void chooseOutput(OutputKind);
+    void chooseLayout(int index); // in layoutChoices()
 
     int rootCount() const;
     juce::String rootText(int row) const;
@@ -90,6 +101,12 @@ public:
     juce::StringArray modelSetChoices() const;
     juce::String priceFieldText() const;
     bool priceFieldEnabled() const;
+    OutputKind shownOutput() const;
+    bool speakersSelectable() const;
+    juce::StringArray layoutChoices() const;
+    juce::String outputStatus() const;
+    // The OUTPUT section, heading to status line (for its pictures).
+    juce::Rectangle<int> outputArea() const;
     // The height the content needs at the panel's width (rows, not the window, decide it).
     int naturalHeight();
 
@@ -112,6 +129,8 @@ private:
     void checkFinished(const juce::String& endpoint, const juce::String& token,
                        const std::variant<ServiceInfo, ServiceError>& answer);
     void naturalHeightChanged();
+    void showOutput();
+    bool applyOutput(const OutputSettings&);
 
     SettingsStore& store;
     TokenPlace place;
@@ -142,6 +161,12 @@ private:
     juce::ToggleButton previewOnToggle{"3D preview on at start"};
     juce::Label modeCaption{{}, "Preview mode at start"};
     juce::TextButton fullButton{"FULL"}, deckButton{"DECK"};
+    SpeakerOutput* output = nullptr;
+    std::vector<SpeakerLayout> shownLayouts;
+    juce::Label outputHeading{{}, "OUTPUT"}, outputCaption{{}, "Heard on"}, layoutCaption{{}, "Speaker layout"},
+        outputStatusLabel;
+    juce::TextButton phonesButton{"Phones (binaural)"}, speakersButton{"Speakers"};
+    juce::ComboBox layoutBox;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(SettingsPanel)
 };
@@ -150,7 +175,7 @@ private:
 class SettingsWindow : public juce::DocumentWindow
 {
 public:
-    SettingsWindow(SettingsStore&, TokenPlace);
+    SettingsWindow(SettingsStore&, TokenPlace, SpeakerOutput* output = nullptr);
     SettingsPanel& panel() { return *content; }
     void closeButtonPressed() override;
 

@@ -4,6 +4,7 @@
 
 #include "Palette.h"
 #include "SeparationSettings.h"
+#include "SpeakerOutput.h"
 
 #include <ModalToken.h>
 #include <SeparationToken.h>
@@ -15,6 +16,7 @@
 namespace
 {
 constexpr int modeGroup = 1;
+constexpr int outputGroup = 2;
 // Shares of the panel's own size.
 constexpr float marginPerRow = 0.7f;      // of a row: the margins do not grow with the window
 constexpr float fieldInsetPerRow = 0.0625f; // of a row, above and below a field: it stays as tall as a button
@@ -29,6 +31,7 @@ constexpr int privacyRows = 3;
 constexpr int checkRows = 2;
 constexpr int licenceRows = 4;
 constexpr int costRows = 2;
+constexpr int outputStatusRows = 3;
 
 const juce::String secretBullet = juce::String::charToString((juce::juce_wchar)0x2022);
 
@@ -110,16 +113,16 @@ private:
     SettingsStore& store;
 };
 
-SettingsPanel::SettingsPanel(SettingsStore& store, TokenPlace place)
-    : store(store), place(std::move(place)), roots(std::make_unique<Roots>(store))
+SettingsPanel::SettingsPanel(SettingsStore& store, TokenPlace place, SpeakerOutput* output)
+    : store(store), place(std::move(place)), roots(std::make_unique<Roots>(store)), output(output)
 {
-    for (auto* heading : {&libraryHeading, &separationHeading, &previewHeading, &oldPathHeading})
+    for (auto* heading : {&libraryHeading, &separationHeading, &previewHeading, &oldPathHeading, &outputHeading})
     {
         styleHeading(*heading);
         addAndMakeVisible(heading);
     }
     for (auto* caption : {&idCaption, &secretCaption, &modelsCaption, &modeCaption, &noteLabel, &providerCaption,
-                          &endpointCaption, &separationTokenCaption, &costCaption})
+                          &endpointCaption, &separationTokenCaption, &costCaption, &outputCaption, &layoutCaption})
     {
         styleCaption(*caption);
         addAndMakeVisible(caption);
@@ -129,7 +132,7 @@ SettingsPanel::SettingsPanel(SettingsStore& store, TokenPlace place)
         styleWrapped(*wrapped, palette::textDim);
         addAndMakeVisible(wrapped);
     }
-    for (auto* wrapped : {&noticeLabel, &checkLabel})
+    for (auto* wrapped : {&noticeLabel, &checkLabel, &outputStatusLabel})
     {
         styleWrapped(*wrapped, palette::text);
         addAndMakeVisible(wrapped);
@@ -207,6 +210,20 @@ SettingsPanel::SettingsPanel(SettingsStore& store, TokenPlace place)
     fullButton.onClick = [this] { choosePreviewMode(PreviewMode::full); };
     deckButton.onClick = [this] { choosePreviewMode(PreviewMode::deck); };
 
+    for (auto* button : {&phonesButton, &speakersButton})
+    {
+        button->setClickingTogglesState(true);
+        button->setRadioGroupId(outputGroup);
+        button->setColour(juce::TextButton::buttonOnColourId, palette::selected);
+        addAndMakeVisible(button);
+    }
+    phonesButton.onClick = [this] { chooseOutput(OutputKind::phones); };
+    speakersButton.onClick = [this] { chooseOutput(OutputKind::speakers); };
+    layoutBox.setTextWhenNoChoicesAvailable("no speaker layouts");
+    layoutBox.setTextWhenNothingSelected("none on this machine");
+    layoutBox.onChange = [this] { chooseLayout(layoutBox.getSelectedId() - 1); };
+    addAndMakeVisible(layoutBox);
+
     // The constructor's `place` was moved into the member; read the member.
     const auto& home = this->place.home;
     juce::String problem;
@@ -216,6 +233,7 @@ SettingsPanel::SettingsPanel(SettingsStore& store, TokenPlace place)
                      ? problem
                      : juce::String("No server set: enter its address and press Save"));
     showStore();
+    showOutput();
     refreshTokenStatus();
     setSize(rowHeight() * panelWidthInRows, naturalHeight());
 }
@@ -508,6 +526,121 @@ void SettingsPanel::pressNoticeOk()
     naturalHeightChanged();
 }
 
+// ---- OUTPUT -----------------------------------------------------------------------------------
+
+namespace
+{
+const juce::String noLayoutsText =
+    "No speaker layouts on this machine. Speakers need a layout of A3 Core's (installed with a3-core, or saved on "
+    "its SPEAKERS page) or one of A3 Tunes' own in ~/.config/a3-tunes/layouts/<name>/. The phones play.";
+} // namespace
+
+// The buttons show what plays; the list is walked again (a layout saved meanwhile shows up); the
+// status line says what plays and, after a refusal, why the choice did not.
+void SettingsPanel::showOutput()
+{
+    shownLayouts = output != nullptr ? output->layouts() : std::vector<SpeakerLayout>{};
+    const bool speakers = output != nullptr && output->speakersOn();
+    (speakers ? speakersButton : phonesButton).setToggleState(true, juce::dontSendNotification);
+    speakersButton.setEnabled(!shownLayouts.empty());
+
+    layoutBox.clear(juce::dontSendNotification);
+    const auto wanted = speakers ? output->playingLayout().directory : store.get().output.layout;
+    for (size_t i = 0; i < shownLayouts.size(); ++i)
+    {
+        layoutBox.addItem(shownLayouts[i].describe(), (int)i + 1);
+        if (shownLayouts[i].directory == wanted)
+            layoutBox.setSelectedId((int)i + 1, juce::dontSendNotification);
+    }
+    if (layoutBox.getSelectedId() == 0 && !shownLayouts.empty())
+        layoutBox.setSelectedId(1, juce::dontSendNotification);
+    layoutBox.setEnabled(!shownLayouts.empty());
+
+    juce::String text;
+    if (output == nullptr)
+        text = "The output cannot be chosen here: the phones play.";
+    else if (shownLayouts.empty())
+        text = noLayoutsText;
+    else
+        text = "Heard on: " + output->summary() + ".";
+    const bool refused = output != nullptr && output->problem().isNotEmpty();
+    if (refused)
+        text << "\n" << output->problem();
+    outputStatusLabel.setText(text, juce::dontSendNotification);
+    outputStatusLabel.setColour(juce::Label::textColourId, refused ? palette::selected : palette::text);
+}
+
+// Played first; saved only when it plays.
+bool SettingsPanel::applyOutput(const OutputSettings& next)
+{
+    const bool played = output != nullptr && output->apply(next);
+    if (played)
+        store.update([&next](Settings& s) { s.output = next; });
+    showOutput();
+    return played;
+}
+
+void SettingsPanel::chooseOutput(OutputKind kind)
+{
+    auto next = store.get().output;
+    next.kind = kind;
+    if (kind == OutputKind::speakers && next.layout == juce::File() && !shownLayouts.empty())
+        next.layout = shownLayouts.front().directory;
+    if (!applyOutput(next))
+        return say("Output not changed");
+    say(kind == OutputKind::speakers ? "Speakers: " + output->playingLayout().name : juce::String("Phones (binaural)"));
+}
+
+void SettingsPanel::chooseLayout(int index)
+{
+    if (!juce::isPositiveAndBelow(index, (int)shownLayouts.size()))
+        return;
+    const auto layout = shownLayouts[(size_t)index]; // a copy: showOutput walks the list anew
+    auto next = store.get().output;
+    next.layout = layout.directory;
+    if (output == nullptr || !output->speakersOn())
+    {
+        // On the phones the layout is only remembered: it plays when Speakers is chosen.
+        store.update([&next](Settings& s) { s.output.layout = next.layout; });
+        showOutput();
+        return say("Speaker layout: " + layout.name + " (plays when Speakers is chosen)");
+    }
+    next.kind = OutputKind::speakers;
+    if (!applyOutput(next))
+        return say("Speaker layout not changed");
+    say("Speakers: " + layout.name);
+}
+
+OutputKind SettingsPanel::shownOutput() const
+{
+    return speakersButton.getToggleState() ? OutputKind::speakers : OutputKind::phones;
+}
+
+bool SettingsPanel::speakersSelectable() const
+{
+    return speakersButton.isEnabled();
+}
+
+juce::StringArray SettingsPanel::layoutChoices() const
+{
+    juce::StringArray choices;
+    for (int i = 0; i < layoutBox.getNumItems(); ++i)
+        choices.add(layoutBox.getItemText(i));
+    return choices;
+}
+
+juce::String SettingsPanel::outputStatus() const
+{
+    return outputStatusLabel.getText();
+}
+
+juce::Rectangle<int> SettingsPanel::outputArea() const
+{
+    const auto margin = juce::roundToInt((float)rowHeight() * marginPerRow);
+    return outputHeading.getBounds().getUnion(outputStatusLabel.getBounds()).expanded(margin, margin / 2)
+        .getIntersection(getLocalBounds());
+}
+
 int SettingsPanel::rootCount() const
 {
     return store.get().libraryRoots.size();
@@ -724,6 +857,13 @@ std::vector<SettingsPanel::Line> SettingsPanel::lines()
     all.push_back(one(previewOnToggle));
     const auto modeButtons = buttonsIn({&fullButton, &deckButton});
     all.push_back(captioned(modeCaption, [modeButtons](juce::Rectangle<int> r) { modeButtons(r.removeFromLeft(r.getWidth() / 2)); }));
+
+    all.push_back(gap(row / 2));
+    all.push_back(one(outputHeading));
+    const auto outputButtons = buttonsIn({&phonesButton, &speakersButton});
+    all.push_back(captioned(outputCaption, outputButtons));
+    all.push_back(captioned(layoutCaption, field(layoutBox)));
+    all.push_back(rows(outputStatusLabel, outputStatusRows));
     all.push_back(gap(row / 2));
     all.push_back(one(noteLabel));
     all.push_back(gap(margin));
@@ -781,11 +921,11 @@ private:
     SettingsPanel& panel;
 };
 
-SettingsWindow::SettingsWindow(SettingsStore& store, TokenPlace place)
+SettingsWindow::SettingsWindow(SettingsStore& store, TokenPlace place, SpeakerOutput* output)
     : juce::DocumentWindow("A3 Tunes Settings", palette::panel, juce::DocumentWindow::closeButton, false)
 {
     setUsingNativeTitleBar(true);
-    content = new SettingsPanel(store, std::move(place));
+    content = new SettingsPanel(store, std::move(place), output);
     auto* scroller = new Scroller(content);
     scroller->setSize(rowHeight() * panelWidthInRows + scroller->getScrollBarThickness(),
                       std::min(content->naturalHeight(), rowHeight() * openingRows));

@@ -9,7 +9,8 @@
 
 #include <functional>
 
-// Play/Pause, the position (m:ss.mmm of the length, and bar.beat), the 3D preview switch (on by
+// Play/Pause, the position (m:ss.mmm of the length, and bar.beat), where the preview is heard
+// (PHONES | SPEAKERS, shown only: the choice is in Settings, OUTPUT), the 3D preview switch (on by
 // default; greyed where it does not apply) with its mode key beside it (FULL | DECK, PreviewMode.h) and the Stem/Original switch (two exclusive buttons), Settings... at the right end; "Fold sidecar into file" beside Play while a track shows the rig's sidecar. It shows what it is told; the window decides what a press does.
 class TransportBar : public juce::Component
 {
@@ -40,6 +41,10 @@ public:
     bool previewModeEnabled() const { return previewModeButton.isEnabled(); }
     juce::Rectangle<int> previewArea() const { return previewButton.getBounds(); }
     juce::Rectangle<int> previewModeArea() const { return previewModeButton.getBounds(); }
+    // Where the preview is heard: a short word, and the whole line as its tooltip.
+    void setOutput(const juce::String& word, const juce::String& line);
+    juce::String outputText() const { return outputLabel.getText(); }
+    juce::Rectangle<int> outputArea() const { return outputLabel.getBounds(); }
 
     // What a click does, callable from a test.
     void pressPlayPause();
@@ -68,6 +73,7 @@ private:
     juce::TextButton previewModeButton{"FULL"};
     juce::TextButton settingsButton{"Settings..."};
     juce::Label position;
+    juce::Label outputLabel;
     bool playing = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(TransportBar)

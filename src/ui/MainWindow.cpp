@@ -66,6 +66,8 @@ public:
         : owner(owner), indexFile(indexFile), store(place.folder == juce::File() ? juce::File() : settingsFileIn(place.folder)),
           tokenPlace(std::move(place.token)), workRoot(place.workRoot)
     {
+        output = std::make_unique<SpeakerOutput>(session.preview(), place.layouts);
+        output->onChange = [this] { showOutput(); };
         setWantsKeyboardFocus(true);
         status.setColour(juce::Label::textColourId, palette::textDim);
         problem.setColour(juce::Label::textColourId, palette::selected);
@@ -100,6 +102,7 @@ public:
             showProblem(libraryRoot.getFullPathName() + " is not a folder");
         index.setRoots(store.get().libraryRoots);
         applyPreviewDefaults();
+        showOutput();
         showLibrary();
         startScan();
         startTimerHz(refreshHz);
@@ -333,6 +336,8 @@ public:
         transport.setPosition(seconds, length, track != nullptr ? barBeatText(track->open.data, seconds) : "-");
         transport.setPlaying(engine.playing());
         engine.releaseRetired();
+        if (auto* preview = session.preview())
+            preview->releaseRetired();
         if (separation.busy())
             refreshBar(); // the elapsed time
     }
@@ -444,7 +449,7 @@ public:
     {
         if (settingsWindow == nullptr)
         {
-            settingsWindow = std::make_unique<SettingsWindow>(store, tokenPlace);
+            settingsWindow = std::make_unique<SettingsWindow>(store, tokenPlace, output.get());
             auto& panel = settingsWindow->panel();
             panel.onRootsChanged = [this] { rootsChanged(); };
             panel.onRescan = [this] { startScan(); };
@@ -457,6 +462,21 @@ public:
             settingsWindow->setVisible(true);
             settingsWindow->toFront(true);
         }
+    }
+
+    // The device is open: the saved output plays now, or the phones stay and the status line says why
+    // (the file keeps the choice: on another card it may play).
+    void attachOutputDevice(OutputDevice device)
+    {
+        output->attachDevice(std::move(device));
+        if (!output->apply(store.get().output))
+            showProblem(output->problem());
+        showOutput();
+    }
+
+    void showOutput()
+    {
+        transport.setOutput(output->indicator(), output->summary());
     }
 
     // ---- separation (Plan 15.3) ----------------------------------------------------------------
@@ -636,6 +656,8 @@ public:
     LibraryIndex index;
     bool indexWritable = true;
     EditorSession session;
+    // After the session, whose preview it hands the decoder to: it goes first.
+    std::unique_ptr<SpeakerOutput> output;
     TransportBar transport;
     WaveformStrip strip;
     std::unique_ptr<EventDocument> document;
@@ -1155,6 +1177,16 @@ void MainWindow::closeButtonPressed()
 void MainWindow::openSettings()
 {
     content->openSettings();
+}
+
+void MainWindow::attachOutputDevice(OutputDevice device)
+{
+    content->attachOutputDevice(std::move(device));
+}
+
+SpeakerOutput& MainWindow::output()
+{
+    return *content->output;
 }
 
 SettingsPanel* MainWindow::settingsPanel()

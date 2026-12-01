@@ -5,6 +5,7 @@
 #include "LibraryPlacement.h"
 #include "LoadedTrack.h"
 #include "SettingsWindow.h"
+#include "SpeakerOutput.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
@@ -15,12 +16,14 @@
 // Where the window keeps its settings and finds the token: the program's ~/.config/a3-tunes and
 // home, a test's temp home. An empty folder keeps the settings in memory only.
 // `workRoot` is where separation jobs stage their files before they move into the library; the
-// system temp folder when empty.
+// system temp folder when empty. `layouts` is where speaker layouts are looked for (layoutPlacesIn
+// the home for the program); none: only the phones.
 struct SettingsPlace
 {
     juce::File folder;
     TokenPlace token;
     juce::File workRoot;
+    LayoutPlaces layouts;
 };
 
 class EditorSession;
@@ -65,7 +68,9 @@ class WaveformStrip;
 // rescans on a worker thread and writes the index back (never an .a3mkv). Settings... on the
 // transport and Ctrl+, open the Settings window (non-modal, one); the preview keys start as the
 // settings say. The audio device is the
-// application's: it plays session().engine(). The window is not on the desktop until shown, so a
+// application's: it plays session().engine(), and once it is open (attachOutputDevice) the saved
+// output is played: the phones, or the speakers of a layout (SpeakerOutput); one that cannot be
+// played leaves the phones on and the status line says why. The transport shows which. The window is not on the desktop until shown, so a
 // test can build and paint it without an X window (a test runner has no JUCEApplication, hence no
 // forgiving X error handler, and a window destroyed right after mapping trips Xlib's).
 class MainWindow : public juce::DocumentWindow
@@ -137,6 +142,11 @@ public:
     void openSettings();
     // Its panel; null until first opened.
     SettingsPanel* settingsPanel();
+
+    // The application's audio device, once it is open: the saved output is applied now.
+    void attachOutputDevice(OutputDevice);
+    // Phones or speakers.
+    SpeakerOutput& output();
 
     // The bar over the strip while an original-only track shows or a separation runs.
     OriginalOnlyBar& originalOnlyBar();

@@ -74,3 +74,27 @@ TEST(TransportBar, ThePreviewModeKeyFlipsFullAndDeckBesideThe3DKey)
     bar.setPreviewEnabled(false);
     EXPECT_FALSE(bar.previewModeEnabled()) << "greyed with the 3D key";
 }
+
+// Where the preview is heard is shown, framed, between the position and the 3D key; it is no key
+// (the choice is in Settings), and its whole line is the tooltip.
+TEST(TransportBar, TheOutputIsShownBesideThe3DKey)
+{
+    TransportBar bar;
+    bar.setSize(1024, 48);
+    EXPECT_EQ(bar.outputText(), "PHONES");
+    bar.setOutput("SPEAKERS", "Speakers: Default 4.1, 5 outputs on channels 1-5 of the audio device");
+    EXPECT_EQ(bar.outputText(), "SPEAKERS");
+    const auto area = bar.outputArea();
+    ASSERT_FALSE(area.isEmpty());
+    EXPECT_LE(area.getRight(), bar.previewArea().getX()) << "left of the 3D key";
+    EXPECT_FALSE(area.intersects(bar.previewArea()));
+    juce::Label* label = nullptr;
+    for (auto* child : bar.getChildren())
+        if (auto* l = dynamic_cast<juce::Label*>(child); l != nullptr && l->getBounds() == area)
+            label = l;
+    ASSERT_NE(label, nullptr);
+    EXPECT_TRUE(label->getTooltip().contains("Default 4.1, 5 outputs")) << label->getTooltip();
+    EXPECT_TRUE(label->getTooltip().contains("Settings")) << label->getTooltip();
+    const auto image = bar.createComponentSnapshot(bar.getLocalBounds());
+    EXPECT_GT(uitest::pixelsUnlike(image, area, palette::panel), 0) << "the word and its frame are painted";
+}
