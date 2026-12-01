@@ -203,19 +203,10 @@ std::optional<Cost> estimateCost(const juce::File& input, const juce::String& mo
         return std::nullopt;
     }
 
-    // The readers take the length from the header (WAV/AIFF chunk sizes, FLAC STREAMINFO), so
-    // nothing is decoded. Only a FLAC whose header says "length unknown" (encoded from a pipe)
-    // makes JUCE's reader scan the file once.
-    auto reader = openInputAudio(input, problem);
-    if (reader == nullptr)
+    const auto seconds = audioLengthSeconds(input, problem);
+    if (!seconds)
         return std::nullopt;
-    if (reader->lengthInSamples <= 0)
-    {
-        problem = input.getFullPathName() + " holds no audio";
-        return std::nullopt;
-    }
-
-    return costFor((double)reader->lengthInSamples / reader->sampleRate, modelSet);
+    return costFor(*seconds, modelSet);
 }
 
 juce::String describeCost(const Cost& cost)

@@ -33,3 +33,19 @@ std::unique_ptr<juce::AudioFormatReader> openInputAudio(const juce::File& file, 
     }
     return reader;
 }
+
+std::optional<double> audioLengthSeconds(const juce::File& file, juce::String& problem)
+{
+    // The readers take the length from the header (WAV/AIFF chunk sizes, FLAC STREAMINFO), so
+    // nothing is decoded. Only a FLAC whose header says "length unknown" (encoded from a pipe)
+    // makes JUCE's reader scan the file once.
+    auto reader = openInputAudio(file, problem);
+    if (reader == nullptr)
+        return std::nullopt;
+    if (reader->lengthInSamples <= 0)
+    {
+        problem = file.getFullPathName() + " holds no audio";
+        return std::nullopt;
+    }
+    return (double)reader->lengthInSamples / reader->sampleRate;
+}

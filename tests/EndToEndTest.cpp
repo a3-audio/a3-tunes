@@ -1,12 +1,16 @@
 // SPDX-FileCopyrightText: 2026 Raphael Eismann
 // SPDX-License-Identifier: GPL-3.0-or-later
-// prepare end to end with the real analysis and the real event rules (in-process), only the
-// separator (Modal) faked, and with no Python or ffmpeg on PATH. Skipped unless A3TUNES_E2E=1; run it with
+// prepare end to end with the real analysis and the real event rules (in-process), and the
+// separation server faked on a real socket behind libcurl, with no Python or ffmpeg on PATH.
+// Skipped unless A3TUNES_E2E=1; run it with
 //   A3TUNES_E2E=1 ./build/a3tunes-tests --gtest_filter='EndToEnd*'
 #include "A3mkvInfo.h"
 #include "A3mkvStemReader.h"
-#include "Prepare.h"
+#include "CurlHttpTransport.h"
+#include "FakeSeparationServer.h"
 #include "PathGuard.h"
+#include "Prepare.h"
+#include "SimSeparationService.h"
 #include "TestAudio.h"
 #include "a3t/Reader.h"
 #include "a3t/Writer.h"
@@ -28,19 +32,37 @@ bool e2eEnabled()
     return flag != nullptr && juce::String(flag) == "1";
 }
 
-// A bin dir holding only what the fake separator's shell script calls: no python, no ffmpeg.
-bool makeSeparatorOnlyBin(const juce::File& bin)
+const std::string e2eToken = "sep-e2e-not-a-token";
+
+// The same stem four times, as the server would serve four.
+std::array<SimStem, 4> servedStems(const juce::File& stem)
 {
-    if (!bin.createDirectory().wasOk())
-        return false;
-    for (const char* name : {"basename", "dirname", "mkdir", "cp"})
-    {
-        auto found = findTool(name, {});
-        if (!found || !found->createSymbolicLink(bin.getChildFile(name), true))
-            return false;
-    }
-    return true;
+    juce::MemoryBlock data;
+    stem.loadFileAsData(data);
+    const std::string content((const char*)data.getData(), data.getSize());
+    std::array<SimStem, 4> stems;
+    const char* names[] = {"low", "tops", "music", "vocals"};
+    for (size_t s = 0; s < stems.size(); ++s)
+        stems[s] = {names[s], content, sha256Hex(content)};
+    return stems;
 }
+
+// HttpSeparationClient over libcurl, owning its transport. Plain http to 127.0.0.1 is built here
+// directly: the address rule of `server set` and --endpoint takes only https.
+class CurlClient : public SeparationClient
+{
+public:
+    explicit CurlClient(const ServiceEndpoint& endpoint) : client(transport, endpoint) {}
+    std::variant<ServiceInfo, ServiceError> info() override { return client.info(); }
+    SeparationResult separate(const SeparationJob& job, const ProgressFn& progress, const StopFn& stop) override
+    {
+        return client.separate(job, progress, stop);
+    }
+
+private:
+    CurlHttpTransport transport;
+    HttpSeparationClient client;
+};
 
 struct EndToEnd : ::testing::Test
 {
@@ -74,27 +96,28 @@ TEST_F(EndToEnd, PreparedTrackVerifiesAndStemDecksReaderAcceptsIt)
         GTEST_SKIP() << "ffmpeg not available: the test cannot write the input's tags";
     ASSERT_TRUE(testaudio::writeGrooveMix(stem, clipSeconds, {44100.0, 2, 24, true}));
 
-    // A tools dir with the fake separator only.
-    const auto tools = root.getChildFile("tools");
-    ASSERT_TRUE(tools.createDirectory().wasOk());
-    const auto fakeSeparator = juce::File(A3T_FAKE_TOOLS_DIR).getChildFile("fake-stemseparator.sh");
-    ASSERT_TRUE(fakeSeparator.createSymbolicLink(tools.getChildFile("stemseparator"), true));
-    const auto bin = root.getChildFile("bin");
-    ASSERT_TRUE(makeSeparatorOnlyBin(bin));
+    // The separation server on a socket; prepare reaches it through libcurl.
+    SimSeparationService sim(e2eToken, servedStems(stem), 1 << 20);
+    FakeSeparationServer server;
+    server.setHandler(socketHandlerFor(sim));
+    const auto bin = root.getChildFile("empty-bin");
+    ASSERT_TRUE(bin.createDirectory().wasOk());
 
     PrepareEnvironment environment;
     environment.home = root.getChildFile("home");
-    environment.variables.set("MODAL_TOKEN_ID", "ak-e2e-not-a-token");
-    environment.variables.set("MODAL_TOKEN_SECRET", "as-e2e-not-a-token");
+    environment.variables.set("A3SEP_TOKEN", e2eToken);
     environment.tempRoot = root.getChildFile("tmp");
     ASSERT_TRUE(environment.tempRoot.createDirectory().wasOk());
+    const auto serverUrl = juce::String(server.url(""));
+    environment.seams.makeClient = [serverUrl](const ServiceEndpoint& endpoint) -> std::unique_ptr<SeparationClient> {
+        return std::make_unique<CurlClient>(ServiceEndpoint{serverUrl, endpoint.token});
+    };
 
     PrepareOptions options;
     options.input = input;
     options.out = root.getChildFile("out");
-    options.toolsDir = tools;
+    options.endpoint = "https://sep.example.org"; // replaced by the socket's address above
 
-    setenv("A3T_FAKE_STEM", stem.getFullPathName().toRawUTF8(), 1);
     ProcessToolRunner runner;
     std::ostringstream progress, errors;
     int exitCode = -1;
@@ -102,8 +125,8 @@ TEST_F(EndToEnd, PreparedTrackVerifiesAndStemDecksReaderAcceptsIt)
         PathGuard path(bin.getFullPathName());
         exitCode = prepare(options, environment, runner, progress, errors);
     }
-    unsetenv("A3T_FAKE_STEM");
     ASSERT_EQ(exitCode, 0) << progress.str() << errors.str();
+    EXPECT_EQ(sim.deletedJobs().size(), 1u);
 
     const auto output = options.out.getChildFile("E2E Track.a3mkv");
     EXPECT_TRUE(a3t::verifyTrack(output).ok) << a3t::verifyTrack(output).error;
@@ -133,6 +156,7 @@ TEST_F(EndToEnd, PreparedTrackVerifiesAndStemDecksReaderAcceptsIt)
     EXPECT_EQ(opened.layout.audioTracks, 5);
     ASSERT_TRUE(opened.data.stemSource.has_value());
     EXPECT_EQ(opened.data.stemSource->method, "a3-stem-separator");
+    EXPECT_EQ(opened.data.stemSource->separatorVersion, juce::String("03.4 (v03.4-0-g0000000)"));
     ASSERT_TRUE(opened.data.analysis.grid.has_value());
     EXPECT_NEAR(opened.data.analysis.grid->bpm, 120.0, 0.5);
     ASSERT_TRUE(opened.data.stemSource->createdAt.has_value());

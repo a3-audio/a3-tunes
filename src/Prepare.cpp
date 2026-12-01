@@ -5,6 +5,8 @@
 #include "Analysis.h"
 #include "CachedGrid.h"
 #include "PreparedEvents.h"
+#include "SeparationCost.h"
+#include "SeparationToken.h"
 #include "Separator.h"
 #include "TokenCommand.h"
 #include "InputAudio.h"
@@ -16,6 +18,7 @@
 #include <cstdlib>
 #include <exception>
 #include <fcntl.h>
+#include <functional>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -135,6 +138,37 @@ std::array<juce::String, 4> labelsOf(const std::array<juce::File, 4>& stems)
     return labels;
 }
 
+// What a refused or failed server request says, with the contract's code when the text lacks it.
+juce::String serverMessage(const ServiceError& error)
+{
+    if (error.code.isEmpty() || error.message.contains(error.code))
+        return error.message;
+    return error.message + " (" + error.code + ")";
+}
+
+juce::String modelSetMissing(const ServiceInfo& info, const juce::String& wanted)
+{
+    juce::StringArray offered;
+    for (const auto& set : info.modelSets)
+        offered.add(set.name);
+    return "the separation server has no model set " + wanted + "; it offers " + offered.joinIntoString(", ");
+}
+
+// The cost line before the upload: GPU time from the server's hint, no price until Settings sets
+// one (13.6h). Shown, never blocking.
+juce::String serviceCostLine(double audioSeconds, const ModelSetInfo& set, const ServiceInfo& info)
+{
+    if (const auto cost = estimateServiceCost(audioSeconds, set, info.costHint, CostModel{}))
+        return describeCost(*cost);
+    return juce::String(audioSeconds / 60.0, 1) + " min of audio, set " + set.name
+         + ", no cost estimate (the server names no checkpoint runs for it)";
+}
+
+juce::String tooLongMessage(double audioSeconds)
+{
+    return "the track is " + juce::String(audioSeconds / 60.0, 1) + " min long; the separator takes 20 min at most";
+}
+
 a3t::StemSource stemSourceOf(const StemSourceInfo& info)
 {
     a3t::StemSource source;
@@ -241,21 +275,34 @@ public:
             return fail(problem);
         if (auto problem = checkInputShape(options.input); problem.isNotEmpty())
             return fail(problem);
+        if (options.dryRun || options.separatorTool)
+            return offline(output);
+        return onServer(output);
+    }
+
+private:
+    // The dry run and --separator-tool: the cost from Tunes' own table, no server asked.
+    int offline(const juce::File& output)
+    {
         juce::String problem;
         const auto cost = estimateCost(options.input, options.models, problem);
         if (!cost)
             return fail(problem);
         out << describeCost(*cost) << "\n";
         if (cost->audioSeconds > longestTrackSeconds)
-            return fail("the track is " + juce::String(cost->audioSeconds / 60.0, 1)
-                        + " min long; the separator takes 20 min at most");
+            return fail(tooLongMessage(cost->audioSeconds));
         if (options.dryRun)
         {
             if (output.exists() && !options.force)
                 err << "a3tunes prepare: warning: " << existsMessage(output) << "\n";
             return exitOk;
         }
+        return withSeparatorTool(output);
+    }
 
+    int withSeparatorTool(const juce::File& output)
+    {
+        juce::String problem;
         const auto tools = findTools(options, environment, problem);
         if (!tools)
             return fail(problem);
@@ -264,30 +311,95 @@ public:
             return fail(problem);
         tokenValues = environmentFor(*token);
 
+        return inWorkDir(output, [&](SeparationJob& job) {
+            out << "separating the stems on Modal (set " << options.models << ")\n" << std::flush;
+            job.separator = tools->separator;
+            auto separation = separate(job, *token, runner);
+            // The venv's record is the only version this path knows.
+            separation.source.separatorVersion = tools->separatorVersion;
+            return separation;
+        });
+    }
+
+    // The server and its token, then what it serves, all before the paid upload.
+    int onServer(const juce::File& output)
+    {
+        juce::String problem;
+        const auto seconds = audioLengthSeconds(options.input, problem);
+        if (!seconds)
+            return fail(problem);
+        if (*seconds > longestTrackSeconds)
+            return fail(tooLongMessage(*seconds));
+
+        const auto endpoint = resolveSeparationEndpoint(options.endpoint, environment.variables, environment.home, problem);
+        if (!endpoint)
+            return fail(problem);
+        tokenValues.set(separationTokenEnvironmentKey, endpoint->token);
+        const auto client = environment.seams.makeClient ? environment.seams.makeClient(*endpoint)
+                                                         : makeHttpSeparationClient(*endpoint);
+        const auto answer = client->info();
+        if (const auto* error = std::get_if<ServiceError>(&answer))
+            return fail(serverMessage(*error));
+        const auto& info = std::get<ServiceInfo>(answer);
+        const auto* set = info.findModelSet(options.models);
+        if (set == nullptr)
+            return fail(modelSetMissing(info, options.models));
+
+        out << "separation server " << endpoint->toString() << ": image " << info.separatorVersion() << "\n"
+            << describeModelSetLicences(*set) << "\n"
+            << serviceCostLine(*seconds, *set, info) << "\n"
+            << std::flush;
+
+        return inWorkDir(output, [&](SeparationJob& job) {
+            out << "separating the stems on " << endpoint->baseUrl << " (set " << options.models << ")\n" << std::flush;
+            auto separation = client->separate(
+                job, [this](const SeparationProgress& progress) { showProgress(progress); },
+                [] { return interruptRequested(); });
+            if (!separation.ok)
+                separation.error = serverMessage({separation.errorCode, separation.error});
+            return separation;
+        });
+    }
+
+    // One line per stage of the separation and per new word from the server; onStage hears the
+    // stages. Upload and download fractions are not printed: a line per chunk says nothing.
+    void showProgress(const SeparationProgress& progress)
+    {
+        if (progress.stage != separationStage && environment.seams.onStage)
+            environment.seams.onStage(progress.stage);
+        if (progress.stage == separationStage && progress.detail == separationDetail)
+            return;
+        separationStage = progress.stage;
+        separationDetail = progress.detail;
+        out << "  " << progress.stage;
+        if (progress.detail.isNotEmpty())
+            out << ": " << progress.detail;
+        out << "\n" << std::flush;
+    }
+
+    int inWorkDir(const juce::File& output, const std::function<SeparationResult(SeparationJob&)>& separateStems)
+    {
         const auto workDir = makeWorkDir(environment.tempRoot);
         if (!workDir)
             return fail("cannot create a work dir in " + environment.tempRoot.getFullPathName());
         WorkDirGuard work(*workDir);
         guard = &work;
-        const auto result = runStages(*tools, *token, work.path(), output);
+        const auto result = runStages(separateStems, work.path(), output);
         guard = nullptr;
         return result;
     }
 
-private:
-    int runStages(const Tools& tools, const ModalToken& token, const juce::File& work, const juce::File& output)
+    int runStages(const std::function<SeparationResult(SeparationJob&)>& separateStems, const juce::File& work,
+                  const juce::File& output)
     {
         Stages stages;
-        out << "separating the stems on Modal (set " << options.models << ")\n" << std::flush;
         SeparationJob job;
         job.input = options.input;
         job.workDir = work.getChildFile("stems");
         job.models = options.models;
-        job.separator = tools.separator;
-        stages.separation = separate(job, token, runner);
+        stages.separation = separateStems(job);
         if (!stages.separation.ok)
             return fail(stages.separation.error);
-        stages.separation.source.separatorVersion = tools.separatorVersion;
         stages.labels = labelsOf(stages.separation.stems);
 
         // From here on the stems are paid for: a failure keeps them instead of throwing them away.
@@ -498,6 +610,7 @@ private:
     std::ostream& out;
     std::ostream& err;
     juce::StringPairArray tokenValues;
+    juce::String separationStage, separationDetail; // what showProgress printed last
     juce::String stage;     // the stage running after the separation, for the kept note
     juce::String lastError; // what fail() said last
     WorkDirGuard* guard = nullptr; // set while the stages run

@@ -52,12 +52,41 @@ TEST(ParsePrepare, FlagsAndValuesAreParsed)
 {
     juce::String error;
     auto o = parsePrepare(args({"--dry-run", "/tmp/a.flac", "--force", "--models", "x",
-                                "--out", "/tmp/o", "--tools-dir", "/opt/tools"}), error);
+                                "--out", "/tmp/o", "--separator-tool", "--tools-dir", "/opt/tools"}), error);
     ASSERT_TRUE(o.has_value()) << error;
     EXPECT_TRUE(o->dryRun);
     EXPECT_TRUE(o->force);
     EXPECT_EQ(o->models, "x");
+    EXPECT_TRUE(o->separatorTool);
     EXPECT_EQ(o->toolsDir.getFullPathName(), "/opt/tools");
+}
+
+TEST(ParsePrepare, TheServerIsTheDefaultAndEndpointIsTakenAsTyped)
+{
+    juce::String error;
+    auto plain = parsePrepare(args({"/tmp/a.flac", "--out", "/tmp/o"}), error);
+    ASSERT_TRUE(plain.has_value()) << error;
+    EXPECT_FALSE(plain->separatorTool);
+    EXPECT_TRUE(plain->endpoint.isEmpty());
+
+    auto o = parsePrepare(args({"/tmp/a.flac", "--out", "/tmp/o", "--endpoint", "sep.example.org"}), error);
+    ASSERT_TRUE(o.has_value()) << error;
+    EXPECT_EQ(o->endpoint, "sep.example.org");
+}
+
+TEST(ParsePrepare, ToolsDirBelongsToTheSeparatorToolOnly)
+{
+    juce::String error;
+    EXPECT_FALSE(parsePrepare(args({"/tmp/a.flac", "--out", "/tmp/o", "--tools-dir", "/t"}), error).has_value());
+    EXPECT_TRUE(error.contains("--separator-tool")) << error;
+}
+
+TEST(ParsePrepare, EndpointAndTheSeparatorToolExcludeEachOther)
+{
+    juce::String error;
+    EXPECT_FALSE(parsePrepare(args({"/tmp/a.flac", "--out", "/tmp/o", "--separator-tool", "--endpoint", "s.example.org"}),
+                              error).has_value());
+    EXPECT_TRUE(error.contains("--endpoint") && error.contains("--separator-tool")) << error;
 }
 
 TEST(ParsePrepare, OptionWithoutValueIsAnError)

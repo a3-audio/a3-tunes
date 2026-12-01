@@ -40,7 +40,9 @@ std::optional<PrepareOptions> parsePrepare(const juce::StringArray& args, juce::
             options.dryRun = true;
         else if (arg == "--force")
             options.force = true;
-        else if (arg == "--models" || arg == "--out" || arg == "--tools-dir")
+        else if (arg == "--separator-tool")
+            options.separatorTool = true;
+        else if (arg == "--models" || arg == "--out" || arg == "--tools-dir" || arg == "--endpoint")
         {
             if (!takeValue(args, i, value, error))
                 return std::nullopt;
@@ -48,6 +50,8 @@ std::optional<PrepareOptions> parsePrepare(const juce::StringArray& args, juce::
                 options.models = value;
             else if (arg == "--out")
                 options.out = resolvePath(value), haveOut = true;
+            else if (arg == "--endpoint")
+                options.endpoint = value;
             else
                 options.toolsDir = resolvePath(value);
         }
@@ -76,6 +80,16 @@ std::optional<PrepareOptions> parsePrepare(const juce::StringArray& args, juce::
     if (!haveOut)
     {
         error = "missing --out <dir>";
+        return std::nullopt;
+    }
+    if (options.toolsDir != juce::File() && !options.separatorTool)
+    {
+        error = "--tools-dir is where --separator-tool finds the stemseparator program; give both or neither";
+        return std::nullopt;
+    }
+    if (options.endpoint.isNotEmpty() && options.separatorTool)
+    {
+        error = "--endpoint and --separator-tool exclude each other: the server or the program separates";
         return std::nullopt;
     }
     return options;

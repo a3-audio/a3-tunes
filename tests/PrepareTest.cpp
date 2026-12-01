@@ -5,6 +5,9 @@
 #include "PathGuard.h"
 #include "Prepare.h"
 #include "PreparedEvents.h"
+#include "SeparationServer.h"
+#include "SeparationTestKit.h"
+#include "SeparationToken.h"
 #include "TestAudio.h"
 #include "a3t/Audio.h"
 #include "a3t/Reader.h"
@@ -14,6 +17,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <map>
 #include <regex>
 #include <stdexcept>
 #include <sys/stat.h>
@@ -24,6 +28,8 @@ namespace
 {
 const juce::String tokenId = "ak-IdShouldNeverAppear17";
 const juce::String tokenSecret = "as-SecretShouldNeverAppear42";
+const juce::String serverToken = "sep-ServerTokenShouldNeverAppear-93";
+const juce::String serverUrl = "https://sep.example.org";
 constexpr double trackSeconds = 20.0;
 
 bool makeExecutable(const juce::File& file)
@@ -37,8 +43,58 @@ juce::String argAfter(const juce::StringArray& args, const juce::String& option)
     return args[args.indexOf(option) + 1];
 }
 
-// What the fake separator writes per stem: the groove, silence, or a groove of the wrong length.
+// What the separation gives per stem: the groove, silence, or a groove of the wrong length.
 enum class StemKind { groove, silence, tooShort };
+
+void writeStem(const juce::File& file, int slot, StemKind kind)
+{
+    if (kind == StemKind::silence)
+        testaudio::write(file, trackSeconds, {}, [](int, juce::int64) { return 0.0f; });
+    else
+        testaudio::writeGrooveStem(file, slot, kind == StemKind::tooShort ? trackSeconds - 1.0 : trackSeconds);
+}
+
+// The four stems as the server serves them, made once per kind.
+const std::array<SimStem, 4>& servedStems(StemKind kind)
+{
+    static std::map<StemKind, std::array<SimStem, 4>> made;
+    auto found = made.find(kind);
+    if (found != made.end())
+        return found->second;
+    std::array<SimStem, 4> stems;
+    const char* names[] = {"low", "tops", "music", "vocals"};
+    juce::TemporaryFile temp(".flac");
+    for (int s = 0; s < 4; ++s)
+    {
+        writeStem(temp.getFile(), s, kind);
+        juce::MemoryBlock data;
+        temp.getFile().loadFileAsData(data);
+        stems[(size_t)s].name = names[s];
+        stems[(size_t)s].content = std::string((const char*)data.getData(), data.getSize());
+        stems[(size_t)s].sha256 = sha256Hex(stems[(size_t)s].content);
+    }
+    return made.emplace(kind, stems).first->second;
+}
+
+// The service client prepare is given, noting the work dir it was told to fill.
+class RecordingClient : public separationkit::SimClient
+{
+public:
+    RecordingClient(SimSeparationService& service, const ServiceEndpoint& endpoint, ClientTiming timing,
+                    juce::File& workDirSeen)
+        : SimClient(service, endpoint, std::move(timing)), workDir(workDirSeen)
+    {
+    }
+
+    SeparationResult separate(const SeparationJob& job, const ProgressFn& progress, const StopFn& stop) override
+    {
+        workDir = job.workDir;
+        return SimClient::separate(job, progress, stop);
+    }
+
+private:
+    juce::File& workDir;
+};
 
 struct PrepareFixture : ::testing::Test
 {
@@ -53,8 +109,14 @@ struct PrepareFixture : ::testing::Test
     bool separatorFails = false;
     bool interruptDuringSeparation = false;
     bool interruptAfterSeparation = false;
-    juce::File stemLibrary; // where the separator was told to write the stems
+    juce::File stemLibrary; // where the separation was told to write the stems
     juce::StringPairArray separatorEnvironment;
+
+    // The separation server, made on the first request with the stems of `stemKind`.
+    std::unique_ptr<SimSeparationService> sim;
+    separationkit::FakeClock clock;
+    std::vector<ServiceEndpoint> endpointsGiven;
+    juce::StringArray stagesSeen;
 
     void SetUp() override
     {
@@ -70,15 +132,21 @@ struct PrepareFixture : ::testing::Test
         ASSERT_TRUE(makeExecutable(environment.home.getChildFile(".local/share/a3-tunes/separator/bin/stemseparator")));
         environment.variables.set("MODAL_TOKEN_ID", tokenId);
         environment.variables.set("MODAL_TOKEN_SECRET", tokenSecret);
+        environment.variables.set(separationTokenEnvironmentKey, serverToken);
+        juce::String stored, problem;
+        ASSERT_TRUE(saveSeparationEndpoint(environment.home, serverUrl, stored, problem)) << problem;
         environment.tempRoot = root.getChildFile("tmp");
         ASSERT_TRUE(environment.tempRoot.createDirectory().wasOk());
         clearInterrupt();
 
         options.input = input;
         options.out = out;
-        options.toolsDir = toolsDir;
 
         runner.handler = [this](const FakeToolRunner::Call& call) { return fakeTool(call); };
+        environment.seams.makeClient = [this](const ServiceEndpoint& endpoint) -> std::unique_ptr<SeparationClient> {
+            endpointsGiven.push_back(endpoint);
+            return std::make_unique<RecordingClient>(service(), endpoint, clock.timing(0), stemLibrary);
+        };
     }
 
     void TearDown() override
@@ -86,6 +154,35 @@ struct PrepareFixture : ::testing::Test
         clearInterrupt();
         root.deleteRecursively();
     }
+
+    SimSeparationService& service()
+    {
+        if (sim != nullptr)
+            return *sim;
+        sim = std::make_unique<SimSeparationService>(serverToken.toStdString(), servedStems(stemKind), 1 << 20);
+        sim->pollsQueued = 1;
+        sim->pollsRunning = 2;
+        if (separatorFails)
+            sim->jobFailures = {{"separation_failed", false}};
+        if (interruptDuringSeparation)
+            sim->before = [](const SimRequest& request, int) -> std::optional<SimResponse> {
+                if (request.method == "GET" && request.path.rfind("/v1/jobs/", 0) == 0
+                    && request.path.find("/stems/") == std::string::npos)
+                    requestInterrupt(); // as SIGINT would, while the server separates
+                return std::nullopt;
+            };
+        if (interruptAfterSeparation)
+            sim->after = [](const SimRequest& request, int, SimResponse&) {
+                if (request.method == "DELETE")
+                    requestInterrupt(); // Ctrl-C just after the stems came back
+            };
+        return *sim;
+    }
+
+    // Nothing was asked of any separator: no request to the server, no program run.
+    bool nothingSent() const { return runner.calls.empty() && (sim == nullptr || sim->requests().empty()); }
+    // No separation was started (a question to the server may have been asked).
+    bool noJobStarted() const { return runner.calls.empty() && (sim == nullptr || sim->jobsCreated() == 0); }
 
     ToolResult fakeTool(const FakeToolRunner::Call& call)
     {
@@ -99,33 +196,15 @@ struct PrepareFixture : ::testing::Test
     ToolResult fakeSeparator(const FakeToolRunner::Call& call)
     {
         separatorEnvironment = call.environment;
-        if (interruptDuringSeparation)
-        {
-            requestInterrupt(); // as SIGINT would, while the tool runs
-            ToolResult r;
-            r.interrupted = true;
-            return r;
-        }
         stemLibrary = juce::File(argAfter(call.args, "--library"));
         auto dir = stemLibrary.getChildFile("music");
         dir.createDirectory();
         const auto title = argAfter(call.args, "--title");
         const char* names[] = {"low", "tops", "music", "vocals"};
-        const auto count = separatorFails ? 2 : 4;
-        for (int s = 0; s < count; ++s)
-        {
-            auto file = dir.getChildFile(title + " - " + juce::String(s + 1) + " - " + names[s] + ".flac");
-            if (stemKind == StemKind::silence)
-                testaudio::write(file, trackSeconds, {}, [](int, juce::int64) { return 0.0f; });
-            else
-                testaudio::writeGrooveStem(file, s, stemKind == StemKind::tooShort ? trackSeconds - 1.0 : trackSeconds);
-        }
+        for (int s = 0; s < 4; ++s)
+            writeStem(dir.getChildFile(title + " - " + juce::String(s + 1) + " - " + names[s] + ".flac"), s, stemKind);
         ToolResult r;
-        r.exitCode = separatorFails ? 1 : 0;
-        if (interruptAfterSeparation)
-            requestInterrupt(); // Ctrl-C just after the stems came back
-        if (separatorFails)
-            r.err = "Modal rejected the token " + call.environment["MODAL_TOKEN_SECRET"];
+        r.exitCode = 0;
         return r;
     }
 
@@ -133,7 +212,7 @@ struct PrepareFixture : ::testing::Test
 
     juce::File output() const { return out.getChildFile("My Track.a3mkv"); }
 
-    // The events of the groove stems the fake separator writes, made from a copy of them.
+    // The events of the groove stems the separation gives, made from a copy of them.
     std::vector<a3t::Event> groovesEvents(const a3t::Grid& grid) const
     {
         const auto dir = root.getChildFile("groove-copy");
@@ -169,10 +248,8 @@ struct PrepareFixture : ::testing::Test
     void expectNoToken() const
     {
         for (const auto& text : {progress.str(), errors.str()})
-        {
-            EXPECT_EQ(text.find(tokenId.toStdString()), std::string::npos) << text;
-            EXPECT_EQ(text.find(tokenSecret.toStdString()), std::string::npos) << text;
-        }
+            for (const auto& value : {tokenId, tokenSecret, serverToken})
+                EXPECT_EQ(text.find(value.toStdString()), std::string::npos) << text;
     }
 
     juce::File keptRoot() const { return environment.home.getChildFile(".local/share/a3-tunes/kept"); }
@@ -217,10 +294,23 @@ struct PrepareFixture : ::testing::Test
         EXPECT_TRUE(filesBelow(environment.tempRoot).isEmpty()) << listing(environment.tempRoot);
     }
 };
+
+// prepare with the stemseparator program on the user's Modal account, as before the server
+// (--separator-tool): the path 13.6i removes.
+struct PrepareWithSeparatorTool : PrepareFixture
+{
+    void SetUp() override
+    {
+        PrepareFixture::SetUp();
+        options.separatorTool = true;
+        options.toolsDir = toolsDir;
+    }
+};
 } // namespace
 
 TEST_F(PrepareFixture, WritesAVerifiedTrackWithStemsGridWaveformSectionsAndEvents)
 {
+    // A venv record lying around from `a3tunes setup` is not the server's version.
     ASSERT_TRUE(environment.home.getChildFile(".local/share/a3-tunes/separator/a3tunes-separator-version")
                     .replaceWithText("v03.3-2-gabc1234\n"));
     ASSERT_EQ(run(), 0) << errors.str();
@@ -251,13 +341,13 @@ TEST_F(PrepareFixture, WritesAVerifiedTrackWithStemsGridWaveformSectionsAndEvent
     ASSERT_TRUE(data.stemSource.has_value());
     EXPECT_EQ(data.stemSource->method, "a3-stem-separator");
     EXPECT_EQ(data.stemSource->modelSet, juce::String("space4"));
-    EXPECT_EQ(data.stemSource->separatorVersion, juce::String("v03.3-2-gabc1234"));
+    EXPECT_EQ(data.stemSource->separatorVersion, juce::String("03.4 (v03.4-0-g0000000)")) << "the image's version from /v1/info";
     ASSERT_TRUE(data.stemSource->createdAt.has_value());
     EXPECT_TRUE(std::regex_match(data.stemSource->createdAt->toStdString(),
                                  std::regex(R"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)")));
 
     EXPECT_FALSE(data.events.empty());
-    EXPECT_EQ(data.events, groovesEvents(*data.analysis.grid)) << "the events of the stems the separator gave";
+    EXPECT_EQ(data.events, groovesEvents(*data.analysis.grid)) << "the events of the stems the server gave";
 
     auto waveform = a3t::readWaveform(output());
     ASSERT_TRUE(waveform.has_value());
@@ -269,8 +359,103 @@ TEST_F(PrepareFixture, WritesAVerifiedTrackWithStemsGridWaveformSectionsAndEvent
     EXPECT_TRUE(stemLibrary.isAChildOf(environment.tempRoot)) << stemLibrary.getFullPathName();
     EXPECT_FALSE(stemLibrary.isAChildOf(out)) << "a library scan of --out would see the work dir";
     EXPECT_TRUE(filesBelow(environment.tempRoot).isEmpty()) << listing(environment.tempRoot);
-    EXPECT_EQ(separatorEnvironment["MODAL_TOKEN_SECRET"], tokenSecret) << "the token reaches the separator by environment";
+    ASSERT_EQ(endpointsGiven.size(), 1u);
+    EXPECT_EQ(endpointsGiven[0].baseUrl, serverUrl);
+    EXPECT_EQ(endpointsGiven[0].token, serverToken) << "the token reaches the server only in its header";
+    EXPECT_TRUE(runner.calls.empty()) << "no program runs for the separation";
+    EXPECT_EQ(sim->deletedJobs().size(), 1u) << "the finished job is freed on the server";
     EXPECT_TRUE(progress.str().find("min of audio") != std::string::npos) << progress.str();
+}
+
+TEST_F(PrepareFixture, TheCostAndLicenceLinesComeBeforeTheJobStarts)
+{
+    std::string printedWhenTheJobWasMade;
+    service().before = [&](const SimRequest& request, int) -> std::optional<SimResponse> {
+        if (request.method == "POST" && request.path == "/v1/jobs")
+            printedWhenTheJobWasMade = progress.str();
+        return std::nullopt;
+    };
+    ASSERT_EQ(run(), 0) << errors.str();
+    EXPECT_NE(printedWhenTheJobWasMade.find("0.3 min of audio, set space4, about 18 GPU s (factor not measured), "
+                                            "no price set, estimate"),
+              std::string::npos)
+        << printedWhenTheJobWasMade;
+    EXPECT_NE(printedWhenTheJobWasMade.find("mdx23c_drumsep_6stem: cc-by-nc-sa-4.0"), std::string::npos)
+        << printedWhenTheJobWasMade;
+    EXPECT_NE(printedWhenTheJobWasMade.find("sep.example.org"), std::string::npos) << printedWhenTheJobWasMade;
+}
+
+TEST_F(PrepareFixture, TheSeparationReportsItsStagesInOrder)
+{
+    environment.seams.onStage = [this](const juce::String& stage) { stagesSeen.add(stage); };
+    ASSERT_EQ(run(), 0) << errors.str();
+    const juce::StringArray expected{"upload", "queued", "running", "download", "analysis", "waveform", "events", "write"};
+    juce::StringArray firstOfEach;
+    for (const auto& stage : stagesSeen)
+        if (firstOfEach.isEmpty() || firstOfEach[firstOfEach.size() - 1] != stage)
+            firstOfEach.add(stage);
+    EXPECT_EQ(firstOfEach, expected) << stagesSeen.joinIntoString(",");
+    for (const auto* line : {"  upload", "  queued", "  running", "  download"})
+        EXPECT_NE(progress.str().find(line), std::string::npos) << line << " in:\n" << progress.str();
+}
+
+TEST_F(PrepareFixture, EndpointOverridesTheStoredServer)
+{
+    options.endpoint = "other.example.org";
+    ASSERT_EQ(run(), 0) << errors.str();
+    ASSERT_EQ(endpointsGiven.size(), 1u);
+    EXPECT_EQ(endpointsGiven[0].baseUrl, "https://other.example.org");
+}
+
+TEST_F(PrepareFixture, APlainHttpEndpointIsRefusedBeforeAnything)
+{
+    options.endpoint = "http://127.0.0.1:8000";
+    EXPECT_EQ(run(), 2);
+    EXPECT_TRUE(endpointsGiven.empty());
+    EXPECT_TRUE(nothingSent());
+    EXPECT_TRUE(errors.str().find("https") != std::string::npos) << errors.str();
+    expectNothingLeft();
+}
+
+TEST_F(PrepareFixture, NoServerSetStopsBeforeAnything)
+{
+    ASSERT_TRUE(separationEndpointFile(environment.home).deleteFile());
+    EXPECT_EQ(run(), 2);
+    EXPECT_TRUE(nothingSent());
+    EXPECT_TRUE(errors.str().find("a3tunes server set") != std::string::npos) << errors.str();
+    EXPECT_TRUE(errors.str().find("--endpoint") != std::string::npos) << errors.str();
+    expectNothingLeft();
+}
+
+TEST_F(PrepareFixture, ARejectedTokenStopsBeforeTheUpload)
+{
+    environment.variables.set(separationTokenEnvironmentKey, "sep-NotTheServersToken-11");
+    EXPECT_EQ(run(), 2);
+    EXPECT_TRUE(noJobStarted());
+    expectNothingLeft();
+    expectNoToken();
+    EXPECT_EQ(errors.str().find("sep-NotTheServersToken-11"), std::string::npos) << errors.str();
+}
+
+TEST_F(PrepareFixture, AModelSetTheServerLacksStopsBeforeTheUpload)
+{
+    options.models = "nosuchset";
+    EXPECT_EQ(run(), 2);
+    EXPECT_TRUE(noJobStarted());
+    EXPECT_TRUE(errors.str().find("nosuchset") != std::string::npos) << errors.str();
+    EXPECT_TRUE(errors.str().find("it offers specialist, ensemble4, space4") != std::string::npos)
+        << "the sets the server does offer are named: " << errors.str();
+    EXPECT_EQ(progress.str().find("min of audio"), std::string::npos) << "no cost line for a set nobody serves";
+    expectNothingLeft();
+}
+
+TEST_F(PrepareFixture, AnIncompatibleServerStopsBeforeTheUpload)
+{
+    service().apiMajor = 2;
+    EXPECT_EQ(run(), 2);
+    EXPECT_TRUE(noJobStarted());
+    EXPECT_FALSE(errors.str().empty());
+    expectNothingLeft();
 }
 
 TEST_F(PrepareFixture, TheInputsTagsReachTheTrackBlock)
@@ -385,7 +570,7 @@ TEST_F(PrepareFixture, NoWorkDirStopsBeforeTheSeparator)
 {
     environment.tempRoot = root.getChildFile("no-such-folder");
     EXPECT_EQ(run(), 2);
-    EXPECT_TRUE(runner.calls.empty());
+    EXPECT_TRUE(noJobStarted());
     EXPECT_TRUE(errors.str().find("work") != std::string::npos) << errors.str();
 }
 
@@ -398,7 +583,7 @@ TEST_F(PrepareFixture, AnOutThatIsAFileIsRefusedBeforeTheCost)
         errors.str({});
         progress.str({});
         EXPECT_EQ(run(), 2);
-        EXPECT_TRUE(runner.calls.empty());
+        EXPECT_TRUE(nothingSent());
         EXPECT_EQ(progress.str().find("min of audio"), std::string::npos) << progress.str();
         EXPECT_TRUE(errors.str().find("not a directory") != std::string::npos) << errors.str();
         EXPECT_EQ(out.loadFileAsString(), "not a folder");
@@ -419,7 +604,7 @@ TEST_F(PrepareFixture, AnOutBelowAReadOnlyFolderIsRefusedBeforeTheCost)
         errors.str({});
         progress.str({});
         EXPECT_EQ(run(), 2);
-        EXPECT_TRUE(runner.calls.empty());
+        EXPECT_TRUE(nothingSent());
         EXPECT_EQ(progress.str().find("min of audio"), std::string::npos) << progress.str();
         EXPECT_TRUE(errors.str().find(locked.getFullPathName().toStdString()) != std::string::npos) << errors.str();
         EXPECT_TRUE(errors.str().find("not writable") != std::string::npos) << errors.str();
@@ -442,7 +627,7 @@ TEST_F(PrepareFixture, AnExistingOutputIsKeptWithoutForce)
 
     EXPECT_EQ(run(), 2);
     EXPECT_EQ(output().loadFileAsString(), "the old track");
-    EXPECT_TRUE(runner.calls.empty());
+    EXPECT_TRUE(nothingSent());
     EXPECT_TRUE(errors.str().find("--force") != std::string::npos) << errors.str();
 }
 
@@ -462,7 +647,7 @@ TEST_F(PrepareFixture, AFailingSeparatorLeavesNothingAndNoToken)
     EXPECT_EQ(run(), 2);
     expectNothingLeft();
     expectNoToken();
-    EXPECT_TRUE(errors.str().find("separator") != std::string::npos) << errors.str();
+    EXPECT_TRUE(errors.str().find("separation_failed") != std::string::npos) << errors.str();
 }
 
 TEST_F(PrepareFixture, AFailingAnalysisKeepsThePaidStems)
@@ -498,20 +683,36 @@ TEST_F(PrepareFixture, TheEventsStepNeedsNoPythonAndNoFfmpeg)
     const auto emptyBin = root.getChildFile("empty-bin");
     ASSERT_TRUE(emptyBin.createDirectory().wasOk());
     PathGuard path(emptyBin.getFullPathName());
-    juce::StringArray stagesSeen;
-    environment.seams.onStage = [&stagesSeen](const juce::String& stage) { stagesSeen.add(stage); };
+    environment.seams.onStage = [this](const juce::String& stage) { stagesSeen.add(stage); };
 
     ASSERT_EQ(run(), 0) << errors.str();
     EXPECT_TRUE(stagesSeen.contains("events") && stagesSeen.contains("write")) << stagesSeen.joinIntoString(",");
-    ASSERT_EQ(runner.calls.size(), 1u) << "only the separator runs as a program";
-    EXPECT_EQ(runner.calls[0].exe.getFileName(), "stemseparator");
+    EXPECT_TRUE(runner.calls.empty()) << "no program runs at all";
     auto opened = a3t::openTrack(output());
     ASSERT_EQ(opened.status, a3t::Status::ok) << opened.error;
     EXPECT_FALSE(opened.data.events.empty());
     EXPECT_TRUE(progress.str().find("  rules") != std::string::npos) << progress.str();
 }
 
-TEST_F(PrepareFixture, ASeparatorFromToolsDirHasNoRecordedVersion)
+TEST_F(PrepareWithSeparatorTool, RunsTheProgramWithTheModalTokenAndRecordsTheVenvVersion)
+{
+    ASSERT_TRUE(environment.home.getChildFile(".local/share/a3-tunes/separator/a3tunes-separator-version")
+                    .replaceWithText("v03.3-2-gabc1234\n"));
+    ASSERT_EQ(run(), 0) << errors.str();
+    expectNoToken();
+    EXPECT_TRUE(a3t::verifyTrack(output()).ok) << a3t::verifyTrack(output()).error;
+    auto opened = a3t::openTrack(output());
+    ASSERT_TRUE(opened.data.stemSource.has_value());
+    EXPECT_EQ(opened.data.stemSource->separatorVersion, juce::String("v03.3-2-gabc1234"));
+    ASSERT_EQ(runner.calls.size(), 1u);
+    EXPECT_EQ(runner.calls[0].exe.getFileName(), "stemseparator");
+    EXPECT_EQ(separatorEnvironment["MODAL_TOKEN_SECRET"], tokenSecret) << "the token reaches the separator by environment";
+    EXPECT_TRUE(endpointsGiven.empty()) << "the server is not asked";
+    EXPECT_TRUE(stemLibrary.isAChildOf(environment.tempRoot)) << stemLibrary.getFullPathName();
+    EXPECT_TRUE(progress.str().find("0.3 min of audio, set space4") != std::string::npos) << progress.str();
+}
+
+TEST_F(PrepareWithSeparatorTool, ASeparatorFromToolsDirHasNoRecordedVersion)
 {
     ASSERT_TRUE(environment.home.getChildFile(".local").deleteRecursively());
     ASSERT_TRUE(makeExecutable(toolsDir.getChildFile("stemseparator")));
@@ -521,7 +722,7 @@ TEST_F(PrepareFixture, ASeparatorFromToolsDirHasNoRecordedVersion)
     EXPECT_FALSE(opened.data.stemSource->separatorVersion.has_value());
 }
 
-TEST_F(PrepareFixture, AMissingSeparatorStopsBeforeAnything)
+TEST_F(PrepareWithSeparatorTool, AMissingSeparatorStopsBeforeAnything)
 {
     ASSERT_TRUE(environment.home.getChildFile(".local").deleteRecursively());
     EXPECT_EQ(run(), 2);
@@ -532,7 +733,7 @@ TEST_F(PrepareFixture, AMissingSeparatorStopsBeforeAnything)
     EXPECT_TRUE(errors.str().find("PATH") != std::string::npos) << errors.str();
 }
 
-TEST_F(PrepareFixture, NoTokenStopsBeforeAnything)
+TEST_F(PrepareWithSeparatorTool, NoModalTokenStopsBeforeAnything)
 {
     environment.variables.clear();
     EXPECT_EQ(run(), 2);
@@ -541,14 +742,26 @@ TEST_F(PrepareFixture, NoTokenStopsBeforeAnything)
     expectNothingLeft();
 }
 
+TEST_F(PrepareFixture, NoTokenStopsBeforeAnything)
+{
+    environment.variables.clear();
+    EXPECT_EQ(run(), 2);
+    EXPECT_TRUE(nothingSent());
+    EXPECT_TRUE(endpointsGiven.empty());
+    EXPECT_TRUE(errors.str().find("a3tunes token set") != std::string::npos) << errors.str();
+    expectNothingLeft();
+}
+
 TEST_F(PrepareFixture, ADryRunPrintsTheCostAndTouchesNothing)
 {
     options.dryRun = true;
     environment.variables.clear();
+    ASSERT_TRUE(separationEndpointFile(environment.home).deleteFile());
     ASSERT_TRUE(toolsDir.deleteRecursively());
 
     EXPECT_EQ(run(), 0) << errors.str();
-    EXPECT_TRUE(runner.calls.empty());
+    EXPECT_TRUE(nothingSent());
+    EXPECT_TRUE(endpointsGiven.empty());
     EXPECT_FALSE(out.exists());
     EXPECT_TRUE(progress.str().find("0.3 min of audio, set space4") != std::string::npos) << progress.str();
 }
@@ -559,7 +772,7 @@ TEST_F(PrepareFixture, ATrackOverTwentyMinutesIsRefusedBeforeAnyUpload)
     ASSERT_TRUE(testaudio::write(input, longestTrackSeconds + 1.0, {44100.0, 1, 16, false},
                                  [](int, juce::int64) { return 0.0f; }));
     EXPECT_EQ(run(), 2);
-    EXPECT_TRUE(runner.calls.empty());
+    EXPECT_TRUE(nothingSent());
     EXPECT_TRUE(errors.str().find("20 min") != std::string::npos) << errors.str();
 }
 
@@ -568,7 +781,7 @@ TEST_F(PrepareFixture, AnUnsupportedFormatIsRefusedByName)
     options.input = root.getChildFile("music/My Track.mp3");
     ASSERT_TRUE(options.input.replaceWithText("ID3"));
     EXPECT_EQ(run(), 2);
-    EXPECT_TRUE(runner.calls.empty());
+    EXPECT_TRUE(nothingSent());
     EXPECT_TRUE(errors.str().find(".mp3") != std::string::npos) << errors.str();
 }
 
@@ -578,7 +791,7 @@ TEST_F(PrepareFixture, A48kHzInputIsRefusedBeforeAnyUpload)
     // exact length check would refuse after the paid separation for about half of all tracks.
     ASSERT_TRUE(testaudio::writeGrooveMix(input, trackSeconds, {48000.0, 2, 24, false}));
     EXPECT_EQ(run(), 2);
-    EXPECT_TRUE(runner.calls.empty());
+    EXPECT_TRUE(nothingSent());
     EXPECT_FALSE(out.exists());
     EXPECT_TRUE(errors.str().find("48000 Hz") != std::string::npos) << errors.str();
     EXPECT_TRUE(errors.str().find("44.1 kHz") != std::string::npos) << errors.str();
@@ -589,7 +802,7 @@ TEST_F(PrepareFixture, MoreThanTwoChannelsAreRefusedBeforeAnyUpload)
 {
     ASSERT_TRUE(testaudio::writeGrooveMix(input, trackSeconds, {44100.0, 3, 24, false}));
     EXPECT_EQ(run(), 2);
-    EXPECT_TRUE(runner.calls.empty());
+    EXPECT_TRUE(nothingSent());
     EXPECT_FALSE(out.exists());
     EXPECT_TRUE(errors.str().find("3 channels") != std::string::npos) << errors.str();
 }
@@ -654,7 +867,8 @@ TEST_F(PrepareFixture, AnInterruptStopsTheRunAndLeavesNothing)
     EXPECT_EQ(run(), 2);
     expectNothingLeft();
     EXPECT_TRUE(errors.str().find("interrupted") != std::string::npos) << errors.str();
-    ASSERT_EQ(runner.calls.size(), 1u) << "nothing runs after the interrupt";
+    ASSERT_EQ(sim->deletedJobs().size(), 1u) << "the stop deletes the job on the server";
+    EXPECT_EQ(sim->requests().back().method, "DELETE") << "nothing is asked after the stop";
 }
 
 // The program itself, as a user would run it: no token anywhere, no tool on PATH.
@@ -776,8 +990,8 @@ TEST_F(PrepareFixture, AnUnknownExceptionInAStageKeepsTheStems)
 TEST_F(PrepareFixture, WithoutAUsableHomeTheStemsAreKeptInTheTempDir)
 {
     stemKind = StemKind::silence;
-    ASSERT_TRUE(makeExecutable(toolsDir.getChildFile("stemseparator")));
     environment.home = juce::File();
+    options.endpoint = serverUrl; // no home, no stored server
     EXPECT_EQ(run(), 2);
 
     const auto kept = environment.tempRoot.findChildFiles(juce::File::findDirectories, false, "a3tunes-kept-*");

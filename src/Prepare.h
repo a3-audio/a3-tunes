@@ -3,24 +3,28 @@
 #pragma once
 
 #include "Options.h"
+#include "SeparationServer.h"
 #include "ToolRunner.h"
 
 #include <functional>
 #include <ostream>
 
-// Where prepare finds the token and the separator; the process's own in the program, a test's
-// own in the tests.
+// Where prepare finds the server, the token and the separator; the process's own in the program,
+// a test's own in the tests.
 // Seams for the tests: empty members mean the real behaviour.
 struct PrepareSeams
 {
     std::function<bool(const juce::File& from, const juce::File& to)> moveFile; // default moveStem
-    std::function<void(const juce::String& stage)> onStage; // called as each stage after the separation starts
+    // Called as each stage starts: the separation's upload, queued, running and download (on the
+    // server), then analysis, waveform, events, write, and keep after a failure.
+    std::function<void(const juce::String& stage)> onStage;
+    SeparationClientFactory makeClient; // default makeHttpSeparationClient
 };
 
 struct PrepareEnvironment
 {
-    juce::StringPairArray variables; // read for MODAL_TOKEN_ID / MODAL_TOKEN_SECRET
-    juce::File home;                 // ~/.config/a3-tunes/modal.token, ~/.modal.toml, the separator venv,
+    juce::StringPairArray variables; // read for A3SEP_TOKEN (and MODAL_TOKEN_* with --separator-tool)
+    juce::File home;                 // ~/.config/a3-tunes (server, tokens), the separator venv,
                                      // kept stems; empty when HOME is unset or not absolute
     juce::File tempRoot;             // where the work dir is made
     PrepareSeams seams;
@@ -32,11 +36,14 @@ PrepareEnvironment processPrepareEnvironment();
 constexpr double longestTrackSeconds = 20 * 60;
 
 // `a3tunes prepare`: <out>/<input name>.a3mkv from one track. Order: an existing output without
-// --force stops it; the input is checked and the cost line printed; a dry run ends there (no
-// token, no tool). Then the tools are found and the token read, all before the paid separation;
-// then separation, analysis, waveform, events and the write, which verifies the file before it
-// takes the output's name. Progress goes to `out`, errors to `err`; neither ever carries the
-// token. 0 on success, 2 on any failure, which leaves nothing behind.
+// --force stops it; the input is checked; a dry run prints the offline cost line and ends there
+// (no server, no token, no tool). Then the server and its token are read, the server is asked what
+// it serves, and the licence and cost lines are printed, all before the paid upload; then
+// separation, analysis, waveform, events and the write, which verifies the file before it takes the
+// output's name. Ctrl-C (interruptRequested) stops the separation and deletes the server's job.
+// With --separator-tool the stemseparator program and the Modal token replace the server, as
+// before. Progress goes to `out`, errors to `err`; neither ever carries a token. 0 on success, 2
+// on any failure, which leaves nothing behind but stems already paid for.
 int prepare(const PrepareOptions& options, const PrepareEnvironment& environment, ToolRunner& runner,
             std::ostream& out, std::ostream& err);
 
