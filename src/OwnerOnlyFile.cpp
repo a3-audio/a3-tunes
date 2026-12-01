@@ -82,3 +82,42 @@ bool writeOwnerOnlyFile(const juce::File& file, const std::string& content, juce
     }
     return true;
 }
+
+// One descriptor, so the mode checked is the mode of the file read.
+std::optional<juce::String> readOwnerOnlyFile(const juce::File& file, juce::String& problem)
+{
+    const int fd = ::open(file.getFullPathName().toRawUTF8(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0)
+    {
+        problem = "cannot open " + quoted(file) + ": " + systemError();
+        return std::nullopt;
+    }
+
+    struct stat st {};
+    if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode))
+    {
+        ::close(fd);
+        problem = quoted(file) + " is not a regular file";
+        return std::nullopt;
+    }
+    if ((st.st_mode & 077) != 0 || st.st_uid != ::getuid())
+    {
+        ::close(fd);
+        problem = "refusing " + quoted(file) + ": it must belong to you and be readable by you only"
+                  " (chmod 600 " + quoted(file) + ")";
+        return std::nullopt;
+    }
+
+    juce::MemoryBlock content;
+    char buffer[1024];
+    ssize_t n;
+    while ((n = ::read(fd, buffer, sizeof buffer)) > 0)
+        content.append(buffer, static_cast<size_t>(n));
+    ::close(fd);
+    if (n < 0)
+    {
+        problem = "cannot read " + quoted(file) + ": " + systemError();
+        return std::nullopt;
+    }
+    return content.toString();
+}

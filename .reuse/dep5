@@ -11,3 +11,9 @@ License: GPL-3.0-or-later
 Files: README.md
 Copyright: 2026 Raphael Eismann
 License: CC-BY-SA-4.0
+
+Files: tests/fixtures/separation-api-v1/*.json
+Copyright: 2026 Raphael Eismann
+License: CC0-1.0
+Comment: Copies of a3-stem-separator's service/api-v1/examples (the API v1 contract's fixtures);
+ the A3 umbrella's tests compare both copies.

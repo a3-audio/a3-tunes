@@ -36,6 +36,9 @@ struct ScriptedResponse
     // Send this many body bytes, then wait stallMs before the rest (or before closing).
     std::size_t stallAfterBodyBytes = std::string::npos;
     int stallMs = 0;
+    // Close the connection without any answer, or after this many body bytes (a server that dies).
+    bool dropWithoutAnswer = false;
+    std::size_t closeAfterBodyBytes = std::string::npos;
 };
 
 class FakeSeparationServer : private juce::Thread
@@ -49,6 +52,8 @@ public:
 
     // Answers in order; once the queue is empty every request gets 404.
     void enqueue(ScriptedResponse response);
+    // Answers every request through `handler` instead of the queue (a stateful fake service).
+    void setHandler(std::function<ScriptedResponse(const RecordedRequest&)> handler);
     std::vector<RecordedRequest> requests() const;
 
 private:
@@ -62,6 +67,7 @@ private:
     int listenerPort = 0;
     mutable std::mutex lock;
     std::deque<ScriptedResponse> script;
+    std::function<ScriptedResponse(const RecordedRequest&)> handler;
     std::vector<RecordedRequest> recorded;
 };
 

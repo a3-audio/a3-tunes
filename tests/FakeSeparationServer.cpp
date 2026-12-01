@@ -51,6 +51,7 @@ std::string reasonFor(int status)
         case 200: return "OK";
         case 201: return "Created";
         case 204: return "No Content";
+        case 202: return "Accepted";
         case 206: return "Partial Content";
         case 302: return "Found";
         case 404: return "Not Found";
@@ -108,6 +109,12 @@ void FakeSeparationServer::enqueue(ScriptedResponse response)
     script.push_back(std::move(response));
 }
 
+void FakeSeparationServer::setHandler(std::function<ScriptedResponse(const RecordedRequest&)> newHandler)
+{
+    std::lock_guard<std::mutex> guard(lock);
+    handler = std::move(newHandler);
+}
+
 std::vector<RecordedRequest> FakeSeparationServer::requests() const
 {
     std::lock_guard<std::mutex> guard(lock);
@@ -134,15 +141,19 @@ void FakeSeparationServer::serve(juce::StreamingSocket& connection)
 
     ScriptedResponse response;
     response.status = 404;
+    std::function<ScriptedResponse(const RecordedRequest&)> answerWith;
     {
         std::lock_guard<std::mutex> guard(lock);
         recorded.push_back(request);
-        if (!script.empty())
+        answerWith = handler;
+        if (!answerWith && !script.empty())
         {
             response = std::move(script.front());
             script.pop_front();
         }
     }
+    if (answerWith)
+        response = answerWith(request);
     answer(connection, request, std::move(response));
 }
 
@@ -199,7 +210,7 @@ bool FakeSeparationServer::readRequest(juce::StreamingSocket& connection, Record
 void FakeSeparationServer::answer(juce::StreamingSocket& connection, const RecordedRequest& request,
                                   ScriptedResponse response)
 {
-    if (!pause(response.stallBeforeHeadersMs))
+    if (response.dropWithoutAnswer || !pause(response.stallBeforeHeadersMs))
         return;
 
     std::string contentRange;
@@ -216,6 +227,11 @@ void FakeSeparationServer::answer(juce::StreamingSocket& connection, const Recor
     head += "Connection: close\r\n\r\n";
     if (!sendAll(connection, head) || request.method == "HEAD")
         return;
+    if (response.closeAfterBodyBytes != std::string::npos)
+    {
+        sendAll(connection, response.body.substr(0, std::min(response.closeAfterBodyBytes, response.body.size())));
+        return;
+    }
 
     const auto firstPart = std::min(response.stallAfterBodyBytes, response.body.size());
     if (!sendAll(connection, response.body.substr(0, firstPart)))
