@@ -16,6 +16,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdlib>
 #include <map>
 #include <regex>
@@ -869,6 +870,93 @@ TEST_F(PrepareFixture, AnInterruptStopsTheRunAndLeavesNothing)
     EXPECT_TRUE(errors.str().find("interrupted") != std::string::npos) << errors.str();
     ASSERT_EQ(sim->deletedJobs().size(), 1u) << "the stop deletes the job on the server";
     EXPECT_EQ(sim->requests().back().method, "DELETE") << "nothing is asked after the stop";
+}
+
+// The GUI's job stops prepare through its own flag, not the process's Ctrl-C.
+TEST_F(PrepareFixture, TheStopSeamStopsTheRunAsCtrlCDoes)
+{
+    std::atomic<bool> stop{false};
+    environment.seams.shouldStop = [&stop] { return stop.load(); };
+    service().before = [&stop](const SimRequest& request, int) -> std::optional<SimResponse> {
+        if (request.method == "GET" && request.path.rfind("/v1/jobs/", 0) == 0
+            && request.path.find("/stems/") == std::string::npos)
+            stop = true; // the Cancel key, while the server separates
+        return std::nullopt;
+    };
+    EXPECT_EQ(run(), 2);
+    EXPECT_FALSE(interruptRequested()) << "the process's flag is not the job's";
+    expectNothingLeft();
+    EXPECT_TRUE(errors.str().find("interrupted") != std::string::npos) << errors.str();
+    ASSERT_EQ(sim->deletedJobs().size(), 1u) << "the stop deletes the job on the server";
+    EXPECT_EQ(sim->requests().back().method, "DELETE") << "nothing is asked after the stop";
+}
+
+TEST_F(PrepareFixture, TheStopSeamAfterTheSeparationKeepsThePaidStems)
+{
+    std::atomic<bool> stop{false};
+    environment.seams.shouldStop = [&stop] { return stop.load(); };
+    PrepareFailure failure;
+    environment.seams.onFailure = [&failure](const PrepareFailure& f) { failure = f; };
+    service().after = [&stop](const SimRequest& request, int, SimResponse&) {
+        if (request.method == "DELETE")
+            stop = true;
+    };
+    EXPECT_EQ(run(), 2);
+    expectStemsKept("analysis");
+    EXPECT_TRUE(failure.stopped);
+    ASSERT_EQ(keptFolders().size(), 1);
+    EXPECT_EQ(failure.keptStems, keptFolders()[0]);
+}
+
+TEST_F(PrepareFixture, AFailureIsReportedWithTheServersCodeAndNoToken)
+{
+    const juce::String wrong = "sep-NotTheServersToken-11";
+    environment.variables.set(separationTokenEnvironmentKey, wrong);
+    int calls = 0;
+    PrepareFailure failure;
+    environment.seams.onFailure = [&](const PrepareFailure& f) {
+        ++calls;
+        failure = f;
+    };
+    EXPECT_EQ(run(), 2);
+    EXPECT_EQ(calls, 1);
+    EXPECT_EQ(failure.serviceCode, "unauthorized");
+    EXPECT_FALSE(failure.stopped);
+    EXPECT_TRUE(failure.message.isNotEmpty());
+    EXPECT_FALSE(failure.message.contains(wrong)) << failure.message;
+    EXPECT_EQ(failure.keptStems, juce::File());
+}
+
+TEST_F(PrepareFixture, AFailedJobOnTheServerReportsItsCode)
+{
+    separatorFails = true;
+    PrepareFailure failure;
+    environment.seams.onFailure = [&failure](const PrepareFailure& f) { failure = f; };
+    EXPECT_EQ(run(), 2);
+    EXPECT_EQ(failure.serviceCode, "separation_failed");
+}
+
+TEST_F(PrepareFixture, ALocalRefusalHasNoServiceCode)
+{
+    options.input = root.getChildFile("missing.wav");
+    PrepareFailure failure;
+    bool called = false;
+    environment.seams.onFailure = [&](const PrepareFailure& f) {
+        called = true;
+        failure = f;
+    };
+    EXPECT_EQ(run(), 2);
+    EXPECT_TRUE(called);
+    EXPECT_TRUE(failure.serviceCode.isEmpty());
+    EXPECT_TRUE(failure.message.isNotEmpty());
+}
+
+TEST_F(PrepareFixture, ASuccessReportsNoFailure)
+{
+    bool called = false;
+    environment.seams.onFailure = [&called](const PrepareFailure&) { called = true; };
+    ASSERT_EQ(run(), 0) << errors.str();
+    EXPECT_FALSE(called);
 }
 
 // The program itself, as a user would run it: no token anywhere, no tool on PATH.

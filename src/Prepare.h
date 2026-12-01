@@ -9,9 +9,18 @@
 #include <functional>
 #include <ostream>
 
+// How a failed prepare ended, for a caller that is not a terminal (the GUI's separation job).
+struct PrepareFailure
+{
+    juce::String message;     // what `err` got after "a3tunes prepare: "; never the token
+    juce::String serviceCode; // the separation server's or client's error code; empty for a local refusal
+    bool stopped = false;     // the stop (Ctrl-C or shouldStop) ended it
+    juce::File keptStems;     // the folder the paid stems were kept in; none when nothing was paid for
+};
+
 // Where prepare finds the server, the token and the separator; the process's own in the program,
 // a test's own in the tests.
-// Seams for the tests: empty members mean the real behaviour.
+// Seams for the tests and the GUI: empty members mean the real behaviour.
 struct PrepareSeams
 {
     std::function<bool(const juce::File& from, const juce::File& to)> moveFile; // default moveStem
@@ -19,6 +28,10 @@ struct PrepareSeams
     // server), then analysis, waveform, events, write, and keep after a failure.
     std::function<void(const juce::String& stage)> onStage;
     SeparationClientFactory makeClient; // default makeHttpSeparationClient
+    // Asked wherever prepare looks for Ctrl-C; default interruptRequested. The GUI's Cancel.
+    std::function<bool()> shouldStop;
+    // Called once when prepare fails, before it returns 2.
+    std::function<void(const PrepareFailure&)> onFailure;
 };
 
 struct PrepareEnvironment

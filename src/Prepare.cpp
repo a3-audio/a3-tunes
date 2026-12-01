@@ -267,6 +267,15 @@ public:
 
     int operator()()
     {
+        const auto result = run();
+        if (result != exitOk && environment.seams.onFailure)
+            environment.seams.onFailure({lastError, serviceCode, stopRequested(), keptFolder});
+        return result;
+    }
+
+private:
+    int run()
+    {
         const auto output = outputFile();
         if (output.exists() && !options.force && !options.dryRun)
             return fail(existsMessage(output));
@@ -280,7 +289,12 @@ public:
         return onServer(output);
     }
 
-private:
+    // Ctrl-C in the program, the job's Cancel in the GUI.
+    bool stopRequested() const
+    {
+        return environment.seams.shouldStop ? environment.seams.shouldStop() : interruptRequested();
+    }
+
     // The dry run and --separator-tool: the cost from Tunes' own table, no server asked.
     int offline(const juce::File& output)
     {
@@ -339,7 +353,10 @@ private:
                                                          : makeHttpSeparationClient(*endpoint);
         const auto answer = client->info();
         if (const auto* error = std::get_if<ServiceError>(&answer))
+        {
+            serviceCode = error->code;
             return fail(serverMessage(*error));
+        }
         const auto& info = std::get<ServiceInfo>(answer);
         const auto* set = info.findModelSet(options.models);
         if (set == nullptr)
@@ -354,9 +371,12 @@ private:
             out << "separating the stems on " << endpoint->baseUrl << " (set " << options.models << ")\n" << std::flush;
             auto separation = client->separate(
                 job, [this](const SeparationProgress& progress) { showProgress(progress); },
-                [] { return interruptRequested(); });
+                [this] { return stopRequested(); });
             if (!separation.ok)
+            {
+                serviceCode = separation.errorCode;
                 separation.error = serverMessage({separation.errorCode, separation.error});
+            }
             return separation;
         });
     }
@@ -451,7 +471,7 @@ private:
     {
         enterStage("analysis");
         out << "analysing tempo and sections\n" << std::flush;
-        stages.analysis = runAnalysis(stages.separation.stems, stages.labels, [] { return interruptRequested(); });
+        stages.analysis = runAnalysis(stages.separation.stems, stages.labels, [this] { return stopRequested(); });
         if (!stages.analysis.ok)
             return fail(stages.analysis.error);
         out << "grid: " << juce::String(stages.analysis.grid.bpm, 2) << " BPM\n";
@@ -468,7 +488,7 @@ private:
         enterStage("events");
         out << "preparing events\n" << std::flush;
         EventsProgress eventsProgress;
-        eventsProgress.shouldAbort = [] { return interruptRequested(); };
+        eventsProgress.shouldAbort = [this] { return stopRequested(); };
         eventsProgress.onStage = [this](const juce::String& step) { out << "  " << step << "\n" << std::flush; };
         auto events = prepareEvents({stems, stages.labels, stages.analysis.grid}, eventsProgress);
         if (!events.ok)
@@ -482,7 +502,7 @@ private:
     // --out is made only now, so a run that fails earlier leaves no folder behind.
     int write(const juce::File& output, const Stages& stages)
     {
-        if (interruptRequested())
+        if (stopRequested())
             return fail("interrupted");
         // Checked again: the run takes minutes, and someone may have written the file meanwhile.
         if (output.exists() && !options.force)
@@ -506,7 +526,7 @@ private:
     // After an interrupt the stage's own error (a killed tool, an aborted analysis) is a symptom.
     int fail(const juce::String& message)
     {
-        lastError = redactValues(interruptRequested() ? juce::String("interrupted") : message, tokenValues);
+        lastError = redactValues(stopRequested() ? juce::String("interrupted") : message, tokenValues);
         err << "a3tunes prepare: " << lastError << "\n";
         return exitFailure;
     }
@@ -613,6 +633,7 @@ private:
     juce::String separationStage, separationDetail; // what showProgress printed last
     juce::String stage;     // the stage running after the separation, for the kept note
     juce::String lastError; // what fail() said last
+    juce::String serviceCode; // the server's or the client's code of the failure, if it came from there
     WorkDirGuard* guard = nullptr; // set while the stages run
     juce::File keptFolder;         // once keepStems has made it
 };
