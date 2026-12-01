@@ -1,11 +1,12 @@
 // SPDX-FileCopyrightText: 2026 Raphael Eismann
 // SPDX-License-Identifier: GPL-3.0-or-later
-// prepare end to end with the real analysis and the real StemDeck event tool, only the separator
-// (Modal) faked. Skipped unless A3TUNES_E2E=1; run it with
+// prepare end to end with the real analysis and the real event rules (in-process), only the
+// separator (Modal) faked, and with no Python or ffmpeg on PATH. Skipped unless A3TUNES_E2E=1; run it with
 //   A3TUNES_E2E=1 ./build/a3tunes-tests --gtest_filter='EndToEnd*'
 #include "A3mkvInfo.h"
 #include "A3mkvStemReader.h"
 #include "Prepare.h"
+#include "PathGuard.h"
 #include "TestAudio.h"
 #include "a3t/Reader.h"
 #include "a3t/Writer.h"
@@ -27,11 +28,18 @@ bool e2eEnabled()
     return flag != nullptr && juce::String(flag) == "1";
 }
 
-// StemDeck's tools: A3TUNES_E2E_TOOLS if set, else PATH and /usr/lib/stemdeck as prepare itself looks.
-juce::File stemdeckToolsDir()
+// A bin dir holding only what the fake separator's shell script calls: no python, no ffmpeg.
+bool makeSeparatorOnlyBin(const juce::File& bin)
 {
-    const char* dir = std::getenv("A3TUNES_E2E_TOOLS");
-    return dir != nullptr ? juce::File(dir) : juce::File();
+    if (!bin.createDirectory().wasOk())
+        return false;
+    for (const char* name : {"basename", "dirname", "mkdir", "cp"})
+    {
+        auto found = findTool(name, {});
+        if (!found || !found->createSymbolicLink(bin.getChildFile(name), true))
+            return false;
+    }
+    return true;
 }
 
 struct EndToEnd : ::testing::Test
@@ -53,13 +61,6 @@ struct EndToEnd : ::testing::Test
 
 TEST_F(EndToEnd, PreparedTrackVerifiesAndStemDecksReaderAcceptsIt)
 {
-    const auto realEvents = findTool("stemdeck-prepare-events", stemdeckToolsDir());
-    const auto ffmpeg = findTool("ffmpeg", stemdeckToolsDir());
-    if (!realEvents)
-        GTEST_SKIP() << "stemdeck-prepare-events not found (set A3TUNES_E2E_TOOLS, or install StemDeck)";
-    if (!ffmpeg)
-        GTEST_SKIP() << "ffmpeg not found: the event rules decode with it";
-
     // The input is a 44.1 kHz stereo mix; the fake separator hands back the same groove mix as
     // each of the four stems (same length, so the writer accepts them).
     auto music = root.getChildFile("music");
@@ -68,18 +69,18 @@ TEST_F(EndToEnd, PreparedTrackVerifiesAndStemDecksReaderAcceptsIt)
     const auto stem = root.getChildFile("stem.flac");
     const auto untagged = root.getChildFile("untagged.wav");
     ASSERT_TRUE(testaudio::writeGrooveMix(untagged, clipSeconds, {44100.0, 2, 24, false}));
-    // Tags where ffmpeg is there to write them (the event rules need it anyway).
-    ASSERT_TRUE(testaudio::tagWithFfmpeg(untagged, input, {{"artist", "E2E Artist"}, {"album", "E2E Album"}}));
+    // The test writes the input's tags with ffmpeg; prepare itself runs without it.
+    if (!testaudio::tagWithFfmpeg(untagged, input, {{"artist", "E2E Artist"}, {"album", "E2E Album"}}))
+        GTEST_SKIP() << "ffmpeg not available: the test cannot write the input's tags";
     ASSERT_TRUE(testaudio::writeGrooveMix(stem, clipSeconds, {44100.0, 2, 24, true}));
 
-    // A tools dir with the fake separator beside the real tools; symlinks keep the event tool's
-    // python modules found (it resolves its own path).
+    // A tools dir with the fake separator only.
     const auto tools = root.getChildFile("tools");
     ASSERT_TRUE(tools.createDirectory().wasOk());
     const auto fakeSeparator = juce::File(A3T_FAKE_TOOLS_DIR).getChildFile("fake-stemseparator.sh");
     ASSERT_TRUE(fakeSeparator.createSymbolicLink(tools.getChildFile("stemseparator"), true));
-    ASSERT_TRUE(realEvents->createSymbolicLink(tools.getChildFile("stemdeck-prepare-events"), true));
-    ASSERT_TRUE(ffmpeg->createSymbolicLink(tools.getChildFile("ffmpeg"), true));
+    const auto bin = root.getChildFile("bin");
+    ASSERT_TRUE(makeSeparatorOnlyBin(bin));
 
     PrepareEnvironment environment;
     environment.home = root.getChildFile("home");
@@ -96,7 +97,11 @@ TEST_F(EndToEnd, PreparedTrackVerifiesAndStemDecksReaderAcceptsIt)
     setenv("A3T_FAKE_STEM", stem.getFullPathName().toRawUTF8(), 1);
     ProcessToolRunner runner;
     std::ostringstream progress, errors;
-    const auto exitCode = prepare(options, environment, runner, progress, errors);
+    int exitCode = -1;
+    {
+        PathGuard path(bin.getFullPathName());
+        exitCode = prepare(options, environment, runner, progress, errors);
+    }
     unsetenv("A3T_FAKE_STEM");
     ASSERT_EQ(exitCode, 0) << progress.str() << errors.str();
 
@@ -133,7 +138,7 @@ TEST_F(EndToEnd, PreparedTrackVerifiesAndStemDecksReaderAcceptsIt)
     ASSERT_TRUE(opened.data.stemSource->createdAt.has_value());
     EXPECT_TRUE(std::regex_match(opened.data.stemSource->createdAt->toStdString(),
                                  std::regex(R"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)")));
-    EXPECT_FALSE(opened.data.events.empty()) << "the real event tool produced no events";
+    EXPECT_FALSE(opened.data.events.empty()) << "the event rules produced no events";
     EXPECT_TRUE(a3t::readWaveform(output).has_value());
     EXPECT_TRUE(a3t::readSectionFeatures(output).has_value());
 }
