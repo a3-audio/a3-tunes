@@ -454,6 +454,7 @@ public:
     }
 
     MainWindow& owner;
+    juce::TooltipWindow tooltips; // on the desktop, so it also serves the Settings window; without one, no setTooltip in the GUI shows anything
     juce::File indexFile;
     SettingsStore store;
     TokenPlace tokenPlace;
