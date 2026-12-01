@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Raphael Eismann
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "SeparationToken.h"
+#include "TokenCommand.h"
 
 #include <gtest/gtest.h>
 
@@ -230,4 +231,93 @@ TEST(SeparationTokenText, ToStringNeverNamesTheValue)
     EXPECT_FALSE(token.toString().contains("4f1c9a"));
     EXPECT_TRUE(token.toString().contains("hidden"));
     EXPECT_TRUE(SeparationToken{}.toString().contains("empty"));
+}
+
+// ---- a3tunes token set | check: the separation token ----------------------------------------
+
+namespace
+{
+juce::String readAll(std::FILE* f)
+{
+    std::fflush(f);
+    std::rewind(f);
+    juce::MemoryBlock block;
+    char buffer[256];
+    size_t n;
+    while ((n = std::fread(buffer, 1, sizeof buffer, f)) > 0)
+        block.append(buffer, n);
+    return block.toString();
+}
+
+std::FILE* inputWith(const juce::String& text)
+{
+    auto* f = std::tmpfile();
+    std::fputs(text.toRawUTF8(), f);
+    std::rewind(f);
+    return f;
+}
+
+// Runs `a3tunes token set` on `typed`; what it printed.
+juce::String tokenSet(const juce::File& home, const juce::String& typed, int& exitCode)
+{
+    auto* in = inputWith(typed);
+    auto* out = std::tmpfile();
+    exitCode = runTokenSet(in, out, home);
+    const auto printed = readAll(out);
+    std::fclose(in);
+    std::fclose(out);
+    return printed;
+}
+} // namespace
+
+TEST_F(SeparationTokenHome, TokenSetStoresTheSeparationTokenAndNeverEchoesIt)
+{
+    int exitCode = -1;
+    const auto printed = tokenSet(home, "\"" + storedValue + "\"\r\n", exitCode);
+    EXPECT_EQ(exitCode, 0) << printed;
+    EXPECT_FALSE(printed.contains(storedValue)) << printed;
+    EXPECT_TRUE(printed.contains(separationTokenFile(home).getFullPathName())) << printed;
+    EXPECT_EQ(modeOf(separationTokenFile(home)), 0600);
+
+    juce::String problem;
+    const auto token = readSeparationToken(noEnvironment(), home, problem);
+    ASSERT_TRUE(token.has_value()) << problem;
+    EXPECT_EQ(token->value, storedValue);
+}
+
+TEST_F(SeparationTokenHome, TokenSetRefusesAnEmptyOrBadValueAndSavesNothing)
+{
+    for (const auto& typed : {juce::String("\n"), juce::String(""), storedValue + " with spaces\n"})
+    {
+        int exitCode = -1;
+        const auto printed = tokenSet(home, typed, exitCode);
+        EXPECT_EQ(exitCode, 2) << printed;
+        EXPECT_FALSE(printed.contains("with spaces")) << printed;
+        EXPECT_FALSE(separationTokenFile(home).exists());
+    }
+}
+
+TEST_F(SeparationTokenHome, TokenCheckNamesWhereTheTokenIsNeverItsValue)
+{
+    auto* out = std::tmpfile();
+    EXPECT_EQ(runTokenCheck(noEnvironment(), home, out), 2);
+    auto printed = readAll(out);
+    std::fclose(out);
+    EXPECT_TRUE(printed.contains("separation token: missing")) << printed;
+    EXPECT_TRUE(printed.contains("a3tunes token set")) << printed;
+
+    writeTokenFile(storedValue + "\n");
+    out = std::tmpfile();
+    EXPECT_EQ(runTokenCheck(noEnvironment(), home, out), 0);
+    printed = readAll(out);
+    std::fclose(out);
+    EXPECT_TRUE(printed.contains("separation token: found via token file")) << printed;
+    EXPECT_FALSE(printed.contains(storedValue)) << printed;
+
+    out = std::tmpfile();
+    EXPECT_EQ(runTokenCheck(environmentWith(envValue), home, out), 0);
+    printed = readAll(out);
+    std::fclose(out);
+    EXPECT_TRUE(printed.contains("A3SEP_TOKEN")) << printed;
+    EXPECT_FALSE(printed.contains(envValue)) << printed;
 }

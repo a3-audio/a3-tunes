@@ -3,6 +3,7 @@
 #include "TokenCommand.h"
 
 #include "ModalToken.h"
+#include "SeparationToken.h"
 
 #include <csignal>
 #include <string>
@@ -101,7 +102,7 @@ juce::String readLine(std::FILE* in, std::FILE* out, bool echoIsOff, const char*
 }
 }
 
-int runTokenSet(std::FILE* in, std::FILE* out, const juce::File& home)
+int runModalTokenSet(std::FILE* in, std::FILE* out, const juce::File& home)
 {
     // One switch for both reads, applied without flushing: a pasted "id<newline>secret<newline>"
     // is already queued on the terminal and must survive it.
@@ -127,7 +128,7 @@ int runTokenSet(std::FILE* in, std::FILE* out, const juce::File& home)
     return exitOk;
 }
 
-int runTokenCheck(const juce::StringPairArray& environment, const juce::File& home, std::FILE* out)
+int runModalTokenCheck(const juce::StringPairArray& environment, const juce::File& home, std::FILE* out)
 {
     juce::String problem;
     if (readToken(environment, home, problem))
@@ -137,6 +138,37 @@ int runTokenCheck(const juce::StringPairArray& environment, const juce::File& ho
     }
     std::fprintf(out, "Modal token: absent (%s)\n", problem.toRawUTF8());
     return exitFailure;
+}
+
+int runTokenSet(std::FILE* in, std::FILE* out, const juce::File& home)
+{
+    juce::String value;
+    {
+        const EchoOff echoOff(in);
+        value = readLine(in, out, echoOff.isActive(), "Separation server token: ");
+    }
+    if (value.isEmpty())
+    {
+        std::fputs("a3tunes token set: the token is empty; nothing saved\n", out);
+        return exitFailure;
+    }
+
+    juce::String problem;
+    if (!saveSeparationToken(home, {value}, problem))
+    {
+        std::fprintf(out, "a3tunes token set: %s\n", problem.toRawUTF8());
+        return exitFailure;
+    }
+    std::fprintf(out, "saved to %s\n", separationTokenFile(home).getFullPathName().toRawUTF8());
+    return exitOk;
+}
+
+int runTokenCheck(const juce::StringPairArray& environment, const juce::File& home, std::FILE* out)
+{
+    juce::String problem;
+    const auto source = separationTokenSource(environment, home, problem);
+    std::fprintf(out, "separation token: %s\n", describeSeparationTokenSource(source, problem).toRawUTF8());
+    return source == SeparationTokenSource::missing ? exitFailure : exitOk;
 }
 
 juce::StringPairArray processEnvironment()

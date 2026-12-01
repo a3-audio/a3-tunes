@@ -4,6 +4,7 @@
 #include "Options.h"
 #include "Prepare.h"
 #include "Separator.h"
+#include "ServerCommand.h"
 #include "TokenCommand.h"
 #include "ToolRunner.h"
 
@@ -22,10 +23,14 @@ const char* usage =
     "  prepare <audio> --out <dir> [--models <set>] [--dry-run] [--force] [--tools-dir <dir>]\n"
     "  add-waveform <file-or-dir> [--dry-run] [--columns-per-second N]\n"
     "                  store the waveform in .a3mkv files that lack one (rewrites each file)\n"
+    "  server set <url>  store the separation server's address (https://...)\n"
+    "  server check    ask the separation server what it serves\n"
+    "  token set       store the separation server's token (typed, never echoed)\n"
+    "  token check     report where the separation token is found\n"
+    "  token set --modal | token check --modal\n"
+    "                  the Modal token id and secret, for setup and --separator-tool\n"
     "  setup --separator <checkout> [--venv <dir>] [--tools-dir <dir>]\n"
     "                  install the stem separator and deploy it to your Modal account\n"
-    "  token set       store the Modal token id and secret (typed, never echoed)\n"
-    "  token check     report whether a Modal token is present\n"
     "\n"
     "  a3tunes --help    show this text\n";
 
@@ -119,11 +124,27 @@ int runAddWaveform(const juce::StringArray& args)
 int runToken(const juce::StringArray& args)
 {
     const auto home = juce::File::getSpecialLocation(juce::File::userHomeDirectory);
-    if (args.size() == 1 && args[0] == "set")
-        return runTokenSet(stdin, stderr, home);
+    const bool modal = args.size() == 2 && args[1] == "--modal";
+    if (args.size() == 1 || modal)
+    {
+        if (args[0] == "set")
+            return modal ? runModalTokenSet(stdin, stderr, home) : runTokenSet(stdin, stderr, home);
+        if (args[0] == "check")
+            return modal ? runModalTokenCheck(processEnvironment(), home, stdout)
+                         : runTokenCheck(processEnvironment(), home, stdout);
+    }
+    std::fputs("usage: a3tunes token set | a3tunes token check   (--modal: the Modal token)\n", stderr);
+    return exitFailure;
+}
+
+int runServer(const juce::StringArray& args)
+{
+    const auto environment = processPrepareEnvironment();
+    if (!args.isEmpty() && args[0] == "set")
+        return runServerSet(juce::StringArray(args.begin() + 1, args.size() - 1), environment.home, std::cout, std::cerr);
     if (args.size() == 1 && args[0] == "check")
-        return runTokenCheck(processEnvironment(), home, stdout);
-    std::fputs("usage: a3tunes token set | a3tunes token check\n", stderr);
+        return runServerCheck(environment.variables, environment.home, makeHttpSeparationClient, std::cout, std::cerr);
+    std::fputs("usage: a3tunes server set <url> | a3tunes server check\n", stderr);
     return exitFailure;
 }
 }
@@ -146,6 +167,8 @@ int main(int argc, char** argv)
         return runPrepare(args);
     if (command == "token")
         return runToken(args);
+    if (command == "server")
+        return runServer(args);
     if (command == "add-waveform")
         return runAddWaveform(args);
     if (command == "setup")

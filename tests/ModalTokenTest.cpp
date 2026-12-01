@@ -277,7 +277,7 @@ TEST_F(TempHome, TokenSetReadsStdinAndNeverEchoes)
 {
     auto* in = inputWith(fileId + "\r\n" + fileSecret + "\n");
     auto* out = std::tmpfile();
-    EXPECT_EQ(runTokenSet(in, out, home), 0);
+    EXPECT_EQ(runModalTokenSet(in, out, home), 0);
     const auto printed = readAll(out);
     std::fclose(in);
     std::fclose(out);
@@ -296,7 +296,7 @@ TEST_F(TempHome, TokenSetRefusesAnEmptySecret)
 {
     auto* in = inputWith(fileId + "\n\n");
     auto* out = std::tmpfile();
-    EXPECT_NE(runTokenSet(in, out, home), 0);
+    EXPECT_NE(runModalTokenSet(in, out, home), 0);
     const auto printed = readAll(out);
     std::fclose(in);
     std::fclose(out);
@@ -309,7 +309,7 @@ TEST_F(TempHome, TokenCheckReportsPresentOnly)
 {
     writeTokenFile(ourFile());
     auto* out = std::tmpfile();
-    EXPECT_EQ(runTokenCheck({}, home, out), 0);
+    EXPECT_EQ(runModalTokenCheck({}, home, out), 0);
     const auto printed = readAll(out);
     std::fclose(out);
     EXPECT_TRUE(printed.contains("present"));
@@ -319,7 +319,7 @@ TEST_F(TempHome, TokenCheckReportsPresentOnly)
 TEST_F(TempHome, TokenCheckReportsAbsent)
 {
     auto* out = std::tmpfile();
-    EXPECT_NE(runTokenCheck({}, home, out), 0);
+    EXPECT_NE(runModalTokenCheck({}, home, out), 0);
     const auto printed = readAll(out);
     std::fclose(out);
     EXPECT_TRUE(printed.contains("absent"));
@@ -414,7 +414,7 @@ TEST_F(TempHome, TokenSetRejectsEqualsWithoutEchoing)
 {
     auto* in = inputWith(fileId + "\n" + fileSecret + "=\n");
     auto* out = std::tmpfile();
-    EXPECT_NE(runTokenSet(in, out, home), 0);
+    EXPECT_NE(runModalTokenSet(in, out, home), 0);
     const auto printed = readAll(out);
     std::fclose(in);
     std::fclose(out);
@@ -453,7 +453,7 @@ TEST_F(TempHome, TokenSetOnATerminalKeepsPastedInput)
 
     auto* in = ::fdopen(slave, "r");
     auto* out = std::tmpfile();
-    auto run = std::async(std::launch::async, [&] { return runTokenSet(in, out, home); });
+    auto run = std::async(std::launch::async, [&] { return runModalTokenSet(in, out, home); });
     // If the pasted lines were discarded the reads block; empty lines release them so the
     // test fails instead of hanging.
     while (run.wait_for(std::chrono::seconds(2)) != std::future_status::ready)
@@ -505,7 +505,7 @@ TEST_F(TempHome, TokenSetRestoresEchoWhenInterrupted)
 
     auto* in = ::fdopen(slave, "r");
     auto* out = std::tmpfile();
-    auto run = std::async(std::launch::async, [&] { return runTokenSet(in, out, home); });
+    auto run = std::async(std::launch::async, [&] { return runModalTokenSet(in, out, home); });
     for (int waited = 0; echoIsOn(slave) && waited < 5000; waited += 10)
         ::usleep(10000);
     ASSERT_FALSE(echoIsOn(slave)) << "token set never switched echo off";

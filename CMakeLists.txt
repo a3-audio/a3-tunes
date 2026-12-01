@@ -97,7 +97,7 @@ target_link_libraries(a3tunes-http PRIVATE PkgConfig::A3TUNES_CURL)
 # owner-only files). So every program linking core links libcurl through a3tunes-http.
 add_library(a3tunes-core STATIC src/Options.cpp src/OwnerOnlyFile.cpp src/ModalToken.cpp src/TokenCommand.cpp src/ToolRunner.cpp src/Separator.cpp
     src/InputTags.cpp src/AddWaveform.cpp src/Analysis.cpp src/PreparedEvents.cpp src/Prepare.cpp
-    src/SeparationToken.cpp src/SeparationCost.cpp src/SeparationService.cpp)
+    src/SeparationToken.cpp src/SeparationCost.cpp src/SeparationService.cpp src/SeparationServer.cpp src/ServerCommand.cpp)
 target_include_directories(a3tunes-core PUBLIC src)
 target_link_libraries(a3tunes-core PUBLIC a3tunes-juce a3tunes-waveform a3tunes-http a3t a3-analysis)
 
@@ -115,7 +115,7 @@ add_executable(a3tunes-tests tests/OptionsTest.cpp tests/AnalysisSmokeTest.cpp t
     tests/WaveformPeaksTest.cpp tests/AddWaveformTest.cpp tests/AnalysisTest.cpp tests/PreparedEventsTest.cpp tests/InputTagsTest.cpp tests/PrepareTest.cpp tests/EndToEndTest.cpp
     tests/HttpTransportTest.cpp tests/FakeSeparationServer.cpp tests/TlsTestServer.cpp
     tests/SeparationTokenTest.cpp tests/SeparationCostTest.cpp tests/SeparationServiceTest.cpp tests/SeparationClientTest.cpp
-    tests/SeparationSocketTest.cpp tests/SimSeparationService.cpp)
+    tests/SeparationSocketTest.cpp tests/SimSeparationService.cpp tests/SeparationServerTest.cpp)
 target_include_directories(a3tunes-tests PRIVATE tests)
 target_link_libraries(a3tunes-tests PRIVATE a3tunes-core a3-analysis a3t-read GTest::gtest_main)
 target_compile_definitions(a3tunes-tests PRIVATE A3T_FAKE_TOOLS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fake-tools"

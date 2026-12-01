@@ -57,6 +57,27 @@ struct FakeClock
     }
 };
 
+// An HttpSeparationClient over its own SimTransport, as a SeparationClientFactory hands it out:
+// prepare and `server check` own the client they are given.
+class SimClient : public SeparationClient
+{
+public:
+    SimClient(SimSeparationService& service, const ServiceEndpoint& endpoint, ClientTiming timing)
+        : transport(service, endpoint.baseUrl.toStdString()), client(transport, endpoint, std::move(timing))
+    {
+    }
+
+    std::variant<ServiceInfo, ServiceError> info() override { return client.info(); }
+    SeparationResult separate(const SeparationJob& job, const ProgressFn& progress, const StopFn& stop) override
+    {
+        return client.separate(job, progress, stop);
+    }
+
+private:
+    SimTransport transport;
+    HttpSeparationClient client;
+};
+
 // Every file and folder below `dir`, as relative paths.
 inline juce::StringArray filesBelow(const juce::File& dir)
 {
