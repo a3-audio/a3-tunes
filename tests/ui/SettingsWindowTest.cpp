@@ -798,6 +798,174 @@ TEST(SettingsWindow, TheSavedOutputIsPlayedWhenTheDeviceOpens)
     }
 }
 
+// ---- the speakers' ports (Plan 15.4c) ------------------------------------------------------------
+
+namespace
+{
+const juce::StringArray fourOnePorts{"main_sub", "main_top_1", "main_top_2", "main_top_3", "main_top_4"};
+const juce::String notLinked = "(not linked)";
+
+juce::StringArray withNotLinked(juce::StringArray ports)
+{
+    ports.insert(0, notLinked);
+    return ports;
+}
+} // namespace
+
+// One row per output, named as the Core names its ports, each with the graph's playback ports to
+// choose from; by default output n on playback port n. A choice links at once and is saved.
+TEST(SettingsWindow, EachSpeakerOutputHasItsPortToChoose)
+{
+    Home h;
+    h.installLayouts();
+    MainWindow window({}, h.index, h.place());
+    FakeCard card;
+    speakerfix::FakePorts ports;
+    window.attachOutputDevice(card.hooks(), ports.hooks());
+    window.openSettings();
+    auto& panel = *window.settingsPanel();
+    EXPECT_TRUE(panel.portRows().isEmpty()) << "no rows on the phones";
+
+    panel.chooseOutput(OutputKind::speakers);
+    ASSERT_TRUE(window.output().ownPorts());
+    EXPECT_TRUE(card.opened.empty()) << "the device was not asked";
+    EXPECT_EQ(panel.portRows(), fourOnePorts);
+    EXPECT_TRUE(panel.portsSelectable());
+    for (int row = 0; row < 5; ++row)
+    {
+        EXPECT_EQ(panel.portChoices(row), withNotLinked(speakerfix::playbackPorts(1, 8))) << row;
+        EXPECT_EQ(panel.chosenPort(row), "system:playback_" + juce::String(row + 1)) << row;
+    }
+    EXPECT_TRUE(panel.outputStatus().contains("5 outputs on JACK ports main_sub to main_top_4, 5 linked"))
+        << panel.outputStatus();
+    EXPECT_TRUE(h.saved().output.ports.isEmpty()) << "the default is not written down: it follows the card";
+
+    panel.choosePort(2, "system:playback_7");
+    const juce::StringArray chosen{"system:playback_1", "system:playback_2", "system:playback_7", "system:playback_4",
+                                   "system:playback_5"};
+    EXPECT_EQ(ports.links.back(), chosen);
+    EXPECT_EQ(h.saved().output.ports, chosen);
+    EXPECT_EQ(panel.chosenPort(2), "system:playback_7");
+    EXPECT_EQ(ports.opened.size(), 1u) << "a port choice links, it does not reopen";
+
+    panel.choosePort(0, {});
+    EXPECT_EQ(panel.chosenPort(0), "");
+    EXPECT_EQ(h.saved().output.ports[0], "");
+    EXPECT_TRUE(panel.outputStatus().contains("4 linked")) << panel.outputStatus();
+    EXPECT_TRUE(panel.note().contains("main_sub")) << panel.note();
+}
+
+// Another layout has other outputs: its ports start from the default again.
+TEST(SettingsWindow, AnotherLayoutStartsFromTheDefaultRouting)
+{
+    Home h;
+    h.installLayouts();
+    MainWindow window({}, h.index, h.place());
+    FakeCard card;
+    speakerfix::FakePorts ports;
+    window.attachOutputDevice(card.hooks(), ports.hooks());
+    window.openSettings();
+    auto& panel = *window.settingsPanel();
+    panel.chooseOutput(OutputKind::speakers);
+    panel.choosePort(1, "system:playback_8");
+    ASSERT_FALSE(h.saved().output.ports.isEmpty());
+
+    panel.chooseLayout(1);
+    EXPECT_EQ(window.output().playingLayout().name, "Booth 6.1");
+    EXPECT_TRUE(h.saved().output.ports.isEmpty());
+    EXPECT_EQ(ports.links.back(), speakerfix::playbackPorts(1, 7));
+    EXPECT_EQ(panel.portRows().size(), 7);
+}
+
+// A saved port that is not in the graph now (a card not plugged in) stays chosen, shown as missing,
+// and is linked when it appears.
+TEST(SettingsWindow, ASavedPortThatIsNotThereStaysChosen)
+{
+    Home h;
+    h.installLayouts();
+    Settings saved;
+    saved.output = {OutputKind::speakers, h.layouts.coreInstalled,
+                    {"Scarlett:playback_1", "system:playback_2", "system:playback_3", "system:playback_4", ""}};
+    juce::String problem;
+    ASSERT_TRUE(saveSettings(h.settingsFile, saved, problem)) << problem;
+    MainWindow window({}, h.index, h.place());
+    FakeCard card;
+    speakerfix::FakePorts ports;
+    window.attachOutputDevice(card.hooks(), ports.hooks());
+    ASSERT_TRUE(window.output().ownPorts()) << window.output().problem();
+    EXPECT_EQ(ports.links.back(), saved.output.ports);
+    window.openSettings();
+    auto& panel = *window.settingsPanel();
+    EXPECT_EQ(panel.chosenPort(0), "Scarlett:playback_1");
+    EXPECT_TRUE(panel.portChoices(0).contains("Scarlett:playback_1 (not there now)")) << panel.portChoices(0).joinIntoString("|");
+    EXPECT_EQ(panel.chosenPort(4), "");
+}
+
+// No JACK ports of their own: the speakers play on the device's first channels, the rows are not
+// there and the status line says why.
+TEST(SettingsWindow, WithoutOwnPortsThereIsNothingToRoute)
+{
+    Home h;
+    h.installLayouts();
+    MainWindow window({}, h.index, h.place());
+    FakeCard card;
+    speakerfix::FakePorts ports;
+    ports.refusal = "No JACK server reachable";
+    window.attachOutputDevice(card.hooks(), ports.hooks());
+    window.openSettings();
+    auto& panel = *window.settingsPanel();
+    panel.chooseOutput(OutputKind::speakers);
+    EXPECT_TRUE(window.output().speakersOn());
+    EXPECT_FALSE(window.output().ownPorts());
+    EXPECT_TRUE(panel.portRows().isEmpty());
+    EXPECT_FALSE(panel.portsSelectable());
+    EXPECT_TRUE(panel.outputStatus().contains("channels 1-5 of the audio device (no JACK ports of their own: No JACK "
+                                              "server reachable)"))
+        << panel.outputStatus();
+}
+
+// The port rows are rows like the others: their boxes as tall as a button, within the content's
+// width, all of them reachable by scrolling, at the window sizes the other layout tests use.
+TEST(SettingsWindow, ThePortRowsKeepTheRowsAtAnyWindowSize)
+{
+    Home h;
+    h.installLayouts();
+    MainWindow window({}, h.index, h.place());
+    FakeCard card;
+    speakerfix::FakePorts ports;
+    window.attachOutputDevice(card.hooks(), ports.hooks());
+    window.openSettings();
+    auto& panel = *window.settingsPanel();
+    const auto openingWidth = panel.getWidth();
+    panel.chooseOutput(OutputKind::speakers);
+    panel.chooseLayout(1); // seven rows
+    ASSERT_EQ(panel.portRows().size(), 7);
+    auto* scroller = panel.findParentComponentOfClass<juce::Viewport>();
+    ASSERT_NE(scroller, nullptr);
+    for (const auto size : {juce::Point<int>(648, 594), juce::Point<int>(1280, 800), juce::Point<int>(1920, 1080),
+                            juce::Point<int>(480, 700)})
+    {
+        scroller->setSize(size.x, size.y);
+        EXPECT_GE(panel.getHeight(), panel.naturalHeight()) << size.x << "x" << size.y;
+        int buttonHeight = 0;
+        for (auto* child : panel.getChildren())
+            if (dynamic_cast<juce::TextButton*>(child) != nullptr && child->isVisible())
+                buttonHeight = buttonHeight == 0 ? child->getHeight() : std::min(buttonHeight, child->getHeight());
+        const auto boxes = panel.portBoxes();
+        ASSERT_EQ(boxes.size(), 7u);
+        for (auto* box : boxes)
+        {
+            EXPECT_TRUE(box->isVisible());
+            EXPECT_GE(box->getHeight(), buttonHeight - 2) << size.x << "x" << size.y;
+            EXPECT_LE(box->getHeight(), buttonHeight + 2) << "a row, not more: " << size.x << "x" << size.y;
+            EXPECT_LE(box->getRight(), openingWidth) << size.x << "x" << size.y;
+            EXPECT_LE(box->getBottom(), panel.getHeight()) << size.x << "x" << size.y;
+            EXPECT_GT(box->getWidth(), openingWidth / 3) << "room for a port's name: " << size.x << "x" << size.y;
+        }
+        EXPECT_LE(panel.getWidth(), size.x) << "no sideways scrolling";
+    }
+}
+
 namespace
 {
 void writeOutputPicture(SettingsPanel& panel, const juce::File& out)
@@ -859,6 +1027,44 @@ TEST(SettingsWindow, OutputPicturesWhenAsked)
             scroller->setViewPosition(0, panel.getHeight());
             writePicture(*scroller, folder.getChildFile("output-window-" + juce::String(size.x) + "x" + juce::String(size.y) + ".png"));
         }
+    }
+    {
+        // The speakers on their own JACK ports: the rows, one with a port chosen by hand, one unlinked,
+        // and the window at the layout tests' sizes scrolled down to them.
+        Home h;
+        h.installLayouts();
+        MainWindow window({}, h.index, h.place());
+        FakeCard card;
+        speakerfix::FakePorts ports;
+        window.attachOutputDevice(card.hooks(), ports.hooks());
+        window.openSettings();
+        auto& panel = *window.settingsPanel();
+        panel.chooseOutput(OutputKind::speakers);
+        writeOutputPicture(panel, folder.getChildFile("output-ports-default.png"));
+        panel.choosePort(2, "system:playback_7");
+        panel.choosePort(4, {});
+        writeOutputPicture(panel, folder.getChildFile("output-ports-chosen.png"));
+        auto* scroller = panel.findParentComponentOfClass<juce::Viewport>();
+        ASSERT_NE(scroller, nullptr);
+        for (const auto size : {juce::Point<int>(648, 594), juce::Point<int>(1280, 800), juce::Point<int>(1920, 1080),
+                                juce::Point<int>(480, 700)})
+        {
+            scroller->setSize(size.x, size.y);
+            scroller->setViewPosition(0, panel.getHeight());
+            writePicture(*scroller, folder.getChildFile("output-ports-" + juce::String(size.x) + "x" + juce::String(size.y) + ".png"));
+        }
+    }
+    {
+        Home h;
+        h.installLayouts();
+        MainWindow window({}, h.index, h.place());
+        FakeCard card;
+        speakerfix::FakePorts ports;
+        ports.refusal = "No JACK server reachable";
+        window.attachOutputDevice(card.hooks(), ports.hooks());
+        window.openSettings();
+        window.settingsPanel()->chooseOutput(OutputKind::speakers);
+        writeOutputPicture(*window.settingsPanel(), folder.getChildFile("output-ports-none.png"));
     }
     {
         Home h;

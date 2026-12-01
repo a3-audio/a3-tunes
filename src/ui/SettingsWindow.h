@@ -37,7 +37,11 @@ struct TokenPlace
 //               (a3-core's and Tunes' own, SpeakerLayouts.h). A choice is played at once
 //               (SpeakerOutput) and saved only when it plays; one that cannot be played is said in
 //               plain words and nothing changes. Without layouts it says so and Speakers is greyed.
-//               The buttons show what plays, not what was asked for.
+//               The buttons show what plays, not what was asked for. While the speakers play on JACK
+//               ports of their own, one row per output (named as the Core names its ports) with the
+//               playback port it is linked to: by default output n on the graph's playback port n;
+//               a choice links at once and is saved (the default is not: it follows the card). A
+//               saved port that is not in the graph now stays chosen and is shown as missing.
 // Every change is saved at once through the store; a store that may not write says so at the top.
 // The owner hears about the folders (onRootsChanged, onRescan). The panel is taller than a window
 // may be: SettingsWindow scrolls it.
@@ -77,6 +81,9 @@ public:
     void pressNoticeOk();
     void chooseOutput(OutputKind);
     void chooseLayout(int index); // in layoutChoices()
+    void choosePort(int row, const juce::String& peer); // in portRows(); empty: not linked
+    // The playback ports walked again (the window is shown again: a card may have come or gone).
+    void refreshOutput();
 
     int rootCount() const;
     juce::String rootText(int row) const;
@@ -105,6 +112,13 @@ public:
     bool speakersSelectable() const;
     juce::StringArray layoutChoices() const;
     juce::String outputStatus() const;
+    // The speakers' ports, a row each; empty unless they play on ports of their own.
+    juce::StringArray portRows() const;
+    // A row's choices as shown: "(not linked)", the playback ports, a chosen one not there now.
+    juce::StringArray portChoices(int row) const;
+    juce::String chosenPort(int row) const; // empty: not linked
+    bool portsSelectable() const;
+    std::vector<juce::ComboBox*> portBoxes() const;
     // The OUTPUT section, heading to status line (for its pictures).
     juce::Rectangle<int> outputArea() const;
     // The height the content needs at the panel's width (rows, not the window, decide it).
@@ -130,6 +144,7 @@ private:
                        const std::variant<ServiceInfo, ServiceError>& answer);
     void naturalHeightChanged();
     void showOutput();
+    void showPorts();
     bool applyOutput(const OutputSettings&);
 
     SettingsStore& store;
@@ -167,6 +182,13 @@ private:
         outputStatusLabel;
     juce::TextButton phonesButton{"Phones (binaural)"}, speakersButton{"Speakers"};
     juce::ComboBox layoutBox;
+    struct PortRow
+    {
+        std::unique_ptr<juce::Label> caption;
+        std::unique_ptr<juce::ComboBox> box;
+        juce::StringArray peers; // the peer of the box's item id 2, 3, ...; id 1 is "(not linked)"
+    };
+    std::vector<PortRow> ports;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(SettingsPanel)
 };

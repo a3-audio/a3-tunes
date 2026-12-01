@@ -568,6 +568,121 @@ void SettingsPanel::showOutput()
         text << "\n" << output->problem();
     outputStatusLabel.setText(text, juce::dontSendNotification);
     outputStatusLabel.setColour(juce::Label::textColourId, refused ? palette::selected : palette::text);
+    showPorts();
+}
+
+namespace
+{
+const juce::String notLinkedText = "(not linked)";
+constexpr int notLinkedId = 1;
+} // namespace
+
+// A row per port while the speakers play on ports of their own; rows come and go with the layout.
+void SettingsPanel::showPorts()
+{
+    const auto names = output != nullptr ? output->portNames() : juce::StringArray();
+    const bool rowsChange = names.size() != (int)ports.size();
+    if (rowsChange)
+    {
+        ports.clear(); // their components leave the panel with them
+        for (int row = 0; row < names.size(); ++row)
+        {
+            PortRow port{std::make_unique<juce::Label>(), std::make_unique<juce::ComboBox>(), {}};
+            styleCaption(*port.caption);
+            addAndMakeVisible(*port.caption);
+            addAndMakeVisible(*port.box);
+            port.box->onChange = [this, row] {
+                const auto& shown = ports[(size_t)row];
+                const auto id = shown.box->getSelectedId();
+                choosePort(row, id > notLinkedId ? shown.peers[id - notLinkedId - 1] : juce::String());
+            };
+            ports.push_back(std::move(port));
+        }
+    }
+    const auto playback = output != nullptr ? output->playbackPorts() : juce::StringArray();
+    const auto& linked = output != nullptr ? output->linkedPorts() : juce::StringArray();
+    for (int row = 0; row < names.size(); ++row)
+    {
+        auto& port = ports[(size_t)row];
+        port.caption->setText(names[row], juce::dontSendNotification);
+        port.box->clear(juce::dontSendNotification);
+        port.box->addItem(notLinkedText, notLinkedId);
+        port.peers = playback;
+        const auto current = linked[row];
+        if (current.isNotEmpty() && !playback.contains(current))
+            port.peers.add(current);
+        for (int i = 0; i < port.peers.size(); ++i)
+            port.box->addItem(port.peers[i] + (playback.contains(port.peers[i]) ? juce::String() : " (not there now)"),
+                              i + notLinkedId + 1);
+        const auto at = port.peers.indexOf(current);
+        port.box->setSelectedId(current.isEmpty() || at < 0 ? notLinkedId : at + notLinkedId + 1,
+                                juce::dontSendNotification);
+    }
+    if (rowsChange)
+        naturalHeightChanged();
+}
+
+void SettingsPanel::refreshOutput()
+{
+    showOutput();
+}
+
+void SettingsPanel::choosePort(int row, const juce::String& peer)
+{
+    if (output == nullptr || !juce::isPositiveAndBelow(row, (int)ports.size()))
+        return;
+    auto next = output->linkedPorts();
+    next.set(row, peer);
+    const auto name = output->portNames()[row];
+    if (!output->routePorts(next))
+    {
+        showOutput();
+        return say("Port not changed");
+    }
+    store.update([&next](Settings& s) { s.output.ports = next; });
+    showOutput();
+    say(peer.isEmpty() ? name + " not linked" : name + " linked to " + peer);
+}
+
+juce::StringArray SettingsPanel::portRows() const
+{
+    juce::StringArray rows;
+    for (const auto& port : ports)
+        rows.add(port.caption->getText());
+    return rows;
+}
+
+juce::StringArray SettingsPanel::portChoices(int row) const
+{
+    juce::StringArray choices;
+    if (!juce::isPositiveAndBelow(row, (int)ports.size()))
+        return choices;
+    const auto& box = *ports[(size_t)row].box;
+    for (int i = 0; i < box.getNumItems(); ++i)
+        choices.add(box.getItemText(i));
+    return choices;
+}
+
+juce::String SettingsPanel::chosenPort(int row) const
+{
+    if (!juce::isPositiveAndBelow(row, (int)ports.size()))
+        return {};
+    const auto& port = ports[(size_t)row];
+    const auto id = port.box->getSelectedId();
+    return id > notLinkedId ? port.peers[id - notLinkedId - 1] : juce::String();
+}
+
+bool SettingsPanel::portsSelectable() const
+{
+    return !ports.empty();
+}
+
+std::vector<juce::ComboBox*> SettingsPanel::portBoxes() const
+{
+    std::vector<juce::ComboBox*> boxes;
+    for (const auto& port : ports)
+        boxes.push_back(port.box.get());
+    return boxes;
 }
 
 // Played first; saved only when it plays.
@@ -598,10 +713,14 @@ void SettingsPanel::chooseLayout(int index)
     const auto layout = shownLayouts[(size_t)index]; // a copy: showOutput walks the list anew
     auto next = store.get().output;
     next.layout = layout.directory;
+    next.ports.clear(); // another layout's outputs: the default routing until a port is chosen
     if (output == nullptr || !output->speakersOn())
     {
         // On the phones the layout is only remembered: it plays when Speakers is chosen.
-        store.update([&next](Settings& s) { s.output.layout = next.layout; });
+        store.update([&next](Settings& s) {
+            s.output.layout = next.layout;
+            s.output.ports.clear();
+        });
         showOutput();
         return say("Speaker layout: " + layout.name + " (plays when Speakers is chosen)");
     }
@@ -863,6 +982,8 @@ std::vector<SettingsPanel::Line> SettingsPanel::lines()
     const auto outputButtons = buttonsIn({&phonesButton, &speakersButton});
     all.push_back(captioned(outputCaption, outputButtons));
     all.push_back(captioned(layoutCaption, field(layoutBox)));
+    for (auto& port : ports)
+        all.push_back(captioned(*port.caption, field(*port.box)));
     all.push_back(rows(outputStatusLabel, outputStatusRows));
     all.push_back(gap(row / 2));
     all.push_back(one(noteLabel));
