@@ -310,7 +310,8 @@ void SettingsPanel::resized()
     const auto row = rowHeight();
     const auto margin = juce::roundToInt((float)row * marginPerRow);
     const auto fieldInset = (int)((float)row * fieldInsetPerRow);
-    auto area = getLocalBounds().reduced(margin);
+    // The content keeps the width it was designed for: a full-screen window adds room, not wider fields.
+    auto area = getLocalBounds().withWidth(std::min(getWidth(), row * panelWidthInRows)).reduced(margin);
     const auto line = [&area, row] { return area.removeFromTop(row); };
     const auto captioned = [&](juce::Label& caption) {
         auto r = line();

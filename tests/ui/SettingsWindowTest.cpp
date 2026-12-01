@@ -282,6 +282,21 @@ TEST(SettingsWindow, TheFieldsKeepTheHeightOfTheButtonsAtAnyWindowSize)
     }
 }
 
+// A token field 1350 px wide in a full-screen window is silly: the content keeps the width it was
+// designed for and sits at the left.
+TEST(SettingsWindow, TheContentKeepsItsOpeningWidthInALargeWindow)
+{
+    Home h;
+    MainWindow window({}, h.index, h.place());
+    window.openSettings();
+    auto& panel = *window.settingsPanel();
+    const auto openingWidth = panel.getWidth();
+    panel.setSize(1920, 1080);
+    for (auto* child : panel.getChildren())
+        if (child->isVisible() && !child->getBounds().isEmpty())
+            EXPECT_LE(child->getRight(), openingWidth) << "a control reaches x=" << child->getRight();
+}
+
 // Not a check: with A3TUNES_TEST_PICTURES naming a folder, writes the window as a user meets it
 // (one folder, a token found) as settings-window.png there.
 TEST(SettingsWindow, PictureWhenAsked)
