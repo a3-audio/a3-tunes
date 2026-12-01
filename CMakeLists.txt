@@ -99,7 +99,7 @@ target_link_libraries(a3tunes-core PUBLIC a3tunes-juce a3tunes-waveform a3t a3-a
 
 # The separation service's client (Plan 13.6 D). Its own library, so only a target that talks to
 # the service links libcurl: so far the tests alone (13.6f puts it behind prepare).
-add_library(a3tunes-service STATIC src/SeparationToken.cpp src/SeparationService.cpp)
+add_library(a3tunes-service STATIC src/SeparationToken.cpp src/SeparationCost.cpp src/SeparationService.cpp)
 target_include_directories(a3tunes-service PUBLIC src)
 target_link_libraries(a3tunes-service PUBLIC a3tunes-core a3tunes-http)
 
@@ -116,7 +116,7 @@ enable_testing()
 add_executable(a3tunes-tests tests/OptionsTest.cpp tests/AnalysisSmokeTest.cpp tests/ModalTokenTest.cpp tests/ToolRunnerTest.cpp tests/SeparatorTest.cpp
     tests/WaveformPeaksTest.cpp tests/AddWaveformTest.cpp tests/AnalysisTest.cpp tests/PreparedEventsTest.cpp tests/InputTagsTest.cpp tests/PrepareTest.cpp tests/EndToEndTest.cpp
     tests/HttpTransportTest.cpp tests/FakeSeparationServer.cpp tests/TlsTestServer.cpp
-    tests/SeparationTokenTest.cpp tests/SeparationServiceTest.cpp tests/SeparationClientTest.cpp
+    tests/SeparationTokenTest.cpp tests/SeparationCostTest.cpp tests/SeparationServiceTest.cpp tests/SeparationClientTest.cpp
     tests/SeparationSocketTest.cpp tests/SimSeparationService.cpp)
 target_include_directories(a3tunes-tests PRIVATE tests)
 target_link_libraries(a3tunes-tests PRIVATE a3tunes-core a3tunes-http a3tunes-service a3-analysis a3t-read GTest::gtest_main)
