@@ -11,7 +11,8 @@ namespace
 {
 constexpr int modeGroup = 1;
 // Shares of the panel's own size.
-constexpr float marginShare = 0.03f;      // of the width
+constexpr float marginPerRow = 0.7f;      // of a row: the margins do not grow with the window
+constexpr float fieldInsetPerRow = 0.0625f; // of a row, above and below a field: it stays as tall as a button
 constexpr float rowHeightPerFont = 1.9f;  // of the default font's height
 constexpr float captionShare = 0.28f;     // of the width: the captions left of the fields
 constexpr int listRows = 5;               // the folder list's height in rows
@@ -307,7 +308,8 @@ void SettingsPanel::paint(juce::Graphics& g)
 void SettingsPanel::resized()
 {
     const auto row = rowHeight();
-    const auto margin = juce::roundToInt((float)getWidth() * marginShare);
+    const auto margin = juce::roundToInt((float)row * marginPerRow);
+    const auto fieldInset = (int)((float)row * fieldInsetPerRow);
     auto area = getLocalBounds().reduced(margin);
     const auto line = [&area, row] { return area.removeFromTop(row); };
     const auto captioned = [&](juce::Label& caption) {
@@ -334,11 +336,11 @@ void SettingsPanel::resized()
     area.removeFromTop(row / 2);
     separationHeading.setBounds(line());
     tokenLabel.setBounds(line());
-    idField.setBounds(captioned(idCaption).reduced(0, margin / 4));
-    secretField.setBounds(captioned(secretCaption).reduced(0, margin / 4));
+    idField.setBounds(captioned(idCaption).reduced(0, fieldInset));
+    secretField.setBounds(captioned(secretCaption).reduced(0, fieldInset));
     auto saveRow = line();
     saveTokenButton.setBounds(saveRow.removeFromRight(saveRow.getWidth() / 3));
-    modelsBox.setBounds(captioned(modelsCaption).reduced(0, margin / 4));
+    modelsBox.setBounds(captioned(modelsCaption).reduced(0, fieldInset));
     costLabel.setBounds(line());
 
     area.removeFromTop(row / 2);

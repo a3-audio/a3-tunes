@@ -253,6 +253,35 @@ TEST(SettingsWindow, TheModelSetIsSavedWithItsCostLine)
     EXPECT_EQ(h.saved().models, "sw4");
 }
 
+// The token and model fields were as tall as the row minus a quarter of the WIDTH on each side: thin
+// at the opening size, gone in a full-screen window. They must be as tall as the buttons at any size.
+TEST(SettingsWindow, TheFieldsKeepTheHeightOfTheButtonsAtAnyWindowSize)
+{
+    Home h;
+    MainWindow window({}, h.index, h.place());
+    window.openSettings();
+    auto& panel = *window.settingsPanel();
+    const auto openingSize = juce::Point<int>(panel.getWidth(), panel.getHeight());
+    for (const auto size : {openingSize, juce::Point<int>(1280, 800), juce::Point<int>(1920, 1080), juce::Point<int>(480, 700)})
+    {
+        panel.setSize(size.x, size.y);
+        int buttonHeight = 0, fields = 0;
+        for (auto* child : panel.getChildren())
+            if (dynamic_cast<juce::TextButton*>(child) != nullptr && child->isVisible())
+                buttonHeight = buttonHeight == 0 ? child->getHeight() : std::min(buttonHeight, child->getHeight());
+        ASSERT_GT(buttonHeight, 0);
+        for (auto* child : panel.getChildren())
+            if (dynamic_cast<juce::TextEditor*>(child) != nullptr || dynamic_cast<juce::ComboBox*>(child) != nullptr)
+            {
+                ++fields;
+                EXPECT_GE(child->getHeight(), buttonHeight - 2)
+                    << "a field is " << child->getHeight() << " px high, the buttons " << buttonHeight << ", at "
+                    << size.x << "x" << size.y;
+            }
+        EXPECT_EQ(fields, 3); // token id, token secret, model set
+    }
+}
+
 // Not a check: with A3TUNES_TEST_PICTURES naming a folder, writes the window as a user meets it
 // (one folder, a token found) as settings-window.png there.
 TEST(SettingsWindow, PictureWhenAsked)
