@@ -5,6 +5,7 @@
 
 #include <juce_core/juce_core.h>
 
+#include <optional>
 #include <string>
 
 // Makes the folder (and its parents) if needed and sets it to mode 0700; refused unless it is a
@@ -15,3 +16,7 @@ bool ensureOwnerOnlyDirectory(const juce::File& dir, juce::String& problem);
 // readable by others, not even for a moment, and a crash never leaves half a file. `problem` names
 // files, never the content.
 bool writeOwnerOnlyFile(const juce::File& file, const std::string& content, juce::String& problem);
+
+// The whole content of `file`, refused unless it is a regular file (no symbolic link) that belongs
+// to the user and that nobody else may read. `problem` names the file, never its content.
+std::optional<juce::String> readOwnerOnlyFile(const juce::File& file, juce::String& problem);
