@@ -132,11 +132,14 @@ if(A3TUNES_GUI)
         src/ui/LibraryIndex.cpp src/ui/LibraryList.cpp src/ui/EditorSession.cpp src/ui/TransportBar.cpp
         src/ui/SaveEvents.cpp src/ui/SpatialPreview.cpp src/ui/ShotKeys.cpp src/ui/DroppedFile.cpp
         src/ui/Settings.cpp src/ui/SettingsWindow.cpp src/ui/SeparationSettings.cpp src/ui/DropDecision.cpp
-        src/ui/OriginalOnlyBar.cpp src/ui/LibraryPlacement.cpp src/ui/SeparationQueue.cpp)
+        src/ui/OriginalOnlyBar.cpp src/ui/LibraryPlacement.cpp src/ui/SeparationQueue.cpp
+        src/ui/SpeakerLayouts.cpp src/ui/SpeakerDecoder.cpp)
     target_include_directories(a3tunes-ui PUBLIC src)
     # a3-analysis: the event editing core (EventDocument, PathRecorder, SphereRec) and the editor's panel
     # (a3-analysis-ui); a3t: the writer, for saving the events (SaveEvents); a3-library: the sphere views
     # (a3-spatial-view) and the 3D preview's engine (a3-spatial).
+    # The speaker output (15.4b) reads Core's layouts and decodes them with a3-library's zone reader and
+    # decoder (a3-iem, through a3-spatial).
     # a3tunes-core: prepare's limits (DroppedFile), the token's store and the model sets (Settings);
     # through it libcurl, which the GUI's separation (13.6h, 15.3) talks over.
     target_link_libraries(a3tunes-ui PUBLIC a3tunes-juce a3tunes-waveform a3tunes-core a3-analysis a3-analysis-ui
@@ -158,7 +161,8 @@ if(A3TUNES_GUI)
         tests/ui/DroppedFileTest.cpp tests/ui/SettingsTest.cpp tests/ui/SettingsWindowTest.cpp
         tests/ui/DropDecisionTest.cpp tests/ui/DropTest.cpp tests/ui/SeparationSettingsTest.cpp
         tests/ui/LibraryPlacementTest.cpp tests/ui/SeparationQueueTest.cpp tests/ui/OriginalOnlyBarTest.cpp
-        tests/ui/GuiSeparationTest.cpp tests/SimSeparationService.cpp tests/FakeSeparationServer.cpp)
+        tests/ui/GuiSeparationTest.cpp tests/SimSeparationService.cpp tests/FakeSeparationServer.cpp
+        tests/ui/SpeakerLayoutsTest.cpp tests/ui/SpeakerDecoderTest.cpp tests/ui/SpeakerPreviewTest.cpp)
     target_include_directories(a3tunes-gui-tests PRIVATE tests/ui tests)
     target_compile_definitions(a3tunes-gui-tests PRIVATE A3TUNES_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
     # libavformat (already needed by a3t) lets the save test compare the audio packets themselves.

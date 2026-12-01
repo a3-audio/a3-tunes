@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "SpatialPreview.h"
 
+#include "SpeakerDecoder.h"
+
 #include <DeckSpatial.h>
 #include <PositionEvents.h>
 
@@ -98,6 +100,10 @@ void SpatialPreview::prepare(double newSampleRate, int newBlockSize)
     sampleRate = newSampleRate;
     stemInput.setSize(2 * stems, newBlockSize);
     phones.setSize(2, newBlockSize);
+    deckBus.setSize(SpeakerDecoder::busChannels, newBlockSize);
+    fade.setSize(1, newBlockSize);
+    if (const auto decoder = std::atomic_load(&speakers))
+        decoder->prepare(newSampleRate, newBlockSize);
     weight.reset(newSampleRate, crossfadeSeconds);
     weight.setCurrentAndTargetValue(0.0f);
     shots.dropPendingPresses();
@@ -137,9 +143,32 @@ void SpatialPreview::advanceShots(Playhead playhead, int numSamples, bool playin
     }
 }
 
+void SpatialPreview::setSpeakers(std::shared_ptr<SpeakerDecoder> decoder)
+{
+    if (decoder != nullptr && blockSize > 0)
+        decoder->prepare(sampleRate, blockSize);
+    releaseRetired();
+    retired.push_back(std::atomic_load(&speakers));
+    // Speakers or phones, not both: renderSpeakers asks the engine for no phones output, so its
+    // binaural decoder rests (DeckSpatial runs it only for a phones pair) and primes again on the way back.
+    std::atomic_store(&speakers, std::move(decoder));
+}
+
+int SpatialPreview::speakerOutputs() const
+{
+    const auto decoder = std::atomic_load(&speakers);
+    return decoder != nullptr ? decoder->outputs() : 0;
+}
+
+void SpatialPreview::releaseRetired()
+{
+    retired.erase(std::remove_if(retired.begin(), retired.end(), [](const auto& old) { return old.use_count() <= 1; }),
+                  retired.end());
+}
+
 // The stems of [offset, offset + count) into the engine's inputs, gain applied; where a stem has no
-// more audio, silence. The engine's phones bus into `phones`.
-void SpatialPreview::renderChunk(const Stems& in, int offset, int count)
+// more audio, silence. Then the engine, into `outputs`.
+void SpatialPreview::runDeck(const Stems& in, int offset, int count, const DeckSpatial::Outputs& outputs)
 {
     for (int s = 0; s < stems; ++s)
     {
@@ -156,9 +185,57 @@ void SpatialPreview::renderChunk(const Stems& in, int offset, int count)
         }
     }
 
+    engine->process(stemInput.getArrayOfReadPointers(), outputs, count);
+}
+
+// The engine's phones bus into `phones`.
+void SpatialPreview::renderChunk(const Stems& in, int offset, int count)
+{
     DeckSpatial::Outputs outputs;
     outputs.phones = {phones.getWritePointer(0), phones.getWritePointer(1)};
-    engine->process(stemInput.getArrayOfReadPointers(), outputs, count);
+    runDeck(in, offset, count, outputs);
+}
+
+// Per chunk: the plain sum in out's channels 0 and 1 at the front (while the 3D weight is below 1),
+// the deck's main B-format (while it is above 0), the bus between them by the weight, then the
+// layout's decode onto out's channels.
+void SpatialPreview::renderSpeakers(SpeakerDecoder& decoder, const Stems& in, Playhead playhead,
+                                    juce::AudioBuffer<float>& out, int startSample, int numSamples)
+{
+    for (int offset = 0; offset < numSamples; offset += blockSize)
+    {
+        const auto count = std::min(blockSize, numSamples - offset);
+        advanceShots({playhead.frame + offset, playhead.seeks}, count, true);
+        const auto at = startSample + offset;
+        const bool settled = !weight.isSmoothing();
+        const bool deckOnly = settled && weight.getCurrentValue() == 1.0f;
+        const bool frontOnly = settled && weight.getCurrentValue() == 0.0f;
+        auto& bus = decoder.bus();
+        if (!deckOnly)
+            decoder.encodeFront(out.getReadPointer(0, at), out.getReadPointer(1, at), count);
+        if (!frontOnly)
+        {
+            DeckSpatial::Outputs outputs;
+            for (int c = 0; c < SpeakerDecoder::busChannels; ++c)
+                outputs.bformat[(size_t)c] = (deckOnly ? bus : deckBus).getWritePointer(c);
+            runDeck(in, offset, count, outputs);
+        }
+        if (!deckOnly && !frontOnly)
+        {
+            auto* w = fade.getWritePointer(0);
+            for (int i = 0; i < count; ++i)
+                w[i] = weight.getNextValue();
+            for (int c = 0; c < SpeakerDecoder::busChannels; ++c)
+            {
+                auto* mixed = bus.getWritePointer(c);
+                const auto* deck = deckBus.getReadPointer(c);
+                for (int i = 0; i < count; ++i)
+                    mixed[i] += (deck[i] - mixed[i]) * w[i];
+            }
+        }
+        decoder.decode(count);
+        decoder.writeTo(out, at, count);
+    }
 }
 
 void SpatialPreview::stand(Playhead playhead, int numSamples)
@@ -174,6 +251,8 @@ void SpatialPreview::render(const Stems& in, Playhead playhead, bool wanted, juc
     if (blockSize <= 0 || numSamples <= 0 || out.getNumChannels() < 2)
         return;
     weight.setTargetValue(wanted ? 1.0f : 0.0f);
+    if (const auto decoder = std::atomic_load(&speakers))
+        return renderSpeakers(*decoder, in, playhead, out, startSample, numSamples);
     if (!weight.isSmoothing() && weight.getCurrentValue() == 0.0f)
     {
         advanceShots(playhead, numSamples, true); // off: the plain sum stays, the engine rests

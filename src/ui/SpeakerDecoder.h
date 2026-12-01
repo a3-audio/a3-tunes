@@ -1,0 +1,54 @@
+// SPDX-FileCopyrightText: 2026 Raphael Eismann
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <ZoneDecoder.h>
+
+#include <juce_audio_basics/juce_audio_basics.h>
+
+#include <memory>
+
+// One speaker layout's main zone, decoded the way a3-core decodes it: a3::ZoneDecoder (IEM's
+// SimpleDecoder with the layout's AllRAD matrix and sub crossover), its ports (sub, then tops) on
+// the first channels of the output, 1:1. Beside it the front encoder: what plays on speakers for
+// the original and with 3D off is the stereo sum encoded at the front, width 60, with the deck's
+// bus trim (as a stem at its home pose), through the same decoder.
+//
+// Threads: load and prepare on the message thread (they allocate); bus, encodeFront, decode and
+// writeTo on the audio thread, count <= the prepared block; none of them allocates.
+class SpeakerDecoder
+{
+public:
+    static constexpr int busChannels = a3::ZoneDecoder::busChannels;
+
+    // <directory>/main.decoder.json and main.parameters.json. Null with `error` set
+    // ("<file>: <reason>") when the files or IEM refuse.
+    static std::unique_ptr<SpeakerDecoder> load(const juce::File& directory, juce::String& error);
+    ~SpeakerDecoder();
+
+    void prepare(double sampleRate, int blockSize);
+    int preparedBlockSize() const { return blockSize; }
+
+    int outputs() const { return zone->ports(); }
+    juce::StringArray outputNames() const; // SUB, T1, T2 ... as a3-core names the ports
+    const juce::File& directory() const { return where; }
+
+    // The 16-channel 3rd-order SN3D bus the next decode reads; the caller fills it, or encodeFront does.
+    juce::AudioBuffer<float>& bus() { return busBuffer; }
+    // The stereo pair at the front, width 60, times the bus trim, into the bus (replacing it).
+    void encodeFront(const float* left, const float* right, int count);
+    // The bus through the zone, then its ports onto out's channels 0..outputs()-1 from `startSample`;
+    // out's other channels there are cleared. A port out has no channel for is not written.
+    void decode(int count);
+    void writeTo(juce::AudioBuffer<float>& out, int startSample, int count) const;
+
+private:
+    SpeakerDecoder() = default;
+
+    std::unique_ptr<a3::ZoneDecoder> zone;
+    std::unique_ptr<a3::IemNode> front;
+    juce::StringArray names;
+    juce::File where;
+    juce::AudioBuffer<float> busBuffer;
+    int blockSize = 0;
+};

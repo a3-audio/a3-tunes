@@ -15,12 +15,16 @@
 
 #include <array>
 #include <atomic>
+#include <vector>
 #include <cstdint>
 #include <memory>
 #include <optional>
 
 // The 3D preview: the stems through a3-library's spatial engine (DeckSpatial, the deck's own), heard
-// on its phones bus, binaural. The deck's shot engine (DeckMotion, a3-analysis) places each stem:
+// on its phones bus, binaural, or on speakers: the deck's main B-format through one layout's main
+// zone (SpeakerDecoder, a3-core's decoder), its outputs on the output's first channels. On speakers
+// the original and the 3D-off sum are the stereo pair encoded at the front, width 60, through the
+// same decoder, crossfaded against the 3D render as the phones' plain sum is. The deck's shot engine (DeckMotion, a3-analysis) places each stem:
 // its home is the edited document's setpos/setwidth at the playhead (a3tadapter::homeAt/widthAt over
 // the tables EventPublisher builds), front, level and 60 degrees where none is in force; the
 // document's shots fire as the playhead crosses them, and a press (motion()) plays one live. In
@@ -31,6 +35,8 @@
 // copied into triple buffers, a3-analysis' EventBank.h); presses go through DeckMotion's lock-free
 // queue; prepare() runs where the audio is prepared, never beside render() or stand(); render() and
 // stand() are the audio thread's and neither allocates nor locks.
+class SpeakerDecoder;
+
 class SpatialPreview
 {
 public:
@@ -80,7 +86,17 @@ public:
     DeckMotion& motion() { return shots; }
     const DeckMotion& motion() const { return shots; }
 
-    // Allocates; never while render() can run. Calls of any length are cut to `blockSize`.
+    // Message thread. Speakers instead of the phones (null: back to the phones): the decoder is
+    // prepared here at the preview's rate and block (it allocates) and handed to the audio thread
+    // without a lock; the one it replaces is kept until releaseRetired, so it is never freed there.
+    void setSpeakers(std::shared_ptr<SpeakerDecoder>);
+    // The outputs the speakers play on now; 0 on the phones. Any thread.
+    int speakerOutputs() const;
+    // Message thread: frees the replaced decoders the audio thread no longer holds.
+    void releaseRetired();
+
+    // Allocates; never while render() can run. Calls of any length are cut to `blockSize`. The
+    // speakers' decoder, if any, is prepared again too.
     void prepare(double sampleRate, int blockSize);
     bool prepared() const { return isPrepared.load(); } // any thread
 
@@ -88,6 +104,9 @@ public:
     // `startSample` for `numSamples`; it becomes the binaural render while `wanted`, crossfaded over
     // 10 ms when `wanted` changes. Not wanted and faded out: `out` stays as it is and the engine
     // does not run, but the shots follow the playhead (so switching on fires nothing stale).
+    // On speakers, `out`'s channels become the layout's outputs (the rest cleared): the 3D render
+    // while `wanted`, else the plain sum at the front, crossfaded the same way; the original (no
+    // stems, not wanted) plays there too.
     void render(const Stems&, Playhead, bool wanted, juce::AudioBuffer<float>& out, int startSample,
                 int numSamples);
     // Audio thread, while the player stands (paused): the shots see a standing deck, as on the deck
@@ -114,6 +133,9 @@ private:
     void advanceShots(Playhead, int numSamples, bool playing);
     motionlite::Clock clockAt(Playhead, bool playing); // audio thread: takes the newest grid
     void renderChunk(const Stems&, int offset, int count);
+    void runDeck(const Stems&, int offset, int count, const DeckSpatial::Outputs&);
+    void renderSpeakers(SpeakerDecoder&, const Stems&, Playhead, juce::AudioBuffer<float>& out, int startSample,
+                        int numSamples);
 
     struct Grid
     {
@@ -130,7 +152,10 @@ private:
     double sampleRate = 44100.0;
     int blockSize = 0;
     std::atomic<bool> isPrepared{false};
-    juce::AudioBuffer<float> stemInput, phones;
+    juce::AudioBuffer<float> stemInput, phones, deckBus, fade;
+    std::shared_ptr<SpeakerDecoder> speakers; // std::atomic_load / std::atomic_store only
+    // Decoders the audio thread may still hold: kept here so the last reference is never dropped there.
+    std::vector<std::shared_ptr<SpeakerDecoder>> retired;
     juce::LinearSmoothedValue<float> weight;
     std::array<std::atomic<float>, stems> heardAzimuth{}, heardElevation{}, heardWidth{};
 

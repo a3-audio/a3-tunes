@@ -24,8 +24,10 @@ enum class SourceKind
 
 // Plays decoded tracks together: the stems summed, or the original alone, into a stereo output
 // (a mono source goes to both sides). With a 3D preview attached and on, a set of at most four stems
-// is heard through it (binaural, SpatialPreview) instead of the plain sum; the original always plays
-// plain. The message thread sets sources, gains, the preview switch and the position; the audio
+// is heard through it (binaural, SpatialPreview) instead of the plain sum; on the phones the original
+// always plays plain. On speakers (SpatialPreview::setSpeakers) the output has as many channels as
+// the device opened and the preview turns all of them into the layout's outputs, the original and
+// the 3D-off sum at the front. The message thread sets sources, gains, the preview switch and the position; the audio
 // thread reads them without locks or allocation. Silence when paused or past the end; at the end it
 // stops by itself. While paused the preview's shots are told the player stands, as a deck's are.
 class PlaybackEngine : public juce::AudioSource
