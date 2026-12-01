@@ -1191,6 +1191,11 @@ SpeakerOutput& MainWindow::output()
     return *content->output;
 }
 
+juce::TooltipWindow& MainWindow::tooltipWindow()
+{
+    return content->tooltips;
+}
+
 SettingsPanel* MainWindow::settingsPanel()
 {
     return content->settingsWindow != nullptr ? &content->settingsWindow->panel() : nullptr;

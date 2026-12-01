@@ -31,6 +31,33 @@ TEST(MainWindow, OpensAndPaintsANonBlankFrame)
     EXPECT_GT(uitest::distinctColours(frame), 1);
 }
 
+namespace
+{
+int tooltipWindowsOnTheDesktop()
+{
+    int count = 0;
+    auto& desktop = juce::Desktop::getInstance();
+    for (int i = 0; i < desktop.getNumComponents(); ++i)
+        if (dynamic_cast<juce::TooltipWindow*>(desktop.getComponent(i)) != nullptr)
+            ++count;
+    return count;
+}
+} // namespace
+
+// Every setTooltip in the GUI (Settings, 3D, FULL, the shot keys, the disabled Separate key) shows
+// nothing unless a TooltipWindow exists. A TooltipWindow is on the desktop only while it shows a tip.
+TEST(MainWindow, ShowsTheTooltipsTheControlsCarry)
+{
+    ASSERT_EQ(tooltipWindowsOnTheDesktop(), 0);
+    {
+        tiny::TempDir temp;
+        MainWindow window(temp.dir, indexIn(temp));
+        window.tooltipWindow().displayTip({100, 100}, "a tip");
+        EXPECT_EQ(tooltipWindowsOnTheDesktop(), 1);
+    }
+    EXPECT_EQ(tooltipWindowsOnTheDesktop(), 0) << "the window takes its tip with it";
+}
+
 TEST(MainWindow, ClosingItDoesNotCrash)
 {
     tiny::TempDir temp;

@@ -143,6 +143,8 @@ public:
     void openSettings();
     // Its panel; null until first opened.
     SettingsPanel* settingsPanel();
+    // The window every control's tooltip goes through (a test shows a tip with it).
+    juce::TooltipWindow& tooltipWindow();
 
     // The application's audio device, once it is open, and the speakers' own JACK client (none: the
     // speakers play on the device's first channels): the saved output is applied now.
