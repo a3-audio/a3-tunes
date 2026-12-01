@@ -20,10 +20,11 @@ find_package(GTest REQUIRED)
 option(A3TUNES_GUI "Build the GUI a3tunes-gui and its tests" ON)
 
 # One JUCE module library for the program; the format library and the analysis compile against it.
+# juce_cryptography: SHA-256 of uploads and stems, the separation contract's checksums.
 # Modules are PRIVATE: a juce:: target would hand its module .cpp files to every consumer.
 add_library(a3tunes-juce STATIC)
 target_link_libraries(a3tunes-juce
-    PRIVATE juce::juce_core juce::juce_audio_basics juce::juce_audio_formats juce::juce_dsp
+    PRIVATE juce::juce_core juce::juce_audio_basics juce::juce_audio_formats juce::juce_dsp juce::juce_cryptography
             juce::juce_recommended_config_flags)
 target_compile_definitions(a3tunes-juce PUBLIC
     JUCE_STANDALONE_APPLICATION=1 JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
@@ -98,7 +99,7 @@ target_link_libraries(a3tunes-core PUBLIC a3tunes-juce a3tunes-waveform a3t a3-a
 
 # The separation service's client (Plan 13.6 D). Its own library, so only a target that talks to
 # the service links libcurl: so far the tests alone (13.6f puts it behind prepare).
-add_library(a3tunes-service STATIC src/SeparationToken.cpp)
+add_library(a3tunes-service STATIC src/SeparationToken.cpp src/SeparationService.cpp)
 target_include_directories(a3tunes-service PUBLIC src)
 target_link_libraries(a3tunes-service PUBLIC a3tunes-core a3tunes-http)
 
@@ -115,12 +116,14 @@ enable_testing()
 add_executable(a3tunes-tests tests/OptionsTest.cpp tests/AnalysisSmokeTest.cpp tests/ModalTokenTest.cpp tests/ToolRunnerTest.cpp tests/SeparatorTest.cpp
     tests/WaveformPeaksTest.cpp tests/AddWaveformTest.cpp tests/AnalysisTest.cpp tests/PreparedEventsTest.cpp tests/InputTagsTest.cpp tests/PrepareTest.cpp tests/EndToEndTest.cpp
     tests/HttpTransportTest.cpp tests/FakeSeparationServer.cpp tests/TlsTestServer.cpp
-    tests/SeparationTokenTest.cpp)
+    tests/SeparationTokenTest.cpp tests/SeparationServiceTest.cpp tests/SeparationClientTest.cpp
+    tests/SeparationSocketTest.cpp tests/SimSeparationService.cpp)
 target_include_directories(a3tunes-tests PRIVATE tests)
 target_link_libraries(a3tunes-tests PRIVATE a3tunes-core a3tunes-http a3tunes-service a3-analysis a3t-read GTest::gtest_main)
 target_compile_definitions(a3tunes-tests PRIVATE A3T_FAKE_TOOLS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fake-tools"
     A3TUNES_PATH="$<TARGET_FILE:a3tunes>"
-    A3TUNES_TEST_DISK_DIR="${CMAKE_CURRENT_BINARY_DIR}")
+    A3TUNES_TEST_DISK_DIR="${CMAKE_CURRENT_BINARY_DIR}"
+    A3TUNES_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
 # The dry-run contract test runs the program itself.
 add_dependencies(a3tunes-tests a3tunes)
 add_test(NAME a3tunes-tests COMMAND a3tunes-tests)

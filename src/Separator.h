@@ -63,6 +63,7 @@ struct SeparationResult
 {
     bool ok = false;
     juce::String error; // never contains the token
+    juce::String errorCode; // the separation service's code (SeparationService.h); empty from the child process
     std::array<juce::File, 4> stems; // stem 1..4, FLAC, directly in the work dir
     StemSourceInfo source;
 };
