@@ -157,8 +157,8 @@ if(A3TUNES_GUI)
         tests/ui/AllocationCounter.cpp tests/ui/SpatialPreviewTest.cpp tests/ui/ShotKeysTest.cpp
         tests/ui/DroppedFileTest.cpp tests/ui/SettingsTest.cpp tests/ui/SettingsWindowTest.cpp
         tests/ui/DropDecisionTest.cpp tests/ui/DropTest.cpp tests/ui/SeparationSettingsTest.cpp
-        tests/ui/LibraryPlacementTest.cpp tests/ui/SeparationQueueTest.cpp
-        tests/SimSeparationService.cpp tests/FakeSeparationServer.cpp)
+        tests/ui/LibraryPlacementTest.cpp tests/ui/SeparationQueueTest.cpp tests/ui/OriginalOnlyBarTest.cpp
+        tests/ui/GuiSeparationTest.cpp tests/SimSeparationService.cpp tests/FakeSeparationServer.cpp)
     target_include_directories(a3tunes-gui-tests PRIVATE tests/ui tests)
     target_compile_definitions(a3tunes-gui-tests PRIVATE A3TUNES_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
     # libavformat (already needed by a3t) lets the save test compare the audio packets themselves.

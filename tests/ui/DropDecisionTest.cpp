@@ -101,7 +101,7 @@ TEST(DropDecision, SeveralFilesOpenTheFirstThatCanAndCountTheRest)
     EXPECT_EQ(decision.refusals[0].text, txtRefusal);
     EXPECT_EQ(decision.refusals[1].text, highRefusal);
     const auto note = decision.note();
-    EXPECT_TRUE(note.contains("2 more files dropped: queue comes with separation")) << note;
+    EXPECT_TRUE(note.contains("2 more files dropped")) << note;
     EXPECT_TRUE(note.contains(txtRefusal)) << note;
     EXPECT_TRUE(note.contains("1 more refused")) << note;
 }
@@ -110,7 +110,7 @@ TEST(DropDecision, OneMoreFileIsCountedInTheSingular)
 {
     const auto decision = decideDrop({plain("/music/a.flac"), plain("/music/b.flac")}, {});
     EXPECT_EQ(decision.more, 1);
-    EXPECT_TRUE(decision.note().contains("1 more file dropped: queue comes with separation")) << decision.note();
+    EXPECT_TRUE(decision.note().contains("1 more file dropped")) << decision.note();
 }
 
 TEST(DropDecision, TheShownTrackIsNotOpenedAgain)
@@ -151,4 +151,17 @@ TEST(DropDecision, PathsAreClassifiedByTheirHeaders)
     EXPECT_TRUE(decision.refusals[1].text.contains("48000 Hz")) << decision.refusals[1].text;
     EXPECT_TRUE(decision.refusals[2].text.contains("not what its name says")) << decision.refusals[2].text;
     EXPECT_EQ(decision.more, 0);
+}
+
+TEST(DropDecision, TheSeparableOriginalsAreListedInDropOrder)
+{
+    auto tooLong = plain("/music/long.flac");
+    tooLong.separable = false;
+    tooLong.notSeparable = "longer than 20 min";
+    const auto decision = decideDrop({a3mkv("/music/done.a3mkv"), plain("/music/a.flac"), tooLong,
+                                      refused("/music/notes.txt", txtRefusal), plain("/music/b.wav")},
+                                     {});
+    ASSERT_EQ(decision.separable.size(), 2u);
+    EXPECT_EQ(decision.separable[0], juce::File("/music/a.flac"));
+    EXPECT_EQ(decision.separable[1], juce::File("/music/b.wav"));
 }

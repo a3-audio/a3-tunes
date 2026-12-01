@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What the window does with files dropped on it, decided before anything opens: the first file
 // that can open (a plain WAV, AIFF or FLAC, or an .a3mkv), the refusals with their reasons, and how
-// many more could have opened. Only one opens: the editor shows one track, and the queue the
-// maintainer asked for is a separation queue, which waits for the separation job (Plan 15.3).
+// many more could have opened. Only one opens: the editor shows one track. The separable originals
+// among them are listed for the separation queue (the window asks once whether to separate them).
 #pragma once
 
 #include "DroppedFile.h"
@@ -25,6 +25,8 @@ struct DropDecision
     bool alreadyOpen = false;        // `open` is the track shown now: nothing reloads
     std::vector<DropRefusal> refusals;
     int more = 0; // files after `open` that could have opened too; none of them opens
+    // Every dropped WAV, AIFF or FLAC prepare would take, in drop order (`open` among them).
+    std::vector<juce::File> separable;
 
     // For the status line: the refusals and the files left out; empty when there is nothing to say.
     juce::String note() const;

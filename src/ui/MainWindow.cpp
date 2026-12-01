@@ -13,12 +13,16 @@
 #include "OriginalOnlyBar.h"
 #include "Palette.h"
 #include "SaveEvents.h"
+#include "SeparationQueue.h"
+#include "SeparationSettings.h"
 #include "ShotKeys.h"
 #include "SphereRec.h"
 #include "SphereView.h"
 #include "StemDirections.h"
 #include "TransportBar.h"
 #include "WaveformStrip.h"
+
+#include <SeparationServer.h>
 
 #include <atomic>
 #include <limits>
@@ -41,6 +45,7 @@ constexpr float dropEdgeLines = 0.2f;      // the drop highlight's frame, in lin
 constexpr float dropTintAlpha = 0.1f;      // the highlight's wash over the window
 
 const juce::String dropHintText = "Drop to open: WAV, AIFF, FLAC (original only) or .a3mkv";
+const juce::String noFolderText = "Add a library folder in Settings first: separated tracks go to the first one";
 const juce::String readOnlyText = "Original only: read-only, no events to edit or save (no stems, grid or events)";
 
 juce::Rectangle<int> initialBounds()
@@ -59,7 +64,7 @@ class MainWindow::Content : public juce::Component, public juce::FileDragAndDrop
 public:
     Content(MainWindow& owner, const juce::File& libraryRoot, const juce::File& indexFile, SettingsPlace place)
         : owner(owner), indexFile(indexFile), store(place.folder == juce::File() ? juce::File() : settingsFileIn(place.folder)),
-          tokenPlace(std::move(place.token))
+          tokenPlace(std::move(place.token)), workRoot(place.workRoot)
     {
         setWantsKeyboardFocus(true);
         status.setColour(juce::Label::textColourId, palette::textDim);
@@ -226,11 +231,7 @@ public:
         transport.setStemsAvailable(track->hasStems());
         transport.setMode(session.mode());
         shots.setEnabled(!track->originalOnly());
-        if (originalOnly.isVisible() != track->originalOnly())
-        {
-            originalOnly.setVisible(track->originalOnly());
-            resized();
-        }
+        refreshBar();
         refreshTransport();
     }
 
@@ -332,6 +333,8 @@ public:
         transport.setPosition(seconds, length, track != nullptr ? barBeatText(track->open.data, seconds) : "-");
         transport.setPlaying(engine.playing());
         engine.releaseRetired();
+        if (separation.busy())
+            refreshBar(); // the elapsed time
     }
 
     bool keyPressed(const juce::KeyPress& key) override
@@ -399,8 +402,11 @@ public:
         if (!decision.open)
             return showProblem(decision.note()); // the shown track stays as it is
         if (decision.alreadyOpen)
-            return showStatus(decision.note());
-        openFile(decision.open->file, decision.note());
+            showStatus(decision.note());
+        else
+            openFile(decision.open->file, decision.note());
+        if (decision.separable.size() > 1)
+            offerToSeparate(decision.separable);
     }
 
     void setDropHover(bool hover)
@@ -453,11 +459,179 @@ public:
         }
     }
 
+    // ---- separation (Plan 15.3) ----------------------------------------------------------------
+
+    // The bar: a running job wins; then the shown original's own last word (a refusal here, or how
+    // its job ended); else what separating it would do and cost.
+    void refreshBar()
+    {
+        const auto track = session.track();
+        const auto original = track != nullptr && track->originalOnly();
+        const auto& job = separation.snapshot();
+        if (separation.busy())
+            originalOnly.showRunning(runningText(job),
+                                     elapsedText(juce::Time::getMillisecondCounterHiRes() - job.startedMs));
+        else if (original && refusedFile == track->file)
+            originalOnly.showFailed(refusal, {}, track->separable);
+        else if (original && job.input == track->file
+                 && (job.state == SeparationState::failed || job.state == SeparationState::cancelled))
+            originalOnly.showFailed(job.message, {}, track->separable);
+        else if (original)
+            showSeparationOffer(*track);
+        const auto shown = original || separation.busy();
+        if (originalOnly.isVisible() != shown)
+        {
+            originalOnly.setVisible(shown);
+            resized();
+        }
+    }
+
+    static juce::String runningText(const SeparationSnapshot& job)
+    {
+        auto text = "Separating " + job.input.getFileName() + ": " + separationStageText(job.stage);
+        if (job.waiting > 0)
+            text << " (" << job.waiting << " more waiting)";
+        return text;
+    }
+
+    void showSeparationOffer(const LoadedTrack& track)
+    {
+        const juce::String original = "Original only: no stems, grid or events.";
+        if (!track.separable)
+            return originalOnly.showUnavailable(original, "Not separable: " + track.notSeparable);
+        const auto& roots = store.get().libraryRoots;
+        if (roots.isEmpty())
+            return originalOnly.showUnavailable(original, noFolderText);
+        const auto& layout = track.open.layout;
+        const auto seconds = layout.sampleRate > 0 ? (double)layout.lengthFrames / layout.sampleRate : 0.0;
+        juce::String ignored;
+        const auto endpoint = readSeparationEndpoint(tokenPlace.home, ignored).value_or(juce::String());
+        originalOnly.showReady(original + " Separate stems makes " + libraryTargetFor(roots[0], track.file).getFileName()
+                                   + " in " + roots[0].getFileName() + ".",
+                               trackCostHint(store.get(), endpoint, seconds));
+    }
+
+    // The shown original, by its key.
+    void separateShown()
+    {
+        const auto track = session.track();
+        if (track == nullptr || !track->originalOnly() || !track->separable)
+            return;
+        requestSeparation({track->file});
+    }
+
+    // Several separable originals dropped at once: asked once for the lot.
+    void offerToSeparate(std::vector<juce::File> files)
+    {
+        const auto& roots = store.get().libraryRoots;
+        const auto folder = roots.isEmpty() ? juce::String("the first library folder") : roots[0].getFullPathName();
+        const auto question = "Separate the " + juce::String((int)files.size()) + " dropped tracks? Each becomes an "
+                              ".a3mkv in " + folder + ", one after another. The bar shows each one's cost estimate.";
+        juce::Component::SafePointer<Content> self(this);
+        owner.askToQueue(question, [self, files](bool yes) {
+            if (auto* content = self.getComponent(); content != nullptr && yes)
+                content->requestSeparation(files);
+        });
+    }
+
+    // What the CLI would refuse before any request is refused here, before the notice; then the
+    // notice (once ever), then each file's name in the library folder, then the queue.
+    void requestSeparation(std::vector<juce::File> files)
+    {
+        if (files.empty())
+            return;
+        if (store.get().libraryRoots.isEmpty())
+            return refuseSeparation(files.front(), noFolderText);
+        juce::String problem;
+        if (!resolveSeparationEndpoint({}, tokenPlace.environment, tokenPlace.home, problem))
+            return refuseSeparation(files.front(), "Separation not started: " + problem + " (Settings, SEPARATION)");
+        juce::Component::SafePointer<Content> self(this);
+        afterNotice([self, files] {
+            if (auto* content = self.getComponent())
+                content->placeAndQueue(files, 0);
+        });
+    }
+
+    void refuseSeparation(const juce::File& file, const juce::String& text)
+    {
+        refusal = text;
+        refusedFile = file;
+        if (owner.onStatus)
+            owner.onStatus(text);
+        refreshBar();
+    }
+
+    void afterNotice(std::function<void()> then)
+    {
+        if (!separationNoticeDue(store.get()))
+            return then();
+        juce::Component::SafePointer<Content> self(this);
+        owner.askNotice(separationNoticeText(store.get().provider), [self, then](bool acknowledged) {
+            auto* content = self.getComponent();
+            if (content == nullptr || !acknowledged)
+                return;
+            content->store.update([](Settings& s) { s.separationNoticeSeen = true; });
+            then();
+        });
+    }
+
+    // File `next` and the ones after it: a taken name asks first.
+    void placeAndQueue(std::vector<juce::File> files, size_t next)
+    {
+        if (next >= files.size())
+            return;
+        const auto file = files[next];
+        const auto folder = store.get().libraryRoots[0];
+        const auto target = libraryTargetFor(folder, file);
+        if (!target.exists())
+        {
+            queueSeparation(file, folder, PlaceChoice::newName);
+            return placeAndQueue(std::move(files), next + 1);
+        }
+        juce::Component::SafePointer<Content> self(this);
+        owner.askCollision(target.getFileName(), [self, files, next, file, folder](std::optional<PlaceChoice> choice) {
+            auto* content = self.getComponent();
+            if (content == nullptr)
+                return;
+            if (choice)
+                content->queueSeparation(file, folder, *choice);
+            content->placeAndQueue(files, next + 1);
+        });
+    }
+
+    void queueSeparation(const juce::File& file, const juce::File& folder, PlaceChoice choice)
+    {
+        if (refusedFile == file)
+            refusedFile = juce::File();
+        if (!separation.add({file, folder, store.get().models, choice}))
+            return showStatus(file.getFileName() + " is being separated already");
+        showStatus("Separating " + file.getFileName() + " into " + folder.getFullPathName());
+    }
+
+    void separationFinished(const SeparationSnapshot& job)
+    {
+        if (job.state != SeparationState::done)
+        {
+            showStatus(job.input.getFileName()
+                       + (job.state == SeparationState::cancelled ? ": separation cancelled" : ": separation failed")
+                       + " (the bar says why); nothing was written to the library");
+            if (owner.onStatus)
+                owner.onStatus(job.message);
+            return refreshBar();
+        }
+        startScan(); // the library index takes the new file
+        const auto track = session.track();
+        if (track != nullptr && track->file == job.input)
+            return openFile(job.result, job.message);
+        showStatus("Separated " + job.input.getFileName() + ": " + job.result.getFileName() + " is in the library");
+    }
+
     MainWindow& owner;
     juce::TooltipWindow tooltips; // on the desktop, so it also serves the Settings window; without one, no setTooltip in the GUI shows anything
     juce::File indexFile;
     SettingsStore store;
     TokenPlace tokenPlace;
+    juce::File workRoot; // where separation jobs stage their files
     std::unique_ptr<SettingsWindow> settingsWindow;
     LibraryIndex index;
     bool indexWritable = true;
@@ -475,6 +649,11 @@ public:
     SphereView sphere{editorStyle};
     LibraryList library;
     OriginalOnlyBar originalOnly;
+    // After the bar: it goes first, so a job's last report never reaches a bar that is gone.
+    SeparationQueue separation{
+        prepareRunner({tokenPlace.home, tokenPlace.environment, tokenPlace.makeClient, workRoot})};
+    juce::String refusal;  // why the last Separate press was refused before any job
+    juce::File refusedFile; // the original it was refused for
     ShotKeys shots{shotHost()};
     juce::Label status;  // what happens now
     juce::Label problem; // the last thing that went wrong; a file's goes when the next track opens
@@ -513,6 +692,13 @@ private:
     void wire()
     {
         library.onOpen = [this](const juce::File& file) { openFile(file); };
+        originalOnly.onSeparate = [this] { separateShown(); };
+        originalOnly.onCancel = [this] {
+            separation.cancel();
+            showStatus("Cancelling the separation: the server's job is deleted");
+        };
+        separation.onChange = [this] { refreshBar(); };
+        separation.onFinished = [this](const SeparationSnapshot& job) { separationFinished(job); };
         library.onNewPlaylist = [this] { newPlaylist(); };
         library.onAddToPlaylist = [this](int playlist, std::vector<int> tracks) { addToPlaylist(playlist, tracks); };
         transport.onPlayPause = [this] { togglePlay(); };
@@ -823,6 +1009,31 @@ MainWindow::MainWindow(const juce::File& libraryRoot, const juce::File& indexFil
                                                                     "Cancel", this);
         juce::AlertWindow::showAsync(options, [reply](int result) { reply(result == 1); });
     };
+    askNotice = [this](const juce::String& notice, std::function<void(bool)> reply) {
+        auto options = juce::MessageBoxOptions::makeOptionsOkCancel(juce::MessageBoxIconType::InfoIcon,
+                                                                    "Before the first separation", notice,
+                                                                    "OK, understood", "Cancel", this);
+        juce::AlertWindow::showAsync(options, [reply](int result) { reply(result == 1); });
+    };
+    askCollision = [this](const juce::String& fileName, std::function<void(std::optional<PlaceChoice>)> reply) {
+        auto options = juce::MessageBoxOptions::makeOptionsYesNoCancel(
+            juce::MessageBoxIconType::QuestionIcon, "Name taken",
+            fileName + " is already in the library folder. Replace it with the new one, keep both (the new one "
+                       "gets a number), or cancel?",
+            "Replace", "Keep both", "Cancel", this);
+        // JUCE's results: 1 the first button, 2 the second, 0 the last (cancel, or the dialog closed).
+        juce::AlertWindow::showAsync(options, [reply](int result) {
+            reply(result == 1   ? std::optional<PlaceChoice>(PlaceChoice::replace)
+                  : result == 2 ? std::optional<PlaceChoice>(PlaceChoice::keepBoth)
+                                : std::nullopt);
+        });
+    };
+    askToQueue = [this](const juce::String& question, std::function<void(bool)> reply) {
+        auto options = juce::MessageBoxOptions::makeOptionsOkCancel(juce::MessageBoxIconType::QuestionIcon,
+                                                                    "Separate the dropped tracks", question,
+                                                                    "Separate", "Cancel", this);
+        juce::AlertWindow::showAsync(options, [reply](int result) { reply(result == 1); });
+    };
     content = new Content(*this, libraryRoot, indexFile, std::move(place));
     setContentOwned(content, false);
     setResizable(true, true);
@@ -954,6 +1165,11 @@ SettingsPanel* MainWindow::settingsPanel()
 OriginalOnlyBar& MainWindow::originalOnlyBar()
 {
     return content->originalOnly;
+}
+
+SeparationQueue& MainWindow::separation()
+{
+    return content->separation;
 }
 
 bool MainWindow::dropHighlighted() const

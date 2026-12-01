@@ -134,7 +134,10 @@ juce::StringArray offeredModelSets(const Settings& settings, const juce::String&
     return names;
 }
 
-juce::String costLine(const Settings& settings, const juce::String& endpoint)
+namespace
+{
+// The chosen set's estimate for `audioSeconds`, from the last check where it asked this address.
+std::optional<ServiceCostEstimate> estimateFor(const Settings& settings, const juce::String& endpoint, double audioSeconds)
 {
     ModelSetInfo set;
     set.name = settings.models;
@@ -149,13 +152,28 @@ juce::String costLine(const Settings& settings, const juce::String& endpoint)
     {
         set.checkpointRuns = checkpointRunsFor(settings.models).value_or(0);
     }
-    const auto estimate = estimateServiceCost(60.0, set, hint, costModelOf(settings));
+    return estimateServiceCost(audioSeconds, set, hint, costModelOf(settings));
+}
+} // namespace
+
+juce::String costLine(const Settings& settings, const juce::String& endpoint)
+{
+    const auto estimate = estimateFor(settings, endpoint, 60.0);
     if (!estimate)
         return "No cost estimate for set " + settings.models + ". " + costDisclaimer;
     auto line = "Per minute: " + describeCost(*estimate) + ". " + costDisclaimer;
     if (settings.provider == SeparationProvider::modal)
         line << " Modal also bills the upload time and the idle time, not included.";
     return line;
+}
+
+juce::String trackCostHint(const Settings& settings, const juce::String& endpoint, double audioSeconds)
+{
+    const auto estimate = estimateFor(settings, endpoint, audioSeconds);
+    if (!estimate)
+        return "No cost estimate for set " + settings.models;
+    return "Cost estimate: about " + juce::String(juce::roundToInt(estimate->gpuSeconds)) + " GPU s, "
+           + (estimate->usd ? "about $" + juce::String(*estimate->usd, 2) : juce::String("no price set"));
 }
 
 juce::String licenceLine(const Settings& settings, const juce::String& endpoint)

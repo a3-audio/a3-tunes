@@ -8,6 +8,7 @@
 #include "ui/MainWindow.h"
 #include "ui/OriginalOnlyBar.h"
 #include "ui/Palette.h"
+#include "ui/SeparationQueue.h"
 #include "ui/SettingsWindow.h"
 #include "ui/TransportBar.h"
 #include "ui/WaveformStrip.h"
@@ -28,8 +29,6 @@ extern "C"
 
 namespace
 {
-const juce::String barText = "Original only. Stem separation will be offered here.";
-const juce::String separateHint = "Needs the separator (Plan 13.6 / 15.3)";
 
 struct Library
 {
@@ -166,11 +165,11 @@ TEST(Drop, WavAiffAndFlacOpenAsOriginalOnly)
         EXPECT_EQ(window.strip().rowCount(), 1);
         EXPECT_FALSE(window.eventPanel().canAdd()) << "read-only";
         EXPECT_TRUE(window.originalOnlyBar().isVisible()) << file.getFileName();
-        EXPECT_EQ(window.originalOnlyBar().text(), barText);
+        EXPECT_TRUE(window.originalOnlyBar().text().startsWith("Original only")) << window.originalOnlyBar().text();
     }
 }
 
-TEST(Drop, SeparateStemsIsThereAndGreyAndDoesNothing)
+TEST(Drop, SeparateStemsIsLiveAndRefusesWithoutAServer)
 {
     Library library;
     MainWindow window(library.music, library.index);
@@ -181,16 +180,14 @@ TEST(Drop, SeparateStemsIsThereAndGreyAndDoesNothing)
     auto& bar = window.originalOnlyBar();
     ASSERT_TRUE(bar.isVisible());
     EXPECT_EQ(bar.separateText(), "Separate stems...");
-    EXPECT_FALSE(bar.separateEnabled()) << "the separation job is not built yet";
-    EXPECT_EQ(bar.separateTooltip(), separateHint);
-    EXPECT_EQ(bar.separateHint(), separateHint) << "shown, not only as a tooltip";
-
-    bool called = false;
-    bar.onSeparate = [&called] { called = true; };
-    const auto status = window.status();
+    EXPECT_TRUE(bar.separateEnabled());
+    bool asked = false;
+    window.askNotice = [&asked](const juce::String&, std::function<void(bool)>) { asked = true; };
     bar.pressSeparate();
-    EXPECT_FALSE(called);
-    EXPECT_EQ(window.status(), status);
+    EXPECT_FALSE(asked) << "no server set: refused before the notice";
+    EXPECT_FALSE(window.separation().busy());
+    EXPECT_EQ(bar.mode(), OriginalOnlyBar::Mode::failed);
+    EXPECT_TRUE(bar.text().contains("no separation server")) << bar.text();
     EXPECT_EQ(window.session().track()->file, file);
 }
 
@@ -246,12 +243,18 @@ TEST(Drop, SeveralFilesOpenTheFirstThatCanAndReportTheRest)
     MainWindow window(library.music, library.index);
     const auto first = library.audio("first.flac");
     const auto second = library.audio("second.wav");
+    int asked = 0;
+    window.askToQueue = [&asked](const juce::String&, std::function<void(bool)> reply) {
+        ++asked;
+        reply(false);
+    };
     ASSERT_TRUE(dropOn(window.library(), pathsOf({library.text("notes.txt"), first, second})));
     ASSERT_TRUE(shows(window, first)) << window.status();
     uitest::pumpFor(50);
     EXPECT_EQ(window.session().track()->file, first) << "the first, not the last";
     EXPECT_TRUE(window.status().contains("Original only")) << window.status();
-    EXPECT_TRUE(window.status().contains("1 more file dropped: queue comes with separation")) << window.status();
+    EXPECT_TRUE(window.status().contains("1 more file dropped")) << window.status();
+    EXPECT_EQ(asked, 1) << "two separable originals: asked once whether to separate them";
     EXPECT_TRUE(window.status().contains("notes.txt: .txt files are not opened")) << window.status();
 }
 

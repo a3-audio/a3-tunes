@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "LibraryPlacement.h"
 #include "LoadedTrack.h"
 #include "SettingsWindow.h"
 
@@ -9,13 +10,17 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 
 // Where the window keeps its settings and finds the token: the program's ~/.config/a3-tunes and
 // home, a test's temp home. An empty folder keeps the settings in memory only.
+// `workRoot` is where separation jobs stage their files before they move into the library; the
+// system temp folder when empty.
 struct SettingsPlace
 {
     juce::File folder;
     TokenPlace token;
+    juce::File workRoot;
 };
 
 class EditorSession;
@@ -23,6 +28,7 @@ class EventDocument;
 class EventPanel;
 class LibraryList;
 class OriginalOnlyBar;
+class SeparationQueue;
 class ShotKeys;
 class SphereView;
 class TransportBar;
@@ -41,10 +47,18 @@ class WaveformStrip;
 // beside it; the original always plays plain stereo. A plain WAV, AIFF or FLAC opens as an
 // original-only track (loadPlainAudio): Original mode, the Stems key grey, and read-only: Ctrl+S,
 // REC, undo and the shot keys do nothing but say so on the status line; a bar over the strip says
-// so and holds "Separate stems...", grey until the separation job exists (OriginalOnlyBar).
+// so and holds "Separate stems..." (OriginalOnlyBar) with the cost estimate beside it.
+// Separate stems: the server address and token are checked here first (nothing to acknowledge
+// before the server is usable), then the one-time notice is asked for (once, remembered in the
+// settings), then, when the name is taken in the first library folder, whether to replace it, keep
+// both or cancel; then the job joins the SeparationQueue (prepare on the server path, events
+// included, one job at a time). The bar shows its stage, an indeterminate progress bar, the elapsed
+// time and Cancel; a failure in plain words. A finished file is in the first library folder, the
+// library is rescanned, and the file opens when the original it came from is still shown.
 // Files dropped anywhere on the window open as the library's Open does (DropDecision): the first
 // WAV, AIFF, FLAC or .a3mkv among them; the others are refused or counted on the status line, and a
-// drop that opens nothing leaves the shown track as it is. The window lights up while files are
+// drop that opens nothing leaves the shown track as it is. Several separable originals dropped at
+// once: asked once whether to separate them all, then queued. The window lights up while files are
 // dragged over it. The Settings window is its own window and takes no drops.
 // The library folders are the settings' (settings.json): the first start takes the index's roots
 // once, `libraryRoot` (if any) is added to them. It loads the library index from `indexFile`,
@@ -124,8 +138,19 @@ public:
     // Its panel; null until first opened.
     SettingsPanel* settingsPanel();
 
-    // The bar over the strip while an original-only track shows.
+    // The bar over the strip while an original-only track shows or a separation runs.
     OriginalOnlyBar& originalOnlyBar();
+    SeparationQueue& separation();
+
+    // Before the first separation: the one-time notice (licences, privacy, cost); true once it is
+    // acknowledged. By default an asynchronous dialog; a test answers itself.
+    std::function<void(const juce::String& notice, std::function<void(bool)> reply)> askNotice;
+    // The separated track's name is taken in the library folder: replace it, keep both, or cancel
+    // (nullopt). By default an asynchronous dialog; a test answers itself.
+    std::function<void(const juce::String& fileName, std::function<void(std::optional<PlaceChoice>)> reply)>
+        askCollision;
+    // Several separable originals were dropped: separate them all? Asked once for the lot.
+    std::function<void(const juce::String& question, std::function<void(bool)> reply)> askToQueue;
     // A file is being dragged over the window.
     bool dropHighlighted() const;
 

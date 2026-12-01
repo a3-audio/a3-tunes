@@ -21,7 +21,7 @@ juce::String DropDecision::note() const
     if (open && alreadyOpen)
         parts.add(open->file.getFileName() + " is already open");
     if (more > 0)
-        parts.add(filesText(more) + " dropped: queue comes with separation");
+        parts.add(filesText(more) + " dropped");
     if (!refusals.empty())
     {
         // One reason in full keeps the line readable; the count says the rest were refused too.
@@ -38,6 +38,8 @@ DropDecision decideDrop(const std::vector<DroppedFile>& classified, const juce::
     DropDecision decision;
     for (const auto& dropped : classified)
     {
+        if (dropped.kind == DroppedKind::plainAudio && dropped.separable)
+            decision.separable.push_back(dropped.file);
         if (!canOpen(dropped))
             decision.refusals.push_back({dropped.file, dropped.refusal});
         else if (!decision.open)
