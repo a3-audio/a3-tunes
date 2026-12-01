@@ -6,9 +6,16 @@
 #include "OwnerOnlyFile.h"
 #include "SeparationToken.h"
 
+#include <arpa/inet.h>
+
+#include <array>
+
+const char* const plainHttpWarning = "plain http: the token travels unencrypted on this network";
+
 namespace
 {
 const juce::String https = "https://";
+const juce::String http = "http://";
 constexpr int longestEndpoint = 2048;
 
 juce::String setHelp()
@@ -46,6 +53,86 @@ std::optional<juce::String> refuse(juce::String& problem, const juce::String& wh
     return std::nullopt;
 }
 
+// Four plain decimal parts 0..255, nothing else: "127.1", "0x7f.0.0.1" and "010.0.0.1" are
+// addresses to some resolvers and names to others, so they are no address here.
+std::optional<std::array<int, 4>> dottedQuad(const juce::String& host)
+{
+    juce::StringArray parts;
+    parts.addTokens(host, ".", {});
+    if (parts.size() != 4)
+        return std::nullopt;
+    std::array<int, 4> octets{};
+    for (int i = 0; i < 4; ++i)
+    {
+        const auto& part = parts[i];
+        if (part.isEmpty() || part.length() > 3 || !part.containsOnly("0123456789")
+            || (part.length() > 1 && part.startsWithChar('0')))
+            return std::nullopt;
+        octets[(size_t)i] = part.getIntValue();
+        if (octets[(size_t)i] > 255)
+            return std::nullopt;
+    }
+    return octets;
+}
+
+bool privateIpv4(const std::array<int, 4>& a)
+{
+    return a[0] == 127 || a[0] == 10 || (a[0] == 172 && a[1] >= 16 && a[1] <= 31) || (a[0] == 192 && a[1] == 168)
+           || (a[0] == 169 && a[1] == 254);
+}
+
+// "[...]" with ::1, fe80::/10 (a zone allowed) or fc00::/7 inside.
+bool privateIpv6(const juce::String& bracketed)
+{
+    if (!bracketed.startsWithChar('[') || !bracketed.endsWithChar(']'))
+        return false;
+    auto inner = bracketed.substring(1, bracketed.length() - 1);
+    juce::String zone;
+    if (const auto at = inner.indexOf("%25"); at >= 0)
+    {
+        zone = inner.substring(at + 3);
+        inner = inner.substring(0, at);
+        if (zone.isEmpty() || !zone.containsOnly("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_."))
+            return false;
+    }
+    std::array<unsigned char, 16> bytes{};
+    if (::inet_pton(AF_INET6, inner.toRawUTF8(), bytes.data()) != 1)
+        return false;
+    const bool linkLocal = bytes[0] == 0xfe && (bytes[1] & 0xc0) == 0x80;
+    if (zone.isNotEmpty())
+        return linkLocal;
+    std::array<unsigned char, 16> loopback{};
+    loopback[15] = 1;
+    return bytes == loopback || linkLocal || (bytes[0] & 0xfe) == 0xfc;
+}
+
+// The host and whether the port after it (if any) is a number 1..65535; nullopt for an authority
+// that does not split cleanly.
+std::optional<juce::String> hostOfAuthority(const juce::String& authority)
+{
+    juce::String host, rest;
+    if (authority.startsWithChar('['))
+    {
+        const auto close = authority.indexOfChar(']');
+        if (close < 0)
+            return std::nullopt;
+        host = authority.substring(0, close + 1);
+        rest = authority.substring(close + 1);
+    }
+    else
+    {
+        host = authority.upToFirstOccurrenceOf(":", false, false);
+        rest = authority.substring(host.length());
+    }
+    if (rest.isEmpty())
+        return host;
+    const auto port = rest.substring(1);
+    if (!rest.startsWithChar(':') || port.isEmpty() || port.length() > 5 || !port.containsOnly("0123456789")
+        || port.getIntValue() < 1 || port.getIntValue() > 65535)
+        return std::nullopt;
+    return host;
+}
+
 // A client that owns the transport it talks through, so a factory can hand it out alone.
 class OwningHttpClient : public SeparationClient
 {
@@ -73,12 +160,12 @@ std::optional<juce::String> normaliseSeparationEndpoint(const juce::String& raw,
         return refuse(problem, "the server address holds spaces or characters a URL cannot carry");
 
     juce::String rest = text;
+    juce::String scheme = https;
     if (const auto split = splitScheme(text))
     {
-        if (split->first == "http")
-            return refuse(problem, "plain http:// is refused: the token would travel unencrypted; use https://");
-        if (split->first != "https")
+        if (split->first != "https" && split->first != "http")
             return refuse(problem, "the server address must start with https://");
+        scheme = split->first == "http" ? http : https;
         rest = split->second;
     }
 
@@ -90,9 +177,32 @@ std::optional<juce::String> normaliseSeparationEndpoint(const juce::String& raw,
         return refuse(problem, "the server address must not carry a query (?) or a fragment (#)");
     if (authority.isEmpty() || authority.startsWithChar(':'))
         return refuse(problem, "the server address names no host");
+    if (scheme == http)
+    {
+        const auto host = hostOfAuthority(authority);
+        if (!host || !plainHttpAllowedTo(*host))
+            return refuse(problem, "plain http:// is refused for this host: the token would travel unencrypted beyond "
+                                   "this machine or your private network; use https://, or http:// only to localhost, "
+                                   "a private (10.x, 172.16-31.x, 192.168.x) or link-local address");
+    }
     while (path.endsWithChar('/'))
         path = path.dropLastCharacters(1);
-    return https + authority + path;
+    return scheme + authority + path;
+}
+
+bool plainHttpAllowedTo(const juce::String& host)
+{
+    if (host.equalsIgnoreCase("localhost"))
+        return true;
+    if (host.startsWithChar('['))
+        return privateIpv6(host);
+    const auto quad = dottedQuad(host);
+    return quad && privateIpv4(*quad);
+}
+
+bool isPlainHttpEndpoint(const juce::String& normalisedEndpoint)
+{
+    return normalisedEndpoint.startsWithIgnoreCase(http);
 }
 
 juce::File separationEndpointFile(const juce::File& home)

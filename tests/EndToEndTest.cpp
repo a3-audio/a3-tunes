@@ -47,8 +47,8 @@ std::array<SimStem, 4> servedStems(const juce::File& stem)
     return stems;
 }
 
-// HttpSeparationClient over libcurl, owning its transport. Plain http to 127.0.0.1 is built here
-// directly: the address rule of `server set` and --endpoint takes only https.
+// HttpSeparationClient over libcurl, owning its transport, built here directly through the factory
+// seam (13.6f, when the address rule took only https; since 13.6h it also takes http to 127.0.0.1).
 class CurlClient : public SeparationClient
 {
 public:

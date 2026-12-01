@@ -21,8 +21,10 @@ int runServerSet(const juce::StringArray& args, const juce::File& home, std::ost
         err << "a3tunes server set: " << problem << "\n";
         return exitFailure;
     }
-    out << "separation server: " << stored << "\n"
-        << "saved to " << separationEndpointFile(home).getFullPathName() << "; try it with 'a3tunes server check'\n";
+    out << "separation server: " << stored << "\n";
+    if (isPlainHttpEndpoint(stored))
+        out << "warning: " << plainHttpWarning << "\n";
+    out << "saved to " << separationEndpointFile(home).getFullPathName() << "; try it with 'a3tunes server check'\n";
     return exitOk;
 }
 

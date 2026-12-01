@@ -407,9 +407,9 @@ TEST_F(PrepareFixture, EndpointOverridesTheStoredServer)
     EXPECT_EQ(endpointsGiven[0].baseUrl, "https://other.example.org");
 }
 
-TEST_F(PrepareFixture, APlainHttpEndpointIsRefusedBeforeAnything)
+TEST_F(PrepareFixture, APlainHttpEndpointToAPublicHostIsRefusedBeforeAnything)
 {
-    options.endpoint = "http://127.0.0.1:8000";
+    options.endpoint = "http://203.0.113.7:8000";
     EXPECT_EQ(run(), 2);
     EXPECT_TRUE(endpointsGiven.empty());
     EXPECT_TRUE(nothingSent());

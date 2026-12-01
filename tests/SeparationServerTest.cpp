@@ -33,15 +33,56 @@ TEST(SeparationEndpoint, HttpsIsTheDefaultAndTheFormIsNormalised)
     EXPECT_EQ(normalised("https://ws--a3-stem-separator-serve.modal.run"), "https://ws--a3-stem-separator-serve.modal.run");
 }
 
-TEST(SeparationEndpoint, PlainHttpIsRefusedEvenOnLocalhost)
+// Plain http only where the token cannot leave this machine or the private network: loopback,
+// RFC 1918, link-local, IPv6 unique-local, written as literals (or the one name "localhost"). A name
+// is known only by what it resolves to, so no other name qualifies, ".local" included.
+TEST(SeparationEndpoint, PlainHttpIsAllowedToLoopbackAndPrivateAddressesOnly)
 {
-    for (const auto* raw : {"http://sep.example.org", "http://127.0.0.1:8000", "http://localhost:8000"})
+    for (const auto* raw : {"http://localhost:8000", "http://LocalHost", "http://127.0.0.1:8000", "http://127.255.255.254",
+                            "http://10.0.0.5", "http://10.255.255.255:8000/a3", "http://172.16.0.1", "http://172.31.255.255",
+                            "http://192.168.1.20:8000", "http://169.254.10.1", "http://[::1]:8000", "http://[fe80::1]",
+                            "http://[FE80::1:2]:8000", "http://[fe80::1%25eth0]:8000", "http://[fd12:3456::1]",
+                            "http://[fc00::1]"})
+    {
+        juce::String problem;
+        const auto endpoint = normaliseSeparationEndpoint(raw, problem);
+        ASSERT_TRUE(endpoint.has_value()) << raw << ": " << problem;
+        EXPECT_TRUE(endpoint->startsWith("http://")) << "kept plain, not turned into https: " << *endpoint;
+        EXPECT_TRUE(isPlainHttpEndpoint(*endpoint)) << *endpoint;
+    }
+    EXPECT_EQ(normalised("http://192.168.1.20:8000/a3/"), "http://192.168.1.20:8000/a3");
+    EXPECT_FALSE(isPlainHttpEndpoint("https://192.168.1.20"));
+}
+
+TEST(SeparationEndpoint, PlainHttpIsRefusedToPublicAddressesAndToNames)
+{
+    for (const auto* raw : {"http://sep.example.org", "http://8.8.8.8", "http://203.0.113.7:8000", "http://11.0.0.1",
+                            "http://172.15.255.255", "http://172.32.0.1", "http://192.169.0.1", "http://169.255.0.1",
+                            "http://0.0.0.0", "http://255.255.255.255",
+                            // names that merely look local
+                            "http://localhost.evil.com", "http://evil.localhost", "http://127.0.0.1.nip.io",
+                            "http://10.0.0.1.evil.com", "http://gpu.local", "http://localhost.",
+                            // spellings of an address a resolver may read differently
+                            "http://010.0.0.1", "http://127.1", "http://2130706433", "http://0x7f.0.0.1",
+                            "http://10.0.0.256", "http://10.0.0", "http://10..0.1",
+                            // IPv6 outside loopback, link-local and unique-local
+                            "http://[2001:db8::1]", "http://[::]", "http://[::ffff:10.0.0.1]", "http://[fe80::1",
+                            "http://[fec0::1]", "http://[::1]x",
+                            // a broken port
+                            "http://127.0.0.1:", "http://127.0.0.1:http", "http://127.0.0.1:99999"})
     {
         juce::String problem;
         EXPECT_TRUE(refused(raw, problem)) << raw;
+        EXPECT_TRUE(problem.contains("unencrypted")) << raw << ": named as plain http, not as a strange scheme: " << problem;
         EXPECT_TRUE(problem.contains("https")) << problem;
-        EXPECT_TRUE(problem.contains("unencrypted")) << "named as plain http, not as a strange scheme: " << problem;
     }
+}
+
+TEST(SeparationEndpoint, HttpsReachesAnyHostAsBefore)
+{
+    EXPECT_EQ(normalised("https://8.8.8.8"), "https://8.8.8.8");
+    EXPECT_EQ(normalised("https://localhost.evil.com"), "https://localhost.evil.com");
+    EXPECT_EQ(normalised("127.0.0.1:8000"), "https://127.0.0.1:8000") << "a bare host stays https";
 }
 
 TEST(SeparationEndpoint, OtherSchemesUserinfoQueryAndFragmentAreRefused)
@@ -106,13 +147,21 @@ TEST_F(ServerHome, SetStoresTheNormalisedAddressOwnerOnly)
     EXPECT_EQ(info.st_mode & 0777, 0600u);
 }
 
-TEST_F(ServerHome, SetRefusesPlainHttpAndKeepsTheOldAddress)
+TEST_F(ServerHome, SetRefusesPlainHttpToAPublicHostAndKeepsTheOldAddress)
 {
     ASSERT_EQ(runServerSet({"https://old.example.org"}, home, out, err), 0);
     EXPECT_EQ(runServerSet({"http://new.example.org"}, home, out, err), 2);
     EXPECT_NE(err.str().find("https"), std::string::npos) << err.str();
     juce::String problem;
     EXPECT_EQ(readSeparationEndpoint(home, problem).value_or(""), "https://old.example.org");
+}
+
+TEST_F(ServerHome, SetStoresPlainHttpOnTheLanWithAWarning)
+{
+    EXPECT_EQ(runServerSet({"http://192.168.1.20:8000"}, home, out, err), 0) << err.str();
+    juce::String problem;
+    EXPECT_EQ(readSeparationEndpoint(home, problem).value_or("none: " + problem), "http://192.168.1.20:8000");
+    EXPECT_NE(said().find("unencrypted"), std::string::npos) << said();
 }
 
 TEST_F(ServerHome, SetWantsExactlyOneAddress)
@@ -122,7 +171,7 @@ TEST_F(ServerHome, SetWantsExactlyOneAddress)
     EXPECT_FALSE(separationEndpointFile(home).exists());
 }
 
-TEST_F(ServerHome, AHandEditedPlainHttpFileIsRefusedOnRead)
+TEST_F(ServerHome, AHandEditedFileIsCheckedByTheSameHttpRuleOnRead)
 {
     ASSERT_TRUE(separationEndpointFile(home).getParentDirectory().createDirectory().wasOk());
     ASSERT_TRUE(separationEndpointFile(home).replaceWithText("http://sep.example.org\n"));
@@ -130,6 +179,10 @@ TEST_F(ServerHome, AHandEditedPlainHttpFileIsRefusedOnRead)
     juce::String problem;
     EXPECT_FALSE(readSeparationEndpoint(home, problem).has_value());
     EXPECT_TRUE(problem.contains(separationEndpointFile(home).getFullPathName())) << problem;
+
+    ASSERT_TRUE(separationEndpointFile(home).replaceWithText("http://10.1.2.3:8000\n"));
+    ::chmod(separationEndpointFile(home).getFullPathName().toRawUTF8(), 0600);
+    EXPECT_EQ(readSeparationEndpoint(home, problem).value_or("none: " + problem), "http://10.1.2.3:8000");
 }
 
 TEST_F(ServerHome, NoStoredAddressSaysHowToSetOne)

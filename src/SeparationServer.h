@@ -13,10 +13,25 @@
 #include <memory>
 #include <optional>
 
-// The address as Tunes keeps it: https://host[:port][/path], without user:password, query,
-// fragment or a trailing slash. A bare "host" becomes https://host. Plain http:// is refused: the
-// token would travel unencrypted. On failure returns nullopt and sets `problem`.
+// The address as Tunes keeps it: scheme://host[:port][/path], without user:password, query,
+// fragment or a trailing slash. A bare "host" becomes https://host. Plain http:// only to a host
+// plainHttpAllowedTo accepts; anywhere else the token would cross networks unencrypted. On failure
+// returns nullopt and sets `problem`. The one rule for `server set`, `--endpoint`, the stored file
+// and the Settings window.
 std::optional<juce::String> normaliseSeparationEndpoint(const juce::String& raw, juce::String& problem);
+
+// The hosts plain http may go to: the name "localhost" (any case), and literal addresses in
+// 127.0.0.0/8, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 (link-local), ::1,
+// fe80::/10 (link-local, a zone "%25eth0" allowed) and fc00::/7 (unique-local, IPv6's RFC 1918).
+// IPv4 only as four plain decimal parts (no "127.1", no leading zeros, which some resolvers read as
+// octal). No other name: what a name resolves to is known only once the token is on its way, and a
+// ".local" name is answered by whoever on the network answers first. `host` is the URL's host as
+// written, IPv6 in brackets, without the port.
+bool plainHttpAllowedTo(const juce::String& host);
+
+// True for a normalised address that is plain http (the token travels unencrypted on that network).
+bool isPlainHttpEndpoint(const juce::String& normalisedEndpoint);
+extern const char* const plainHttpWarning;
 
 juce::File separationEndpointFile(const juce::File& home);
 
