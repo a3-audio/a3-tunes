@@ -200,7 +200,12 @@ private:
             response.body = juce::JSON::toString(expected["json"], true).toStdString();
         if (expected["binary"].isObject())
         {
-            EXPECT_TRUE(request.responseTo.has_value() && request.range.has_value());
+            if (!request.responseTo || !request.range)
+            {
+                ADD_FAILURE() << "a stem piece answered to a request without Range and sink";
+                response.error = TransportError::internal;
+                return response;
+            }
             const auto path = juce::String(request.url).fromLastOccurrenceOf("/", false, false);
             const auto& stem = stemFiles[(size_t) path.getIntValue() - 1];
             const auto count = (juce::int64) expected["binary"]["bytes"];
