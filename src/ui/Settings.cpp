@@ -161,6 +161,22 @@ juce::String outputKindWord(OutputKind kind)
     return kind == OutputKind::speakers ? "speakers" : "phones";
 }
 
+// A list of texts, at most a zone's outputs; anything else is the default routing (none saved).
+juce::StringArray readPorts(const juce::var& value)
+{
+    const auto* list = value.getArray();
+    if (list == nullptr || list->size() > maxSpeakerPorts)
+        return {};
+    juce::StringArray ports;
+    for (const auto& port : *list)
+    {
+        if (!port.isString())
+            return {};
+        ports.add(port.toString());
+    }
+    return ports;
+}
+
 // An unknown kind is the phones (always there); a layout that is not an absolute path is none.
 void readOutput(const juce::var& output, Settings& settings)
 {
@@ -170,6 +186,7 @@ void readOutput(const juce::var& output, Settings& settings)
     const auto& layout = output["layout"];
     if (layout.isString() && juce::File::isAbsolutePath(layout.toString()))
         settings.output.layout = juce::File(layout.toString());
+    settings.output.ports = readPorts(output["ports"]);
 }
 
 juce::var outputJson(const OutputSettings& output)
@@ -177,6 +194,10 @@ juce::var outputJson(const OutputSettings& output)
     auto object = std::make_unique<juce::DynamicObject>();
     object->setProperty("kind", outputKindWord(output.kind));
     object->setProperty("layout", output.layout == juce::File() ? juce::String() : output.layout.getFullPathName());
+    juce::Array<juce::var> ports;
+    for (const auto& port : output.ports)
+        ports.add(port);
+    object->setProperty("ports", ports);
     return juce::var(object.release());
 }
 

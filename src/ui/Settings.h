@@ -8,8 +8,9 @@
 // have their own files), and neither is the separation server's address: that lives in
 // separation.endpoint (SeparationServer.h), which the CLI reads too.
 //
-// Version 2 (Plan 13.6h) adds the separation fields, version 3 (Plan 15.4b) the output. An older
-// file is read whole, its missing fields take their defaults, and the next save writes version 3;
+// Version 2 (Plan 13.6h) adds the separation fields, version 3 (Plan 15.4b) the output, version 4
+// (Plan 15.4c) the speakers' ports. An older file is read whole, its missing fields take their
+// defaults, and the next save writes version 4;
 // an older Tunes then refuses the file without writing over it (its version check), so neither
 // side loses anything.
 #pragma once
@@ -23,7 +24,7 @@
 #include <functional>
 #include <vector>
 
-constexpr int settingsVersion = 3;
+constexpr int settingsVersion = 4;
 constexpr int oldestSettingsVersion = 1;
 constexpr juce::int64 maxSettingsBytes = 64 << 10;
 
@@ -59,12 +60,22 @@ enum class OutputKind
     speakers
 };
 
+// The most ports a saved routing holds: the engine's limit of a zone's outputs (a3::parseLayout).
+constexpr int maxSpeakerPorts = 31;
+
 struct OutputSettings
 {
     OutputKind kind = OutputKind::phones;
     juce::File layout; // the layout's folder (SpeakerLayouts.h); none: the first one found, when speakers are chosen
+    // The playback port each of the layout's outputs is linked to, in its ports' order (sub, then the
+    // tops: a3::zonePortNames); an empty entry leaves that output unlinked. None saved (or a list for
+    // another layout's count): the default, outputs 1:1 onto the graph's first playback ports.
+    juce::StringArray ports;
 
-    bool operator==(const OutputSettings& other) const { return kind == other.kind && layout == other.layout; }
+    bool operator==(const OutputSettings& other) const
+    {
+        return kind == other.kind && layout == other.layout && ports == other.ports;
+    }
     bool operator!=(const OutputSettings& other) const { return !(*this == other); }
 };
 

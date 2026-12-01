@@ -48,6 +48,7 @@ TEST(Settings, AMissingFileIsTheDefaults)
     EXPECT_FALSE(loaded.settings.rootsImported);
     EXPECT_EQ(loaded.settings.output.kind, OutputKind::phones);
     EXPECT_EQ(loaded.settings.output.layout, juce::File());
+    EXPECT_TRUE(loaded.settings.output.ports.isEmpty()) << "the speakers' default routing: 1:1 onto the playback ports";
 }
 
 TEST(Settings, ARoundTripKeepsEveryField)
@@ -67,7 +68,8 @@ TEST(Settings, ARoundTripKeepsEveryField)
     settings.knownSets = {{"space4", 3, true, "scnet_xl_ihf: none stated"}, {"sw4", 1, false, "bs_roformer_sw: unclear"}};
     settings.checkedCostHint = {0.25, true};
     settings.separationNoticeSeen = true;
-    settings.output = {OutputKind::speakers, juce::File("/home/u/.config/a3/engine/spatial/room")};
+    settings.output = {OutputKind::speakers, juce::File("/home/u/.config/a3/engine/spatial/room"),
+                       {"system:playback_3", "", "Scarlett 18i20:playback_AUX4"}};
     juce::String problem;
     ASSERT_TRUE(saveSettings(file, settings, problem)) << problem;
     const auto loaded = loadSettings(file);
@@ -84,6 +86,7 @@ TEST(Settings, ARoundTripKeepsEveryField)
         [](Settings& c) { c.separationNoticeSeen = false; },
         [](Settings& c) { c.output.kind = OutputKind::phones; },
         [](Settings& c) { c.output.layout = juce::File("/usr/share/a3-engine/spatial"); },
+        [](Settings& c) { c.output.ports.set(1, "system:playback_2"); },
     };
     for (size_t i = 0; i < changes.size(); ++i)
     {
@@ -116,7 +119,7 @@ TEST(Settings, ACorruptFileIsKeptAndTheRunUsesTheDefaults)
         "{not json",
         "[1, 2]",
         "{\"library\": {}}",
-        "{\"version\": 4, \"preview\": {\"on\": false}}",
+        "{\"version\": 5, \"preview\": {\"on\": false}}",
         "{\"version\": 0, \"preview\": {\"on\": false}}",
         "{\"version\": 1, \"library\": {\"roots\": \"/music\"}}",
     };
@@ -261,11 +264,58 @@ TEST(Settings, AVersionTwoFileIsTakenOverWithoutLosingAnything)
 
     SettingsStore store(file);
     ASSERT_TRUE(store.update([](Settings& s) { s.output.kind = OutputKind::speakers; })) << store.problem();
-    EXPECT_EQ((int)juce::JSON::parse(file.loadFileAsString())["version"], 3);
+    EXPECT_EQ((int)juce::JSON::parse(file.loadFileAsString())["version"], settingsVersion);
     auto again = loadSettings(file).settings;
     EXPECT_EQ(again.output.kind, OutputKind::speakers);
     again.output = {};
-    EXPECT_EQ(again, expected) << "nothing of version 2 lost on the way to version 3";
+    EXPECT_EQ(again, expected) << "nothing of version 2 lost on the way to version " << settingsVersion;
+}
+
+// A version 3 file (Tunes 15.4b: phones or speakers, no port choice) is read whole: the output keeps
+// its kind and layout, the speakers take the default routing, and the next save writes version 4.
+TEST(Settings, AVersionThreeFileIsTakenOverWithoutLosingAnything)
+{
+    tiny::TempDir temp;
+    const auto file = settingsFileIn(temp.dir.getChildFile("config"));
+    const auto loaded = loadKept(file, "{\"version\": 3, \"preview\": {\"on\": false}, \"output\": {\"kind\": "
+                                       "\"speakers\", \"layout\": \"/usr/share/a3-engine/spatial\"}}");
+    EXPECT_TRUE(loaded.writable) << loaded.problem;
+    EXPECT_TRUE(loaded.problem.isEmpty()) << loaded.problem;
+    Settings expected;
+    expected.previewOn = false;
+    expected.output = {OutputKind::speakers, juce::File("/usr/share/a3-engine/spatial")};
+    EXPECT_EQ(loaded.settings, expected);
+
+    SettingsStore store(file);
+    ASSERT_TRUE(store.update([](Settings& s) { s.output.ports = {"system:playback_2"}; })) << store.problem();
+    EXPECT_EQ((int)juce::JSON::parse(file.loadFileAsString())["version"], 4);
+    auto again = loadSettings(file).settings;
+    EXPECT_EQ(again.output.ports, juce::StringArray({"system:playback_2"}));
+    again.output.ports.clear();
+    EXPECT_EQ(again, expected) << "nothing of version 3 lost on the way to version 4";
+}
+
+// Ports this version cannot use fall back to the default routing (none saved), the rest of the output
+// as it is: not a list, an entry that is not a text, more entries than a zone has outputs.
+TEST(Settings, UnusablePortsFallBackToTheDefaultRouting)
+{
+    tiny::TempDir temp;
+    const auto file = settingsFileIn(temp.dir.getChildFile("config"));
+    juce::String tooMany = "[";
+    for (int i = 0; i <= maxSpeakerPorts; ++i)
+        tooMany << (i > 0 ? ", " : "") << "\"system:playback_" << (i + 1) << "\"";
+    tooMany << "]";
+    for (const juce::String ports : {juce::String("\"system:playback_1\""), juce::String("[\"a:b\", 3]"), juce::String("{}"), tooMany})
+    {
+        const auto loaded = loadKept(file, "{\"version\": 4, \"output\": {\"kind\": \"speakers\", \"layout\": \"/l/a\", "
+                                           "\"ports\": " + ports + "}}");
+        EXPECT_TRUE(loaded.writable) << ports;
+        EXPECT_EQ(loaded.settings.output.kind, OutputKind::speakers) << ports;
+        EXPECT_EQ(loaded.settings.output.layout, juce::File("/l/a")) << ports;
+        EXPECT_TRUE(loaded.settings.output.ports.isEmpty()) << ports;
+    }
+    const auto kept = loadKept(file, "{\"version\": 4, \"output\": {\"kind\": \"speakers\", \"ports\": [\"\", \"a:b\"]}}");
+    EXPECT_EQ(kept.settings.output.ports, juce::StringArray({"", "a:b"})) << "an empty entry is an output left unlinked";
 }
 
 // An output this version cannot use falls back by itself: an unknown kind is phones, a layout
