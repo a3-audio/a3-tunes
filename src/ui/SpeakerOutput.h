@@ -58,9 +58,15 @@ public:
 
     // Walks the places now (a layout saved meanwhile shows up).
     std::vector<SpeakerLayout> layouts() const;
+    // Where layouts are looked for; Tunes' own are saved in places().tunes.
+    const LayoutPlaces& layoutPlaces() const { return places; }
 
     // True when it plays so now (also when it already did); false, and problem(), when not.
     bool apply(const OutputSettings&);
+    // The files of `layout` were replaced (the layout editor saved over it): when it is the one
+    // playing, its decoder is built again from them and plays; otherwise nothing changes. True when
+    // what plays is up to date; false, and problem(), when the new files could not be played.
+    bool reload(const juce::File& layout, const OutputSettings&);
     bool speakersOn() const { return decoder != nullptr; }
     // The speakers play on JACK ports of their own (not on the device's channels).
     bool ownPorts() const { return speakersOn() && onOwnPorts; }
@@ -89,7 +95,7 @@ public:
 private:
     bool refuse(const juce::String& why);
     bool usePhones();
-    bool useSpeakers(const OutputSettings&);
+    bool useSpeakers(const OutputSettings&, bool rebuild = false);
     bool playOnOwnPorts(std::shared_ptr<SpeakerDecoder>, const SpeakerLayout&, const juce::StringArray& saved);
     bool playOnDevice(std::shared_ptr<SpeakerDecoder>, const SpeakerLayout&);
     void install(std::shared_ptr<SpeakerDecoder>, const SpeakerLayout&);

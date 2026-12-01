@@ -133,7 +133,8 @@ if(A3TUNES_GUI)
         src/ui/SaveEvents.cpp src/ui/SpatialPreview.cpp src/ui/ShotKeys.cpp src/ui/DroppedFile.cpp
         src/ui/Settings.cpp src/ui/SettingsWindow.cpp src/ui/SeparationSettings.cpp src/ui/DropDecision.cpp
         src/ui/OriginalOnlyBar.cpp src/ui/LibraryPlacement.cpp src/ui/SeparationQueue.cpp
-        src/ui/SpeakerLayouts.cpp src/ui/SpeakerDecoder.cpp src/ui/SpeakerOutput.cpp src/ui/JackSpeakers.cpp)
+        src/ui/SpeakerLayouts.cpp src/ui/SpeakerDecoder.cpp src/ui/SpeakerOutput.cpp src/ui/JackSpeakers.cpp
+        src/ui/LayoutEditor.cpp)
     target_include_directories(a3tunes-ui PUBLIC src)
     # a3-analysis: the event editing core (EventDocument, PathRecorder, SphereRec) and the editor's panel
     # (a3-analysis-ui); a3t: the writer, for saving the events (SaveEvents); a3-library: the sphere views
@@ -141,6 +142,8 @@ if(A3TUNES_GUI)
     # The speaker output (15.4b) reads Core's layouts and decodes them with a3-library's zone reader and
     # decoder (a3-iem, through a3-spatial); it plays on JACK ports of its own (15.4c) through a3-library's
     # JackOutput (a3-jack-output, StemDeck's client; it links libjack, which pipewire-jack provides).
+    # The layout editor (15.4d) hosts IEM's AllRADecoder editor (a3::AllRadDesigner, in a3-iem, which
+    # a3-library already compiles for the zone files): no target and no dependency of its own.
     # a3tunes-core: prepare's limits (DroppedFile), the token's store and the model sets (Settings);
     # through it libcurl, which the GUI's separation (13.6h, 15.3) talks over.
     target_link_libraries(a3tunes-ui PUBLIC a3tunes-juce a3tunes-waveform a3tunes-core a3-analysis a3-analysis-ui
@@ -164,7 +167,7 @@ if(A3TUNES_GUI)
         tests/ui/LibraryPlacementTest.cpp tests/ui/SeparationQueueTest.cpp tests/ui/OriginalOnlyBarTest.cpp
         tests/ui/GuiSeparationTest.cpp tests/SimSeparationService.cpp tests/FakeSeparationServer.cpp
         tests/ui/SpeakerLayoutsTest.cpp tests/ui/SpeakerDecoderTest.cpp tests/ui/SpeakerPreviewTest.cpp
-        tests/ui/SpeakerOutputTest.cpp tests/ui/JackSpeakersTest.cpp)
+        tests/ui/SpeakerOutputTest.cpp tests/ui/JackSpeakersTest.cpp tests/ui/LayoutEditorTest.cpp)
     # PrivateJackServer.h (a private jackd for the JACK client's tests) from a3-library's tests, last,
     # so none of its other headers stands in for one of ours.
     target_include_directories(a3tunes-gui-tests PRIVATE tests/ui tests)

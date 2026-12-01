@@ -73,6 +73,16 @@ bool SpeakerOutput::apply(const OutputSettings& wanted)
     return useSpeakers(wanted);
 }
 
+bool SpeakerOutput::reload(const juce::File& layout, const OutputSettings& wanted)
+{
+    if (!speakersOn() || playing.directory != layout)
+        return true;
+    auto again = wanted;
+    again.kind = OutputKind::speakers;
+    again.layout = layout;
+    return useSpeakers(again, true);
+}
+
 bool SpeakerOutput::refuse(const juce::String& why)
 {
     lastProblem = "Speakers not used: " + why + ". Still playing on "
@@ -109,7 +119,7 @@ void SpeakerOutput::stopSpeakers()
 
 // Every check before anything changes: the layout and its decoder (built and prepared here). Then
 // the speakers' own ports; when they cannot open, the device's first channels.
-bool SpeakerOutput::useSpeakers(const OutputSettings& wanted)
+bool SpeakerOutput::useSpeakers(const OutputSettings& wanted, bool rebuild)
 {
     if (preview == nullptr)
         return refuse("the 3D engine is not available (IEM refused it)");
@@ -122,7 +132,7 @@ bool SpeakerOutput::useSpeakers(const OutputSettings& wanted)
                                            [&](const SpeakerLayout& layout) { return layout.directory == wanted.layout; });
     if (chosen == found.end())
         return refuse(wanted.layout.getFullPathName() + " is not a speaker layout (no main.decoder.json there)");
-    if (speakersOn() && chosen->directory == playing.directory)
+    if (speakersOn() && chosen->directory == playing.directory && !rebuild)
     {
         lastProblem.clear();
         if (onOwnPorts)
