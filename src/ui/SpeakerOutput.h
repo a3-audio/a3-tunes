@@ -18,9 +18,27 @@ struct OutputDevice
     std::function<juce::String(int count)> useFirst; // plays on channels 1..count; empty when done, else why not
 };
 
+// Tunes' own JACK client for the speakers (JackSpeakers in the application, a fake in the tests): N
+// output ports named as the Core names a zone's (main_sub, main_top_1, ...), each linked to a
+// playback port of the graph.
+struct SpeakerPorts
+{
+    // Opens the client with these ports (or opens it again with others) and the engine plays through
+    // it, off the device; empty when it does, else why not (and the engine is back on the device).
+    std::function<juce::String(const juce::StringArray& ports)> open;
+    // Closes the client; the engine plays on the device again.
+    std::function<void()> close;
+    // The graph's playback ports, in its order, while the client is open.
+    std::function<juce::StringArray()> playbackPorts;
+    // Port i of the last open to peers[i] (empty: unlinked), kept while the client lives.
+    std::function<void(const juce::StringArray& peers)> link;
+};
+
 // Where the preview is heard: the phones (binaural, today's two channels) or the speakers of one
-// layout (its main zone through SpeakerDecoder, onto the device's first channels 1:1). Either, not
-// both. A choice that cannot be played (no layout, a layout that cannot be read, a device with
+// layout (its main zone through SpeakerDecoder). Either, not both. The speakers play on JACK ports
+// of their own when there are (SpeakerPorts): linked as saved, or by default 1:1 onto the graph's
+// first playback ports. Without them (no ports attached, or the client did not open) they play on
+// the device's first channels 1:1, and the ports cannot be chosen. A choice that cannot be played (no layout, a layout that cannot be read, a device with
 // fewer channels than the layout has outputs, no device open, the device refusing) changes
 // nothing: what played before plays on, and problem() says why in plain words. No channel is ever
 // dropped: a layout plays on all its outputs or not at all. Message thread only: the decoder is
@@ -35,6 +53,8 @@ public:
     // The application's device, once it is open; until then a speaker choice is refused.
     void attachDevice(OutputDevice);
     bool hasDevice() const;
+    // The speakers' own JACK client; attached with the device.
+    void attachPorts(SpeakerPorts);
 
     // Walks the places now (a layout saved meanwhile shows up).
     std::vector<SpeakerLayout> layouts() const;
@@ -42,12 +62,23 @@ public:
     // True when it plays so now (also when it already did); false, and problem(), when not.
     bool apply(const OutputSettings&);
     bool speakersOn() const { return decoder != nullptr; }
+    // The speakers play on JACK ports of their own (not on the device's channels).
+    bool ownPorts() const { return speakersOn() && onOwnPorts; }
+    // Those ports, in the layout's order; empty unless ownPorts().
+    juce::StringArray portNames() const;
+    // The playback port each of them is linked to (empty: none); empty unless ownPorts().
+    const juce::StringArray& linkedPorts() const { return peers; }
+    // The graph's playback ports now; empty unless ownPorts().
+    juce::StringArray playbackPorts() const;
+    // Links port i to peers[i]; false, and problem(), unless ownPorts() and one peer per port.
+    bool routePorts(const juce::StringArray& peers);
     // The layout playing; empty on phones.
     const SpeakerLayout& playingLayout() const { return playing; }
     // Why the last apply was refused; empty after one that worked.
     const juce::String& problem() const { return lastProblem; }
-    // What plays now, one line: "Phones (binaural)" or "Speakers: Default 4.1, 5 outputs on
-    // channels 1-5 of the audio device".
+    // What plays now, one line: "Phones (binaural)", "Speakers: Default 4.1, 5 outputs on JACK ports
+    // main_sub to main_top_4, 5 linked" or "Speakers: Default 4.1, 5 outputs on channels 1-5 of the
+    // audio device (no JACK ports of their own: why)".
     juce::String summary() const;
     // For the transport: "PHONES" or "SPEAKERS".
     juce::String indicator() const;
@@ -58,12 +89,21 @@ public:
 private:
     bool refuse(const juce::String& why);
     bool usePhones();
-    bool useSpeakers(const juce::File& layout);
+    bool useSpeakers(const OutputSettings&);
+    bool playOnOwnPorts(std::shared_ptr<SpeakerDecoder>, const SpeakerLayout&, const juce::StringArray& saved);
+    bool playOnDevice(std::shared_ptr<SpeakerDecoder>, const SpeakerLayout&);
+    void install(std::shared_ptr<SpeakerDecoder>, const SpeakerLayout&);
+    void stopSpeakers();
+    bool hasPorts() const;
 
     SpatialPreview* preview;
     LayoutPlaces places;
     OutputDevice device;
+    SpeakerPorts ports;
     std::shared_ptr<SpeakerDecoder> decoder;
     SpeakerLayout playing;
+    bool onOwnPorts = false;
+    juce::StringArray peers;
+    juce::String portsProblem; // why the speakers are on the device and not on ports of their own
     juce::String lastProblem;
 };

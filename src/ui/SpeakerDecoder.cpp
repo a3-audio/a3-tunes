@@ -36,6 +36,8 @@ std::unique_ptr<SpeakerDecoder> SpeakerDecoder::load(const juce::File& directory
     }
     for (const auto& channel : a3::zoneChannels(design->layout))
         decoder->names.add(channel.name);
+    for (const auto& port : a3::zonePortNames(playedZone.toStdString(), design->layout))
+        decoder->ports.add(port);
     decoder->where = directory;
     return decoder;
 }

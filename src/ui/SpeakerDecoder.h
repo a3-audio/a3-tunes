@@ -30,7 +30,9 @@ public:
     int preparedBlockSize() const { return blockSize; }
 
     int outputs() const { return zone->ports(); }
-    juce::StringArray outputNames() const; // SUB, T1, T2 ... as a3-core names the ports
+    juce::StringArray outputNames() const; // SUB, T1, T2 ... as a3-core's streams name the outputs
+    // main_sub, main_top_1 ... as a3-core names its engine's ports (a3::zonePortNames), in the same order.
+    juce::StringArray portNames() const { return ports; }
     const juce::File& directory() const { return where; }
 
     // The 16-channel 3rd-order SN3D bus the next decode reads; the caller fills it, or encodeFront does.
@@ -47,7 +49,7 @@ private:
 
     std::unique_ptr<a3::ZoneDecoder> zone;
     std::unique_ptr<a3::IemNode> front;
-    juce::StringArray names;
+    juce::StringArray names, ports;
     juce::File where;
     juce::AudioBuffer<float> busBuffer;
     int blockSize = 0;

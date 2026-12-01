@@ -125,9 +125,13 @@ TEST(SpeakerDecoder, ItsOutputsAreTheZonesPortsInTheCoresOrderAndNames)
     ASSERT_NE(four, nullptr) << error;
     EXPECT_EQ(four->outputs(), 5);
     EXPECT_EQ(four->outputNames(), juce::StringArray({"SUB", "T1", "T2", "T3", "T4"}));
+    EXPECT_EQ(four->portNames(), juce::StringArray({"main_sub", "main_top_1", "main_top_2", "main_top_3", "main_top_4"}))
+        << "the speakers' JACK ports read like the Core's";
     const auto six = SpeakerDecoder::load(speakerfix::layoutFixture("booth-6.1"), error);
     ASSERT_NE(six, nullptr) << error;
     EXPECT_EQ(six->outputs(), 7);
+    EXPECT_EQ(six->portNames().size(), 7);
+    EXPECT_EQ(six->portNames()[6], "main_top_6");
 }
 
 TEST(SpeakerDecoder, ALayoutThatCannotBeReadIsRefusedByFile)

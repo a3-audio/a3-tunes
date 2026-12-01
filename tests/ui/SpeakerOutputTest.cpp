@@ -166,3 +166,152 @@ TEST_F(Output, AMachineWithoutLayoutsHasOnlyThePhones)
     EXPECT_TRUE(output.apply({}));
     EXPECT_TRUE(output.problem().isEmpty());
 }
+
+// ---- Tunes' own JACK ports (Plan 15.4c) -------------------------------------------------------
+
+namespace
+{
+const juce::StringArray defaultPorts{"main_sub", "main_top_1", "main_top_2", "main_top_3", "main_top_4"};
+const juce::StringArray boothPorts{"main_sub",   "main_top_1", "main_top_2", "main_top_3",
+                                   "main_top_4", "main_top_5", "main_top_6"};
+
+struct OwnPorts : Output
+{
+    speakerfix::FakePorts ports;
+
+    SpeakerOutput attached()
+    {
+        SpeakerOutput output(preview.get(), places);
+        output.attachDevice(device.hooks());
+        output.attachPorts(ports.hooks());
+        return output;
+    }
+};
+} // namespace
+
+// The speakers get ports of their own, named as the Core names a zone's, and by default each is
+// linked to the graph's playback port of the same number: outputs 1:1 onto the card. The device
+// is not asked for anything.
+TEST_F(OwnPorts, AreNamedAsTheCoresAndLinkTheFirstPlaybackPortsByDefault)
+{
+    auto output = attached();
+    int changes = 0;
+    output.onChange = [&] { ++changes; };
+    ASSERT_TRUE(output.apply(speakers(places.coreInstalled))) << output.problem();
+    EXPECT_TRUE(output.speakersOn());
+    EXPECT_TRUE(output.ownPorts());
+    ASSERT_EQ(ports.opened.size(), 1u);
+    EXPECT_EQ(ports.opened[0], defaultPorts);
+    EXPECT_EQ(output.portNames(), defaultPorts);
+    ASSERT_EQ(ports.links.size(), 1u);
+    EXPECT_EQ(ports.links[0], speakerfix::playbackPorts(1, 5));
+    EXPECT_EQ(output.linkedPorts(), speakerfix::playbackPorts(1, 5));
+    EXPECT_TRUE(device.opened.empty()) << "the device keeps its two channels for the phones";
+    EXPECT_EQ(preview->speakerOutputs(), 5);
+    EXPECT_EQ(output.summary(), "Speakers: Default 4.1, 5 outputs on JACK ports main_sub to main_top_4, 5 linked");
+    EXPECT_EQ(changes, 1);
+}
+
+TEST_F(OwnPorts, ASavedRoutingIsLinkedAsSaved)
+{
+    auto output = attached();
+    const juce::StringArray saved{"system:playback_8", "", "system:playback_2", "Other card:playback_FL", "system:playback_1"};
+    ASSERT_TRUE(output.apply({OutputKind::speakers, places.coreInstalled, saved})) << output.problem();
+    ASSERT_EQ(ports.links.size(), 1u);
+    EXPECT_EQ(ports.links[0], saved) << "a port not in the graph now is linked when it appears";
+    EXPECT_EQ(output.summary(), "Speakers: Default 4.1, 5 outputs on JACK ports main_sub to main_top_4, 4 linked");
+}
+
+// A routing saved for another layout (another count) is not this one's: the default, 1:1.
+TEST_F(OwnPorts, ARoutingOfAnotherCountIsTheDefault)
+{
+    auto output = attached();
+    ASSERT_TRUE(output.apply({OutputKind::speakers, places.coreInstalled, {"system:playback_8", "system:playback_7"}}));
+    EXPECT_EQ(ports.links.back(), speakerfix::playbackPorts(1, 5));
+}
+
+TEST_F(OwnPorts, OutputsBeyondThePlaybackPortsStayUnlinked)
+{
+    ports.playback = speakerfix::playbackPorts(1, 2);
+    auto output = attached();
+    ASSERT_TRUE(output.apply(speakers(places.coreInstalled)));
+    EXPECT_EQ(ports.links.back(), juce::StringArray({"system:playback_1", "system:playback_2", "", "", ""}));
+    EXPECT_EQ(output.summary(), "Speakers: Default 4.1, 5 outputs on JACK ports main_sub to main_top_4, 2 linked");
+}
+
+TEST_F(OwnPorts, ANewRoutingRelinksWithoutReopening)
+{
+    auto output = attached();
+    ASSERT_TRUE(output.apply(speakers(places.coreInstalled)));
+    const juce::StringArray chosen{"", "system:playback_3", "system:playback_4", "system:playback_5", "system:playback_6"};
+    EXPECT_TRUE(output.routePorts(chosen)) << output.problem();
+    EXPECT_EQ(ports.opened.size(), 1u);
+    EXPECT_EQ(ports.links.back(), chosen);
+    EXPECT_EQ(output.linkedPorts(), chosen);
+
+    EXPECT_FALSE(output.routePorts({"system:playback_1"}));
+    EXPECT_TRUE(output.problem().contains("5 outputs")) << output.problem();
+    EXPECT_EQ(output.linkedPorts(), chosen) << "a refused routing changes nothing";
+
+    // The same layout again with its routing: links, no reopen.
+    ASSERT_TRUE(output.apply({OutputKind::speakers, places.coreInstalled, speakerfix::playbackPorts(4, 5)}));
+    EXPECT_EQ(ports.opened.size(), 1u);
+    EXPECT_EQ(ports.links.back(), speakerfix::playbackPorts(4, 5));
+}
+
+TEST_F(OwnPorts, AnotherLayoutOpensItsOwnPorts)
+{
+    auto output = attached();
+    ASSERT_TRUE(output.apply(speakers(places.coreInstalled)));
+    ASSERT_TRUE(output.apply(speakers(places.tunes.getChildFile("booth")))) << output.problem();
+    ASSERT_EQ(ports.opened.size(), 2u);
+    EXPECT_EQ(ports.opened[1], boothPorts);
+    EXPECT_EQ(ports.links.back(), speakerfix::playbackPorts(1, 7));
+    EXPECT_EQ(preview->speakerOutputs(), 7);
+    EXPECT_EQ(ports.closed, 0) << "opened again with other ports, not closed in between";
+}
+
+TEST_F(OwnPorts, BackToThePhonesClosesThemAndLeavesTheDevice)
+{
+    auto output = attached();
+    ASSERT_TRUE(output.apply(speakers(places.coreInstalled)));
+    ASSERT_TRUE(output.apply({}));
+    EXPECT_FALSE(output.speakersOn());
+    EXPECT_FALSE(output.ownPorts());
+    EXPECT_EQ(ports.closed, 1);
+    EXPECT_TRUE(device.opened.empty()) << "the device never left the phones' two channels";
+    EXPECT_EQ(preview->speakerOutputs(), 0);
+    EXPECT_FALSE(output.routePorts(speakerfix::playbackPorts(1, 5)));
+}
+
+// No JACK client of its own (no server for it, a refused port): the speakers play on the device's
+// first channels as before, 1:1, and say why; the ports cannot be chosen then.
+TEST_F(OwnPorts, WithoutThemTheDevicesFirstChannelsPlay)
+{
+    ports.refusal = "No JACK server reachable";
+    auto output = attached();
+    ASSERT_TRUE(output.apply(speakers(places.coreInstalled))) << output.problem();
+    EXPECT_TRUE(output.speakersOn());
+    EXPECT_FALSE(output.ownPorts());
+    EXPECT_EQ(device.opened, std::vector<int>{5});
+    EXPECT_EQ(output.summary(), "Speakers: Default 4.1, 5 outputs on channels 1-5 of the audio device (no JACK ports "
+                                "of their own: No JACK server reachable)");
+    EXPECT_TRUE(output.portNames().isEmpty());
+    EXPECT_FALSE(output.routePorts(speakerfix::playbackPorts(1, 5)));
+    EXPECT_TRUE(output.problem().contains("no JACK ports of their own")) << output.problem();
+}
+
+// Speakers on their own ports, another layout whose ports cannot open, and a device too small for
+// it: the old client is gone, so the old layout cannot play on; the phones do, and it is said.
+TEST_F(OwnPorts, WhenNeitherPathTakesANewLayoutThePhonesPlay)
+{
+    auto output = attached();
+    ASSERT_TRUE(output.apply(speakers(places.coreInstalled)));
+    ports.refusal = "Cannot register the JACK port: main_top_6";
+    device.channels = 2;
+    EXPECT_FALSE(output.apply(speakers(places.tunes.getChildFile("booth"))));
+    EXPECT_FALSE(output.speakersOn());
+    EXPECT_EQ(preview->speakerOutputs(), 0);
+    EXPECT_TRUE(output.problem().endsWith("Still playing on the phones.")) << output.problem();
+    EXPECT_TRUE(output.problem().contains("main_top_6")) << output.problem();
+}

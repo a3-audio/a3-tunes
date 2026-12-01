@@ -69,7 +69,8 @@ class WaveformStrip;
 // transport and Ctrl+, open the Settings window (non-modal, one); the preview keys start as the
 // settings say. The audio device is the
 // application's: it plays session().engine(), and once it is open (attachOutputDevice) the saved
-// output is played: the phones, or the speakers of a layout (SpeakerOutput); one that cannot be
+// output is played: the phones, or the speakers of a layout (SpeakerOutput) on JACK ports of their
+// own (JackSpeakers) or, without them, on the device's first channels; one that cannot be
 // played leaves the phones on and the status line says why. The transport shows which. The window is not on the desktop until shown, so a
 // test can build and paint it without an X window (a test runner has no JUCEApplication, hence no
 // forgiving X error handler, and a window destroyed right after mapping trips Xlib's).
@@ -143,8 +144,9 @@ public:
     // Its panel; null until first opened.
     SettingsPanel* settingsPanel();
 
-    // The application's audio device, once it is open: the saved output is applied now.
-    void attachOutputDevice(OutputDevice);
+    // The application's audio device, once it is open, and the speakers' own JACK client (none: the
+    // speakers play on the device's first channels): the saved output is applied now.
+    void attachOutputDevice(OutputDevice, SpeakerPorts = {});
     // Phones or speakers.
     SpeakerOutput& output();
 

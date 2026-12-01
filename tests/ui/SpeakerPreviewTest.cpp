@@ -4,6 +4,7 @@
 // (SpeakerDecoder) onto the output's first channels; the original and 3D off as the stereo sum
 // encoded at the front through the same decoder. Offline: the test calls the engine's block itself,
 // as the JACK callback would, on an 8-channel output.
+#include "ui/JackSpeakers.h"
 #include "ui/PlaybackEngine.h"
 #include "ui/SpatialPreview.h"
 #include "ui/SpeakerDecoder.h"
@@ -12,6 +13,7 @@
 
 #include <EventDocument.h>
 #include <EventPublisher.h>
+#include <a3-links/PortRenderer.h>
 
 #include <gtest/gtest.h>
 
@@ -287,4 +289,45 @@ TEST_F(SpeakerPreview, NoAllocationOnTheSpeakerPath)
     EXPECT_EQ(alloccount::allocations.load(), 0) << "the original through the front encoder";
     EXPECT_EQ(alloccount::deallocations.load(), 0);
     EXPECT_EQ(preview->speakerOutputs(), 7);
+}
+
+// The speakers' own JACK client plays the engine through a3-library's PortRenderer (its process
+// step) and the message-thread-only prepare: no allocation there either, also for a block larger
+// than the engine was prepared for (the server's block grew; the engine plays it in pieces).
+TEST_F(SpeakerPreview, NoAllocationOnTheSpeakersOwnPorts)
+{
+    const juce::int64 frames = 10 * rate;
+    std::vector<std::shared_ptr<const TrackAudio>> stems{noiseTrack(frames, 21, false), noiseTrack(frames, 22, true),
+                                                         noiseTrack(frames, 23, false), noiseTrack(frames, 24, true)};
+    EventDocument document({setpos(0, 0.0, {{4.0, 170.0, 30.0}}), setpos(1, 90.0), setpos(2, -120.0), setpos(3, 45.0)});
+    EventPublisher publisher(document, preview->sinks());
+    preview->setSpeakers(loadLayout("default-4.1"));
+    play(stems, SourceKind::stems);
+
+    constexpr int ports = 5, jackBlock = 4 * blockSize;
+    PreparedOnMessageThread source(engine);
+    a3::links::PortRenderer renderer;
+    renderer.prepare(ports, jackBlock);
+    Channels out((size_t)ports, std::vector<float>((size_t)jackBlock));
+    std::vector<float*> destinations;
+    for (auto& port : out)
+        destinations.push_back(port.data());
+    for (int b = 0; b < 4; ++b) // the nodes' first blocks after prepare, outside the count
+        renderer.render(source, destinations.data(), blockSize);
+
+    double heard = 0.0;
+    {
+        const alloccount::Scope counting;
+        for (int b = 0; b < blocksPerSecond / 2; ++b)
+        {
+            renderer.render(source, destinations.data(), b % 2 == 0 ? blockSize : jackBlock);
+            if (b == blocksPerSecond / 4)
+                engine.setPreviewOn(false);
+        }
+    }
+    EXPECT_EQ(alloccount::allocations.load(), 0);
+    EXPECT_EQ(alloccount::deallocations.load(), 0);
+    for (const auto& port : out)
+        heard += energy(port);
+    EXPECT_GT(heard, 0.0) << "the ports got the speakers' feeds";
 }

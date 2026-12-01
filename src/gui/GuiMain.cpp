@@ -5,9 +5,13 @@
 // --smoke paints the window once and quits; --screenshot waits until the library scan and the open
 // are done, writes the window's content and quits (0 when it painted, 2 otherwise). Neither opens
 // the audio device. The status line is also written to stdout. Speakers (Settings, OUTPUT) play on
-// the device's first channels: as many as the layout has outputs, never fewer.
+// JACK ports of their own, client "A3 Tunes", ports named as the Core names a zone's (main_sub,
+// main_top_1, ...), linked to the chosen playback ports; the engine leaves the device for them and
+// comes back with the phones. Where that client cannot open, the speakers play on the device's
+// first channels: as many as the layout has outputs, never fewer.
 #include "ui/EditorSession.h"
 #include "ui/GuiOptions.h"
+#include "ui/JackSpeakers.h"
 #include "ui/LibraryIndex.h"
 #include "ui/MainWindow.h"
 
@@ -74,6 +78,7 @@ public:
     void shutdown() override
     {
         stopTimer();
+        speakers.reset(); // its client plays the window's engine
         devices.removeAudioCallback(&player);
         player.setSource(nullptr);
         devices.closeAudioDevice();
@@ -82,6 +87,7 @@ public:
 
 private:
     std::unique_ptr<MainWindow> window;
+    std::unique_ptr<JackSpeakers> speakers;
     juce::AudioDeviceManager devices;
     juce::AudioSourcePlayer player;
     juce::File screenshot;
@@ -99,7 +105,14 @@ private:
         window->showStatus("Audio: JACK, " + device->getName() + ", " + juce::String(device->getCurrentSampleRate(), 0) + " Hz");
         player.setSource(&window->session().engine());
         devices.addAudioCallback(&player);
-        window->attachOutputDevice({[this] { return outputChannels(); }, [this](int count) { return useFirstOutputs(count); }});
+        speakers = std::make_unique<JackSpeakers>(window->session().engine(), [this](bool onDevice) {
+            if (onDevice)
+                devices.addAudioCallback(&player);
+            else
+                devices.removeAudioCallback(&player);
+        });
+        window->attachOutputDevice({[this] { return outputChannels(); }, [this](int count) { return useFirstOutputs(count); }},
+                                   speakers->hooks());
     }
 
     // The channels the device can open: JUCE's JACK device has as many as the client it is

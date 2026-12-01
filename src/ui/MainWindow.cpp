@@ -456,6 +456,7 @@ public:
             settingsWindow->centreAroundComponent(&owner, settingsWindow->getWidth(), settingsWindow->getHeight());
         }
         settingsWindow->panel().refreshTokenStatus();
+        settingsWindow->panel().refreshOutput();
         if (owner.isOnDesktop())
         {
             settingsWindow->addToDesktop();
@@ -466,9 +467,10 @@ public:
 
     // The device is open: the saved output plays now, or the phones stay and the status line says why
     // (the file keeps the choice: on another card it may play).
-    void attachOutputDevice(OutputDevice device)
+    void attachOutputDevice(OutputDevice device, SpeakerPorts ports)
     {
         output->attachDevice(std::move(device));
+        output->attachPorts(std::move(ports));
         if (!output->apply(store.get().output))
             showProblem(output->problem());
         showOutput();
@@ -1179,9 +1181,9 @@ void MainWindow::openSettings()
     content->openSettings();
 }
 
-void MainWindow::attachOutputDevice(OutputDevice device)
+void MainWindow::attachOutputDevice(OutputDevice device, SpeakerPorts ports)
 {
-    content->attachOutputDevice(std::move(device));
+    content->attachOutputDevice(std::move(device), std::move(ports));
 }
 
 SpeakerOutput& MainWindow::output()
