@@ -342,18 +342,19 @@ Known limits of this version:
 
 Needs JUCE 9 at `~/local/juce` (or `CMAKE_PREFIX_PATH`), the FFmpeg development libraries
 (libavformat, libavcodec, libavutil, libswresample), GoogleTest and the submodules. The GUI also needs
-Rubber Band (`librubberband-dev`, pkg-config `rubberband`: the decks' key lock) and the deck engine
-`a3-deck`: for now the `deck/` folder of an a3-stemdeck checkout that has it (branch
-`refactor/deck-engine-library` until it is merged), named by `A3TUNES_DECK_DIR`, until a3-deck is a
-repository of its own and a submodule here.
+Rubber Band (`librubberband-dev`, pkg-config `rubberband`: the decks' key lock), the deck engine
+[a3-deck](https://github.com/a3-audio/a3-deck) (the submodule `third_party/a3-deck`) and a3-library's
+IEM submodule (the 3D preview).
 
 ```sh
-git submodule update --init third_party/a3-mkv-format third_party/a3-analysis   # not --recursive
+git submodule update --init third_party/a3-mkv-format third_party/a3-analysis third_party/a3-deck   # not --recursive
 git -C third_party/a3-analysis submodule update --init third_party/a3-library    # its gain laws
-A3TUNES_DECK_DIR=~/a3-system/a3-stemdeck/deck JOBS=2 ./test.sh   # builds the tests in build/, then runs them
+git -C third_party/a3-analysis/third_party/a3-library submodule update --init third_party/IEMPluginSuite   # the GUI
+JOBS=2 ./test.sh   # builds the tests in build/, then runs them
 ```
 
-`test.sh` passes `A3TUNES_DECK_DIR` to CMake when it is set; a configured build keeps it. Some GUI tests
+`A3TUNES_DECK_DIR` names another checkout of a3-deck than the submodule (for work on the engine);
+`test.sh` passes it to CMake when it is set, and a configured build keeps it. Some GUI tests
 run only when asked: `A3TUNES_TEST_PICTURES=<folder>` writes pictures of the pages, and with
 `A3TUNES_TEST_SET_A`/`_B` (copies of real sets) also prints the memory with two decks loaded and the
 CPU of a deck's analysis; `A3TUNES_TEST_SAVE_SET` (a copy, which the test rewrites) saves a real set

@@ -76,13 +76,14 @@ set(A3_ANALYSIS_JUCE_TARGET a3tunes-juce)
 add_subdirectory(third_party/a3-analysis a3-analysis EXCLUDE_FROM_ALL)
 
 # The GUI plays through two decks of the deck engine a3-deck (StemDeck's player, key lock, spatial
-# ports and host as a library): for now the deck/ folder of an a3-stemdeck checkout, until a3-deck
-# is a repository of its own and a submodule here. It needs a3-library's a3-spatial and a3-analysis
-# (added above, on our JUCE) and Rubber Band (pkg-config rubberband) for the key lock.
+# ports and host as a library), the submodule third_party/a3-deck; A3TUNES_DECK_DIR names another
+# checkout of it. It needs a3-library's a3-spatial and a3-analysis (added above, on our JUCE) and
+# Rubber Band (pkg-config rubberband, librubberband-dev) for the key lock.
 if(A3TUNES_GUI)
-    set(A3TUNES_DECK_DIR "" CACHE PATH "The deck engine a3-deck: the deck/ folder of an a3-stemdeck checkout")
+    set(A3TUNES_DECK_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/a3-deck
+        CACHE PATH "The deck engine a3-deck (default: the submodule third_party/a3-deck)")
     if(NOT EXISTS ${A3TUNES_DECK_DIR}/CMakeLists.txt OR NOT EXISTS ${A3TUNES_DECK_DIR}/DeckHost.h)
-        message(FATAL_ERROR "A3TUNES_DECK_DIR must name the deck/ folder of an a3-stemdeck checkout (the deck engine a3-deck); it is '${A3TUNES_DECK_DIR}'")
+        message(FATAL_ERROR "The deck engine a3-deck is not at '${A3TUNES_DECK_DIR}': git submodule update --init third_party/a3-deck")
     endif()
     set(A3_DECK_JUCE_TARGET a3tunes-juce)
     add_subdirectory(${A3TUNES_DECK_DIR} a3-deck EXCLUDE_FROM_ALL)

@@ -17,7 +17,8 @@ GUI_RUNNER="$BUILD/a3tunes-gui-tests"
 echo "=== packaging/stage ==="
 "$HERE/tests/packaging/test_stage.sh"
 
-# A3TUNES_DECK_DIR: the deck engine's folder (CMakeLists.txt); once given, the build keeps it.
+# A3TUNES_DECK_DIR: another checkout of the deck engine than the submodule third_party/a3-deck;
+# once given, the build keeps it.
 cmake -S "$HERE" -B "$BUILD" \
     -DCMAKE_PREFIX_PATH="${CMAKE_PREFIX_PATH:-$HOME/local/juce}" \
     ${A3TUNES_DECK_DIR:+-DA3TUNES_DECK_DIR="$A3TUNES_DECK_DIR"}

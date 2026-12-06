@@ -110,6 +110,19 @@ test_desktop_entry_starts_the_gui() {
     fi
 }
 
+test_the_deck_engine_is_a_submodule() {
+    # The package builder exports the tree with its submodules and configures it without options,
+    # so the GUI's deck engine must be the submodule, not a folder named from outside.
+    local entry
+    entry="$(git -C "$SRC" config --file "$SRC/.gitmodules" --get submodule.third_party/a3-deck.url || true)"
+    [[ "$entry" == https://github.com/a3-audio/a3-deck ]] &&
+        pass ".gitmodules names third_party/a3-deck at https://github.com/a3-audio/a3-deck" ||
+        fail ".gitmodules names third_party/a3-deck at '$entry'"
+    grep -q '^    set(A3TUNES_DECK_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/a3-deck$' "$SRC/CMakeLists.txt" &&
+        pass "CMakeLists.txt takes the deck engine from third_party/a3-deck by default" ||
+        fail "CMakeLists.txt does not default A3TUNES_DECK_DIR to third_party/a3-deck"
+}
+
 expect_usage_error() {
     local description=$1
     shift
@@ -134,6 +147,7 @@ test_maintainer_scripts_exist_and_run
 test_copyright_names_the_licenses
 test_desktop_entry_starts_the_gui
 test_stage_refuses_unknown_arguments
+test_the_deck_engine_is_a_submodule
 
 if [[ $failures -ne 0 ]]; then
     echo "test_stage.sh: $failures failed" >&2
