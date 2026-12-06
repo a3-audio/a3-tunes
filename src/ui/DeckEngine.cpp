@@ -222,10 +222,27 @@ EventPublisher::Sinks sinksFor(DeckMotion& motion)
     return sinks;
 }
 
-void publishInto(DeckHost& host, EventPublisher& publisher)
+namespace
+{
+void asTheDecksTrack(DeckHost& host, const std::function<void()>& publish)
 {
     auto& motion = host.spatialPorts().motion();
     motion.newTrack();
-    publisher.publish();
+    publish();
     motion.trackReady((std::uint32_t)host.player().handovers());
+}
+} // namespace
+
+std::unique_ptr<EventPublisher> publisherFor(DeckHost& host, EventDocument& document)
+{
+    std::unique_ptr<EventPublisher> publisher;
+    asTheDecksTrack(host, [&] {
+        publisher = std::make_unique<EventPublisher>(document, sinksFor(host.spatialPorts().motion()));
+    });
+    return publisher;
+}
+
+void republishInto(DeckHost& host, EventPublisher& publisher)
+{
+    asTheDecksTrack(host, [&publisher] { publisher.publish(); });
 }

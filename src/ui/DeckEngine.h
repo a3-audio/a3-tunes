@@ -104,4 +104,7 @@ private:
 EventPublisher::Sinks sinksFor(DeckMotion&);
 // The editor's document into the deck as its track's events, so none of the last ones fires on it:
 // the motion's new track, the publish, then the track the player holds (DeckMotion::trackReady).
-void publishInto(DeckHost&, EventPublisher&);
+// A publisher made for the deck (its first publish so wrapped), and a publish again after the deck
+// took its own events with a reload.
+std::unique_ptr<EventPublisher> publisherFor(DeckHost&, EventDocument&);
+void republishInto(DeckHost&, EventPublisher&);

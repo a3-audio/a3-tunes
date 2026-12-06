@@ -74,7 +74,7 @@ class WaveformStrip;
 // rescans on a worker thread and writes the index back (never an .a3mkv). Settings... on the
 // transport and Ctrl+, open the Settings window (non-modal, one); the preview keys start as the
 // settings say. The audio device is the
-// application's: it plays session().engine(), and once it is open (attachOutputDevice) the saved
+// application's: it plays session().decks(), and once it is open (attachOutputDevice) the saved
 // output is played: the phones, or the speakers of a layout (SpeakerOutput) on JACK ports of their
 // own (JackSpeakers) or, without them, on the device's first channels; one that cannot be
 // played leaves the phones on and the status line says why. The transport shows which. The window is not on the desktop until shown, so a

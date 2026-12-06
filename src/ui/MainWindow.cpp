@@ -3,6 +3,7 @@
 #include "MainWindow.h"
 
 #include "DropDecision.h"
+#include "DeckEngine.h"
 #include "EditorSession.h"
 #include "EventDocument.h"
 #include "EditorStyleFromPalette.h"
@@ -38,6 +39,7 @@ constexpr int refreshHz = 30;
 constexpr float laneHeightShare = 0.5f;    // of what the bars leave: the sphere and the strip; the panel below
 constexpr float sphereWidthShare = 0.3f;   // of the page at most; else as wide as the strip is tall
 constexpr float lineHeightPerFont = 1.7f;  // of the default font's height
+const char* const deckAnalysisCacheName = "deck-analysis-cache.xml"; // the decks' grids and sections
 constexpr float tabLines = 2.1f;           // the tab row, in line heights
 constexpr float pageGapLines = 0.3f;       // between the sphere, the strip and the panel
 constexpr float transportLines = 2.2f;     // in line heights
@@ -66,9 +68,10 @@ class MainWindow::Content : public juce::Component, public juce::FileDragAndDrop
 public:
     Content(MainWindow& owner, const juce::File& libraryRoot, const juce::File& indexFile, SettingsPlace place)
         : owner(owner), indexFile(indexFile), store(place.folder == juce::File() ? juce::File() : settingsFileIn(place.folder)),
-          tokenPlace(std::move(place.token)), workRoot(place.workRoot)
+          tokenPlace(std::move(place.token)), workRoot(place.workRoot),
+          session(place.folder == juce::File() ? juce::File() : place.folder.getChildFile(deckAnalysisCacheName))
     {
-        output = std::make_unique<SpeakerOutput>(session.preview(), place.layouts);
+        output = std::make_unique<SpeakerOutput>(&session.decks(), place.layouts);
         output->onChange = [this] { showOutput(); };
         setWantsKeyboardFocus(true);
         addAndMakeVisible(tabBar);
@@ -86,8 +89,8 @@ public:
         addAndMakeVisible(problem);
         wire();
         showPage();
-        if (session.preview() == nullptr)
-            showProblem("3D preview unavailable, the stems play as a plain sum: " + session.previewProblem(), true);
+        if (session.decks().spatialProblem().isNotEmpty())
+            showProblem("3D preview unavailable, the stems play as a plain sum: " + session.decks().spatialProblem(), true);
 
         if (store.problem().isNotEmpty())
             showProblem(store.problem());
@@ -254,15 +257,9 @@ public:
         transport.setFoldShown(track.sidecar.state == RigSidecar::State::applied);
         showProblem({});
         document = std::make_unique<EventDocument>(track.events);
-        // Every edit, undo and redo of the document reaches the 3D preview (a REC gesture at the timer).
-        // The new track's lists go out between newTrack and trackReady, so none of the last track's
-        // shots fires on this one.
-        if (auto* preview = session.preview())
-        {
-            preview->newTrack();
-            publisher = std::make_unique<EventPublisher>(*document, preview->sinks());
-            preview->trackReady();
-        }
+        // Every edit, undo and redo of the document reaches the deck's one-shot engine (a REC gesture
+        // at the timer), as the track's events: none of the last track's shots fires on this one.
+        publisher = publisherFor(session.transport().deck(), *document);
         rec = std::make_unique<SphereRec>(*document);
         rec->setSnap(panel.snapDivision());
         stemCount = track.stemCount();
@@ -320,7 +317,7 @@ public:
 
     void refreshTransport()
     {
-        auto& engine = session.engine();
+        auto& engine = session.transport();
         const auto track = session.track();
         const auto seconds = (double)engine.positionFrames() / editorSampleRate;
         const auto length = track != nullptr && track->open.layout.sampleRate > 0
@@ -341,9 +338,7 @@ public:
         refreshEditor();
         transport.setPosition(seconds, length, track != nullptr ? barBeatText(track->open.data, seconds) : "-");
         transport.setPlaying(engine.playing());
-        engine.releaseRetired();
-        if (auto* preview = session.preview())
-            preview->releaseRetired();
+        session.decks().releaseRetired();
         if (separation.busy())
             refreshBar(); // the elapsed time
     }
@@ -729,15 +724,16 @@ private:
         host.motion = [this]() -> DeckMotion* {
             if (readOnly())
                 return nullptr;
-            auto* preview = session.preview();
-            return preview != nullptr ? &preview->motion() : nullptr;
+            if (session.decks().spatialProblem().isNotEmpty())
+                return nullptr;
+            return &session.transport().deck().spatialPorts().motion();
         };
         host.document = [this] { return readOnly() ? nullptr : document.get(); };
         host.stem = [this] { return panel.selectedStem(); };
-        host.playing = [this] { return session.engine().playing(); };
+        host.playing = [this] { return session.transport().playing(); };
         host.beatNow = [this] {
             const auto track = session.track();
-            const auto seconds = (double)session.engine().positionFrames() / editorSampleRate;
+            const auto seconds = (double)session.transport().positionFrames() / editorSampleRate;
             const auto beat = track != nullptr ? secondsToBeat(track->open.data, seconds) : std::nullopt;
             return beat.value_or(std::numeric_limits<double>::quiet_NaN());
         };
@@ -771,13 +767,12 @@ private:
         transport.onFold = [this] { foldSidecar(); };
         transport.onSettings = [this] { openSettings(); };
         transport.onPreview = [this](bool on) {
-            session.engine().setPreviewOn(on);
+            session.transport().setPreviewOn(on);
             showStatus(on ? "3D preview on: the stems binaurally, where the events place them"
                           : "3D preview off: the stems as a plain stereo sum");
         };
         transport.onPreviewMode = [this](PreviewMode mode) {
-            if (auto* preview = session.preview())
-                preview->setMode(mode);
+            session.decks().setEnvelopeHeld(mode == PreviewMode::full);
             showStatus(mode == PreviewMode::deck
                            ? "3D preview DECK: as StemDeck plays it, a stem rests in the bed and a shot lifts it"
                            : "3D preview FULL: every stem 3D where the events place it, shots move it");
@@ -791,10 +786,15 @@ private:
         shots.onStemKey = [this](int stem) { panel.chooseStem(stem); };
         strip.onSelectStem = [this](int stem) { panel.chooseStem(stem); };
         strip.onSeek = [this](double seconds) {
-            session.engine().seekFrames((juce::int64)(seconds * editorSampleRate));
+            session.transport().seekFrames((juce::int64)(seconds * editorSampleRate));
             refreshTransport();
         };
         session.onProgress = [this](const juce::String& text) { showStatus(text); };
+        // A mode switch reloads the deck, which takes its own events with the set: the edited ones go again.
+        session.onDeckReloaded = [this](int deck) {
+            if (publisher != nullptr && deck == session.transport().selected())
+                republishInto(session.decks().deck(deck), *publisher);
+        };
         strip.onSelectEvent = [this](int index) {
             if (document == nullptr)
                 return;
@@ -883,7 +883,7 @@ private:
             return;
         const auto beat = playheadBeat.value_or(std::numeric_limits<double>::quiet_NaN());
         if (step == EventPanel::Gesture::begin)
-            rec->press(target, value, beat, session.engine().playing(), panel.shownStem());
+            rec->press(target, value, beat, session.transport().playing(), panel.shownStem());
         else if (step == EventPanel::Gesture::move)
             rec->move(value, beat);
         else
@@ -904,7 +904,7 @@ private:
 
     void togglePlay()
     {
-        auto& engine = session.engine();
+        auto& engine = session.transport();
         if (session.track() == nullptr)
             return;
         if (engine.playing())
@@ -928,7 +928,7 @@ private:
                 transport.setMode(session.mode());
                 return showProblem("The " + modeName(session.mode()) + " stay: " + error);
             }
-            transport.setPreviewEnabled(session.engine().previewApplies());
+            transport.setPreviewEnabled(session.transport().previewApplies());
             showStatus("Playing the " + modeName(session.playingMode()));
         });
     }
@@ -964,10 +964,9 @@ private:
     void applyPreviewDefaults()
     {
         const auto& settings = store.get();
-        session.engine().setPreviewOn(settings.previewOn);
+        session.transport().setPreviewOn(settings.previewOn);
         transport.setPreviewOn(settings.previewOn);
-        if (auto* preview = session.preview())
-            preview->setMode(settings.previewMode);
+        session.decks().setEnvelopeHeld(settings.previewMode == PreviewMode::full);
         transport.setPreviewMode(settings.previewMode);
     }
 

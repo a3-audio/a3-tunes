@@ -6,9 +6,9 @@
 // rendering blocks as the JACK callback would.
 #include "ui/EditorSession.h"
 #include "ui/MainWindow.h"
-#include "ui/PlaybackEngine.h"
 #include "ui/ShotKeys.h"
-#include "ui/SpatialPreview.h"
+#include "ui/DeckEngine.h"
+#include "DeckPlay.h"
 #include "ui/TransportBar.h"
 #include "ui/WaveformStrip.h"
 #include "MessagePump.h"
@@ -180,17 +180,18 @@ struct WindowKeys : ::testing::Test
         window->openFile(file);
         ASSERT_TRUE(uitest::pumpUntil([&] { return window->session().track() != nullptr && !window->session().loading(); }))
             << window->status();
-        ASSERT_NE(engine().preview(), nullptr) << window->status();
-        engine().prepareToPlay(blockSize, rate);
+        ASSERT_EQ(window->session().decks().spatialProblem(), juce::String()) << window->status();
+        deckplay::prepare(window->session(), blockSize);
+        ASSERT_TRUE(deckplay::ready(window->session()));
     }
 
-    PlaybackEngine& engine() { return window->session().engine(); }
-    DeckMotion& motion() { return engine().preview()->motion(); }
+    DeckTransport& engine() { return window->session().transport(); }
+    DeckMotion& motion() { return engine().deck().spatialPorts().motion(); }
     EventDocument& document() { return *window->document(); }
 
     static juce::int64 frameOfBeat(double beat) { return (juce::int64)std::llround((0.5 + beat / 2.0) * rate); }
 
-    void block() { engine().getNextAudioBlock(juce::AudioSourceChannelInfo(buffer)); }
+    void block() { window->session().decks().getNextAudioBlock(juce::AudioSourceChannelInfo(buffer)); }
 
     // Plays from where the playhead is until it reaches `beat`; `afterBlock` after each block.
     void playTo(double beat, const std::function<void()>& afterBlock = {})
