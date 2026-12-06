@@ -75,6 +75,19 @@ set(A3_ANALYSIS_GUI ${A3TUNES_GUI})
 set(A3_ANALYSIS_JUCE_TARGET a3tunes-juce)
 add_subdirectory(third_party/a3-analysis a3-analysis EXCLUDE_FROM_ALL)
 
+# The GUI plays through two decks of the deck engine a3-deck (StemDeck's player, key lock, spatial
+# ports and host as a library): for now the deck/ folder of an a3-stemdeck checkout, until a3-deck
+# is a repository of its own and a submodule here. It needs a3-library's a3-spatial and a3-analysis
+# (added above, on our JUCE) and Rubber Band (pkg-config rubberband) for the key lock.
+if(A3TUNES_GUI)
+    set(A3TUNES_DECK_DIR "" CACHE PATH "The deck engine a3-deck: the deck/ folder of an a3-stemdeck checkout")
+    if(NOT EXISTS ${A3TUNES_DECK_DIR}/CMakeLists.txt OR NOT EXISTS ${A3TUNES_DECK_DIR}/DeckHost.h)
+        message(FATAL_ERROR "A3TUNES_DECK_DIR must name the deck/ folder of an a3-stemdeck checkout (the deck engine a3-deck); it is '${A3TUNES_DECK_DIR}'")
+    endif()
+    set(A3_DECK_JUCE_TARGET a3tunes-juce)
+    add_subdirectory(${A3TUNES_DECK_DIR} a3-deck EXCLUDE_FROM_ALL)
+endif()
+
 # Waveform peaks from audio files and from an .a3mkv's own tracks: read-only, shared by the CLI and
 # the GUI, so the GUI computes a missing waveform with add-waveform's code and links no writer.
 add_library(a3tunes-waveform STATIC src/InputAudio.cpp src/WaveformPeaks.cpp src/A3mkvWaveform.cpp)
@@ -151,7 +164,7 @@ if(A3TUNES_GUI)
     # a3tunes-core: prepare's limits (DroppedFile), the token's store and the model sets (Settings);
     # through it libcurl, which the GUI's separation (13.6h, 15.3) talks over.
     target_link_libraries(a3tunes-ui PUBLIC a3tunes-juce a3tunes-waveform a3tunes-core a3tunes-tabs a3-analysis a3-analysis-ui
-        a3t-read a3t a3-spatial-view a3-spatial a3-jack-output)
+        a3t-read a3t a3-spatial-view a3-spatial a3-jack-output a3-deck)
 
     add_executable(a3tunes-gui src/gui/GuiMain.cpp)
     target_link_libraries(a3tunes-gui PRIVATE a3tunes-ui)
@@ -172,7 +185,7 @@ if(A3TUNES_GUI)
         tests/ui/GuiSeparationTest.cpp tests/SimSeparationService.cpp tests/FakeSeparationServer.cpp
         tests/ui/SpeakerLayoutsTest.cpp tests/ui/SpeakerDecoderTest.cpp tests/ui/SpeakerPreviewTest.cpp
         tests/ui/SpeakerOutputTest.cpp tests/ui/JackSpeakersTest.cpp tests/ui/LayoutEditorTest.cpp
-        tests/ui/TabBarTest.cpp)
+        tests/ui/TabBarTest.cpp tests/ui/DeckLinkTest.cpp)
     # PrivateJackServer.h (a private jackd for the JACK client's tests) from a3-library's tests, last,
     # so none of its other headers stands in for one of ours.
     target_include_directories(a3tunes-gui-tests PRIVATE tests/ui tests)
