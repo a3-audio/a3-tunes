@@ -151,7 +151,7 @@ if(A3TUNES_GUI)
         src/ui/Settings.cpp src/ui/SettingsWindow.cpp src/ui/SeparationSettings.cpp src/ui/DropDecision.cpp
         src/ui/OriginalOnlyBar.cpp src/ui/LibraryPlacement.cpp src/ui/SeparationQueue.cpp
         src/ui/SpeakerLayouts.cpp src/ui/SpeakerDecoder.cpp src/ui/SpeakerOutput.cpp src/ui/JackSpeakers.cpp
-        src/ui/LayoutEditor.cpp src/ui/TabBar.cpp)
+        src/ui/LayoutEditor.cpp src/ui/TabBar.cpp src/ui/DeckSets.cpp src/ui/DeckEngine.cpp)
     target_include_directories(a3tunes-ui PUBLIC src)
     # a3-analysis: the event editing core (EventDocument, PathRecorder, SphereRec) and the editor's panel
     # (a3-analysis-ui); a3t: the writer, for saving the events (SaveEvents); a3-library: the sphere views
@@ -185,7 +185,7 @@ if(A3TUNES_GUI)
         tests/ui/GuiSeparationTest.cpp tests/SimSeparationService.cpp tests/FakeSeparationServer.cpp
         tests/ui/SpeakerLayoutsTest.cpp tests/ui/SpeakerDecoderTest.cpp tests/ui/SpeakerPreviewTest.cpp
         tests/ui/SpeakerOutputTest.cpp tests/ui/JackSpeakersTest.cpp tests/ui/LayoutEditorTest.cpp
-        tests/ui/TabBarTest.cpp tests/ui/DeckLinkTest.cpp)
+        tests/ui/TabBarTest.cpp tests/ui/DeckLinkTest.cpp tests/ui/DeckSetsTest.cpp tests/ui/DeckEngineTest.cpp)
     # PrivateJackServer.h (a private jackd for the JACK client's tests) from a3-library's tests, last,
     # so none of its other headers stands in for one of ours.
     target_include_directories(a3tunes-gui-tests PRIVATE tests/ui tests)

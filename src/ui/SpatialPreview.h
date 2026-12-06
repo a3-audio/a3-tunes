@@ -3,6 +3,7 @@
 #pragma once
 
 #include "PreviewMode.h"
+#include "SpeakerSink.h"
 
 #include <A3tAdapter.h>
 #include <CachedGrid.h>
@@ -37,7 +38,7 @@
 // stand() are the audio thread's and neither allocates nor locks.
 class SpeakerDecoder;
 
-class SpatialPreview
+class SpatialPreview : public SpeakerSink
 {
 public:
     static constexpr int stems = spatial::stemsPerDeck;
@@ -64,7 +65,7 @@ public:
 
     // Message thread. Null, with `error` set, when IEM refuses a node.
     static std::unique_ptr<SpatialPreview> create(juce::String& error);
-    ~SpatialPreview();
+    ~SpatialPreview() override;
 
     // Message thread: what EventPublisher hands over after every change of the document (its sinks).
     void setShots(const std::vector<stemevents::Event>&);
@@ -89,9 +90,9 @@ public:
     // Message thread. Speakers instead of the phones (null: back to the phones): the decoder is
     // prepared here at the preview's rate and block (it allocates) and handed to the audio thread
     // without a lock; the one it replaces is kept until releaseRetired, so it is never freed there.
-    void setSpeakers(std::shared_ptr<SpeakerDecoder>);
+    void setSpeakers(std::shared_ptr<SpeakerDecoder>) override;
     // The outputs the speakers play on now; 0 on the phones. Any thread.
-    int speakerOutputs() const;
+    int speakerOutputs() const override;
     // Message thread: frees the replaced decoders the audio thread no longer holds.
     void releaseRetired();
 

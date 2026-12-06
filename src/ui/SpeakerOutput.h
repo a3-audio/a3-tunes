@@ -8,7 +8,7 @@
 #include <functional>
 #include <memory>
 
-class SpatialPreview;
+class SpeakerSink;
 class SpeakerDecoder;
 
 // The audio device as the output choice sees it.
@@ -42,12 +42,12 @@ struct SpeakerPorts
 // fewer channels than the layout has outputs, no device open, the device refusing) changes
 // nothing: what played before plays on, and problem() says why in plain words. No channel is ever
 // dropped: a layout plays on all its outputs or not at all. Message thread only: the decoder is
-// built and prepared here and handed to the preview (SpatialPreview::setSpeakers).
+// built and prepared here and handed to the preview (SpeakerSink::setSpeakers: the decks, or the old preview).
 class SpeakerOutput
 {
 public:
     // `preview` null (IEM refused it): only the phones' plain sum exists, speakers are unavailable.
-    SpeakerOutput(SpatialPreview*, LayoutPlaces);
+    SpeakerOutput(SpeakerSink*, LayoutPlaces);
     ~SpeakerOutput();
 
     // The application's device, once it is open; until then a speaker choice is refused.
@@ -102,7 +102,7 @@ private:
     void stopSpeakers();
     bool hasPorts() const;
 
-    SpatialPreview* preview;
+    SpeakerSink* preview;
     LayoutPlaces places;
     OutputDevice device;
     SpeakerPorts ports;
