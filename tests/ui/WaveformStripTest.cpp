@@ -492,3 +492,65 @@ TEST_F(Strip, ClickBehaviourForShotsAndPosUnchanged)
     strip.clickAt({strip.xForSeconds(0.5), (float)waveOf(0).getCentreY()});
     EXPECT_NEAR(seeked, 0.5, 0.02) << "beside every marker: a seek";
 }
+
+// The editor's stem is chosen in the strip (the mockup has no stem keys): a press on a stem's lane,
+// its name or its wave beside the markers, chooses that stem; on the wave it seeks as well.
+TEST_F(Strip, AClickOnALaneChoosesItsStemAndSeeks)
+{
+    strip.setTrack(five());
+    strip.setPlayheadSeconds(1.0);
+    strip.setSpanSeconds(4.0);
+    paint(strip);
+    int chosen = -1;
+    double seeked = -1.0;
+    strip.onSelectStem = [&chosen](int stem) { chosen = stem; };
+    strip.onSeek = [&seeked](double s) { seeked = s; };
+
+    strip.clickAt({strip.xForSeconds(0.5), (float)waveOf(2).getCentreY()});
+    EXPECT_EQ(chosen, 2);
+    EXPECT_NEAR(seeked, 0.5, 0.02);
+}
+
+TEST_F(Strip, AClickOnALanesNameChoosesItsStemWithoutSeeking)
+{
+    strip.setTrack(five());
+    strip.setSpanSeconds(4.0);
+    paint(strip);
+    int chosen = -1;
+    double seeked = -1.0;
+    strip.onSelectStem = [&chosen](int stem) { chosen = stem; };
+    strip.onSeek = [&seeked](double s) { seeked = s; };
+
+    const auto name = strip.rowArea(3).withRight(strip.waveArea().getX());
+    strip.clickAt(name.getCentre().toFloat());
+    EXPECT_EQ(chosen, 3);
+    EXPECT_LT(seeked, 0.0);
+}
+
+TEST_F(Strip, AMarkerOrTheOriginalChoosesNoStemByItself)
+{
+    strip.setTrack(five());
+    strip.setPlayheadSeconds(1.0);
+    strip.setSpanSeconds(4.0);
+    paint(strip);
+    int chosen = -1;
+    strip.onSelectStem = [&chosen](int stem) { chosen = stem; };
+    strip.clickAt({strip.xForSeconds(1.5) + 1.0f, (float)waveOf(1).getCentreY()});
+    EXPECT_EQ(chosen, -1) << "a marker selects its event; the window takes its stem from there";
+
+    strip.setMode(StripMode::original);
+    paint(strip);
+    strip.clickAt({strip.xForSeconds(0.5), (float)waveOf(0).getCentreY()});
+    strip.clickAt(strip.rowArea(0).withRight(strip.waveArea().getX()).getCentre().toFloat());
+    EXPECT_EQ(chosen, -1) << "the original is no stem";
+}
+
+TEST_F(Strip, TheChosenStemsNameIsLit)
+{
+    strip.setTrack(five());
+    strip.setSelectedStem(2);
+    const auto image = paint(strip);
+    const auto name = [this](int row) { return strip.rowArea(row).withRight(strip.waveArea().getX()).reduced(2); };
+    EXPECT_GT(pixelsNear(image, name(2), palette::outline), name(2).getWidth() * name(2).getHeight() / 2);
+    EXPECT_LT(pixelsNear(image, name(0), palette::outline), name(0).getWidth() * 2) << "only the chosen one";
+}

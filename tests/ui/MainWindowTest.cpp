@@ -312,3 +312,45 @@ TEST(MainWindow, RecActsOnTheSelectedStem)
     EXPECT_EQ(panel.selectedStem(), 2);
     EXPECT_EQ(sphere.selectedStemShown(), 2);
 }
+
+// The mockup has no stem keys: a stem's lane in the strip chooses the stem the editor works on.
+TEST(MainWindow, AClickOnAStemsLaneChoosesThatStem)
+{
+    tiny::TempDir temp;
+    MainWindow window(temp.dir, indexIn(temp));
+    window.setSize(1440, 900);
+    window.showTrack(trackWith(temp, {tiny::shot(1, 2.0)})); // stem 2 at 1.5 s
+    auto& strip = window.strip();
+    auto& panel = window.eventPanel();
+    strip.clickAt({strip.xForSeconds(1.5), (float)strip.rowArea(1).getCentreY()});
+    ASSERT_EQ(window.document()->selected(), 0);
+
+    strip.clickAt(strip.rowArea(3).withRight(strip.waveArea().getX()).getCentre().toFloat());
+    EXPECT_EQ(panel.selectedStem(), 3);
+    EXPECT_EQ(strip.selectedStem(), 3);
+    EXPECT_EQ(window.sphere().selectedStemShown(), 3);
+    EXPECT_EQ(window.document()->selected(), -1) << "another stem clears the selection, as its key did";
+    EXPECT_FALSE(window.document()->canUndo()) << "choosing is no edit";
+}
+
+// LISTEN (the mockup): the transport's STEMS / ORIGINAL / 3D / mode keys sit in a tile after EDIT.
+TEST(MainWindow, ThePlayPageHasTheListenTile)
+{
+    tiny::TempDir temp;
+    MainWindow window(temp.dir, indexIn(temp));
+    window.setSize(1440, 900);
+    window.showTrack(trackWith(temp, {}));
+    auto& panel = window.eventPanel();
+    auto& keys = window.transport().listenKeys();
+    ASSERT_TRUE(panel.tiled());
+    EXPECT_EQ(panel.tileTitles()[panel.tileTitles().size() - 1], "LISTEN");
+    EXPECT_EQ(keys.getParentComponent(), &panel);
+    EXPECT_TRUE(keys.isVisible());
+    EXPECT_TRUE(panel.tileBounds("LISTEN").contains(keys.getBounds()));
+
+    window.transport().pressMode(StripMode::original);
+    EXPECT_EQ(window.strip().mode(), StripMode::original) << "the keys work where they sit";
+    window.setSize(900, 560);
+    EXPECT_TRUE(keys.isVisible());
+    EXPECT_FALSE(keys.getBounds().isEmpty());
+}

@@ -6,6 +6,8 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+
 TEST(TransportBar, ShowsThePositionTheLengthAndTheBar)
 {
     TransportBar bar;
@@ -97,4 +99,45 @@ TEST(TransportBar, TheOutputIsShownBesideThe3DKey)
     EXPECT_TRUE(label->getTooltip().contains("Settings")) << label->getTooltip();
     const auto image = bar.createComponentSnapshot(bar.getLocalBounds());
     EXPECT_GT(uitest::pixelsUnlike(image, area, palette::panel), 0) << "the word and its frame are painted";
+}
+
+// LISTEN (the mockup's tile): STEMS, ORIGINAL, 3D and its mode are one group, in that order, that
+// the window can hand to the editor's tile and take back; the bar's calls work wherever it sits.
+TEST(TransportBar, TheListenKeysAreOneGroupThatCanSitElsewhere)
+{
+    TransportBar bar;
+    bar.setBounds(0, 0, 1200, 40);
+    auto& keys = bar.listenKeys();
+    ASSERT_EQ(keys.getParentComponent(), &bar);
+    std::vector<std::pair<int, juce::String>> faces;
+    for (auto* child : keys.getChildren())
+        if (auto* b = dynamic_cast<juce::Button*>(child))
+            faces.emplace_back(b->getX(), b->getButtonText());
+    std::sort(faces.begin(), faces.end());
+    ASSERT_EQ(faces.size(), 4u);
+    EXPECT_EQ(faces[0].second, "STEMS");
+    EXPECT_EQ(faces[1].second, "ORIGINAL");
+    EXPECT_EQ(faces[2].second, "3D");
+    EXPECT_EQ(faces[3].second, "FULL");
+    for (auto* child : keys.getChildren())
+        if (auto* b = dynamic_cast<juce::TextButton*>(child))
+            EXPECT_TRUE(b->getTooltip().isNotEmpty()) << b->getButtonText();
+    const auto positionWith = bar.getChildren().size();
+
+    juce::Component tile;
+    tile.setBounds(0, 0, 400, 40);
+    tile.addAndMakeVisible(keys);
+    EXPECT_EQ(keys.getParentComponent(), &tile);
+    EXPECT_EQ(bar.getChildren().size(), positionWith - 1);
+    std::vector<StripMode> asked;
+    bar.onMode = [&asked](StripMode mode) { asked.push_back(mode); };
+    bar.pressMode(StripMode::original);
+    EXPECT_EQ(bar.shownMode(), StripMode::original);
+    EXPECT_EQ(asked.size(), 1u);
+
+    bar.keepListenKeys();
+    EXPECT_EQ(keys.getParentComponent(), &bar);
+    EXPECT_TRUE(keys.isVisible());
+    EXPECT_FALSE(keys.getBounds().isEmpty());
+    EXPECT_LE(bar.outputArea().getRight(), bar.previewArea().getX());
 }

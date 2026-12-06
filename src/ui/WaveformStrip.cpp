@@ -373,6 +373,12 @@ void WaveformStrip::paintLabels(juce::Graphics& g) const
     for (int row = 0; row < rowCount(); ++row)
     {
         const auto area = rowArea(row).withRight(waveArea().getX());
+        // The editor's stem: its name lit, as the lit tab key (its lane chooses it).
+        if (stripMode == StripMode::stems && rows[(size_t)row] - 1 == highlightedStem)
+        {
+            g.setColour(palette::outline);
+            g.fillRect(area.withTrimmedBottom(1));
+        }
         g.setColour(rowColour(row));
         g.setFont(juce::FontOptions(std::min((float)area.getHeight() * textHeightShare, (float)area.getWidth() * 0.16f)));
         g.drawFittedText(rowNames[(size_t)row], area.reduced(area.getWidth() / 12, 0), juce::Justification::centredLeft, 1);
@@ -439,8 +445,13 @@ void WaveformStrip::resized()
 
 void WaveformStrip::clickAt(juce::Point<float> point)
 {
-    if (track == nullptr || !waveArea().toFloat().contains(point))
+    if (track == nullptr || !getLocalBounds().toFloat().contains(point))
         return;
+    if (!waveArea().toFloat().contains(point))
+    {
+        chooseStemAt(point.y); // a lane's name
+        return;
+    }
     if (stripMode == StripMode::stems)
     {
         const auto hit = markerAt(markers.markers(), point.x - (float)waveArea().getX(), point.y - (float)markerMargin(),
@@ -452,9 +463,19 @@ void WaveformStrip::clickAt(juce::Point<float> point)
                 onSelectEvent(hit);
             return;
         }
+        chooseStemAt(point.y);
     }
     if (onSeek)
         onSeek(juce::jlimit(0.0, trackSeconds(), secondsAtX(point.x)));
+}
+
+void WaveformStrip::chooseStemAt(float y)
+{
+    if (stripMode != StripMode::stems || !onSelectStem)
+        return;
+    for (int row = 0; row < rowCount(); ++row)
+        if (rows[(size_t)row] > 0 && (float)rowArea(row).getY() <= y && y < (float)rowArea(row).getBottom())
+            onSelectStem(rows[(size_t)row] - 1);
 }
 
 void WaveformStrip::mouseDown(const juce::MouseEvent& event)

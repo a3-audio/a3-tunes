@@ -461,6 +461,20 @@ public:
             std::min(lanes.getHeight(), juce::roundToInt((float)lanes.getWidth() * sphereWidthShare))));
         strip.setBounds(lanes.withTrimmedLeft(gap));
         panel.setBounds(area.withTrimmedTop(gap));
+        placeListenKeys();
+    }
+
+    // LISTEN: in the editor's tile when it lays out in tiles (the mockup), else in the transport.
+    void placeListenKeys()
+    {
+        auto& keys = transport.listenKeys();
+        if (panel.tiled() && keys.getParentComponent() != &panel)
+            panel.setHostTile("LISTEN", &keys);
+        else if (!panel.tiled() && keys.getParentComponent() != &transport)
+        {
+            panel.setHostTile({}, nullptr);
+            transport.keepListenKeys();
+        }
     }
 
     bool scanning() const { return isScanning; }
@@ -775,6 +789,7 @@ private:
             refreshEditor();
         };
         shots.onStemKey = [this](int stem) { panel.chooseStem(stem); };
+        strip.onSelectStem = [this](int stem) { panel.chooseStem(stem); };
         strip.onSeek = [this](double seconds) {
             session.engine().seekFrames((juce::int64)(seconds * editorSampleRate));
             refreshTransport();
