@@ -198,6 +198,12 @@ stops at 20000 files. Playlists are standard extended M3U8 (any player reads the
 tracks, the folders, the playlists; above the table a search over title, artist and tags; the columns sort;
 dragging rows onto a playlist adds them. A corrupt index is not overwritten: the run starts empty and says so.
 
+**Pages.** A row of tabs over the window, the deck's keys: SOURCE, BROWSE, TAGS, PLAYLIST, SEARCH, MENU,
+then PLAY and EDIT (with STEM, 3D, GRID beside it on the PLAY page). SOURCE and BROWSE show the library
+(above); PLAY and EDIT > 3D are one page: the transport, the shot keys, the sphere left of the strip and the
+event panel under both. MENU opens the Settings window. TAGS, PLAYLIST, SEARCH, STEM and GRID have no page
+yet: their keys are dimmed and do nothing. The window starts on BROWSE; a track that opens brings PLAY up.
+
 **Track.** Double click or Return opens it. The strip shows one row per stem with its events, or the
 original alone (the Stems/Original buttons). Rows are named "Stem 1" to "Stem 4" and "Original", the titles
 the writer gives the file's tracks; stems have no fixed function, so the stem labels in `a3t.json` (which the
@@ -210,14 +216,16 @@ brighter. With more than 64 markers in view only the selected one keeps its lett
 when it opens (the code of `add-waveform`); the GUI writes to an `.a3mkv` only when you save its events (below). Space plays and pauses, a
 click in the strip seeks, the mouse wheel zooms.
 
-**Events (editor, first part).** Under the strip, on the left, the event panel edits the selected event
+**Events (editor, first part).** Under the strip and the sphere, the event panel edits the selected event
 (click its marker): stem, beat (typed, or nudged by a bar or a beat), ACTIVE, and per type a shot's shape
 (ORBIT, CROSS, RISE, SCAT; CROSS is stored as `ping`), length (1/4 to 8 bars), tempo (x1/4 to x4),
 direction and seed, a Pos set's azimuth and elevation, a Width set's width, and the path (Delete path
 removes all of it). "+ Shot", "+ Pos set", "+ Pos reset", "+ Width set", "+ Width reset" add an event on
 the playhead's nearest beat; Delete event, Undo and Redo (500 steps). The values and steps are StemDeck's,
 and an edit makes a prepared event a hand one, as StemDeck does. A file without a beat grid cannot be
-edited (events are in beats), and the panel says so. On the right, the sphere shows every stem at the
+edited (events are in beats), and the panel says so. On a wide window the panel groups its keys into
+captioned tiles (SELECTED, TIME, the type's tiles, ADD AT PLAYHEAD, RECORD, EDIT), every key with a
+tooltip. Left of the strip, the sphere shows every stem at the
 playhead, from the top, the side or tilted; the selected stem is ringed, its path a dashed trail.
 **Saving.** Ctrl+S writes the events into the file; Ctrl+Z undoes, Ctrl+Shift+Z (or Ctrl+Y) redoes.
 **It rewrites the file**, as `a3t merge` and `add-waveform` do (`a3t::rewriteMetadata`): `a3t.json` is read
