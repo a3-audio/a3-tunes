@@ -39,8 +39,12 @@ public:
     PreviewMode shownPreviewMode() const;
     juce::String previewModeText() const { return previewModeButton.getButtonText(); }
     bool previewModeEnabled() const { return previewModeButton.isEnabled(); }
-    juce::Rectangle<int> previewArea() const { return previewButton.getBounds(); }
-    juce::Rectangle<int> previewModeArea() const { return previewModeButton.getBounds(); }
+    // In the bar's coordinates, wherever the LISTEN keys sit.
+    juce::Rectangle<int> previewArea() const { return getLocalArea(&previewButton, previewButton.getLocalBounds()); }
+    juce::Rectangle<int> previewModeArea() const
+    {
+        return getLocalArea(&previewModeButton, previewModeButton.getLocalBounds());
+    }
     // Where the preview is heard: a short word, and the whole line as its tooltip.
     void setOutput(const juce::String& word, const juce::String& line);
     juce::String outputText() const { return outputLabel.getText(); }
@@ -61,13 +65,27 @@ public:
     std::function<void(PreviewMode)> onPreviewMode;
     std::function<void()> onSettings;
 
+    // LISTEN (the mockup's tile): STEMS, ORIGINAL, 3D and its mode as one group. The window may
+    // add it to another parent (the editor's LISTEN tile); keepListenKeys takes it back. The calls
+    // above work wherever it sits.
+    juce::Component& listenKeys() { return listenGroup; }
+    void keepListenKeys();
+
     void paint(juce::Graphics&) override;
     void resized() override;
+    void childrenChanged() override;
 
 private:
+    class ListenGroup : public juce::Component
+    {
+    public:
+        void resized() override;
+    };
+
     juce::TextButton playButton{"Play"};
-    juce::TextButton stemsButton{"Stems"};
-    juce::TextButton originalButton{"Original"};
+    ListenGroup listenGroup;
+    juce::TextButton stemsButton{"STEMS"};
+    juce::TextButton originalButton{"ORIGINAL"};
     juce::TextButton foldButton{"Fold sidecar into file"};
     juce::TextButton previewButton{"3D"};
     juce::TextButton previewModeButton{"FULL"};

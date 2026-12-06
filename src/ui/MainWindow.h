@@ -34,11 +34,17 @@ class OriginalOnlyBar;
 class SeparationQueue;
 class ShotKeys;
 class SphereView;
+class TabBar;
 class TransportBar;
 class WaveformStrip;
 
-// The one window of a3tunes-gui: the transport, the waveform strip, under it the event editor (the
-// panel left, the sphere right: layout A), the library and a status line. A shown track's events
+// The one window of a3tunes-gui, in pages as the mockups of 2026-12-06 draw it: a row of tabs
+// (TabBar: SOURCE · BROWSE · TAGS · PLAYLIST · SEARCH · MENU | PLAY · EDIT > STEM · 3D · GRID) over
+// the page, the separation bar under the tabs and a status line at the bottom on every page. The
+// library page (SOURCE, BROWSE) is the library list; the PLAY page, with EDIT > 3D in the same
+// window, is the transport, the shot keys, the sphere left of the waveform strip and under both the
+// event editor's panel. MENU opens the Settings window. It starts on BROWSE; a track that is shown
+// brings the PLAY page up unless it is up already. A shown track's events
 // go into an EventDocument the panel edits; selecting a marker selects its event. Ctrl+S saves the
 // events into the file (SaveEvents) unless the rig has a sidecar beside it (then "Fold sidecar into
 // file" first; the status line says the rig's edits are shown), Ctrl+Z and Ctrl+Shift+Z undo and redo, Ctrl+R arms 3D REC.
@@ -96,6 +102,7 @@ public:
     bool idle() const;
     bool scanning() const;
 
+    TabBar& tabBar();
     WaveformStrip& strip();
     LibraryList& library();
     TransportBar& transport();

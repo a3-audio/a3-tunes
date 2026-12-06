@@ -41,6 +41,9 @@ public:
     void setSelectedStem(int stem);
     std::function<void(double seconds)> onSeek;
     std::function<void(int eventIndex)> onSelectEvent;
+    // A press on a stem's lane (its name, or its wave beside the markers) chooses that stem; the
+    // window hands it to the editor. Not in original mode, and not for a marker (its event's stem).
+    std::function<void(int stem)> onSelectStem;
 
     // A press at a point of the strip: what mouseDown does, callable from a test.
     void clickAt(juce::Point<float>);
@@ -72,6 +75,7 @@ private:
     double trackSeconds() const;
     juce::Colour rowColour(int row) const;
     void paintLabels(juce::Graphics&) const;
+    void chooseStemAt(float y);
     void paintPeaks(juce::Graphics&, int row) const;
     void paintMarkers(juce::Graphics&) const;
 

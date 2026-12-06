@@ -12,6 +12,9 @@ constexpr float buttonWidthShare = 0.09f; // of the width
 constexpr float foldWidthShare = 0.16f;   // of the width: its label is longer
 constexpr float gapShare = 0.2f;          // of the height
 constexpr float textShare = 0.45f;        // of the height
+constexpr float listenGapShare = 0.15f;   // between the LISTEN keys, of their height
+constexpr int listenKeyCount = 4;
+const char* const stemsTip = "Hear and show the stems (the strip's lanes, the 3D preview)";
 } // namespace
 
 TransportBar::TransportBar()
@@ -24,8 +27,10 @@ TransportBar::TransportBar()
         button->setClickingTogglesState(true);
         button->setRadioGroupId(modeGroup);
         button->setColour(juce::TextButton::buttonOnColourId, palette::selected);
-        addAndMakeVisible(button);
+        listenGroup.addAndMakeVisible(button);
     }
+    stemsButton.setTooltip(stemsTip);
+    originalButton.setTooltip("Hear and show the original mix (no stems, no 3D preview)");
     stemsButton.setToggleState(true, juce::dontSendNotification);
     stemsButton.onClick = [this] { pressMode(StripMode::stems); };
     originalButton.onClick = [this] { pressMode(StripMode::original); };
@@ -34,11 +39,12 @@ TransportBar::TransportBar()
     previewButton.setTooltip("3D preview: the stems where the events place them, on the phones or the speakers (Settings, OUTPUT)");
     previewButton.setToggleState(true, juce::dontSendNotification);
     previewButton.onClick = [this] { pressPreview(); };
-    addAndMakeVisible(previewButton);
+    listenGroup.addAndMakeVisible(previewButton);
     previewModeButton.setTooltip("FULL: every stem 3D where the events place it, shots move it; DECK: as StemDeck "
                                  "plays it, a stem rests in the bed and only a shot lifts it");
     previewModeButton.onClick = [this] { pressPreviewMode(); };
-    addAndMakeVisible(previewModeButton);
+    listenGroup.addAndMakeVisible(previewModeButton);
+    addAndMakeVisible(listenGroup);
 
     settingsButton.setTooltip("Library folders, separation, the preview's defaults, phones or speakers (Ctrl+,)");
     settingsButton.onClick = [this] { pressSettings(); };
@@ -127,18 +133,43 @@ void TransportBar::resized()
     }
     settingsButton.setBounds(area.removeFromRight(buttonWidth));
     area.removeFromRight(gap);
-    originalButton.setBounds(area.removeFromRight(buttonWidth));
-    stemsButton.setBounds(area.removeFromRight(buttonWidth));
-    area.removeFromRight(gap);
-    previewModeButton.setBounds(area.removeFromRight(buttonWidth));
-    area.removeFromRight(gap / 2);
-    previewButton.setBounds(area.removeFromRight(buttonWidth));
-    area.removeFromRight(gap);
+    if (listenGroup.getParentComponent() == this)
+    {
+        const auto keyGap = juce::roundToInt((float)area.getHeight() * listenGapShare);
+        listenGroup.setBounds(area.removeFromRight(buttonWidth * listenKeyCount + keyGap * (listenKeyCount - 1)));
+        area.removeFromRight(gap);
+    }
     outputLabel.setFont(juce::FontOptions((float)getHeight() * textShare * 0.8f));
     outputLabel.setBounds(area.removeFromRight(buttonWidth));
     area.removeFromRight(gap);
     position.setFont(juce::FontOptions((float)getHeight() * textShare));
     position.setBounds(area);
+}
+
+void TransportBar::keepListenKeys()
+{
+    if (listenGroup.getParentComponent() != this)
+        addAndMakeVisible(listenGroup);
+    listenGroup.setVisible(true);
+    resized();
+}
+
+// The LISTEN keys left or came back: the position takes or gives their room.
+void TransportBar::childrenChanged()
+{
+    resized();
+}
+
+void TransportBar::ListenGroup::resized()
+{
+    auto area = getLocalBounds();
+    const auto gap = juce::roundToInt((float)getHeight() * listenGapShare);
+    const auto width = (area.getWidth() - gap * (listenKeyCount - 1)) / listenKeyCount;
+    for (auto* child : getChildren())
+    {
+        child->setBounds(area.removeFromLeft(width));
+        area.removeFromLeft(gap);
+    }
 }
 
 void TransportBar::pressSettings()
@@ -197,5 +228,5 @@ void TransportBar::pressPreviewMode()
 void TransportBar::setStemsAvailable(bool available)
 {
     stemsButton.setEnabled(available);
-    stemsButton.setTooltip(available ? juce::String() : "This track has no stems: only its original plays");
+    stemsButton.setTooltip(available ? juce::String(stemsTip) : "This track has no stems: only its original plays");
 }

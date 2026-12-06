@@ -19,6 +19,7 @@
 #include "SphereRec.h"
 #include "SphereView.h"
 #include "StemDirections.h"
+#include "TabBar.h"
 #include "TransportBar.h"
 #include "WaveformStrip.h"
 
@@ -33,11 +34,12 @@ namespace
 {
 constexpr int minimumWidth = 900, minimumHeight = 560;
 constexpr int refreshHz = 30;
-// Shares of the content's own size.
-constexpr float stripHeightShare = 0.3f;   // of what the transport and the status line leave
-constexpr float editorHeightShare = 0.42f; // of the same: the panel and the sphere
-constexpr float panelWidthShare = 0.55f;   // of the editor row; the sphere takes the rest (mockup A: 1.2 : 1)
+// Shares of the content's own size (the PLAY page, mockup tunes-play-edit3d).
+constexpr float laneHeightShare = 0.5f;    // of what the bars leave: the sphere and the strip; the panel below
+constexpr float sphereWidthShare = 0.3f;   // of the page at most; else as wide as the strip is tall
 constexpr float lineHeightPerFont = 1.7f;  // of the default font's height
+constexpr float tabLines = 2.1f;           // the tab row, in line heights
+constexpr float pageGapLines = 0.3f;       // between the sphere, the strip and the panel
 constexpr float transportLines = 2.2f;     // in line heights
 constexpr float shotKeyLines = 1.8f;       // the shot keys' row, in line heights
 constexpr float originalOnlyLines = 1.4f;  // the original-only bar, in line heights
@@ -69,6 +71,7 @@ public:
         output = std::make_unique<SpeakerOutput>(session.preview(), place.layouts);
         output->onChange = [this] { showOutput(); };
         setWantsKeyboardFocus(true);
+        addAndMakeVisible(tabBar);
         status.setColour(juce::Label::textColourId, palette::textDim);
         problem.setColour(juce::Label::textColourId, palette::selected);
         problem.setJustificationType(juce::Justification::centredRight);
@@ -82,6 +85,7 @@ public:
         addAndMakeVisible(status);
         addAndMakeVisible(problem);
         wire();
+        showPage();
         if (session.preview() == nullptr)
             showProblem("3D preview unavailable, the stems play as a plain sum: " + session.previewProblem(), true);
 
@@ -227,6 +231,8 @@ public:
 
     void showTrack(std::shared_ptr<const LoadedTrack> track)
     {
+        if (tabBar.model().page() != tabs::Page::playEdit)
+            tabBar.select(tabs::Tab::play);
         strip.setTrack(track);
         strip.setMode(session.mode());
         showEvents(*track);
@@ -424,23 +430,51 @@ public:
 
     int lineHeight() const { return juce::roundToInt(juce::FontOptions().getHeight() * lineHeightPerFont); }
 
+    // The page the tabs ask for: the library, or PLAY with EDIT > 3D. The bars and the status line
+    // belong to every page.
+    void showPage()
+    {
+        const auto play = tabBar.model().page() == tabs::Page::playEdit;
+        for (auto* c : std::initializer_list<juce::Component*>{&transport, &shots, &strip, &sphere, &panel})
+            c->setVisible(play);
+        library.setVisible(!play);
+        resized();
+    }
+
     void resized() override
     {
         auto area = getLocalBounds();
         const auto line = lineHeight();
-        transport.setBounds(area.removeFromTop(juce::roundToInt((float)line * transportLines)));
-        shots.setBounds(area.removeFromTop(juce::roundToInt((float)line * shotKeyLines)));
+        tabBar.setBounds(area.removeFromTop(juce::roundToInt((float)line * tabLines)));
         if (originalOnly.isVisible())
             originalOnly.setBounds(area.removeFromTop(juce::roundToInt((float)line * originalOnlyLines)));
         auto statusArea = area.removeFromBottom(line);
         problem.setBounds(statusArea.removeFromRight(problem.getText().isEmpty() ? 0 : statusArea.getWidth() / 2));
         status.setBounds(statusArea);
-        const auto height = (float)area.getHeight();
-        strip.setBounds(area.removeFromTop(juce::roundToInt(height * stripHeightShare)));
-        auto editor = area.removeFromTop(juce::roundToInt(height * editorHeightShare));
-        panel.setBounds(editor.removeFromLeft(juce::roundToInt((float)editor.getWidth() * panelWidthShare)));
-        sphere.setBounds(editor);
         library.setBounds(area);
+
+        transport.setBounds(area.removeFromTop(juce::roundToInt((float)line * transportLines)));
+        shots.setBounds(area.removeFromTop(juce::roundToInt((float)line * shotKeyLines)));
+        const auto gap = juce::roundToInt((float)line * pageGapLines);
+        auto lanes = area.removeFromTop(juce::roundToInt((float)area.getHeight() * laneHeightShare));
+        sphere.setBounds(lanes.removeFromLeft(
+            std::min(lanes.getHeight(), juce::roundToInt((float)lanes.getWidth() * sphereWidthShare))));
+        strip.setBounds(lanes.withTrimmedLeft(gap));
+        panel.setBounds(area.withTrimmedTop(gap));
+        placeListenKeys();
+    }
+
+    // LISTEN: in the editor's tile when it lays out in tiles (the mockup), else in the transport.
+    void placeListenKeys()
+    {
+        auto& keys = transport.listenKeys();
+        if (panel.tiled() && keys.getParentComponent() != &panel)
+            panel.setHostTile("LISTEN", &keys);
+        else if (!panel.tiled() && keys.getParentComponent() != &transport)
+        {
+            panel.setHostTile({}, nullptr);
+            transport.keepListenKeys();
+        }
     }
 
     bool scanning() const { return isScanning; }
@@ -649,6 +683,7 @@ public:
     }
 
     MainWindow& owner;
+    TabBar tabBar;
     juce::TooltipWindow tooltips; // on the desktop, so it also serves the Settings window; without one, no setTooltip in the GUI shows anything
     juce::File indexFile;
     SettingsStore store;
@@ -715,6 +750,12 @@ private:
 
     void wire()
     {
+        tabBar.onEffect = [this](tabs::Effect effect) {
+            if (effect == tabs::Effect::openMenu)
+                return openSettings();
+            if (effect == tabs::Effect::showPage)
+                showPage();
+        };
         library.onOpen = [this](const juce::File& file) { openFile(file); };
         originalOnly.onSeparate = [this] { separateShown(); };
         originalOnly.onCancel = [this] {
@@ -748,6 +789,7 @@ private:
             refreshEditor();
         };
         shots.onStemKey = [this](int stem) { panel.chooseStem(stem); };
+        strip.onSelectStem = [this](int stem) { panel.chooseStem(stem); };
         strip.onSeek = [this](double seconds) {
             session.engine().seekFrames((juce::int64)(seconds * editorSampleRate));
             refreshTransport();
@@ -1116,6 +1158,11 @@ bool MainWindow::idle() const
     const auto& session = content->session;
     return !content->scanning() && !session.loading()
            && (session.track() == nullptr || session.mode() == session.playingMode());
+}
+
+TabBar& MainWindow::tabBar()
+{
+    return content->tabBar;
 }
 
 WaveformStrip& MainWindow::strip()

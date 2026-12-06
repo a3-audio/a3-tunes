@@ -3,6 +3,9 @@
 #include "EventPanel.h"
 #include "ui/EditorSession.h"
 #include "ui/MainWindow.h"
+#include "ui/LibraryList.h"
+#include "ui/TabBar.h"
+#include "ui/TransportBar.h"
 #include "SphereView.h"
 #include "ui/WaveformStrip.h"
 #include "MessagePump.h"
@@ -108,18 +111,99 @@ std::shared_ptr<const LoadedTrack> trackWith(const tiny::TempDir& temp, std::vec
 }
 } // namespace
 
-TEST(MainWindow, TheEditorSitsUnderTheStripPanelLeftSphereRight)
+// The PLAY page as the mockup (tunes-play-edit3d) draws it: the sphere left of the strip, the
+// editor's panel under both, as wide as the page.
+TEST(MainWindow, ThePlayPageHasTheSphereLeftOfTheStripAndThePanelUnderBoth)
 {
     tiny::TempDir temp;
     MainWindow window(temp.dir, indexIn(temp));
+    window.setSize(1440, 900);
     window.showTrack(trackWith(temp, {}));
     const auto strip = window.strip().getBounds(), panel = window.eventPanel().getBounds(),
                sphere = window.sphere().getBounds();
     ASSERT_FALSE(panel.isEmpty());
     ASSERT_FALSE(sphere.isEmpty());
-    EXPECT_GE(panel.getY(), strip.getBottom());
-    EXPECT_EQ(sphere.getY(), panel.getY());
-    EXPECT_GE(sphere.getX(), panel.getRight());
+    EXPECT_EQ(sphere.getY(), strip.getY());
+    EXPECT_LE(sphere.getRight(), strip.getX());
+    EXPECT_GE(panel.getY(), std::max(strip.getBottom(), sphere.getBottom()));
+    EXPECT_LE(panel.getX(), sphere.getX());
+    EXPECT_GE(panel.getRight(), strip.getRight());
+    EXPECT_TRUE(window.eventPanel().tiled()) << "wide: the editor's tiles";
+    EXPECT_GE(window.eventPanel().tileTitles().size(), 4);
+}
+
+// Tabs (CDJ page plan, Phase 1): BROWSE first, a shown track brings PLAY up, the library is a page
+// of its own, MENU opens the Settings window and leaves the page.
+TEST(MainWindow, TheTabsSwitchThePages)
+{
+    tiny::TempDir temp;
+    MainWindow window(temp.dir, indexIn(temp));
+    auto& bar = window.tabBar();
+    EXPECT_EQ(bar.model().active(), tabs::Tab::browse);
+    EXPECT_TRUE(window.library().isVisible());
+    EXPECT_FALSE(window.strip().isVisible());
+    EXPECT_FALSE(window.eventPanel().isVisible());
+
+    window.showTrack(trackWith(temp, {}));
+    EXPECT_EQ(bar.model().active(), tabs::Tab::play);
+    EXPECT_FALSE(window.library().isVisible());
+    for (const juce::Component* c : {(juce::Component*)&window.strip(), (juce::Component*)&window.eventPanel(),
+                                     (juce::Component*)&window.sphere(), (juce::Component*)&window.transport()})
+    {
+        EXPECT_TRUE(c->isVisible());
+        EXPECT_FALSE(c->getBounds().isEmpty());
+    }
+
+    bar.select(tabs::Tab::edit);
+    EXPECT_TRUE(window.strip().isVisible()) << "PLAY and EDIT > 3D are one page";
+    window.showTrack(trackWith(temp, {}));
+    EXPECT_EQ(bar.model().active(), tabs::Tab::edit) << "a track shown on the page stays there";
+
+    bar.select(tabs::Tab::source);
+    EXPECT_TRUE(window.library().isVisible());
+    EXPECT_FALSE(window.library().getBounds().isEmpty());
+    EXPECT_FALSE(window.strip().isVisible());
+
+    EXPECT_EQ(window.settingsPanel(), nullptr);
+    bar.select(tabs::Tab::menu);
+    EXPECT_NE(window.settingsPanel(), nullptr) << "MENU opens the Settings window";
+    EXPECT_EQ(bar.model().active(), tabs::Tab::source);
+    EXPECT_TRUE(window.library().isVisible());
+
+    bar.select(tabs::Tab::tags);
+    EXPECT_TRUE(window.library().isVisible()) << "a page that does not exist changes nothing";
+}
+
+// A GUI test must paint: the PLAY page at the mockup's size draws the tabs, the strip, the sphere
+// and the panel's tiles.
+TEST(MainWindow, ThePlayPagePaintsAtTheMockupsSize)
+{
+    tiny::TempDir temp;
+    MainWindow window(temp.dir, indexIn(temp));
+    window.setSize(1440, 900);
+    window.showTrack(trackWith(temp, {tiny::shot(1, 2.0)}));
+    auto& strip = window.strip();
+    strip.clickAt({strip.xForSeconds(1.5), (float)strip.rowArea(1).getCentreY()});
+    ASSERT_EQ(window.document()->selected(), 0);
+    auto* content = window.getContentComponent();
+    const auto frame = content->createComponentSnapshot(content->getLocalBounds());
+    for (const juce::Component* c : {(juce::Component*)&window.tabBar(), (juce::Component*)&window.strip(),
+                                     (juce::Component*)&window.sphere(), (juce::Component*)&window.eventPanel()})
+        EXPECT_GT(uitest::pixelsUnlike(frame, c->getBoundsInParent(), juce::Colour(0xff121315)), 500)
+            << c->getBoundsInParent().toString();
+    const auto panel = window.eventPanel().getBoundsInParent();
+    const auto shape = window.eventPanel().tileBounds("SHAPE");
+    ASSERT_FALSE(shape.isEmpty()) << "a shot is selected: its SHAPE tile";
+    EXPECT_GT(uitest::distinctColours(frame, shape.translated(panel.getX(), panel.getY())), 4);
+
+    const auto folder = juce::SystemStats::getEnvironmentVariable("A3TUNES_TEST_PICTURES", {});
+    if (folder.isEmpty())
+        return;
+    const auto out = juce::File(folder).getChildFile("tunes-play-edit3d.png");
+    out.deleteFile();
+    juce::FileOutputStream stream(out);
+    ASSERT_TRUE(stream.openedOk());
+    EXPECT_TRUE(juce::PNGImageFormat().writeImageToStream(frame, stream));
 }
 
 TEST(MainWindow, SelectingAMarkerSelectsTheDocumentEvent)
@@ -227,4 +311,46 @@ TEST(MainWindow, RecActsOnTheSelectedStem)
     EXPECT_EQ(window.document()->selected(), onStem2);
     EXPECT_EQ(panel.selectedStem(), 2);
     EXPECT_EQ(sphere.selectedStemShown(), 2);
+}
+
+// The mockup has no stem keys: a stem's lane in the strip chooses the stem the editor works on.
+TEST(MainWindow, AClickOnAStemsLaneChoosesThatStem)
+{
+    tiny::TempDir temp;
+    MainWindow window(temp.dir, indexIn(temp));
+    window.setSize(1440, 900);
+    window.showTrack(trackWith(temp, {tiny::shot(1, 2.0)})); // stem 2 at 1.5 s
+    auto& strip = window.strip();
+    auto& panel = window.eventPanel();
+    strip.clickAt({strip.xForSeconds(1.5), (float)strip.rowArea(1).getCentreY()});
+    ASSERT_EQ(window.document()->selected(), 0);
+
+    strip.clickAt(strip.rowArea(3).withRight(strip.waveArea().getX()).getCentre().toFloat());
+    EXPECT_EQ(panel.selectedStem(), 3);
+    EXPECT_EQ(strip.selectedStem(), 3);
+    EXPECT_EQ(window.sphere().selectedStemShown(), 3);
+    EXPECT_EQ(window.document()->selected(), -1) << "another stem clears the selection, as its key did";
+    EXPECT_FALSE(window.document()->canUndo()) << "choosing is no edit";
+}
+
+// LISTEN (the mockup): the transport's STEMS / ORIGINAL / 3D / mode keys sit in a tile after EDIT.
+TEST(MainWindow, ThePlayPageHasTheListenTile)
+{
+    tiny::TempDir temp;
+    MainWindow window(temp.dir, indexIn(temp));
+    window.setSize(1440, 900);
+    window.showTrack(trackWith(temp, {}));
+    auto& panel = window.eventPanel();
+    auto& keys = window.transport().listenKeys();
+    ASSERT_TRUE(panel.tiled());
+    EXPECT_EQ(panel.tileTitles()[panel.tileTitles().size() - 1], "LISTEN");
+    EXPECT_EQ(keys.getParentComponent(), &panel);
+    EXPECT_TRUE(keys.isVisible());
+    EXPECT_TRUE(panel.tileBounds("LISTEN").contains(keys.getBounds()));
+
+    window.transport().pressMode(StripMode::original);
+    EXPECT_EQ(window.strip().mode(), StripMode::original) << "the keys work where they sit";
+    window.setSize(900, 560);
+    EXPECT_TRUE(keys.isVisible());
+    EXPECT_FALSE(keys.getBounds().isEmpty());
 }

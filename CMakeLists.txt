@@ -110,14 +110,18 @@ if(A3TUNES_SOURCE_TOOLS)
     target_compile_definitions(a3tunes PRIVATE A3TUNES_SOURCE_TOOLS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tools")
 endif()
 
+# The window's tab model: pure C++ (no JUCE), so the CLI's runner tests it and it can move to a3-library.
+add_library(a3tunes-tabs STATIC src/ui/TabModel.cpp)
+target_include_directories(a3tunes-tabs PUBLIC src)
+
 enable_testing()
-add_executable(a3tunes-tests tests/OptionsTest.cpp tests/AnalysisSmokeTest.cpp tests/ModalTokenTest.cpp tests/ToolRunnerTest.cpp tests/SeparatorTest.cpp
+add_executable(a3tunes-tests tests/OptionsTest.cpp tests/TabModelTest.cpp tests/AnalysisSmokeTest.cpp tests/ModalTokenTest.cpp tests/ToolRunnerTest.cpp tests/SeparatorTest.cpp
     tests/WaveformPeaksTest.cpp tests/AddWaveformTest.cpp tests/AnalysisTest.cpp tests/PreparedEventsTest.cpp tests/InputTagsTest.cpp tests/PrepareTest.cpp tests/EventsBatchTest.cpp tests/EndToEndTest.cpp
     tests/HttpTransportTest.cpp tests/FakeSeparationServer.cpp tests/TlsTestServer.cpp
     tests/SeparationTokenTest.cpp tests/SeparationCostTest.cpp tests/SeparationServiceTest.cpp tests/SeparationClientTest.cpp
     tests/SeparationSocketTest.cpp tests/SimSeparationService.cpp tests/SeparationServerTest.cpp)
 target_include_directories(a3tunes-tests PRIVATE tests)
-target_link_libraries(a3tunes-tests PRIVATE a3tunes-core a3-analysis a3t-read GTest::gtest_main)
+target_link_libraries(a3tunes-tests PRIVATE a3tunes-core a3tunes-tabs a3-analysis a3t-read GTest::gtest_main)
 target_compile_definitions(a3tunes-tests PRIVATE A3T_FAKE_TOOLS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fake-tools"
     A3TUNES_PATH="$<TARGET_FILE:a3tunes>"
     A3TUNES_TEST_DISK_DIR="${CMAKE_CURRENT_BINARY_DIR}"
@@ -134,7 +138,7 @@ if(A3TUNES_GUI)
         src/ui/Settings.cpp src/ui/SettingsWindow.cpp src/ui/SeparationSettings.cpp src/ui/DropDecision.cpp
         src/ui/OriginalOnlyBar.cpp src/ui/LibraryPlacement.cpp src/ui/SeparationQueue.cpp
         src/ui/SpeakerLayouts.cpp src/ui/SpeakerDecoder.cpp src/ui/SpeakerOutput.cpp src/ui/JackSpeakers.cpp
-        src/ui/LayoutEditor.cpp)
+        src/ui/LayoutEditor.cpp src/ui/TabBar.cpp)
     target_include_directories(a3tunes-ui PUBLIC src)
     # a3-analysis: the event editing core (EventDocument, PathRecorder, SphereRec) and the editor's panel
     # (a3-analysis-ui); a3t: the writer, for saving the events (SaveEvents); a3-library: the sphere views
@@ -146,7 +150,7 @@ if(A3TUNES_GUI)
     # a3-library already compiles for the zone files): no target and no dependency of its own.
     # a3tunes-core: prepare's limits (DroppedFile), the token's store and the model sets (Settings);
     # through it libcurl, which the GUI's separation (13.6h, 15.3) talks over.
-    target_link_libraries(a3tunes-ui PUBLIC a3tunes-juce a3tunes-waveform a3tunes-core a3-analysis a3-analysis-ui
+    target_link_libraries(a3tunes-ui PUBLIC a3tunes-juce a3tunes-waveform a3tunes-core a3tunes-tabs a3-analysis a3-analysis-ui
         a3t-read a3t a3-spatial-view a3-spatial a3-jack-output)
 
     add_executable(a3tunes-gui src/gui/GuiMain.cpp)
@@ -167,7 +171,8 @@ if(A3TUNES_GUI)
         tests/ui/LibraryPlacementTest.cpp tests/ui/SeparationQueueTest.cpp tests/ui/OriginalOnlyBarTest.cpp
         tests/ui/GuiSeparationTest.cpp tests/SimSeparationService.cpp tests/FakeSeparationServer.cpp
         tests/ui/SpeakerLayoutsTest.cpp tests/ui/SpeakerDecoderTest.cpp tests/ui/SpeakerPreviewTest.cpp
-        tests/ui/SpeakerOutputTest.cpp tests/ui/JackSpeakersTest.cpp tests/ui/LayoutEditorTest.cpp)
+        tests/ui/SpeakerOutputTest.cpp tests/ui/JackSpeakersTest.cpp tests/ui/LayoutEditorTest.cpp
+        tests/ui/TabBarTest.cpp)
     # PrivateJackServer.h (a private jackd for the JACK client's tests) from a3-library's tests, last,
     # so none of its other headers stands in for one of ours.
     target_include_directories(a3tunes-gui-tests PRIVATE tests/ui tests)
