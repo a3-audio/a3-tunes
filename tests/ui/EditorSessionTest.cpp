@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Raphael Eismann
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/EditorSession.h"
+#include "DeckPlay.h"
 #include "MessagePump.h"
 #include "TestAudio.h"
 #include "TinyA3mkv.h"
@@ -23,11 +24,9 @@ EditorSession::Done recordInto(Outcome& outcome)
     };
 }
 
-void render(PlaybackEngine& engine, int blocks = 4)
+void render(EditorSession& session, int blocks = 4)
 {
-    juce::AudioBuffer<float> buffer(2, 512);
-    for (int i = 0; i < blocks; ++i)
-        engine.getNextAudioBlock(juce::AudioSourceChannelInfo(buffer));
+    deckplay::render(session, blocks);
 }
 } // namespace
 
@@ -46,7 +45,7 @@ TEST(EditorSession, OpensAFixtureAndReportsStems)
     EXPECT_TRUE(outcome.error.isEmpty()) << outcome.error;
     ASSERT_NE(session.track(), nullptr);
     EXPECT_EQ(session.track()->stemCount(), 4);
-    EXPECT_EQ(session.engine().sourceCount(), 4);
+    EXPECT_EQ(session.transport().sourceCount(), 4);
     EXPECT_FALSE(session.loading());
     EXPECT_FALSE(progress.isEmpty());
 }
@@ -105,7 +104,7 @@ TEST(EditorSession, OpeningASecondFileCancelsTheFirst)
     EXPECT_FALSE(one.done) << "a cancelled load never reports";
     EXPECT_TRUE(other.error.isEmpty()) << other.error;
     EXPECT_EQ(session.track()->file, second);
-    EXPECT_EQ(session.engine().sourceCount(), 2);
+    EXPECT_EQ(session.transport().sourceCount(), 2);
 }
 
 TEST(EditorSession, ModeSwitchChangesTheSourcesAndKeepsThePosition)
@@ -116,12 +115,12 @@ TEST(EditorSession, ModeSwitchChangesTheSourcesAndKeepsThePosition)
     Outcome outcome;
     session.open(file, recordInto(outcome));
     ASSERT_TRUE(uitest::pumpUntil([&] { return outcome.done; }));
-    ASSERT_EQ(session.engine().sourceCount(), 4);
+    ASSERT_EQ(session.transport().sourceCount(), 4);
 
-    session.engine().seekFrames(22050);
-    session.engine().play();
-    render(session.engine());
-    const auto position = session.engine().positionFrames();
+    session.transport().seekFrames(22050);
+    session.transport().play();
+    render(session);
+    const auto position = session.transport().positionFrames();
     EXPECT_GT(position, 22050);
 
     Outcome switched;
@@ -129,16 +128,16 @@ TEST(EditorSession, ModeSwitchChangesTheSourcesAndKeepsThePosition)
     EXPECT_EQ(session.mode(), StripMode::original);
     ASSERT_TRUE(uitest::pumpUntil([&] { return switched.done; }));
     EXPECT_TRUE(switched.error.isEmpty()) << switched.error;
-    EXPECT_EQ(session.engine().sourceCount(), 1);
+    EXPECT_EQ(session.transport().sourceCount(), 1);
     EXPECT_EQ(session.playingMode(), StripMode::original);
-    EXPECT_EQ(session.engine().positionFrames(), position);
-    EXPECT_TRUE(session.engine().playing());
+    EXPECT_EQ(session.transport().positionFrames(), position);
+    EXPECT_TRUE(session.transport().playing());
 
     Outcome back;
     session.setMode(StripMode::stems, recordInto(back));
     ASSERT_TRUE(uitest::pumpUntil([&] { return back.done; }));
-    EXPECT_EQ(session.engine().sourceCount(), 4);
-    EXPECT_EQ(session.engine().positionFrames(), position);
+    EXPECT_EQ(session.transport().sourceCount(), 4);
+    EXPECT_EQ(session.transport().positionFrames(), position);
 }
 
 TEST(EditorSession, SwitchingBackBeforeTheDecodeEndsKeepsWhatPlays)
@@ -155,7 +154,7 @@ TEST(EditorSession, SwitchingBackBeforeTheDecodeEndsKeepsWhatPlays)
     session.setMode(StripMode::stems, recordInto(back));
     ASSERT_TRUE(uitest::pumpUntil([&] { return back.done; }));
     uitest::pumpFor(50);
-    EXPECT_EQ(session.engine().sourceCount(), 4);
+    EXPECT_EQ(session.transport().sourceCount(), 4);
     EXPECT_EQ(session.playingMode(), StripMode::stems);
 }
 
@@ -168,7 +167,7 @@ TEST(EditorSession, AModeChosenWhileLoadingIsApplied)
     session.open(file, recordInto(outcome));
     session.setMode(StripMode::original);
     ASSERT_TRUE(uitest::pumpUntil([&] { return outcome.done && session.playingMode() == StripMode::original; }));
-    EXPECT_EQ(session.engine().sourceCount(), 1);
+    EXPECT_EQ(session.transport().sourceCount(), 1);
 }
 
 TEST(EditorSession, DestroyingWhileLoadingIsSafe)
@@ -219,8 +218,8 @@ TEST(EditorSession, APlainFileNeverOpensAnEmptyStemsView)
     EXPECT_TRUE(session.track()->originalOnly());
     EXPECT_EQ(session.mode(), StripMode::original);
     EXPECT_EQ(session.playingMode(), StripMode::original);
-    EXPECT_EQ(session.engine().sourceCount(), 1);
-    EXPECT_EQ(session.engine().lengthFrames(), 11025);
+    EXPECT_EQ(session.transport().sourceCount(), 1);
+    EXPECT_EQ(session.transport().lengthFrames(), 11025);
     ASSERT_TRUE(session.track()->waveform.has_value()) << "computed in memory";
     EXPECT_EQ(session.track()->waveform->tracks, 1);
 
@@ -229,7 +228,7 @@ TEST(EditorSession, APlainFileNeverOpensAnEmptyStemsView)
     ASSERT_TRUE(uitest::pumpUntil([&] { return refused.done; }));
     EXPECT_TRUE(refused.error.contains("original only")) << refused.error;
     EXPECT_EQ(session.mode(), StripMode::original);
-    EXPECT_EQ(session.engine().sourceCount(), 1);
+    EXPECT_EQ(session.transport().sourceCount(), 1);
 }
 
 TEST(EditorSession, AfterAPlainFileAnA3mkvOpensInTheChosenMode)
@@ -244,5 +243,79 @@ TEST(EditorSession, AfterAPlainFileAnA3mkvOpensInTheChosenMode)
     ASSERT_TRUE(uitest::pumpUntil([&] { return stems.done; }));
     ASSERT_TRUE(stems.error.isEmpty()) << stems.error;
     EXPECT_EQ(session.mode(), StripMode::stems) << "the user's choice was kept";
-    EXPECT_EQ(session.engine().sourceCount(), 4);
+    EXPECT_EQ(session.transport().sourceCount(), 4);
+}
+
+// Review Focus 5 (S3): what PlaybackEngine did, the deck does.
+namespace
+{
+std::vector<float> leftOf(EditorSession& session, int blocks)
+{
+    deckplay::prepare(session);
+    EXPECT_TRUE(deckplay::ready(session));
+    std::vector<float> left;
+    juce::AudioBuffer<float> buffer(2, 512);
+    for (int i = 0; i < blocks; ++i)
+    {
+        session.decks().getNextAudioBlock(juce::AudioSourceChannelInfo(buffer));
+        left.insert(left.end(), buffer.getReadPointer(0), buffer.getReadPointer(0) + 512);
+    }
+    return left;
+}
+
+double hertzOf(const std::vector<float>& samples)
+{
+    int crossings = 0;
+    for (size_t i = 1; i < samples.size(); ++i)
+        crossings += (samples[i - 1] < 0.0f && samples[i] >= 0.0f) ? 1 : 0;
+    return crossings * 44100.0 / (double)samples.size();
+}
+} // namespace
+
+TEST(EditorSession, AnOriginalOnlyTrackPlays)
+{
+    tiny::TempDir temp;
+    EditorSession session;
+    Outcome outcome;
+    session.open(plainWav(temp.dir), recordInto(outcome));
+    ASSERT_TRUE(uitest::pumpUntil([&] { return outcome.done; }));
+    ASSERT_TRUE(outcome.error.isEmpty()) << outcome.error;
+    session.transport().play();
+    const auto left = leftOf(session, 8);
+    float peak = 0.0f;
+    for (auto x : left)
+        peak = std::max(peak, std::abs(x));
+    EXPECT_NEAR(peak, 0.3f, 0.01f) << "the plain file, as it is";
+}
+
+TEST(EditorSession, TheOriginalOfAnA3mkvIsItsTrackZero)
+{
+    tiny::TempDir temp;
+    tiny::Spec spec;
+    spec.seconds = 3.0;
+    EditorSession session;
+    Outcome outcome;
+    session.open(tiny::write(temp.dir, "original", spec), recordInto(outcome));
+    ASSERT_TRUE(uitest::pumpUntil([&] { return outcome.done; }));
+    Outcome switched;
+    session.setMode(StripMode::original, recordInto(switched));
+    ASSERT_TRUE(uitest::pumpUntil([&] { return switched.done; }));
+    ASSERT_TRUE(switched.error.isEmpty()) << switched.error;
+    session.transport().play();
+    EXPECT_NEAR(hertzOf(leftOf(session, 40)), 220.0, 5.0) << "track 0's sine (tiny::sample), not the stems' sum";
+    EXPECT_FALSE(session.transport().previewApplies()) << "the original plays plain";
+}
+
+TEST(EditorSession, TheEndStopsTheDeck)
+{
+    tiny::TempDir temp;
+    EditorSession session;
+    Outcome outcome;
+    session.open(tiny::write(temp.dir, "end"), recordInto(outcome)); // 2 s
+    ASSERT_TRUE(uitest::pumpUntil([&] { return outcome.done; }));
+    session.transport().seekFrames(2 * 44100 - 1000);
+    session.transport().play();
+    leftOf(session, 8);
+    EXPECT_FALSE(session.transport().playing()) << "it stops by itself";
+    EXPECT_EQ(session.transport().positionFrames(), 2 * 44100);
 }

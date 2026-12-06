@@ -13,6 +13,7 @@ const juce::String dragPrefix = "a3tunes-tracks:";
 
 // Shares of the list's own size.
 constexpr float treeShare = 0.22f;          // of the width
+constexpr int loadKeyLines = 5;               // a LOAD key's width, in rows
 constexpr float rowHeightPerFont = 1.7f;    // of the default font's height
 constexpr float textShare = 0.6f;           // of a row's height
 constexpr float cellPaddingShare = 0.35f;   // of a row's height
@@ -98,6 +99,14 @@ LibraryList::LibraryList()
             onNewPlaylist();
     };
     addAndMakeVisible(newPlaylistButton);
+
+    for (int deck = 0; deck < (int)loadButtons.size(); ++deck)
+    {
+        auto& button = loadButtons[(size_t)deck];
+        button.setTooltip("Load the highlighted track into deck " + juce::String::charToString((juce::juce_wchar)('A' + deck)));
+        button.onClick = [this, deck] { pressLoad(deck); };
+        addAndMakeVisible(button);
+    }
 
     table.setModel(this);
     table.setColour(juce::ListBox::backgroundColourId, palette::background);
@@ -327,6 +336,15 @@ void LibraryList::openRow(int row)
         onOpen(tracks[(size_t)rows[(size_t)row].track].file);
 }
 
+void LibraryList::pressLoad(int deck)
+{
+    const auto row = table.getSelectedRow();
+    if (row < 0 || row >= (int)rows.size() || rowIsMissing(rows[(size_t)row]))
+        return;
+    if (onLoad)
+        onLoad(deck, tracks[(size_t)rows[(size_t)row].track].file);
+}
+
 juce::var LibraryList::dragDescription(const juce::SparseSet<int>& selected) const
 {
     juce::StringArray indices;
@@ -379,7 +397,10 @@ void LibraryList::resized()
     newPlaylistButton.setBounds(left.removeFromBottom(lineHeight + lineHeight / 2).reduced(lineHeight / 6));
     tree.setBounds(left);
     tree.setIndentSize(lineHeight);
-    searchField.setBounds(area.removeFromTop(lineHeight + lineHeight / 2).reduced(lineHeight / 6));
+    auto searchRow = area.removeFromTop(lineHeight + lineHeight / 2);
+    for (auto it = loadButtons.rbegin(); it != loadButtons.rend(); ++it)
+        it->setBounds(searchRow.removeFromRight(lineHeight * loadKeyLines).reduced(lineHeight / 6));
+    searchField.setBounds(searchRow.reduced(lineHeight / 6));
     table.setRowHeight(lineHeight);
     table.getHeader().setSize(area.getWidth(), lineHeight);
     table.setHeaderHeight(lineHeight);

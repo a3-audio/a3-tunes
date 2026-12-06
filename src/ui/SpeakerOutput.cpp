@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "SpeakerOutput.h"
 
-#include "SpatialPreview.h"
+#include "SpeakerSink.h"
 #include "SpeakerDecoder.h"
 
 namespace
@@ -31,7 +31,7 @@ int linkedCount(const juce::StringArray& peers)
 }
 } // namespace
 
-SpeakerOutput::SpeakerOutput(SpatialPreview* preview, LayoutPlaces places) : preview(preview), places(std::move(places))
+SpeakerOutput::SpeakerOutput(SpeakerSink* preview, LayoutPlaces places) : preview(preview), places(std::move(places))
 {
 }
 

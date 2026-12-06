@@ -11,6 +11,7 @@
 #include "EventDocument.h"
 #include "EventPanel.h"
 #include "ui/ShotKeys.h"
+#include "DeckPlay.h"
 #include "MessagePump.h"
 #include "TestAudio.h"
 #include "TinyA3mkv.h"
@@ -40,11 +41,9 @@ struct Library
     }
 };
 
-void render(PlaybackEngine& engine, int blocks)
+void render(EditorSession& session, int blocks)
 {
-    juce::AudioBuffer<float> buffer(2, 512);
-    for (int i = 0; i < blocks; ++i)
-        engine.getNextAudioBlock(juce::AudioSourceChannelInfo(buffer));
+    deckplay::render(session, blocks);
 }
 
 bool scanned(MainWindow& window, int rows)
@@ -70,17 +69,18 @@ TEST(MainWindowFlow, DoubleClickOpensATrackAndPlayMovesThePosition)
     EXPECT_TRUE(window.transport().positionText().contains("/ 0:02.000")) << window.transport().positionText();
 
     window.transport().pressPlayPause();
-    EXPECT_TRUE(window.session().engine().playing());
-    render(window.session().engine(), 10);
-    EXPECT_EQ(window.session().engine().positionFrames(), 5120);
+    EXPECT_TRUE(window.session().transport().playing());
+    render(window.session(), 10);
+    // The deck reports where its resampler has read to: a few frames past what was heard.
+    EXPECT_NEAR((double)window.session().transport().positionFrames(), 5120, 4);
     window.refreshTransport();
     EXPECT_TRUE(window.transport().showsPlaying());
     EXPECT_TRUE(window.transport().positionText().startsWith("0:00.116")) << window.transport().positionText();
 
     EXPECT_TRUE(window.keyPressedInContent(juce::KeyPress(juce::KeyPress::spaceKey)));
-    EXPECT_FALSE(window.session().engine().playing()) << "Space pauses";
+    EXPECT_FALSE(window.session().transport().playing()) << "Space pauses";
     EXPECT_TRUE(window.keyPressedInContent(juce::KeyPress(juce::KeyPress::spaceKey)));
-    EXPECT_TRUE(window.session().engine().playing()) << "and plays";
+    EXPECT_TRUE(window.session().transport().playing()) << "and plays";
 
     auto* content = window.getContentComponent();
     const auto frame = content->createComponentSnapshot(content->getLocalBounds());
@@ -113,7 +113,7 @@ TEST(MainWindowFlow, TheModeButtonsSwitchTheStripAndTheSources)
     window.transport().pressMode(StripMode::original);
     EXPECT_EQ(window.strip().rowCount(), 1) << "the strip switches at once";
     ASSERT_TRUE(uitest::pumpUntil([&] { return window.session().playingMode() == StripMode::original; }));
-    EXPECT_EQ(window.session().engine().sourceCount(), 1);
+    EXPECT_EQ(window.session().transport().sourceCount(), 1);
 }
 
 TEST(MainWindowFlow, AddingTracksToANewPlaylistWritesAnM3u8)
@@ -228,9 +228,9 @@ TEST(MainWindowFlow, APlainFileOpensOriginalOnlyAndReadOnly)
     EXPECT_FALSE(window.hasUnsavedEdits());
 
     window.transport().pressPlayPause();
-    EXPECT_TRUE(window.session().engine().playing()) << "it plays";
-    render(window.session().engine(), 4);
-    EXPECT_GT(window.session().engine().positionFrames(), 0);
+    EXPECT_TRUE(window.session().transport().playing()) << "it plays";
+    render(window.session(), 4);
+    EXPECT_GT(window.session().transport().positionFrames(), 0);
 
     juce::MemoryBlock after;
     file.loadFileAsData(after);

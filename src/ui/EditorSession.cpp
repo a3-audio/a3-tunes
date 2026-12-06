@@ -2,9 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "EditorSession.h"
 
-#include "TrackAudio.h"
+#include "DeckSets.h"
 
-#include <A3tAdapter.h>
 #include <A3mkvWaveform.h>
 #include <WaveformPeaks.h>
 
@@ -14,33 +13,17 @@ struct EditorSession::Job
     std::thread thread;
 };
 
-namespace
-{
-std::function<void(int, int)> decodeProgress(const std::function<void(juce::String)>& say, StripMode mode,
-                                             const juce::File& file)
-{
-    return [say, mode, file](int done, int total) {
-        say("Decoding the " + modeName(mode) + " of " + file.getFileName() + ": track " + juce::String(done + 1)
-            + " of " + juce::String(total));
-    };
-}
-
-SourceKind sourceKindOf(StripMode mode)
-{
-    return mode == StripMode::stems ? SourceKind::stems : SourceKind::original;
-}
-} // namespace
-
-EditorSession::EditorSession()
-{
-    spatial = SpatialPreview::create(spatialProblem);
-    if (spatial != nullptr)
-        playback.attachPreview(spatial.get());
-}
+EditorSession::EditorSession(const juce::File& analysisCacheFile) : engine(analysisCacheFile) {}
 
 EditorSession::~EditorSession()
 {
     stopJob();
+}
+
+StripMode EditorSession::modeFor(int deck) const
+{
+    const auto& held = slots[(size_t)deck].track;
+    return held != nullptr && !held->hasStems() ? StripMode::original : requestedMode;
 }
 
 void EditorSession::stopJob()
@@ -62,10 +45,10 @@ void EditorSession::cancel()
     pendingModeDone = nullptr;
 }
 
-void EditorSession::start(JobKind kind, std::function<void(const std::atomic<bool>&, const Post&)> work)
+void EditorSession::start(std::function<void(const std::atomic<bool>&, const Post&)> work)
 {
     stopJob();
-    jobKind = kind;
+    jobKind = JobKind::load;
     const auto ticket = generation;
     // Made here, on the message thread; the worker only copies it.
     juce::WeakReference<EditorSession> self(this);
@@ -80,10 +63,26 @@ void EditorSession::start(JobKind kind, std::function<void(const std::atomic<boo
     job->thread = std::thread([work = std::move(work), cancelFlag, post] { work(*cancelFlag, post); });
 }
 
+// The deck stands, takes the set and starts at the beginning; an error, and the deck as it was.
+juce::String EditorSession::loadDeck(int deck, const std::shared_ptr<const LoadedTrack>& track, StripMode mode)
+{
+    engine.deck(deck).player().pause();
+    if (auto error = engine.load(deck, stemSetFor(*track, mode)); error.isNotEmpty())
+        return error;
+    engine.deck(deck).player().setPosition(0.0);
+    engine.releaseRetired();
+    slots[(size_t)deck] = {track, mode};
+    return {};
+}
+
 void EditorSession::open(const juce::File& file, Done done)
 {
-    const auto chosen = requestedMode;
-    start(JobKind::load, [file, chosen, done](const std::atomic<bool>& cancelled, const Post& post) {
+    openInto(transport().selected(), file, std::move(done));
+}
+
+void EditorSession::openInto(int deck, const juce::File& file, Done done)
+{
+    start([file, deck, done](const std::atomic<bool>& cancelled, const Post& post) {
         const std::function<void(juce::String)> say = [&post](juce::String text) {
             post([text](EditorSession& s) {
                 if (s.onProgress)
@@ -95,8 +94,8 @@ void EditorSession::open(const juce::File& file, Done done)
                 s.jobKind = JobKind::none;
                 if (done)
                     done(error);
-                if (s.current != nullptr && s.mode() != s.activeMode)
-                    s.decodeMode(s.mode(), std::exchange(s.pendingModeDone, nullptr));
+                if (auto pending = std::exchange(s.pendingModeDone, nullptr))
+                    pending({});
             });
         };
 
@@ -106,8 +105,6 @@ void EditorSession::open(const juce::File& file, Done done)
             return fail(loaded.error);
 
         auto track = std::make_shared<LoadedTrack>(*loaded.track);
-        // Stems mode on a track without stems decodes no rows: a load with nothing to play.
-        const auto mode = track->hasStems() ? chosen : StripMode::original;
         if (!track->waveform)
         {
             // The file stays as it is: the waveform lives in memory for this session only.
@@ -124,31 +121,16 @@ void EditorSession::open(const juce::File& file, Done done)
         if (cancelled.load())
             return;
 
-        juce::String error;
-        auto sources = decodeTrackSet(file, rowsFor(mode, track->audioTracks()), cancelled, error,
-                                      decodeProgress(say, mode, file));
-        if (cancelled.load())
-            return;
-        if (sources.empty() && error.isNotEmpty())
-            return fail(error);
-
         std::shared_ptr<const LoadedTrack> ready = std::move(track);
-        post([ready, sources, mode, done](EditorSession& s) {
+        post([ready, deck, done](EditorSession& s) {
             s.jobKind = JobKind::none;
-            s.playback.pause();
-            s.playback.setSources(sources, sourceKindOf(mode));
-            s.playback.seekFrames(0);
-            if (s.spatial != nullptr)
-                s.spatial->setGrid(a3tadapter::gridFrom(ready->open.data.analysis));
-            s.playback.releaseRetired();
-            s.current = ready;
-            s.activeMode = mode;
+            // The mode chosen by now (also while loading); stems mode on a track without stems plays its original.
+            const auto mode = ready->hasStems() ? s.requestedMode : StripMode::original;
+            const auto error = s.loadDeck(deck, ready, mode);
             if (done)
-                done({});
-            if (s.mode() != s.activeMode)
-                s.decodeMode(s.mode(), std::exchange(s.pendingModeDone, nullptr));
-            else if (auto pending = std::exchange(s.pendingModeDone, nullptr))
-                pending({});
+                done(error);
+            if (auto pending = std::exchange(s.pendingModeDone, nullptr))
+                pending(error);
         });
     });
 }
@@ -156,57 +138,41 @@ void EditorSession::open(const juce::File& file, Done done)
 void EditorSession::setMode(StripMode mode, Done done)
 {
     requestedMode = mode;
-    if (jobKind == JobKind::load || current == nullptr)
+    const auto deck = transport().selected();
+    auto& slot = slots[(size_t)deck];
+    if (jobKind == JobKind::load || slot.track == nullptr)
     {
         pendingModeDone = std::move(done);
         return;
     }
-    if (!current->hasStems() && mode == StripMode::stems)
+    if (!slot.track->hasStems() && mode == StripMode::stems)
     {
         if (done)
             done("this track is original only: it has no stems");
         return;
     }
-    if (mode == activeMode)
+    if (mode == slot.activeMode)
     {
-        if (jobKind == JobKind::mode)
-            stopJob(); // the other set was still decoding: what plays stays
         if (done)
             done({});
         return;
     }
-    decodeMode(mode, std::move(done));
-}
 
-void EditorSession::decodeMode(StripMode mode, Done done)
-{
-    const auto track = current;
-    start(JobKind::mode, [track, mode, done](const std::atomic<bool>& cancelled, const Post& post) {
-        const std::function<void(juce::String)> say = [&post](juce::String text) {
-            post([text](EditorSession& s) {
-                if (s.onProgress)
-                    s.onProgress(text);
-            });
-        };
-        juce::String error;
-        auto sources = decodeTrackSet(track->file, rowsFor(mode, track->audioTracks()), cancelled, error,
-                                      decodeProgress(say, mode, track->file));
-        if (cancelled.load())
-            return;
-        post([sources, mode, done, error](EditorSession& s) {
-            s.jobKind = JobKind::none;
-            if (sources.empty() && error.isNotEmpty())
-            {
-                s.requestedMode = s.activeMode; // the old set still plays
-                if (done)
-                    done(error);
-                return;
-            }
-            s.playback.setSources(sources, sourceKindOf(mode)); // same position: the switch is seamless
-            s.playback.releaseRetired();
-            s.activeMode = mode;
-            if (done)
-                done({});
-        });
-    });
+    // The same position, playing on if it played: the deck is silent while the new set decodes.
+    const auto position = deckTransport.positionFrames();
+    const auto wasPlaying = deckTransport.playing();
+    if (const auto error = loadDeck(deck, slot.track, mode); error.isNotEmpty())
+    {
+        requestedMode = slot.activeMode; // the old set still plays
+        if (done)
+            done(error);
+        return;
+    }
+    deckTransport.seekFrames(position);
+    if (wasPlaying)
+        deckTransport.play();
+    if (onDeckReloaded)
+        onDeckReloaded(deck);
+    if (done)
+        done({});
 }

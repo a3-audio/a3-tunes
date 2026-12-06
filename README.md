@@ -204,6 +204,19 @@ then PLAY and EDIT (with STEM, 3D, GRID beside it on the PLAY page). SOURCE and 
 event panel under both. MENU opens the Settings window. TAGS, PLAYLIST, SEARCH, STEM and GRID have no page
 yet: their keys are dimmed and do nothing. The window starts on BROWSE; a track that opens brings PLAY up.
 
+**Decks.** A3 Tunes plays through two fixed decks, A and B: StemDeck's own player (the deck engine
+`a3-deck`: its stems decoded into memory, key lock, loops, the one-shots and the spatial ports), two of
+them in one window. Two headers across the top of PLAY show each deck's title, time, PLAY, CUE and tempo
+(the grid's BPM at the deck's speed); the selected deck is outlined, a click on a header selects it.
+The strip, the event panel, the sphere, the shot keys, Space and the transport work on the selected
+deck; a header's PLAY and CUE only on its own deck (CUE as on a CDJ: standing, it sets the cue at the
+playhead; playing, it goes back there and stands). Each deck keeps its own events document while the
+other is shown, so selecting a deck changes nothing that plays. Opening a track (double click, Return,
+a drop) loads the selected deck; LOAD A and LOAD B on the library page load the highlighted track into
+that deck, and a finished load shows its deck. The two decks are summed at unity: there is no desk yet
+(faders, EQ, crossfader come later). A deck decodes its set in the background after it loads; until then
+it stands silent, and PLAY pressed meanwhile starts it when the set is in.
+
 **Track.** Double click or Return opens it. The strip shows one row per stem with its events, or the
 original alone (the Stems/Original buttons). Rows are named "Stem 1" to "Stem 4" and "Original", the titles
 the writer gives the file's tracks; stems have no fixed function, so the stem labels in `a3t.json` (which the
@@ -267,9 +280,12 @@ LIST FULL or NO GRID. The keys do nothing while a text field is being typed in. 
 beside 3D chooses FULL (every stem fully 3D where its events place it; a shot moves it and hands it back)
 or DECK (as the deck plays it: a stem rests in the steady bed and only a shot lifts it).
 
-**Sound.** Stems are summed to stereo (or the original plays alone) and go out through JACK, i.e.
-pipewire-jack, at 44.1 kHz. Without a JACK server the window works, silent, and the status line says why.
-With 3D on, the stems play through the 3D preview, by default binaurally on the phones (two channels).
+**Sound.** Each deck's stems are summed to stereo (or its original plays alone), the two decks are added,
+and the sum goes out through JACK, i.e. pipewire-jack, at 44.1 kHz. Without a JACK server the window works,
+silent, and the status line says why. With 3D on, each deck's stems play through its own spatial engine
+(the deck's, as on StemDeck), by default binaurally on the phones (two channels): each deck's binaural mix,
+added. Original and Stems is a reload of the deck at the same position: it is silent while the other set
+decodes (1.4 s for a 12-minute set on a3coreV01).
 Settings, OUTPUT switches the preview to **speakers** instead: one speaker layout's main zone, decoded
 as A3 Core decodes it (IEM's AllRAD decoder via a3-library). The speakers get JACK ports of their own,
 client `A3 Tunes`, named as A3 Core names a zone's (`main_sub`, `main_top_1`, ...), and Settings shows a
@@ -280,8 +296,8 @@ first channels of the audio device instead, one output per channel, sub first, a
 The layouts are A3 Core's (`/usr/share/a3-engine/spatial` and the
 ones saved on its SPEAKERS page, `~/.config/a3/engine/spatial/<name>/`) and A3 Tunes' own in
 `~/.config/a3-tunes/layouts/<name>/`, in the same files (`main.decoder.json`, `main.parameters.json`,
-optionally `variant.json` with a `name`). On speakers the original and the 3D-off sum play as the
-stereo pair at the front, 60 degrees wide, through the same decoder. A layout plays on all its
+optionally `variant.json` with a `name`). On speakers the decks' B-format is added and decoded once; the original and the 3D-off sum play as the
+stereo pair at the front, 60 degrees wide, through the same decoder. Phones or speakers, not both at once. A layout plays on all its
 outputs or not at all: a device with fewer channels, a layout that cannot be read or a machine without
 layouts is said in plain words in Settings and the phones play on. The transport shows PHONES or
 SPEAKERS.
@@ -299,14 +315,24 @@ layout... takes only Tunes' own, never the one playing, and always asks first, n
 noise buttons play nothing here: test noise is A3 Core's.
 
 Known limits of this version:
+- The Stem/Original switch reloads the deck: a short silence while the other set decodes. Opening a
+  track into one deck while the other deck's open is still being read cancels that one.
+- The same file in both decks has two event documents: the second save is refused (the file changed on
+  disk since it was opened), as for any file saved elsewhere.
+- Memory and CPU (measured on a3coreV01, 4 cores, 8 GB): a deck holds its set decoded as float, 4 bytes
+  per sample, so two 12-minute sets of four stereo stems hold about 1.8 GB; the process peaked at 2.2 GB
+  with the two largest sets of the library loaded. Both decks playing with key lock, a loop and live
+  shots take on average 0.76 ms of a 1.45 ms block at 64 frames (worst block 1.9 ms: over the budget)
+  and 1.09 ms of 2.90 ms at 128 frames (worst 2.0 ms). A deck measures the sections of every set it
+  loads (and its tempo when the file has no grid), about 4.5 s of CPU for a 12-minute set, once: the
+  results are kept in `~/.config/a3-tunes/deck-analysis-cache.xml` and the `sections` folder beside it.
 - No tag editing. The speakers' port list offers the graph's playback ports (a sound card's), not other
   programs' inputs. The layout editor writes the main zone only, and its noise buttons play nothing.
-- Memory: decoded tracks are held as float, only those of the active mode. A mode switch decodes the other
-  set while the first plays, so for a moment both are held. A track whose larger set would need more than
-  1.5 GiB (`previewBudgetBytes` in `src/ui/LoadedTrack.h`; about 19 minutes of four stereo stems) is refused
-  as "too long for the preview in this version".
-- The engine swaps its sources (and the preview its speaker decoder) with `std::atomic_load`/`std::atomic_store` on a `shared_ptr`, which
-  libstdc++ implements with a small spin-lock pool: short, but not wait-free on the audio thread.
+- A track whose larger set would need more than 1.5 GiB (`previewBudgetBytes` in `src/ui/LoadedTrack.h`;
+  about 19 minutes of four stereo stems) is refused as "too long for the preview in this version".
+- The decks swap their speaker decoder with `std::atomic_load`/`std::atomic_store` on a `shared_ptr`, which
+  libstdc++ implements with a small spin-lock pool: short, but not wait-free on the audio thread. A deck's
+  player takes its set lock in every block (held elsewhere only for a pointer swap).
 - JACK is needed for sound; there is no device selection yet.
 - The first scan of a large library reads every file once (seconds per hundred files on a quiet disk, much
   longer on a busy one); a file's waveform is computed again each time it is opened until
@@ -315,13 +341,23 @@ Known limits of this version:
 ## Build and test
 
 Needs JUCE 9 at `~/local/juce` (or `CMAKE_PREFIX_PATH`), the FFmpeg development libraries
-(libavformat, libavcodec, libavutil, libswresample), GoogleTest and the submodules.
+(libavformat, libavcodec, libavutil, libswresample), GoogleTest and the submodules. The GUI also needs
+Rubber Band (`librubberband-dev`, pkg-config `rubberband`: the decks' key lock) and the deck engine
+`a3-deck`: for now the `deck/` folder of an a3-stemdeck checkout that has it (branch
+`refactor/deck-engine-library` until it is merged), named by `A3TUNES_DECK_DIR`, until a3-deck is a
+repository of its own and a submodule here.
 
 ```sh
 git submodule update --init third_party/a3-mkv-format third_party/a3-analysis   # not --recursive
 git -C third_party/a3-analysis submodule update --init third_party/a3-library    # its gain laws
-JOBS=2 ./test.sh        # builds the tests in build/, then runs them
+A3TUNES_DECK_DIR=~/a3-system/a3-stemdeck/deck JOBS=2 ./test.sh   # builds the tests in build/, then runs them
 ```
+
+`test.sh` passes `A3TUNES_DECK_DIR` to CMake when it is set; a configured build keeps it. Some GUI tests
+run only when asked: `A3TUNES_TEST_PICTURES=<folder>` writes pictures of the pages, and with
+`A3TUNES_TEST_SET_A`/`_B` (copies of real sets) also prints the memory with two decks loaded and the
+CPU of a deck's analysis; `A3TUNES_TEST_SAVE_SET` (a copy, which the test rewrites) saves a real set
+while its deck decodes it.
 
 The GUI runner (`a3tunes-gui-tests`) needs an X display; `test.sh` uses `DISPLAY` or else `:2` (the
 Xvfb of the build host). Its windows stay off the desktop: they paint into images.

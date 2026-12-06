@@ -6,6 +6,7 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include <array>
 #include <functional>
 #include <memory>
 #include <vector>
@@ -13,7 +14,8 @@
 // The library as rekordbox and Traktor show one: a tree of sources on the left (All tracks, the
 // folders, the playlists), a search field, and a table with sortable columns. Tracks dragged from
 // the table onto a playlist are added to it; a playlist shows its own order until a column is
-// clicked. Double click or Return opens a track.
+// clicked. Double click or Return opens a track (into the selected deck); LOAD A and LOAD B load the
+// highlighted one into that deck.
 class LibraryList : public juce::Component,
                     public juce::DragAndDropContainer,
                     private juce::TableListBoxModel
@@ -42,6 +44,7 @@ public:
     void sortBy(int column, bool forwards);
 
     std::function<void(const juce::File&)> onOpen;
+    std::function<void(int deck, const juce::File&)> onLoad;
     std::function<void(int playlist, std::vector<int> trackIndices)> onAddToPlaylist;
     std::function<void()> onNewPlaylist;
 
@@ -51,6 +54,9 @@ public:
     void selectRow(int row);
     void openSelected();
     void openRow(int row);
+    // LOAD A (0) / LOAD B (1): the highlighted track into that deck; nothing without one.
+    void pressLoad(int deck);
+    juce::Rectangle<int> loadArea(int deck) const { return loadButtons[(size_t)deck].getBounds(); }
 
     // What a drag of these table rows carries, and what a drop of it on a playlist does.
     juce::var dragDescription(const juce::SparseSet<int>& rows) const;
@@ -106,6 +112,7 @@ private:
     std::unique_ptr<juce::TreeViewItem> treeRoot;
     juce::TextEditor searchField;
     juce::TextButton newPlaylistButton{"New playlist"};
+    std::array<juce::TextButton, 2> loadButtons{juce::TextButton{"LOAD A"}, juce::TextButton{"LOAD B"}};
     juce::TableListBox table;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(LibraryList)

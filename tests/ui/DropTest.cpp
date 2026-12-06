@@ -14,6 +14,7 @@
 #include "ui/WaveformStrip.h"
 #include "EventPanel.h"
 #include "SphereView.h"
+#include "DeckPlay.h"
 #include "MessagePump.h"
 #include "TestAudio.h"
 #include "TinyA3mkv.h"
@@ -281,15 +282,14 @@ TEST(Drop, APlayingTrackStopsForTheDroppedOne)
     window.openFile(library.first);
     ASSERT_TRUE(shows(window, library.first));
     window.transport().pressPlayPause();
-    juce::AudioBuffer<float> buffer(2, 512);
-    window.session().engine().getNextAudioBlock(juce::AudioSourceChannelInfo(buffer));
-    ASSERT_TRUE(window.session().engine().playing());
+    deckplay::render(window.session(), 1);
+    ASSERT_TRUE(window.session().transport().playing());
 
     const auto file = library.audio("song.flac");
     ASSERT_TRUE(dropOn(window.library(), pathsOf({file})));
     ASSERT_TRUE(shows(window, file)) << window.status();
-    EXPECT_FALSE(window.session().engine().playing()) << "the old track stopped, the new one waits for Play";
-    EXPECT_EQ(window.session().engine().positionFrames(), 0);
+    EXPECT_FALSE(window.session().transport().playing()) << "the old track stopped, the new one waits for Play";
+    EXPECT_EQ(window.session().transport().positionFrames(), 0);
 }
 
 TEST(Drop, TheDroppedFileIsNeverWritten)
@@ -310,8 +310,7 @@ TEST(Drop, TheDroppedFileIsNeverWritten)
             ASSERT_TRUE(dropOn(window.library(), pathsOf({file})));
             ASSERT_TRUE(shows(window, file)) << window.status();
             window.transport().pressPlayPause();
-            juce::AudioBuffer<float> buffer(2, 512);
-            window.session().engine().getNextAudioBlock(juce::AudioSourceChannelInfo(buffer));
+            deckplay::render(window.session(), 1);
             window.keyPressedInContent(juce::KeyPress('s', juce::ModifierKeys::commandModifier, 0));
         }
     }

@@ -3,6 +3,8 @@
 #include "MainWindow.h"
 
 #include "DropDecision.h"
+#include "DeckEngine.h"
+#include "DeckHeader.h"
 #include "EditorSession.h"
 #include "EventDocument.h"
 #include "EditorStyleFromPalette.h"
@@ -25,6 +27,7 @@
 
 #include <SeparationServer.h>
 
+#include <array>
 #include <atomic>
 #include <limits>
 #include <set>
@@ -38,7 +41,9 @@ constexpr int refreshHz = 30;
 constexpr float laneHeightShare = 0.5f;    // of what the bars leave: the sphere and the strip; the panel below
 constexpr float sphereWidthShare = 0.3f;   // of the page at most; else as wide as the strip is tall
 constexpr float lineHeightPerFont = 1.7f;  // of the default font's height
+const char* const deckAnalysisCacheName = "deck-analysis-cache.xml"; // the decks' grids and sections
 constexpr float tabLines = 2.1f;           // the tab row, in line heights
+constexpr float deckHeaderLines = 2.0f;    // the decks' headers across the top of PLAY, in line heights
 constexpr float pageGapLines = 0.3f;       // between the sphere, the strip and the panel
 constexpr float transportLines = 2.2f;     // in line heights
 constexpr float shotKeyLines = 1.8f;       // the shot keys' row, in line heights
@@ -64,17 +69,32 @@ juce::Rectangle<int> initialBounds()
 class MainWindow::Content : public juce::Component, public juce::FileDragAndDropTarget, private juce::Timer
 {
 public:
+    // The editor of a deck not shown, kept as it was (the shown deck's slot is empty).
+    struct ParkedEditor
+    {
+        std::unique_ptr<EventDocument> document;
+        std::unique_ptr<EventPublisher> publisher; // after the document: it goes first
+        std::unique_ptr<SphereRec> rec;            // likewise
+        SaveBase saveBase;
+        int stemCount = 0;
+        juce::String trackNote;
+    };
+
     Content(MainWindow& owner, const juce::File& libraryRoot, const juce::File& indexFile, SettingsPlace place)
         : owner(owner), indexFile(indexFile), store(place.folder == juce::File() ? juce::File() : settingsFileIn(place.folder)),
-          tokenPlace(std::move(place.token)), workRoot(place.workRoot)
+          tokenPlace(std::move(place.token)), workRoot(place.workRoot),
+          session(place.folder == juce::File() ? juce::File() : place.folder.getChildFile(deckAnalysisCacheName))
     {
-        output = std::make_unique<SpeakerOutput>(session.preview(), place.layouts);
+        output = std::make_unique<SpeakerOutput>(&session.decks(), place.layouts);
         output->onChange = [this] { showOutput(); };
         setWantsKeyboardFocus(true);
         addAndMakeVisible(tabBar);
         status.setColour(juce::Label::textColourId, palette::textDim);
         problem.setColour(juce::Label::textColourId, palette::selected);
         problem.setJustificationType(juce::Justification::centredRight);
+        for (auto* header : headers)
+            addAndMakeVisible(header);
+        headers[0]->setSelected(true);
         addAndMakeVisible(transport);
         addAndMakeVisible(shots);
         addChildComponent(originalOnly);
@@ -86,8 +106,8 @@ public:
         addAndMakeVisible(problem);
         wire();
         showPage();
-        if (session.preview() == nullptr)
-            showProblem("3D preview unavailable, the stems play as a plain sum: " + session.previewProblem(), true);
+        if (session.decks().spatialProblem().isNotEmpty())
+            showProblem("3D preview unavailable, the stems play as a plain sum: " + session.decks().spatialProblem(), true);
 
         if (store.problem().isNotEmpty())
             showProblem(store.problem());
@@ -124,7 +144,7 @@ public:
     // Runs `then` once the unsaved edits are saved or dropped; not at all on cancel or a refused save.
     void afterUnsavedEdits(std::function<void()> then)
     {
-        if (!hasUnsavedEdits())
+        if (!liveUnsaved())
             return then();
         juce::Component::SafePointer<Content> self(this);
         owner.askAboutUnsaved([self, then](UnsavedChoice choice) {
@@ -137,7 +157,35 @@ public:
         });
     }
 
-    bool hasUnsavedEdits() const { return document != nullptr && document->dirty(); }
+    bool hasUnsavedEdits() const { return liveUnsaved() || parkedUnsaved() >= 0; }
+    bool liveUnsaved() const { return document != nullptr && document->dirty(); }
+    // A deck not shown whose edits are not saved; -1: none.
+    int parkedUnsaved() const
+    {
+        for (int deck = 0; deck < DeckEngine::decks; ++deck)
+        {
+            const auto& doc = parked[(size_t)deck].document;
+            if (deck != session.transport().selected() && doc != nullptr && doc->dirty())
+                return deck;
+        }
+        return -1;
+    }
+
+    // Every deck's unsaved edits, each shown and asked about in turn; then `then`.
+    void afterAllUnsavedEdits(std::function<void()> then)
+    {
+        juce::Component::SafePointer<Content> self(this);
+        afterUnsavedEdits([self, then] {
+            auto* content = self.getComponent();
+            if (content == nullptr)
+                return;
+            const auto other = content->parkedUnsaved();
+            if (other < 0)
+                return then();
+            content->selectDeck(other);
+            content->afterAllUnsavedEdits(then);
+        });
+    }
 
     // An original-only track has nothing events could be saved into (decided: read-only editor).
     bool readOnly() const
@@ -213,9 +261,11 @@ public:
     void openFileNow(const juce::File& file, const juce::String& note)
     {
         showStatus("Opening " + file.getFileName());
-        session.open(file, [this, file, note](const juce::String& error) {
+        const auto deck = session.transport().selected();
+        session.openInto(deck, file, [this, deck, file, note](const juce::String& error) {
             if (error.isNotEmpty())
                 return showProblem(file.getFileName() + ": " + error);
+            selectDeck(deck); // a finished load shows its deck
             showTrack(session.track());
             transport.setMode(session.mode());
             const auto& track = *session.track();
@@ -236,12 +286,138 @@ public:
         strip.setTrack(track);
         strip.setMode(session.mode());
         showEvents(*track);
+        showDeckViews(track);
+    }
+
+    // A track (the selected deck's) and the shown document in the strip, the editor and the transport.
+    void showDeckViews(const std::shared_ptr<const LoadedTrack>& track)
+    {
+        strip.setTrack(track);
+        if (track == nullptr)
+        {
+            panel.setDocument(nullptr, false);
+            transport.setEnabledForTrack(false);
+            transport.setFoldShown(false);
+            shots.setEnabled(false);
+            sphere.setDirections({});
+            sphere.setTrails({});
+            refreshBar();
+            refreshTransport();
+            return;
+        }
+        strip.setMode(session.mode());
         transport.setEnabledForTrack(true);
         transport.setStemsAvailable(track->hasStems());
         transport.setMode(session.mode());
+        transport.setFoldShown(saveBase.sidecar.state == RigSidecar::State::applied);
         shots.setEnabled(!track->originalOnly());
+        const auto& data = track->open.data;
+        panel.setDocument(document.get(), beatToSeconds(data, 0.0).has_value());
+        panel.setBeatsPerBar(data.analysis.grid ? data.analysis.grid->beatsPerBar : 4);
+        if (document != nullptr)
+        {
+            strip.setEvents(document->events());
+            strip.setSelectedEvent(document->selected());
+        }
+        showProblem({});
+        refreshEditor();
         refreshBar();
         refreshTransport();
+    }
+
+    // The deck the views work on: the shown one's editor is parked (its document, publisher, REC
+    // and save state, its edits kept), the other's taken out; nothing is published again, so the
+    // decks play on undisturbed.
+    void selectDeck(int deck)
+    {
+        const auto now = session.transport().selected();
+        if (deck == now || deck < 0 || deck >= DeckEngine::decks)
+            return;
+        if (rec != nullptr)
+            rec->release();
+        park(parked[(size_t)now]);
+        session.transport().select(deck);
+        unpark(parked[(size_t)deck]);
+        for (int d = 0; d < DeckEngine::decks; ++d)
+            headers[(size_t)d]->setSelected(d == deck);
+        showDeckViews(session.track());
+    }
+
+    void openFileInto(int deck, const juce::File& file)
+    {
+        selectDeck(deck);
+        openFile(file);
+    }
+
+    void park(ParkedEditor& into)
+    {
+        into.document = std::move(document);
+        into.publisher = std::move(publisher);
+        into.rec = std::move(rec);
+        into.saveBase = saveBase;
+        into.stemCount = stemCount;
+        into.trackNote = trackNote;
+    }
+
+    void unpark(ParkedEditor& from)
+    {
+        document = std::move(from.document);
+        publisher = std::move(from.publisher);
+        rec = std::move(from.rec);
+        saveBase = from.saveBase;
+        stemCount = from.stemCount;
+        trackNote = from.trackNote;
+    }
+
+    // A header's PLAY: that deck only, selected or not.
+    void togglePlay(int deck)
+    {
+        auto& player = session.decks().deck(deck).player();
+        if (session.trackOf(deck) == nullptr)
+            return;
+        player.isPlaying() ? player.pause() : player.play();
+        refreshTransport();
+    }
+
+    // A header's CUE, as on a CDJ: standing, the cue goes to the playhead; playing, the deck goes
+    // back to the cue and stands.
+    void cue(int deck)
+    {
+        auto& player = session.decks().deck(deck).player();
+        if (session.trackOf(deck) == nullptr)
+            return;
+        if (player.isPlaying())
+        {
+            player.pause();
+            player.setPosition(player.getCuePoint());
+        }
+        else
+            player.setCuePoint(player.getPosition());
+        refreshTransport();
+    }
+
+    void showHeaders()
+    {
+        for (int d = 0; d < DeckEngine::decks; ++d)
+        {
+            const auto& host = session.decks().deck(d);
+            const auto& player = host.player();
+            const auto track = session.trackOf(d);
+            DeckHeader::Shown shown;
+            shown.loaded = track != nullptr;
+            if (track != nullptr)
+            {
+                const auto& title = track->open.data.track.title;
+                shown.title = title.isNotEmpty() ? title : track->file.getFileNameWithoutExtension();
+            }
+            shown.seconds = player.getPosition();
+            shown.lengthSeconds = player.getLength();
+            shown.playing = player.isPlaying();
+            const auto grid = player.getBeatGrid();
+            if (grid.isValid())
+                shown.bpm = grid.bpm * player.getSpeed();
+            headers[(size_t)d]->show(shown);
+        }
     }
 
     // A new document for the track's events; the last one's edits are dropped (saving is plan 6b).
@@ -254,15 +430,9 @@ public:
         transport.setFoldShown(track.sidecar.state == RigSidecar::State::applied);
         showProblem({});
         document = std::make_unique<EventDocument>(track.events);
-        // Every edit, undo and redo of the document reaches the 3D preview (a REC gesture at the timer).
-        // The new track's lists go out between newTrack and trackReady, so none of the last track's
-        // shots fires on this one.
-        if (auto* preview = session.preview())
-        {
-            preview->newTrack();
-            publisher = std::make_unique<EventPublisher>(*document, preview->sinks());
-            preview->trackReady();
-        }
+        // Every edit, undo and redo of the document reaches the deck's one-shot engine (a REC gesture
+        // at the timer), as the track's events: none of the last track's shots fires on this one.
+        publisher = publisherFor(session.transport().deck(), *document);
         rec = std::make_unique<SphereRec>(*document);
         rec->setSnap(panel.snapDivision());
         stemCount = track.stemCount();
@@ -320,7 +490,7 @@ public:
 
     void refreshTransport()
     {
-        auto& engine = session.engine();
+        auto& engine = session.transport();
         const auto track = session.track();
         const auto seconds = (double)engine.positionFrames() / editorSampleRate;
         const auto length = track != nullptr && track->open.layout.sampleRate > 0
@@ -341,9 +511,8 @@ public:
         refreshEditor();
         transport.setPosition(seconds, length, track != nullptr ? barBeatText(track->open.data, seconds) : "-");
         transport.setPlaying(engine.playing());
-        engine.releaseRetired();
-        if (auto* preview = session.preview())
-            preview->releaseRetired();
+        showHeaders();
+        session.decks().releaseRetired();
         if (separation.busy())
             refreshBar(); // the elapsed time
     }
@@ -437,6 +606,8 @@ public:
         const auto play = tabBar.model().page() == tabs::Page::playEdit;
         for (auto* c : std::initializer_list<juce::Component*>{&transport, &shots, &strip, &sphere, &panel})
             c->setVisible(play);
+        for (auto* header : headers)
+            header->setVisible(play);
         library.setVisible(!play);
         resized();
     }
@@ -453,6 +624,10 @@ public:
         status.setBounds(statusArea);
         library.setBounds(area);
 
+        auto heads = area.removeFromTop(juce::roundToInt((float)line * deckHeaderLines));
+        const auto headWidth = heads.getWidth() / DeckEngine::decks;
+        for (auto* header : headers)
+            header->setBounds(heads.removeFromLeft(headWidth).reduced(juce::roundToInt((float)line * pageGapLines) / 2));
         transport.setBounds(area.removeFromTop(juce::roundToInt((float)line * transportLines)));
         shots.setBounds(area.removeFromTop(juce::roundToInt((float)line * shotKeyLines)));
         const auto gap = juce::roundToInt((float)line * pageGapLines);
@@ -702,6 +877,9 @@ public:
     std::unique_ptr<SphereRec> rec;            // after the document: it goes first
     SaveBase saveBase;
     int stemCount = 0;
+    std::array<ParkedEditor, DeckEngine::decks> parked;
+    DeckHeader deckA{"A"}, deckB{"B"};
+    std::array<DeckHeader*, DeckEngine::decks> headers{&deckA, &deckB};
     std::optional<double> playheadBeat;
     const EditorStyle editorStyle = editorStyleFromPalette(); // before the widgets that read it
     EventPanel panel{editorStyle};
@@ -729,15 +907,16 @@ private:
         host.motion = [this]() -> DeckMotion* {
             if (readOnly())
                 return nullptr;
-            auto* preview = session.preview();
-            return preview != nullptr ? &preview->motion() : nullptr;
+            if (session.decks().spatialProblem().isNotEmpty())
+                return nullptr;
+            return &session.transport().deck().spatialPorts().motion();
         };
         host.document = [this] { return readOnly() ? nullptr : document.get(); };
         host.stem = [this] { return panel.selectedStem(); };
-        host.playing = [this] { return session.engine().playing(); };
+        host.playing = [this] { return session.transport().playing(); };
         host.beatNow = [this] {
             const auto track = session.track();
-            const auto seconds = (double)session.engine().positionFrames() / editorSampleRate;
+            const auto seconds = (double)session.transport().positionFrames() / editorSampleRate;
             const auto beat = track != nullptr ? secondsToBeat(track->open.data, seconds) : std::nullopt;
             return beat.value_or(std::numeric_limits<double>::quiet_NaN());
         };
@@ -757,6 +936,13 @@ private:
                 showPage();
         };
         library.onOpen = [this](const juce::File& file) { openFile(file); };
+        library.onLoad = [this](int deck, const juce::File& file) { openFileInto(deck, file); };
+        for (int d = 0; d < DeckEngine::decks; ++d)
+        {
+            headers[(size_t)d]->onSelect = [this, d] { selectDeck(d); };
+            headers[(size_t)d]->onPlay = [this, d] { togglePlay(d); };
+            headers[(size_t)d]->onCue = [this, d] { cue(d); };
+        }
         originalOnly.onSeparate = [this] { separateShown(); };
         originalOnly.onCancel = [this] {
             separation.cancel();
@@ -771,13 +957,12 @@ private:
         transport.onFold = [this] { foldSidecar(); };
         transport.onSettings = [this] { openSettings(); };
         transport.onPreview = [this](bool on) {
-            session.engine().setPreviewOn(on);
+            session.transport().setPreviewOn(on);
             showStatus(on ? "3D preview on: the stems binaurally, where the events place them"
                           : "3D preview off: the stems as a plain stereo sum");
         };
         transport.onPreviewMode = [this](PreviewMode mode) {
-            if (auto* preview = session.preview())
-                preview->setMode(mode);
+            session.decks().setEnvelopeHeld(mode == PreviewMode::full);
             showStatus(mode == PreviewMode::deck
                            ? "3D preview DECK: as StemDeck plays it, a stem rests in the bed and a shot lifts it"
                            : "3D preview FULL: every stem 3D where the events place it, shots move it");
@@ -791,10 +976,15 @@ private:
         shots.onStemKey = [this](int stem) { panel.chooseStem(stem); };
         strip.onSelectStem = [this](int stem) { panel.chooseStem(stem); };
         strip.onSeek = [this](double seconds) {
-            session.engine().seekFrames((juce::int64)(seconds * editorSampleRate));
+            session.transport().seekFrames((juce::int64)(seconds * editorSampleRate));
             refreshTransport();
         };
         session.onProgress = [this](const juce::String& text) { showStatus(text); };
+        // A mode switch reloads the deck, which takes its own events with the set: the edited ones go again.
+        session.onDeckReloaded = [this](int deck) {
+            if (publisher != nullptr && deck == session.transport().selected())
+                republishInto(session.decks().deck(deck), *publisher);
+        };
         strip.onSelectEvent = [this](int index) {
             if (document == nullptr)
                 return;
@@ -883,7 +1073,7 @@ private:
             return;
         const auto beat = playheadBeat.value_or(std::numeric_limits<double>::quiet_NaN());
         if (step == EventPanel::Gesture::begin)
-            rec->press(target, value, beat, session.engine().playing(), panel.shownStem());
+            rec->press(target, value, beat, session.transport().playing(), panel.shownStem());
         else if (step == EventPanel::Gesture::move)
             rec->move(value, beat);
         else
@@ -904,7 +1094,7 @@ private:
 
     void togglePlay()
     {
-        auto& engine = session.engine();
+        auto& engine = session.transport();
         if (session.track() == nullptr)
             return;
         if (engine.playing())
@@ -928,7 +1118,7 @@ private:
                 transport.setMode(session.mode());
                 return showProblem("The " + modeName(session.mode()) + " stay: " + error);
             }
-            transport.setPreviewEnabled(session.engine().previewApplies());
+            transport.setPreviewEnabled(session.transport().previewApplies());
             showStatus("Playing the " + modeName(session.playingMode()));
         });
     }
@@ -964,10 +1154,9 @@ private:
     void applyPreviewDefaults()
     {
         const auto& settings = store.get();
-        session.engine().setPreviewOn(settings.previewOn);
+        session.transport().setPreviewOn(settings.previewOn);
         transport.setPreviewOn(settings.previewOn);
-        if (auto* preview = session.preview())
-            preview->setMode(settings.previewMode);
+        session.decks().setEnvelopeHeld(settings.previewMode == PreviewMode::full);
         transport.setPreviewMode(settings.previewMode);
     }
 
@@ -1205,6 +1394,21 @@ EditorSession& MainWindow::session()
     return content->session;
 }
 
+DeckHeader& MainWindow::deckHeader(int deck)
+{
+    return *content->headers[(size_t)deck];
+}
+
+void MainWindow::openFileInto(int deck, const juce::File& file)
+{
+    content->openFileInto(deck, file);
+}
+
+void MainWindow::selectDeck(int deck)
+{
+    content->selectDeck(deck);
+}
+
 void MainWindow::refreshTransport()
 {
     content->refreshTransport();
@@ -1217,7 +1421,7 @@ bool MainWindow::keyPressedInContent(const juce::KeyPress& key)
 
 void MainWindow::closeButtonPressed()
 {
-    content->afterUnsavedEdits([this] {
+    content->afterAllUnsavedEdits([this] {
         if (onCloseRequested)
             onCloseRequested();
     });

@@ -26,6 +26,7 @@ struct SettingsPlace
     LayoutPlaces layouts;
 };
 
+class DeckHeader;
 class EditorSession;
 class EventDocument;
 class EventPanel;
@@ -74,7 +75,7 @@ class WaveformStrip;
 // rescans on a worker thread and writes the index back (never an .a3mkv). Settings... on the
 // transport and Ctrl+, open the Settings window (non-modal, one); the preview keys start as the
 // settings say. The audio device is the
-// application's: it plays session().engine(), and once it is open (attachOutputDevice) the saved
+// application's: it plays session().decks(), and once it is open (attachOutputDevice) the saved
 // output is played: the phones, or the speakers of a layout (SpeakerOutput) on JACK ports of their
 // own (JackSpeakers) or, without them, on the device's first channels; one that cannot be
 // played leaves the phones on and the status line says why. The transport shows which. The window is not on the desktop until shown, so a
@@ -89,6 +90,10 @@ public:
     void showOnDesktop();
 
     void openFile(const juce::File&);
+    // Into deck `deck` (0 = A, 1 = B): selects it, then opens as openFile does.
+    void openFileInto(int deck, const juce::File&);
+    // The deck the strip, the editor, the shot keys and the transport work on.
+    void selectDeck(int deck);
     // Shows a loaded track in the strip without playing it.
     void showTrack(std::shared_ptr<const LoadedTrack>);
     void showStatus(const juce::String&);
@@ -112,6 +117,7 @@ public:
     SphereView& sphere();
     // The shown track's events being edited; null without a track.
     EventDocument* document();
+    DeckHeader& deckHeader(int deck);
 
     // What the 30 Hz timer does: playhead, position text, Play/Pause.
     void refreshTransport();

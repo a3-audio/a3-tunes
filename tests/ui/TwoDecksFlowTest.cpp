@@ -1,0 +1,336 @@
+// SPDX-FileCopyrightText: 2026 Raphael Eismann
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "ui/DeckEngine.h"
+#include "ui/DeckHeader.h"
+#include "ui/EditorSession.h"
+#include "ui/LibraryList.h"
+#include "ui/MainWindow.h"
+#include "ui/TabBar.h"
+#include "ui/TransportBar.h"
+#include "ui/WaveformStrip.h"
+#include "DeckPlay.h"
+#include "MessagePump.h"
+#include "TinyA3mkv.h"
+
+#include <EventDocument.h>
+
+#include <gtest/gtest.h>
+
+#include <cstdio>
+
+// The PLAY page with two decks (S3): a header for A and B, the selected deck marked, the strip and
+// the editor on the selected one, LOAD A / LOAD B on the library page; each deck touched only by
+// its own controls (Review Focus 3, 4, 6).
+namespace
+{
+constexpr int blockSize = 256;
+constexpr int blocksPerSecond = 44100 / blockSize;
+
+struct TwoDecksFlow : ::testing::Test
+{
+    tiny::TempDir temp;
+    juce::File music = temp.dir.getChildFile("music");
+    juce::File four, two;
+    std::unique_ptr<MainWindow> window;
+
+    TwoDecksFlow()
+    {
+        music.createDirectory();
+        tiny::Spec a;
+        a.title = "Four";
+        a.seconds = 6.0;
+        four = tiny::write(music, "four", a);
+        tiny::Spec b;
+        b.title = "Two";
+        b.stems = 2;
+        b.seconds = 6.0;
+        two = tiny::write(music, "two", b);
+        window = std::make_unique<MainWindow>(music, temp.dir.getChildFile("library.json"));
+        deckplay::prepare(session(), blockSize);
+    }
+
+    ~TwoDecksFlow() override
+    {
+        for (int d = 0; d < DeckEngine::decks; ++d)
+            session().decks().deck(d).player().pause();
+    }
+
+    EditorSession& session() { return window->session(); }
+    StemDeckPlayer& player(int deck) { return session().decks().deck(deck).player(); }
+
+    bool loads(int deck, const juce::File& file)
+    {
+        window->openFileInto(deck, file);
+        return uitest::pumpUntil([&] {
+            const auto track = session().trackOf(deck);
+            return track != nullptr && track->file == file && !session().loading() && player(deck).isReady();
+        });
+    }
+
+    void blocks(int count)
+    {
+        juce::AudioBuffer<float> buffer(2, blockSize);
+        for (int b = 0; b < count; ++b)
+            session().decks().getNextAudioBlock(juce::AudioSourceChannelInfo(buffer));
+    }
+
+    float azimuthHeard(int deck, int stem)
+    {
+        return session().decks().deck(deck).spatialPorts().deckSpatial()->controls().azimuth[(size_t)stem].load();
+    }
+
+    static a3t::Event setpos(int stem, double beat, double azimuth)
+    {
+        a3t::Event e;
+        e.type = a3t::EventType::setpos;
+        e.stem = stem;
+        e.beat = beat;
+        e.azimuth = azimuth;
+        return e;
+    }
+};
+} // namespace
+
+TEST_F(TwoDecksFlow, HeadersForAAndB)
+{
+    EXPECT_EQ(window->deckHeader(0).letterText(), "A");
+    EXPECT_EQ(window->deckHeader(1).letterText(), "B");
+    EXPECT_TRUE(window->deckHeader(0).selected()) << "A is selected at start";
+    EXPECT_FALSE(window->deckHeader(1).selected());
+    EXPECT_EQ(window->deckHeader(1).titleText(), "empty");
+
+    ASSERT_TRUE(loads(0, four));
+    window->refreshTransport();
+    EXPECT_TRUE(window->deckHeader(0).isVisible()) << "on the PLAY page";
+    EXPECT_EQ(window->deckHeader(0).titleText(), "Four");
+    EXPECT_TRUE(window->deckHeader(0).timeText().endsWith("/ 0:06.0")) << window->deckHeader(0).timeText();
+    EXPECT_EQ(window->deckHeader(0).tempoText(), "120.0 BPM") << "the file's grid";
+    const auto deckA = window->deckHeader(0).getBounds(), deckB = window->deckHeader(1).getBounds();
+    EXPECT_EQ(deckA.getY(), deckB.getY()) << "side by side across the top";
+    EXPECT_LT(deckA.getRight(), deckB.getX() + 1);
+    EXPECT_LT(deckA.getBottom(), window->strip().getBoundsInParent().getY() + 1) << "above the strip";
+}
+
+TEST_F(TwoDecksFlow, ClickingAHeaderSelectsIt)
+{
+    window->deckHeader(1).pressSelect();
+    EXPECT_EQ(session().transport().selected(), 1);
+    EXPECT_TRUE(window->deckHeader(1).selected());
+    EXPECT_FALSE(window->deckHeader(0).selected());
+    window->deckHeader(0).clickAt({10.0f, 5.0f});
+    EXPECT_EQ(session().transport().selected(), 0);
+}
+
+TEST_F(TwoDecksFlow, TheStripAndTheEditorFollowTheSelection)
+{
+    ASSERT_TRUE(loads(0, four));
+    ASSERT_TRUE(loads(1, two));
+    EXPECT_EQ(session().transport().selected(), 1) << "a load shows its deck";
+    EXPECT_EQ(window->strip().rowCount(), 2);
+    auto* documentB = window->document();
+
+    window->selectDeck(0);
+    EXPECT_EQ(session().track()->file, four);
+    EXPECT_EQ(window->strip().rowCount(), 4);
+    ASSERT_NE(window->document(), nullptr);
+    EXPECT_NE(window->document(), documentB) << "each deck has its own document";
+
+    window->selectDeck(1);
+    EXPECT_EQ(window->document(), documentB) << "and keeps it while the other is shown";
+    EXPECT_EQ(window->strip().rowCount(), 2);
+}
+
+TEST_F(TwoDecksFlow, LoadAAndLoadBLoadThatDeck)
+{
+    ASSERT_TRUE(uitest::pumpUntil([&] { return !window->scanning() && window->library().rowCount() == 2; }, 10000));
+    window->library().sortBy(LibraryList::title, true);
+    ASSERT_EQ(window->library().textAt(0, LibraryList::title), "Four");
+    window->library().selectRow(1);
+    window->library().pressLoad(1);
+    ASSERT_TRUE(uitest::pumpUntil([&] { return session().trackOf(1) != nullptr && !session().loading(); }));
+    EXPECT_EQ(session().trackOf(1)->file, two);
+    EXPECT_EQ(session().trackOf(0), nullptr) << "A untouched";
+    window->library().selectRow(0);
+    window->library().pressLoad(0);
+    ASSERT_TRUE(uitest::pumpUntil([&] { return session().trackOf(0) != nullptr && !session().loading(); }));
+    EXPECT_EQ(session().trackOf(0)->file, four);
+    EXPECT_EQ(session().trackOf(1)->file, two);
+}
+
+// Review Focus 3: the same file on both decks plays on both.
+TEST_F(TwoDecksFlow, TheSameTrackInBothDecks)
+{
+    ASSERT_TRUE(loads(0, four));
+    ASSERT_TRUE(loads(1, four));
+    player(0).play();
+    player(1).setPosition(2.0);
+    player(1).play();
+    blocks(blocksPerSecond / 2);
+    EXPECT_NEAR(player(0).getPosition(), 0.5, 0.02);
+    EXPECT_NEAR(player(1).getPosition(), 2.5, 0.02);
+}
+
+// Review Focus 3: a load on one deck does not stop or move the other.
+TEST_F(TwoDecksFlow, ALoadDoesNotStopTheOtherDeck)
+{
+    ASSERT_TRUE(loads(0, four));
+    player(0).play();
+    blocks(8);
+    const auto seeks = player(0).seeks();
+    window->openFileInto(1, two);
+    int rendered = 0;
+    ASSERT_TRUE(uitest::pumpUntil([&] {
+        blocks(1);
+        ++rendered;
+        return session().trackOf(1) != nullptr && !session().loading() && player(1).isReady();
+    }));
+    EXPECT_TRUE(player(0).isPlaying()) << "A plays on";
+    EXPECT_EQ(player(0).seeks(), seeks) << "and was not moved";
+    EXPECT_NEAR(player(0).getPosition(), (8 + rendered) * blockSize / 44100.0, 0.01);
+    EXPECT_FALSE(player(1).isPlaying()) << "B waits for its PLAY";
+}
+
+// Review Focus 4: the window's keys act on the selected deck, the other only by its own header.
+TEST_F(TwoDecksFlow, KeysActOnTheSelectedDeck)
+{
+    ASSERT_TRUE(loads(0, four));
+    ASSERT_TRUE(loads(1, two));
+    window->selectDeck(1);
+    EXPECT_TRUE(window->keyPressedInContent(juce::KeyPress(juce::KeyPress::spaceKey)));
+    EXPECT_TRUE(player(1).isPlaying()) << "Space plays the selected deck";
+    EXPECT_FALSE(player(0).isPlaying());
+    window->transport().pressPlayPause();
+    EXPECT_FALSE(player(1).isPlaying()) << "the transport is the selected deck's";
+
+    window->deckHeader(0).pressPlay();
+    EXPECT_TRUE(player(0).isPlaying()) << "A's header plays A";
+    EXPECT_FALSE(player(1).isPlaying());
+    EXPECT_EQ(session().transport().selected(), 1) << "without selecting it";
+
+    // A shot key (SHIFT: now) moves the selected deck's stem only.
+    player(1).play();
+    blocks(4);
+    EXPECT_TRUE(window->keyPressedInContent(juce::KeyPress('o', juce::ModifierKeys::shiftModifier, 'O')));
+    int runningB = 0, runningA = 0;
+    for (int b = 0; b < blocksPerSecond / 4; ++b)
+    {
+        blocks(1);
+        runningB += session().decks().deck(1).spatialPorts().motion().stemState(0) == motionlite::PadState::running;
+        runningA += session().decks().deck(0).spatialPorts().motion().stemState(0) == motionlite::PadState::running;
+    }
+    EXPECT_GT(runningB, 0) << "B's stem moves";
+    EXPECT_EQ(runningA, 0) << "A's does not";
+}
+
+// CUE on a header, as on a CDJ: standing, it sets the cue at the playhead; playing, it goes back there and stands.
+TEST_F(TwoDecksFlow, TheHeadersCueWorksAsOnACdj)
+{
+    ASSERT_TRUE(loads(0, four));
+    player(0).setQuantize(false);
+    player(0).setPosition(1.25);
+    window->deckHeader(0).pressCue();
+    EXPECT_NEAR(player(0).getCuePoint(), 1.25, 1e-3);
+    player(0).play();
+    blocks(blocksPerSecond / 2);
+    window->deckHeader(0).pressCue();
+    EXPECT_FALSE(player(0).isPlaying());
+    EXPECT_NEAR(player(0).getPosition(), 1.25, 1e-3);
+}
+
+// Review Focus 6: an edit on the selected deck reaches it while it plays, without a restart; the
+// other deck keeps what it plays.
+TEST_F(TwoDecksFlow, AnEditReachesThePlayingDeckWithoutARestart)
+{
+    ASSERT_TRUE(loads(0, four));
+    ASSERT_TRUE(loads(1, two));
+    player(0).play();
+    player(1).play();
+    blocks(blocksPerSecond);
+    const auto seeksA = player(0).seeks(), seeksB = player(1).seeks();
+    const auto azimuthA = azimuthHeard(0, 0);
+    ASSERT_EQ(session().transport().selected(), 1);
+    ASSERT_TRUE(window->document()->insertEvent(setpos(0, 0.0, 120.0)).ok());
+    blocks(2);
+    EXPECT_NEAR(azimuthHeard(1, 0), 120.0f, 1e-3f) << "B hears the edit";
+    EXPECT_EQ(azimuthHeard(0, 0), azimuthA) << "A does not";
+    EXPECT_TRUE(player(1).isPlaying());
+    EXPECT_EQ(player(1).seeks(), seeksB) << "no restart, no jump";
+    EXPECT_EQ(player(0).seeks(), seeksA);
+}
+
+// Pictures of the PLAY page with two decks, and of the library's LOAD keys, at the mockup's size,
+// when A3TUNES_TEST_PICTURES names a folder. A3TUNES_TEST_SET_A / _B (copies of two real sets) take
+// the fixtures' place; then the process's peak memory with both decks loaded is printed too
+// (Review Focus 2).
+TEST_F(TwoDecksFlow, PicturesWhenAsked)
+{
+    const auto folder = juce::SystemStats::getEnvironmentVariable("A3TUNES_TEST_PICTURES", {});
+    if (folder.isEmpty())
+        GTEST_SKIP() << "A3TUNES_TEST_PICTURES is not set";
+    const auto setA = juce::SystemStats::getEnvironmentVariable("A3TUNES_TEST_SET_A", four.getFullPathName());
+    const auto setB = juce::SystemStats::getEnvironmentVariable("A3TUNES_TEST_SET_B", two.getFullPathName());
+    window->setSize(1440, 900);
+    const auto started = juce::Time::getMillisecondCounterHiRes();
+    window->openFileInto(0, juce::File(setA));
+    ASSERT_TRUE(uitest::pumpUntil([&] { return session().trackOf(0) != nullptr && !session().loading() && player(0).isReady(); }, 120000));
+    window->openFileInto(1, juce::File(setB));
+    ASSERT_TRUE(uitest::pumpUntil([&] { return session().trackOf(1) != nullptr && !session().loading() && player(1).isReady(); }, 120000));
+    const auto loadedMs = juce::Time::getMillisecondCounterHiRes() - started;
+    player(0).setPosition(30.0);
+    player(0).play();
+    player(1).setPosition(45.0);
+    blocks(blocksPerSecond);
+    player(0).pause();
+    window->refreshTransport();
+
+    const auto picture = [&](const juce::String& name) {
+        auto* content = window->getContentComponent();
+        const auto image = content->createComponentSnapshot(content->getLocalBounds());
+        const auto out = juce::File(folder).getChildFile(name);
+        out.deleteFile();
+        juce::FileOutputStream stream(out);
+        ASSERT_TRUE(stream.openedOk());
+        EXPECT_TRUE(juce::PNGImageFormat().writeImageToStream(image, stream));
+    };
+    picture("two-decks-b-selected.png");
+    window->selectDeck(0);
+    window->refreshTransport();
+    picture("two-decks-a-selected.png");
+    window->tabBar().select(tabs::Tab::browse);
+    picture("library-load-keys.png");
+
+    juce::String status;
+    for (const auto& line : juce::StringArray::fromLines(juce::File("/proc/self/status").loadFileAsString()))
+        if (line.startsWith("VmHWM") || line.startsWith("VmRSS"))
+            status << line.removeCharacters("\t ") << " ";
+    std::printf("[ memory ] two decks loaded in %.0f ms; decoded A %.0f MB, B %.0f MB; %s\n", loadedMs,
+                (double)player(0).decodedBytes() / 1e6, (double)player(1).decodedBytes() / 1e6, status.toRawUTF8());
+}
+
+// The first risk of the S3 map: Ctrl+S rewrites the .a3mkv while its deck may still be decoding it.
+// The rewrite goes to a temporary file renamed over the original (a3t::rewriteMetadata), so the
+// deck's decoders keep reading the file they opened. A3TUNES_TEST_SAVE_SET (a copy of a real set,
+// which the test rewrites) makes the decode long enough to be sure the save lands inside it.
+TEST_F(TwoDecksFlow, ASaveWhileTheDeckDecodesKeepsItsAudio)
+{
+    const auto given = juce::SystemStats::getEnvironmentVariable("A3TUNES_TEST_SAVE_SET", {});
+    const auto file = given.isNotEmpty() ? juce::File(given) : four;
+    window->openFileInto(0, file);
+    ASSERT_TRUE(uitest::pumpUntil([&] { return session().trackOf(0) != nullptr && !session().loading(); }, 120000));
+    const bool decodingAtSave = !player(0).isReady();
+    ASSERT_TRUE(window->document()->insertEvent(setpos(0, 0.0, 60.0)).ok());
+    ASSERT_TRUE(window->saveEdits()) << window->status();
+    ASSERT_TRUE(uitest::pumpUntil([&] { return player(0).isReady(); }, 120000));
+    std::printf("[ save ] the save came %s the deck had decoded the set\n", decodingAtSave ? "before" : "after");
+    player(0).setPosition(1.0);
+    player(0).play();
+    juce::AudioBuffer<float> buffer(2, blockSize);
+    float peak = 0.0f;
+    for (int b = 0; b < blocksPerSecond; ++b)
+    {
+        session().decks().getNextAudioBlock(juce::AudioSourceChannelInfo(buffer));
+        peak = std::max(peak, buffer.getMagnitude(0, blockSize));
+    }
+    EXPECT_GT(peak, 0.01f) << "the deck plays what it decoded";
+    EXPECT_TRUE(loadTrack(file).track != nullptr) << "and the file opens, with the saved event";
+}

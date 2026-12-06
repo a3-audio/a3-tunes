@@ -103,9 +103,9 @@ private:
             return window->showDeviceProblem("Audio device: " + error);
         auto* device = devices.getCurrentAudioDevice();
         window->showStatus("Audio: JACK, " + device->getName() + ", " + juce::String(device->getCurrentSampleRate(), 0) + " Hz");
-        player.setSource(&window->session().engine());
+        player.setSource(&window->session().decks());
         devices.addAudioCallback(&player);
-        speakers = std::make_unique<JackSpeakers>(window->session().engine(), [this](bool onDevice) {
+        speakers = std::make_unique<JackSpeakers>(window->session().decks(), [this](bool onDevice) {
             if (onDevice)
                 devices.addAudioCallback(&player);
             else
