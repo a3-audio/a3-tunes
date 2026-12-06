@@ -224,8 +224,10 @@ removes all of it). "+ Shot", "+ Pos set", "+ Pos reset", "+ Width set", "+ Widt
 the playhead's nearest beat; Delete event, Undo and Redo (500 steps). The values and steps are StemDeck's,
 and an edit makes a prepared event a hand one, as StemDeck does. A file without a beat grid cannot be
 edited (events are in beats), and the panel says so. On a wide window the panel groups its keys into
-captioned tiles (SELECTED, TIME, the type's tiles, ADD AT PLAYHEAD, RECORD, EDIT), every key with a
-tooltip. Left of the strip, the sphere shows every stem at the
+captioned tiles (SELECTED, TIME, the type's tiles, ADD AT PLAYHEAD, RECORD, EDIT, LISTEN), every key
+with a tooltip. LISTEN holds STEMS, ORIGINAL, 3D and its mode (FULL | DECK). The editor's stem is chosen
+in the strip: a click on a stem's lane (its name, or its wave beside the markers) chooses it and lights
+its name; selecting an event chooses its stem, and the keys 1-4 do too. Left of the strip, the sphere shows every stem at the
 playhead, from the top, the side or tilted; the selected stem is ringed, its path a dashed trail.
 **Saving.** Ctrl+S writes the events into the file; Ctrl+Z undoes, Ctrl+Shift+Z (or Ctrl+Y) redoes.
 **It rewrites the file**, as `a3t merge` and `add-waveform` do (`a3t::rewriteMetadata`): `a3t.json` is read
