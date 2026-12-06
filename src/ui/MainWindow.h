@@ -26,6 +26,7 @@ struct SettingsPlace
     LayoutPlaces layouts;
 };
 
+class DeckHeader;
 class EditorSession;
 class EventDocument;
 class EventPanel;
@@ -89,6 +90,10 @@ public:
     void showOnDesktop();
 
     void openFile(const juce::File&);
+    // Into deck `deck` (0 = A, 1 = B): selects it, then opens as openFile does.
+    void openFileInto(int deck, const juce::File&);
+    // The deck the strip, the editor, the shot keys and the transport work on.
+    void selectDeck(int deck);
     // Shows a loaded track in the strip without playing it.
     void showTrack(std::shared_ptr<const LoadedTrack>);
     void showStatus(const juce::String&);
@@ -112,6 +117,7 @@ public:
     SphereView& sphere();
     // The shown track's events being edited; null without a track.
     EventDocument* document();
+    DeckHeader& deckHeader(int deck);
 
     // What the 30 Hz timer does: playhead, position text, Play/Pause.
     void refreshTransport();

@@ -1,0 +1,61 @@
+// SPDX-FileCopyrightText: 2026 Raphael Eismann
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <juce_gui_basics/juce_gui_basics.h>
+
+#include <functional>
+#include <optional>
+
+// One deck's compact header on the PLAY page: its letter, the title, time and length, PLAY, CUE
+// and the tempo (the grid's BPM at the deck's speed; "-" without a grid). The selected deck's
+// header is outlined; a click anywhere on it but its keys selects that deck. It shows what it is
+// told; the window decides what a press does.
+class DeckHeader : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    struct Shown
+    {
+        bool loaded = false;
+        juce::String title;
+        double seconds = 0.0, lengthSeconds = 0.0;
+        bool playing = false;
+        std::optional<double> bpm; // none: no grid
+    };
+
+    explicit DeckHeader(const juce::String& letter);
+
+    void show(const Shown&);
+    void setSelected(bool);
+    bool selected() const { return isSelected; }
+
+    juce::String letterText() const { return letter; }
+    juce::String titleText() const { return title.getText(); }
+    juce::String timeText() const { return time.getText(); }
+    juce::String tempoText() const { return tempo.getText(); }
+    juce::String playText() const { return playButton.getButtonText(); }
+    bool keysEnabled() const { return playButton.isEnabled(); }
+
+    // What a click does, callable from a test.
+    void pressPlay();
+    void pressCue();
+    void pressSelect();
+    // A click at `point` (the header's coordinates): a key presses it, anywhere else selects.
+    void clickAt(juce::Point<float> point);
+    juce::Rectangle<int> playArea() const { return playButton.getBounds(); }
+    juce::Rectangle<int> cueArea() const { return cueButton.getBounds(); }
+
+    std::function<void()> onSelect, onPlay, onCue;
+
+    void paint(juce::Graphics&) override;
+    void resized() override;
+    void mouseDown(const juce::MouseEvent&) override;
+
+    static juce::String clock(double seconds); // m:ss.t
+
+private:
+    const juce::String letter;
+    juce::Label title, time, tempo;
+    juce::TextButton playButton{"PLAY"}, cueButton{"CUE"};
+    bool isSelected = false;
+};

@@ -11,6 +11,8 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <cstdio>
+#include <sys/resource.h>
 #include <cmath>
 #include <iostream>
 
@@ -305,4 +307,40 @@ TEST_F(DeckEngineTest, BlockTimeWithTwoDecks)
         RecordProperty("mean_us_" + std::to_string(frames), (int)mean);
         EXPECT_LT(mean, budget) << "two decks keep up on average";
     }
+}
+
+// The second risk of the S3 map: a deck analyses every set it loads (the sections always; the tempo
+// when the set brings no grid). With A3TUNES_TEST_SET_A (a copy of a real set): the process's CPU
+// time from the load until the sections are in, first with an empty cache (decoding and analysis),
+// then again with them cached (decoding only); the difference is the analysis.
+TEST_F(DeckEngineTest, AnalysisCostWhenAsked)
+{
+    const auto path = juce::SystemStats::getEnvironmentVariable("A3TUNES_TEST_SET_A", {});
+    if (path.isEmpty())
+        GTEST_SKIP() << "A3TUNES_TEST_SET_A is not set";
+    const auto cpuSeconds = [] {
+        rusage usage{};
+        getrusage(RUSAGE_SELF, &usage);
+        return (double)usage.ru_utime.tv_sec + (double)usage.ru_stime.tv_sec
+               + ((double)usage.ru_utime.tv_usec + (double)usage.ru_stime.tv_usec) / 1e6;
+    };
+    const auto cacheFile = temp.dir.getChildFile("cost/analysis.xml");
+    double cpu[2]{}, wall[2]{};
+    for (int round = 0; round < 2; ++round)
+    {
+        DeckEngine engine(cacheFile);
+        engine.prepareToPlay(block, rate);
+        const auto set = setOf(juce::File(path));
+        const auto cpuBefore = cpuSeconds();
+        const auto wallBefore = juce::Time::getMillisecondCounterHiRes();
+        ASSERT_EQ(engine.load(0, set), juce::String());
+        ASSERT_TRUE(uitest::pumpUntil([&] { return engine.deck(0).player().isReady() && !engine.deck(0).sectionBars().empty(); },
+                                      300000));
+        cpu[round] = cpuSeconds() - cpuBefore;
+        wall[round] = (juce::Time::getMillisecondCounterHiRes() - wallBefore) / 1000.0;
+    }
+    std::printf("[ analysis ] load with analysis: %.1f s CPU, %.1f s wall; cached: %.1f s CPU, %.1f s wall; the analysis "
+                "costs %.1f s CPU\n",
+                cpu[0], wall[0], cpu[1], wall[1], cpu[0] - cpu[1]);
+    RecordProperty("analysis_cpu_s", juce::String(cpu[0] - cpu[1], 1).toStdString());
 }
