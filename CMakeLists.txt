@@ -110,14 +110,18 @@ if(A3TUNES_SOURCE_TOOLS)
     target_compile_definitions(a3tunes PRIVATE A3TUNES_SOURCE_TOOLS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tools")
 endif()
 
+# The window's tab model: pure C++ (no JUCE), so the CLI's runner tests it and it can move to a3-library.
+add_library(a3tunes-tabs STATIC src/ui/TabModel.cpp)
+target_include_directories(a3tunes-tabs PUBLIC src)
+
 enable_testing()
-add_executable(a3tunes-tests tests/OptionsTest.cpp tests/AnalysisSmokeTest.cpp tests/ModalTokenTest.cpp tests/ToolRunnerTest.cpp tests/SeparatorTest.cpp
+add_executable(a3tunes-tests tests/OptionsTest.cpp tests/TabModelTest.cpp tests/AnalysisSmokeTest.cpp tests/ModalTokenTest.cpp tests/ToolRunnerTest.cpp tests/SeparatorTest.cpp
     tests/WaveformPeaksTest.cpp tests/AddWaveformTest.cpp tests/AnalysisTest.cpp tests/PreparedEventsTest.cpp tests/InputTagsTest.cpp tests/PrepareTest.cpp tests/EventsBatchTest.cpp tests/EndToEndTest.cpp
     tests/HttpTransportTest.cpp tests/FakeSeparationServer.cpp tests/TlsTestServer.cpp
     tests/SeparationTokenTest.cpp tests/SeparationCostTest.cpp tests/SeparationServiceTest.cpp tests/SeparationClientTest.cpp
     tests/SeparationSocketTest.cpp tests/SimSeparationService.cpp tests/SeparationServerTest.cpp)
 target_include_directories(a3tunes-tests PRIVATE tests)
-target_link_libraries(a3tunes-tests PRIVATE a3tunes-core a3-analysis a3t-read GTest::gtest_main)
+target_link_libraries(a3tunes-tests PRIVATE a3tunes-core a3tunes-tabs a3-analysis a3t-read GTest::gtest_main)
 target_compile_definitions(a3tunes-tests PRIVATE A3T_FAKE_TOOLS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fake-tools"
     A3TUNES_PATH="$<TARGET_FILE:a3tunes>"
     A3TUNES_TEST_DISK_DIR="${CMAKE_CURRENT_BINARY_DIR}"
