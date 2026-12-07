@@ -1,0 +1,33 @@
+// SPDX-FileCopyrightText: 2026 Raphael Eismann
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <juce_gui_basics/juce_gui_basics.h>
+
+#include <atomic>
+
+// What the desk's controls share wherever they stand (MixerPanel on the PLAY page, OutputLevels in the
+// header row): the knob's drawing, how a control binds to a desk value, and the meters' scale.
+namespace desk
+{
+// JUCE's own knob insets ten pixels all round and its arc is at most eight pixels thick: in the dual
+// view a knob has 25 to 40 pixels and that left a dot. The same drawing with its inset and its arc a
+// share of the knob's side. A disabled knob shows its track and thumb only.
+class KnobLook : public juce::LookAndFeel_V4
+{
+public:
+    void drawRotarySlider(juce::Graphics&, int x, int y, int width, int height, float position, float startAngle,
+                          float endAngle, juce::Slider&) override;
+
+private:
+    static constexpr float insetShare = 0.06f, arcShare = 0.13f; // of the knob's side
+};
+
+// A slider bound to a desk value: it shows the value at start, writes every change, and a double click
+// brings back the value it started with. In the palette, no text box, the name as its tooltip.
+void bindToDesk(juce::Slider&, std::atomic<float>& value, const juce::String& name);
+
+// A peak (or RMS) as a share of a meter's height: dB from meterFloorDb (0) to 0 dBFS (1).
+constexpr float meterFloorDb = -60.0f;
+float meterShare(float level);
+} // namespace desk

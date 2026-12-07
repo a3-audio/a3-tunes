@@ -128,3 +128,22 @@ TEST(TabBar, FitsTheSmallestWindow)
         EXPECT_TRUE(bar.getLocalBounds().contains(bar.key(tabs::tabAt(i)).getBounds())) << i;
     EXPECT_TRUE(bar.getLocalBounds().contains(bar.key(Sub::grid).getBounds()));
 }
+
+// The output pots take the row's right end (OutputLevels): the line saying what the page holds shows
+// whole or not at all, never cut to "PLAY + EDIT > 3..." over two lines.
+TEST(TabBar, TheHintShowsWholeOrNotAtAll)
+{
+    TabBar bar;
+    bar.select(Tab::play);
+    for (const auto width : {barWidth, 1300, 1230, 1150, 1100})
+    {
+        bar.setSize(width, barHeight);
+        const auto& hint = bar.hint();
+        if (!hint.isVisible())
+            continue;
+        const auto needed = juce::GlyphArrangement::getStringWidthInt(hint.getFont(), hint.getText());
+        EXPECT_GE(hint.getWidth(), needed + hint.getBorderSize().getLeftAndRight()) << "at " << width;
+    }
+    bar.setSize(barWidth + 400, barHeight);
+    EXPECT_TRUE(bar.hint().isVisible()) << "room enough: it shows";
+}

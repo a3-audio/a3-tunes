@@ -6,6 +6,7 @@
 #include "ui/DeckEngine.h"
 #include "ui/HotCuePads.h"
 #include "ui/MixerPanel.h"
+#include "ui/OutputLevels.h"
 #include "ui/LibraryList.h"
 #include "ui/TabBar.h"
 #include "ui/TransportBar.h"
@@ -165,6 +166,36 @@ TEST(MainWindow, ThePlayPageHasTheMixerAtItsRight)
 
     window.tabBar().select(tabs::Tab::browse);
     EXPECT_FALSE(window.mixerPanel().isVisible()) << "the library page has no desk";
+}
+
+// The desk's outputs in the header row (the maintainer, 2026-12-07: no long MAIN fader): MAIN, BOOTH
+// and PHONES as pots at the tab row's right end, on every page, the tabs left of them.
+TEST(MainWindow, TheOutputPotsStandInTheHeaderRow)
+{
+    tiny::TempDir temp;
+    MainWindow window(temp.dir, indexIn(temp));
+    window.showTrack(trackWith(temp, {}));
+    for (auto size : {juce::Point<int>{1366, 768}, juce::Point<int>{1920, 1080}})
+    {
+        window.setSize(size.x, size.y);
+        for (auto tab : {tabs::Tab::browse, tabs::Tab::play, tabs::Tab::edit})
+        {
+            window.tabBar().select(tab);
+            const auto& levels = window.outputLevels();
+            const auto row = window.tabBar().getBounds(), box = levels.getBounds();
+            EXPECT_TRUE(levels.isVisible()) << "every page";
+            EXPECT_EQ(box.getY(), row.getY());
+            EXPECT_EQ(box.getHeight(), row.getHeight()) << "in the tab row, not under it";
+            EXPECT_EQ(box.getRight(), levels.getParentWidth()) << "at its right end";
+            EXPECT_LE(row.getRight(), box.getX()) << "the tabs left of it";
+            EXPECT_GE(box.getWidth(), OutputLevels::widthFor(row.getHeight()) - 1) << size.x << "x" << size.y;
+            EXPECT_GE(window.tabBar().key(tabs::Tab::playlist).getWidth(), row.getHeight()) << "the tabs keep their room";
+        }
+    }
+    window.outputLevels().pot(Mixer::Output::main).setValue(0.3, juce::sendNotificationSync);
+    EXPECT_FLOAT_EQ(window.session().decks().mixer().main.load(), 0.3f) << "the decks' own desk";
+    EXPECT_TRUE(window.outputLevels().pot(Mixer::Output::phones).isEnabled()) << "the phones play";
+    EXPECT_FALSE(window.outputLevels().pot(Mixer::Output::booth).isEnabled()) << "no Booth without its channels";
 }
 
 // Hot cues and the desk together: the pad row under the headers pushes everything below it down,

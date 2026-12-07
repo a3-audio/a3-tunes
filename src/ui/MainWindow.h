@@ -35,6 +35,7 @@ class HotCuePads;
 class HotCues;
 class LibraryList;
 class MixerPanel;
+class OutputLevels;
 class OriginalOnlyBar;
 class SeparationQueue;
 class ShotKeys;
@@ -116,6 +117,8 @@ public:
     WaveformStrip& strip();
     // The desk on the PLAY page (the decks' Mixer, DeckEngine::mixer).
     MixerPanel& mixerPanel();
+    // MAIN, BOOTH and PHONES with their meters, at the tab row's right end on every page.
+    OutputLevels& outputLevels();
     LibraryList& library();
     TransportBar& transport();
     ShotKeys& shotKeys();
@@ -179,6 +182,9 @@ public:
     void attachOutputDevice(OutputDevice, SpeakerPorts = {});
     // Phones or speakers.
     SpeakerOutput& output();
+    // The device's block (AudioBlock.h): the saved one is forced now, before the device opens; Settings
+    // chooses another.
+    void attachBlockDevice(BlockDevice);
 
     // The bar over the strip while an original-only track shows or a separation runs.
     OriginalOnlyBar& originalOnlyBar();

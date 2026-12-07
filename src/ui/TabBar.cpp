@@ -71,9 +71,9 @@ TabBar::TabBar()
         styleKey(key);
         addChildComponent(key);
     }
-    hint.setColour(juce::Label::textColourId, palette::textDim);
-    hint.setJustificationType(juce::Justification::centredRight);
-    addAndMakeVisible(hint);
+    hintLabel.setColour(juce::Label::textColourId, palette::textDim);
+    hintLabel.setJustificationType(juce::Justification::centredRight);
+    addAndMakeVisible(hintLabel);
     showState();
 }
 
@@ -115,7 +115,7 @@ void TabBar::showState()
         subKeys[(size_t)i].setToggleState(tabModel.lit(tabs::subAt(i)), juce::dontSendNotification);
         subKeys[(size_t)i].setVisible(tabModel.subTabsShown());
     }
-    hint.setText(tabModel.page() == tabs::Page::library ? "SOURCE and BROWSE: columns of one page"
+    hintLabel.setText(tabModel.page() == tabs::Page::library ? "SOURCE and BROWSE: columns of one page"
                                                          : "PLAY + EDIT " + arrow + " 3D in one window",
                  juce::dontSendNotification);
     resized();
@@ -177,6 +177,10 @@ void TabBar::resized()
             area.removeFromLeft(gap);
         }
     }
-    hint.setFont(juce::FontOptions(height * hintTextShare));
-    hint.setBounds(area);
+    hintLabel.setFont(juce::FontOptions(height * hintTextShare));
+    hintLabel.setBounds(area);
+    // Whole or not at all: cut short it read "PLAY + EDIT > 3..." over two lines.
+    const auto needed = juce::GlyphArrangement::getStringWidthInt(hintLabel.getFont(), hintLabel.getText())
+                        + hintLabel.getBorderSize().getLeftAndRight();
+    hintLabel.setVisible(area.getWidth() >= needed);
 }
