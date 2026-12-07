@@ -24,6 +24,11 @@ inline const juce::Colour rec{0xffe0566b};
 inline const juce::Colour recIdle{0xff3a1c26};
 inline const juce::Colour recIdleText{0xffffd0d6};
 
+// The two decks, in the dual view's sphere (a ring round each stem blob) and its legend: A blue as the
+// mockup's deck badge, B near white, apart from the four stem colours.
+inline const juce::Colour deckA{0xff4d9bff};
+inline const juce::Colour deckB{0xffe6e6ea};
+
 // StemDeck's stem colours, repeated for files with more than four stems.
 inline juce::Colour stem(int slot)
 {

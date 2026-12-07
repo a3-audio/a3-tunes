@@ -1,0 +1,192 @@
+// SPDX-FileCopyrightText: 2026 Raphael Eismann
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "ui/DualView.h"
+
+#include <gtest/gtest.h>
+
+#include <cmath>
+
+namespace
+{
+using Rect = juce::Rectangle<int>;
+
+// The page under the bars at the laptop's window sizes (the tab row, the status line, the transport
+// and the shot keys take the rest), and one font line.
+struct Size
+{
+    int width, height;
+};
+const Size sizes[] = {{1366, 598}, {1440, 730}, {1920, 920}};
+constexpr int line = 24;
+
+std::vector<Rect> all(const dualview::Layout& l)
+{
+    std::vector<Rect> out;
+    for (int d = 0; d < dualview::decks; ++d)
+        out.insert(out.end(), {l.header[d], l.pads[d], l.strip[d], l.overview[d]});
+    out.insert(out.end(), {l.sphere, l.mixer});
+    return out;
+}
+
+a3t::Event setpos(int stem, double beat, double azimuth, double elevation)
+{
+    a3t::Event e;
+    e.type = a3t::EventType::setpos;
+    e.stem = stem;
+    e.beat = beat;
+    e.azimuth = azimuth;
+    e.elevation = elevation;
+    return e;
+}
+} // namespace
+
+TEST(DualView, EverythingLiesInThePageAndNothingOverlaps)
+{
+    for (const auto size : sizes)
+    {
+        const Rect page(0, 0, size.width, size.height);
+        const auto l = dualview::layoutFor(page, line);
+        const auto rects = all(l);
+        for (size_t i = 0; i < rects.size(); ++i)
+        {
+            EXPECT_FALSE(rects[i].isEmpty()) << i << " at " << size.width;
+            EXPECT_TRUE(page.contains(rects[i])) << i << " at " << size.width;
+            for (size_t j = i + 1; j < rects.size(); ++j)
+                EXPECT_FALSE(rects[i].intersects(rects[j])) << i << "/" << j << " at " << size.width;
+        }
+    }
+}
+
+TEST(DualView, TheDecksSitLeftAndRightOfTheMiddleAndAreAsWideAsEachOther)
+{
+    for (const auto size : sizes)
+    {
+        const auto l = dualview::layoutFor({0, 0, size.width, size.height}, line);
+        ASSERT_FALSE(l.deck[0].isEmpty());
+        ASSERT_FALSE(l.middle.isEmpty());
+        EXPECT_LE(l.deck[0].getRight(), l.middle.getX());
+        EXPECT_LE(l.middle.getRight(), l.deck[1].getX());
+        EXPECT_NEAR(l.deck[0].getWidth(), l.deck[1].getWidth(), 1) << size.width;
+        for (int d = 0; d < dualview::decks; ++d)
+            for (const auto& part : {l.header[d], l.pads[d], l.strip[d], l.overview[d]})
+                EXPECT_TRUE(l.deck[d].contains(part));
+    }
+}
+
+TEST(DualView, TheSphereIsSquareAndCentredInThePage)
+{
+    for (const auto size : sizes)
+    {
+        const Rect page(0, 0, size.width, size.height);
+        const auto l = dualview::layoutFor(page, line);
+        EXPECT_EQ(l.sphere.getWidth(), l.sphere.getHeight()) << size.width;
+        EXPECT_NEAR(l.sphere.getCentreX(), page.getCentreX(), 1) << size.width;
+        EXPECT_TRUE(l.middle.contains(l.sphere));
+        EXPECT_GE(l.sphere.getWidth(), size.width / 6) << "big enough to read eight blobs";
+    }
+}
+
+TEST(DualView, TheDeskKeepsRoomUnderTheSphereAndTheStripsKeepTheirHeight)
+{
+    for (const auto size : sizes)
+    {
+        const auto l = dualview::layoutFor({0, 0, size.width, size.height}, line);
+        EXPECT_GE(l.mixer.getHeight(), size.height * 4 / 10) << size.width;
+        EXPECT_GE(l.mixer.getWidth(), size.width / 4) << size.width;
+        EXPECT_TRUE(l.middle.contains(l.mixer));
+        EXPECT_GE(l.sphere.getBottom(), l.sphere.getY());
+        EXPECT_LE(l.sphere.getBottom(), l.mixer.getY());
+        for (int d = 0; d < dualview::decks; ++d)
+        {
+            EXPECT_GE(l.strip[d].getHeight(), size.height * 4 / 10) << "deck " << d;
+            EXPECT_GE(l.strip[d].getWidth(), size.width / 3) << "deck " << d;
+            EXPECT_LT(l.overview[d].getHeight(), l.strip[d].getHeight());
+            EXPECT_LE(l.header[d].getBottom(), l.pads[d].getY());
+            EXPECT_LE(l.pads[d].getBottom(), l.strip[d].getY());
+            EXPECT_LE(l.strip[d].getBottom(), l.overview[d].getY());
+        }
+    }
+}
+
+TEST(DualView, EveryRectIsAShareOfWhatItHangsOn)
+{
+    // The same page at twice the size, a line twice as tall: every rect doubles (to a pixel or two).
+    const auto small = dualview::layoutFor({0, 0, 1000, 600}, 20);
+    const auto big = dualview::layoutFor({0, 0, 2000, 1200}, 40);
+    const auto a = all(small), b = all(big);
+    ASSERT_EQ(a.size(), b.size());
+    for (const auto& r : a)
+        ASSERT_FALSE(r.isEmpty()) << "a layout of nothing scales trivially";
+    for (size_t i = 0; i < a.size(); ++i)
+    {
+        EXPECT_NEAR(a[i].getX() * 2, b[i].getX(), 3) << i;
+        EXPECT_NEAR(a[i].getY() * 2, b[i].getY(), 3) << i;
+        EXPECT_NEAR(a[i].getWidth() * 2, b[i].getWidth(), 3) << i;
+        EXPECT_NEAR(a[i].getHeight() * 2, b[i].getHeight(), 3) << i;
+    }
+}
+
+TEST(DualView, HeaderAndPadRowsAreLinesTall)
+{
+    const auto l = dualview::layoutFor({0, 0, 1440, 730}, line);
+    EXPECT_NEAR(l.header[0].getHeight(), dualview::deckHeaderLines * line, 3);
+    EXPECT_NEAR(l.pads[1].getHeight(), dualview::hotCuePadLines * line, 3);
+}
+
+TEST(DualView, AnOffsetPageMovesEverythingWithIt)
+{
+    const auto at0 = dualview::layoutFor({0, 0, 1366, 598}, line);
+    const auto moved = dualview::layoutFor({10, 200, 1366, 598}, line);
+    EXPECT_EQ(moved.sphere, at0.sphere.translated(10, 200));
+    EXPECT_EQ(moved.strip[1], at0.strip[1].translated(10, 200));
+}
+
+TEST(DualView, BlobsComeFromBothDecksEventsAtTheirOwnPlayheads)
+{
+    // Deck A: four stems, stem 1 moves from the front to 90 degrees at beat 4 and stays.
+    const std::vector<a3t::Event> eventsA{setpos(1, 4.0, 90.0, 10.0)};
+    // Deck B: two stems, stem 0 sits at -45 from its beat 0.
+    const std::vector<a3t::Event> eventsB{setpos(0, 0.0, -45.0, 0.0)};
+    dualview::DeckInput a{&eventsA, 4, 8.0}, b{&eventsB, 2, 8.0};
+    const auto blobs = dualview::blobsFor({a, b});
+    ASSERT_EQ(blobs.size(), 6u) << "4 stems of A, 2 of B";
+    EXPECT_EQ(blobs[0].deck, 0);
+    EXPECT_EQ(blobs[3].stem, 3);
+    EXPECT_EQ(blobs[4].deck, 1);
+    EXPECT_EQ(blobs[4].stem, 0);
+    EXPECT_FLOAT_EQ(blobs[1].direction.azimuth, 90.0f);
+    EXPECT_FLOAT_EQ(blobs[1].direction.elevation, 10.0f);
+    EXPECT_FLOAT_EQ(blobs[0].direction.azimuth, 0.0f) << "A's stem 0 has no event: its default";
+    EXPECT_FLOAT_EQ(blobs[4].direction.azimuth, -45.0f);
+
+    // Each deck at its own beat: A's event is not yet in force at beat 2, B's is.
+    dualview::DeckInput early{&eventsA, 4, 2.0};
+    const auto mixed = dualview::blobsFor({early, b});
+    EXPECT_FLOAT_EQ(mixed[1].direction.azimuth, 0.0f);
+    EXPECT_FLOAT_EQ(mixed[4].direction.azimuth, -45.0f);
+}
+
+TEST(DualView, ADeckWithoutATrackHasNoBlobsAndWithoutAGridStaysAtItsHomes)
+{
+    const std::vector<a3t::Event> events{setpos(0, 4.0, 90.0, 0.0)};
+    dualview::DeckInput empty{nullptr, 0, std::nullopt};
+    dualview::DeckInput gridless{&events, 4, std::nullopt};
+    const auto blobs = dualview::blobsFor({empty, gridless});
+    ASSERT_EQ(blobs.size(), 4u);
+    EXPECT_EQ(blobs[0].deck, 1);
+    EXPECT_FLOAT_EQ(blobs[0].direction.azimuth, 0.0f);
+}
+
+TEST(DualView, ThePairSitsAHalfWidthEitherSideOfTheCentre)
+{
+    const auto front = dualview::pairEnds({0.0f, 0.0f, 60.0f});
+    EXPECT_NEAR(front.left.azimuth, 30.0, 1e-3);
+    EXPECT_NEAR(front.right.azimuth, -30.0, 1e-3);
+    EXPECT_NEAR(front.left.elevation, 0.0, 1e-3);
+    const auto turned = dualview::pairEnds({90.0f, 0.0f, 40.0f});
+    EXPECT_NEAR(turned.left.azimuth, 110.0, 1e-3);
+    EXPECT_NEAR(turned.right.azimuth, 70.0, 1e-3);
+    const auto narrow = dualview::pairEnds({20.0f, 30.0f, 0.0f});
+    EXPECT_NEAR(narrow.left.azimuth, 20.0, 1e-3) << "width 0: both on the centre";
+    EXPECT_NEAR(narrow.right.elevation, 30.0, 1e-3);
+}

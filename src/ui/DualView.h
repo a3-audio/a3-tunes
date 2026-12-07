@@ -1,0 +1,75 @@
+// SPDX-FileCopyrightText: 2026 Raphael Eismann
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The PLAY tab as a dual view, as rekordbox lays two decks out: deck A at the left, deck B at the
+// right, the spatial viewer square in the middle with the desk under it. Pure: the layout is shares
+// of the page it is given (and font lines for the two rows that hold text), the blobs are the
+// decks' events at their playheads. No window, no pixel literals.
+#pragma once
+
+#include <StemDirection.h>
+#include <a3t/Events.h>
+
+#include <juce_graphics/juce_graphics.h>
+
+#include <array>
+#include <optional>
+#include <vector>
+
+namespace dualview
+{
+constexpr int decks = 2;
+
+// Rows that hold text, in font lines (the same two rows the EDIT page keeps across the top).
+constexpr float deckHeaderLines = 2.0f, hotCuePadLines = 1.7f, pageGapLines = 0.3f;
+// Shares of the page: the middle column's width; the height of the slot the sphere sits in at the
+// top of the middle column (the desk takes the rest); and of a deck column what is left under its
+// header and pads, the overview's.
+constexpr float middleWidthShare = 0.30f, sphereSlotShare = 0.42f, overviewShare = 0.15f;
+
+struct Layout
+{
+    juce::Rectangle<int> deck[decks];     // the whole column of a deck
+    juce::Rectangle<int> header[decks];
+    juce::Rectangle<int> pads[decks];
+    juce::Rectangle<int> strip[decks];    // the zoomed strip
+    juce::Rectangle<int> overview[decks]; // the whole track, under the strip
+    juce::Rectangle<int> middle;          // the column between the decks
+    juce::Rectangle<int> sphere;          // square, centred in the middle column
+    juce::Rectangle<int> mixer;           // under the sphere
+};
+
+// `page` is what the bars leave; `lineHeight` is the font's line, the rows' unit.
+Layout layoutFor(juce::Rectangle<int> page, int lineHeight);
+
+// One stem blob: stem `stem` of deck `deck` (0 = A) at `direction`, in degrees.
+struct Blob
+{
+    int deck = 0;
+    int stem = 0;
+    StemDirection direction;
+};
+
+// What a deck contributes: its events (sorted as a3t sorts them), how many stems it has (0: no track
+// loaded, no blobs) and its playhead in beats (none without a grid: the stems stay at their homes).
+struct DeckInput
+{
+    const std::vector<a3t::Event>* events = nullptr;
+    int stemCount = 0;
+    std::optional<double> beat;
+};
+
+// Deck A's stems, then deck B's, each where its own events put it at its own playhead.
+std::vector<Blob> blobsFor(const std::array<DeckInput, decks>&);
+
+struct Point
+{
+    double azimuth = 0.0, elevation = 0.0;
+};
+struct PairEnds
+{
+    Point left, right;
+};
+// Where the pair's L and R sit: half the width either side of the direction, in the pair's own plane
+// turned with it (IEM's StereoEncoder, as a3-library's StemViewer draws them).
+PairEnds pairEnds(const StemDirection&);
+} // namespace dualview
