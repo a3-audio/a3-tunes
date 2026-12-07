@@ -417,6 +417,18 @@ TEST_F(Strip, OverlappingBlocksOfARowShowOneChip)
     EXPECT_FALSE(strip.nowTagShown(1 - topmost)) << "a covered block has no NOW tag either";
 }
 
+// Events outside the window have no block; they must not hide the chips of those in view.
+TEST_F(Strip, BlocksOutOfViewCoverNothing)
+{
+    strip.setTrack(five());
+    strip.setPlayheadSeconds(1.0);
+    strip.setSpanSeconds(1.0);
+    strip.setEvents({tiny::shot(1, 0.5), tiny::shot(1, 40.0), tiny::shot(2, 41.0), tiny::shot(3, 42.0), tiny::shot(1, 43.0)});
+    paint(strip);
+    ASSERT_FALSE(strip.blockBounds(0).isEmpty());
+    EXPECT_TRUE(strip.chipShown(0));
+}
+
 TEST_F(Strip, BlocksInDifferentRowsKeepTheirChips)
 {
     strip.setTrack(five());

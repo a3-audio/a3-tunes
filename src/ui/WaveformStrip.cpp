@@ -401,28 +401,30 @@ std::vector<eventmarkers::ChipVisibility> WaveformStrip::chipVisibility() const
         order.push_back(selected);
 
     std::vector<eventmarkers::ChipSlot> slots;
+    std::vector<int> slotMarker; // a block wholly outside the window has no slot: it covers nothing
     for (const auto i : order)
     {
         const auto& m = list[(size_t)i];
+        const auto rect = eventmarkers::blockRect(m.marker, m.seconds, m.runEndSeconds, window);
+        if (!rect)
+            continue;
+        const auto block = toJuce(*rect);
+        const auto allowed = (lettersFit || i == selected) && block.getWidth() >= block.getHeight();
+        const auto fits = nowTagFits(i);
+        const auto right = fits ? nowTagRect(block).getX() - block.getHeight() * 0.1f : block.getRight();
         eventmarkers::ChipSlot slot;
-        if (const auto rect = eventmarkers::blockRect(m.marker, m.seconds, m.runEndSeconds, window))
-        {
-            const auto block = toJuce(*rect);
-            const auto allowed = (lettersFit || i == selected) && block.getWidth() >= block.getHeight();
-            const auto hasTag = (lettersFit || i == selected) && nowTagFits(i);
-            const auto right = nowTagFits(i) ? nowTagRect(block).getX() - block.getHeight() * 0.1f : block.getRight();
-            slot.block = *rect;
-            if (allowed)
-                slot.chipWidth = std::min(layoutChip(m, runBars(track->open.data, m), block, right).reach(), block.getWidth());
-            if (hasTag)
-                slot.tagWidth = block.getRight() - nowTagRect(block).getX();
-        }
+        slot.block = *rect;
+        if (allowed)
+            slot.chipWidth = std::min(layoutChip(m, runBars(track->open.data, m), block, right).reach(), block.getWidth());
+        if ((lettersFit || i == selected) && fits)
+            slot.tagWidth = block.getRight() - nowTagRect(block).getX();
         slots.push_back(slot);
+        slotMarker.push_back(i);
     }
     const auto shown = eventmarkers::visibleChips(slots);
     std::vector<eventmarkers::ChipVisibility> byMarker(list.size());
-    for (size_t k = 0; k < order.size(); ++k)
-        byMarker[(size_t)order[k]] = shown[k];
+    for (size_t k = 0; k < slotMarker.size(); ++k)
+        byMarker[(size_t)slotMarker[k]] = shown[k];
     return byMarker;
 }
 
