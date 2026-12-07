@@ -18,6 +18,7 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <cstdio>
 
 // The editor sets 3D events as StemDeck's 3D editor does: a click on a stem's lane chooses the
 // stem (and puts the playhead there), a press on a shot key (ORBIT, CROSS, RISE, SCAT) places that
@@ -249,4 +250,106 @@ TEST_F(EditorEvents, TheBlobsFollowTheEventsTheDecksPlay)
     EXPECT_FLOAT_EQ(blobOfB(0).azimuth, motion.posePlayed(0).azimuth) << "a stem without an event stays at its home";
     EXPECT_FLOAT_EQ(blobs.blob(1).direction.azimuth, session().decks().deck(0).spatialPorts().motion().posePlayed(1).azimuth)
         << "deck A's blobs follow deck A";
+}
+
+// Pictures when A3TUNES_TEST_PICTURES names a folder; A3TUNES_TEST_SET_A / _B take copies of two
+// real sets (the test changes only the documents in memory, it saves nothing). At 1366x768 and
+// 1920x1080: the EDIT tab after a CROSS press on a chosen stem (the new block selected at the
+// playhead), and the PLAY tab twice, half a second of play apart, while deck A plays an ORBIT the
+// test set on stem 2 and deck B a CROSS on stem 1: the blobs of those stems move.
+TEST_F(EditorEvents, PicturesWhenAsked)
+{
+    const auto folder = juce::SystemStats::getEnvironmentVariable("A3TUNES_TEST_PICTURES", {});
+    if (folder.isEmpty())
+        GTEST_SKIP() << "A3TUNES_TEST_PICTURES is not set";
+    const auto setA = juce::File(juce::SystemStats::getEnvironmentVariable("A3TUNES_TEST_SET_A", fileA.getFullPathName()));
+    const auto setB = juce::File(juce::SystemStats::getEnvironmentVariable("A3TUNES_TEST_SET_B", fileB.getFullPathName()));
+    const auto loadsSlowly = [&](int deck, const juce::File& file) {
+        window->openFileInto(deck, file);
+        return uitest::pumpUntil([&] { return session().trackOf(deck) != nullptr && !session().loading() && player(deck).isReady(); }, 120000);
+    };
+    ASSERT_TRUE(loadsSlowly(0, setA));
+    ASSERT_TRUE(loadsSlowly(1, setB));
+    juce::AudioBuffer<float> buffer(2, blockSize);
+    const auto play = [&](double seconds) {
+        const auto count = (int)(seconds * 44100.0 / blockSize);
+        for (int b = 0; b < count; ++b)
+        {
+            session().decks().getNextAudioBlock(juce::AudioSourceChannelInfo(buffer));
+            if (b % 16 == 0)
+                uitest::pumpFor(1);
+        }
+        window->refreshTransport();
+        uitest::pumpFor(30);
+    };
+    const auto picture = [&](const juce::String& name) {
+        auto* content = window->getContentComponent();
+        const auto image = content->createComponentSnapshot(content->getLocalBounds());
+        const auto out = juce::File(folder).getChildFile(name);
+        out.deleteFile();
+        juce::FileOutputStream stream(out);
+        ASSERT_TRUE(stream.openedOk());
+        EXPECT_TRUE(juce::PNGImageFormat().writeImageToStream(image, stream));
+    };
+    const juce::Point<int> sizes[] = {{1366, 768}, {1920, 1080}};
+
+    // The editor: deck A at 60 s, stem 3 chosen by a click on its lane, CROSS.
+    window->setSize(1366, 768);
+    editDeck(0);
+    clickLane(2);
+    // A real set's prepared shots start on many beats; a free one near 60 s, so the press is not SLOT TAKEN.
+    for (double at = 60.0; at < 80.0; at += 0.25)
+    {
+        player(0).setPosition(at);
+        const auto beat = std::round(player(0).getBeatGrid().beatsAt(at));
+        if (window->document()->indexAt(2, beat) < 0)
+            break;
+    }
+    play(0.05);
+    const auto before = window->document()->events().size();
+    pressPad(motionlite::Shape::ping);
+    ASSERT_EQ(window->document()->events().size(), before + 1) << window->shotKeys().note();
+    const auto placedAt = window->document()->events()[(size_t)window->document()->selected()].beat;
+    for (const auto size : sizes)
+    {
+        window->setSize(size.x, size.y);
+        play(0.05);
+        picture("editor-cross-placed-" + juce::String(size.x) + "x" + juce::String(size.y) + ".png");
+    }
+
+    // The PLAY tab: deck A from 58 s through an ORBIT placed now on stem 2 (and the CROSS above),
+    // deck B through a CROSS on stem 1.
+    const auto beatOf = [&](int deck, double seconds) {
+        const auto grid = player(deck).getBeatGrid();
+        return std::round(grid.beatsAt(seconds));
+    };
+    a3t::Event orbit = orbitAt(1, beatOf(0, 59.0), 2.0);
+    ASSERT_TRUE(window->document()->insertEvent(orbit).ok());
+    window->selectDeck(1);
+    a3t::Event cross = orbitAt(0, beatOf(1, 31.0), 2.0);
+    cross.shape = a3t::Shape::ping;
+    ASSERT_TRUE(window->document()->insertEvent(cross).ok());
+    window->selectDeck(0);
+    window->tabBar().select(tabs::Tab::play);
+    player(0).setPosition(58.0);
+    player(1).setPosition(30.0);
+    player(0).play();
+    player(1).play();
+    play(1.5);
+    for (const auto size : sizes)
+    {
+        window->setSize(size.x, size.y);
+        play(0.05);
+        const auto where = juce::String(size.x) + "x" + juce::String(size.y);
+        const auto first = window->sphereBlobs().blob(1).direction;
+        picture("dual-blobs-1-" + where + ".png");
+        play(0.6);
+        const auto second = window->sphereBlobs().blob(1).direction;
+        picture("dual-blobs-2-" + where + ".png");
+        std::printf("[ blobs ] %s: deck A stem 2 azimuth %.1f -> %.1f, elevation %.1f -> %.1f (placed CROSS at beat %.2f)\n",
+                    where.toRawUTF8(), first.azimuth, second.azimuth, first.elevation, second.elevation, placedAt);
+        EXPECT_NE(first.azimuth, second.azimuth) << "the orbiting blob moved, " << where;
+    }
+    player(0).pause();
+    player(1).pause();
 }
