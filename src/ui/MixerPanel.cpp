@@ -76,6 +76,45 @@ void styleCaption(juce::Label& label, const juce::String& text)
 }
 } // namespace
 
+// JUCE's own knob insets ten pixels all round and its arc is at most eight pixels thick: in the dual
+// view a knob has 25 to 40 pixels and that left a dot. The same drawing with its inset and its arc a
+// share of the knob's side.
+class MixerPanel::KnobLook : public juce::LookAndFeel_V4
+{
+public:
+    void drawRotarySlider(juce::Graphics& g, int x, int y, int width, int height, float position, float startAngle,
+                          float endAngle, juce::Slider& slider) override
+    {
+        const auto bounds = juce::Rectangle<int>(x, y, width, height).toFloat();
+        const auto side = std::min(bounds.getWidth(), bounds.getHeight());
+        const auto radius = side * (0.5f - insetShare);
+        const auto thickness = side * arcShare;
+        const auto arcRadius = radius - thickness * 0.5f;
+        const auto centre = bounds.getCentre();
+        const auto angle = startAngle + position * (endAngle - startAngle);
+
+        juce::Path track;
+        track.addCentredArc(centre.x, centre.y, arcRadius, arcRadius, 0.0f, startAngle, endAngle, true);
+        g.setColour(slider.findColour(juce::Slider::rotarySliderOutlineColourId));
+        g.strokePath(track, juce::PathStrokeType(thickness, juce::PathStrokeType::curved, juce::PathStrokeType::butt));
+        if (slider.isEnabled())
+        {
+            juce::Path value;
+            value.addCentredArc(centre.x, centre.y, arcRadius, arcRadius, 0.0f, startAngle, angle, true);
+            g.setColour(slider.findColour(juce::Slider::rotarySliderFillColourId));
+            g.strokePath(value, juce::PathStrokeType(thickness, juce::PathStrokeType::curved, juce::PathStrokeType::butt));
+        }
+        const auto thumb = thickness * 2.0f;
+        const juce::Point<float> thumbAt(centre.x + arcRadius * std::cos(angle - juce::MathConstants<float>::halfPi),
+                                         centre.y + arcRadius * std::sin(angle - juce::MathConstants<float>::halfPi));
+        g.setColour(slider.findColour(juce::Slider::thumbColourId));
+        g.fillEllipse(juce::Rectangle<float>(thumb, thumb).withCentre(thumbAt));
+    }
+
+private:
+    static constexpr float insetShare = 0.06f, arcShare = 0.13f; // of the knob's side
+};
+
 struct MixerPanel::Strip
 {
     std::array<juce::Slider, 6> controls; // by Control
@@ -89,8 +128,9 @@ struct MixerPanel::Strip
     juce::Slider& control(Control c) { return controls[(size_t)c]; }
 };
 
-MixerPanel::MixerPanel(Mixer& desk) : mixer(desk)
+MixerPanel::MixerPanel(Mixer& desk) : mixer(desk), knobLook(std::make_unique<KnobLook>())
 {
+    setLookAndFeel(knobLook.get());
     for (int d = 0; d < Mixer::channels; ++d)
     {
         auto strip = std::make_unique<Strip>();
@@ -170,7 +210,10 @@ MixerPanel::MixerPanel(Mixer& desk) : mixer(desk)
     startTimerHz(meterHz);
 }
 
-MixerPanel::~MixerPanel() = default;
+MixerPanel::~MixerPanel()
+{
+    setLookAndFeel(nullptr);
+}
 
 juce::Slider& MixerPanel::slider(Control control, int deck) { return strips[(size_t)deck]->control(control); }
 juce::Slider& MixerPanel::stemSlider(int deck, int stem) { return strips[(size_t)deck]->stems[(size_t)stem]; }

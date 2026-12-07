@@ -16,6 +16,14 @@ constexpr float cornerShare = 0.15f;     // of the height
 constexpr float outlineShare = 0.06f;    // of the height
 constexpr float letterShare = 0.5f;      // of the height
 constexpr float timeShare = 0.32f;       // of the height
+constexpr float stackBelowShare = 2.0f;  // a pad narrower than this share of its height stacks letter over time
+constexpr float stackedLetterShare = 0.55f; // of the height, the letter's part of a stacked pad
+constexpr float letterInsetShare = 0.3f, letterWidthShare = 0.6f, timeInsetShare = 0.25f; // of the height, side by side
+
+bool stacked(juce::Rectangle<int> pad)
+{
+    return (float)pad.getWidth() < (float)pad.getHeight() * stackBelowShare;
+}
 constexpr float dimAlpha = 0.4f;         // an empty deck's pads
 constexpr float fillAlpha = 0.85f;       // a set pad's fill
 } // namespace
@@ -88,6 +96,25 @@ juce::Rectangle<int> HotCuePads::padArea(int pad) const
     return {juce::roundToInt(x), 0, juce::roundToInt(unit), getHeight()};
 }
 
+juce::Rectangle<int> HotCuePads::letterArea(int pad) const
+{
+    auto area = padArea(pad);
+    const auto height = (float)area.getHeight();
+    if (stacked(area))
+        return area.removeFromTop(juce::roundToInt(height * stackedLetterShare));
+    return area.withTrimmedLeft(juce::roundToInt(height * letterInsetShare)).withWidth(juce::roundToInt(height * letterWidthShare));
+}
+
+juce::Rectangle<int> HotCuePads::timeArea(int pad) const
+{
+    auto area = padArea(pad);
+    const auto height = (float)area.getHeight();
+    if (stacked(area))
+        return area.withTrimmedTop(juce::roundToInt(height * stackedLetterShare));
+    return area.withTrimmedLeft(juce::roundToInt(height * (letterInsetShare + letterWidthShare)))
+        .withTrimmedRight(juce::roundToInt(height * timeInsetShare));
+}
+
 void HotCuePads::paint(juce::Graphics& g)
 {
     const auto height = (float)getHeight();
@@ -122,12 +149,13 @@ void HotCuePads::paint(juce::Graphics& g)
         }
         g.setColour((p.set ? palette::background : palette::textDim).withMultipliedAlpha(alpha));
         g.setFont(juce::FontOptions(height * letterShare, juce::Font::bold));
-        g.drawText(HotCues::letter(pad), area.withTrimmedLeft(height * 0.3f), juce::Justification::centredLeft, false);
+        const auto narrow = stacked(padArea(pad));
+        g.drawText(HotCues::letter(pad), letterArea(pad), narrow ? juce::Justification::centred : juce::Justification::centredLeft, false);
         if (p.set)
         {
             g.setFont(juce::FontOptions(height * timeShare));
-            g.drawText(padText(pad).fromFirstOccurrenceOf(" ", false, false), area.withTrimmedRight(height * 0.25f),
-                       juce::Justification::centredRight, false);
+            g.drawText(padText(pad).fromFirstOccurrenceOf(" ", false, false), timeArea(pad),
+                       narrow ? juce::Justification::centred : juce::Justification::centredRight, false);
         }
     }
 }

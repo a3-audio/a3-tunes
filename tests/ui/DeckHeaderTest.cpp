@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Raphael Eismann
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/DeckHeader.h"
+#include "ui/DualView.h"
 
 #include <gtest/gtest.h>
 
@@ -71,4 +72,48 @@ TEST(DeckHeader, TheClockIsMinutesSecondsTenths)
     EXPECT_EQ(DeckHeader::clock(9.96), "0:09.9");
     EXPECT_EQ(DeckHeader::clock(600.0), "10:00.0");
     EXPECT_EQ(DeckHeader::clock(-1.0), "0:00.0");
+}
+
+// In the dual view a header is under half the page wide: the time and the tempo stack, so none of
+// the three texts is cut and the title keeps room. The sizes are the dual view's own, at the laptop's
+// windows and a 24 pixel line.
+TEST(DeckHeader, TheDualViewsHeadersCutNoText)
+{
+    for (const auto page : {juce::Rectangle<int>{0, 0, 1366, 598}, juce::Rectangle<int>{0, 0, 1440, 730},
+                            juce::Rectangle<int>{0, 0, 1920, 920}})
+    {
+        const auto area = dualview::layoutFor(page, 24).header[0];
+        DeckHeader header("A");
+        header.setStacked(true);
+        header.setSize(area.getWidth(), area.getHeight());
+        DeckHeader::Shown shown;
+        shown.loaded = true;
+        shown.title = "Cirez D - Glow";
+        shown.seconds = 557.9;
+        shown.lengthSeconds = 683.4;
+        shown.bpm = 128.0;
+        header.show(shown);
+        const auto fits = [&](const juce::Label& label, const juce::String& text) {
+            return juce::GlyphArrangement::getStringWidth(label.getFont(), text) <= (float)label.getWidth();
+        };
+        const auto where = juce::String(page.getWidth());
+        EXPECT_TRUE(fits(header.timeLabel(), header.timeText())) << "time at " << where << ": " << header.timeText();
+        EXPECT_TRUE(fits(header.tempoLabel(), header.tempoText())) << "tempo at " << where;
+        EXPECT_FALSE(header.timeLabel().getBounds().intersects(header.tempoLabel().getBounds()));
+        EXPECT_FALSE(header.timeLabel().getBounds().intersects(header.titleLabel().getBounds()));
+        EXPECT_GE(header.titleLabel().getWidth() * 2, area.getHeight() * 3) << "the title keeps room at " << where;
+        EXPECT_LE(header.timeLabel().getRight(), header.playArea().getX());
+    }
+}
+
+TEST(DeckHeader, StackingIsOffByDefaultSoTheEditPageKeepsItsHeaders)
+{
+    DeckHeader header("A");
+    header.setSize(683, 48);
+    EXPECT_FALSE(header.isStacked());
+    const auto before = header.timeLabel().getBounds();
+    header.setStacked(true);
+    EXPECT_NE(header.timeLabel().getBounds(), before);
+    header.setStacked(false);
+    EXPECT_EQ(header.timeLabel().getBounds(), before);
 }

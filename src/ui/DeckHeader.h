@@ -27,6 +27,10 @@ public:
 
     void show(const Shown&);
     void setSelected(bool);
+    // The time over the tempo, in a smaller font and a column of its own: for a header under half the
+    // page wide (the dual view). Off: side by side across the header's width (the EDIT page).
+    void setStacked(bool);
+    bool isStacked() const { return stacked; }
     bool selected() const { return isSelected; }
 
     juce::String letterText() const { return letter; }
@@ -35,6 +39,9 @@ public:
     juce::String tempoText() const { return tempo.getText(); }
     juce::String playText() const { return playButton.getButtonText(); }
     bool keysEnabled() const { return playButton.isEnabled(); }
+    const juce::Label& titleLabel() const { return title; }
+    const juce::Label& timeLabel() const { return time; }
+    const juce::Label& tempoLabel() const { return tempo; }
 
     // What a click does, callable from a test.
     void pressPlay();
@@ -58,4 +65,5 @@ private:
     juce::Label title, time, tempo;
     juce::TextButton playButton{"PLAY"}, cueButton{"CUE"};
     bool isSelected = false;
+    bool stacked = false;
 };

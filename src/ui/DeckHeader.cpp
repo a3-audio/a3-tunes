@@ -16,6 +16,8 @@ constexpr float outlineShare = 0.05f;    // of the height
 constexpr float textShare = 0.42f;       // of the height
 constexpr float timeWidthShare = 0.22f;  // of the width left for the texts
 constexpr float tempoWidthShare = 0.16f; // of the width left for the texts
+constexpr float stackedColumnHeights = 2.9f; // the stacked column's width, in heights
+constexpr float stackedTextShare = 0.3f;     // of the height
 } // namespace
 
 DeckHeader::DeckHeader(const juce::String& deckLetter) : letter(deckLetter)
@@ -119,6 +121,14 @@ void DeckHeader::paint(juce::Graphics& g)
     g.drawText(letter, bounds.withWidth(height * letterWidthShare), juce::Justification::centred);
 }
 
+void DeckHeader::setStacked(bool shouldStack)
+{
+    if (shouldStack == stacked)
+        return;
+    stacked = shouldStack;
+    resized();
+}
+
 void DeckHeader::resized()
 {
     auto area = getLocalBounds();
@@ -132,10 +142,20 @@ void DeckHeader::resized()
     playButton.setBounds(area.removeFromRight(keyWidth));
     area.removeFromRight(gap);
     const auto texts = area.getWidth();
-    tempo.setBounds(area.removeFromRight(juce::roundToInt((float)texts * tempoWidthShare)));
-    time.setBounds(area.removeFromRight(juce::roundToInt((float)texts * timeWidthShare)));
+    if (stacked)
+    {
+        auto column = area.removeFromRight(juce::roundToInt((float)height * stackedColumnHeights));
+        time.setBounds(column.removeFromTop(column.getHeight() / 2));
+        tempo.setBounds(column);
+    }
+    else
+    {
+        tempo.setBounds(area.removeFromRight(juce::roundToInt((float)texts * tempoWidthShare)));
+        time.setBounds(area.removeFromRight(juce::roundToInt((float)texts * timeWidthShare)));
+    }
     title.setBounds(area);
-    const auto font = juce::FontOptions().withHeight((float)height * textShare);
-    for (auto* label : {&title, &time, &tempo})
-        label->setFont(font);
+    title.setFont(juce::FontOptions().withHeight((float)height * textShare));
+    const auto small = juce::FontOptions().withHeight((float)height * (stacked ? stackedTextShare : textShare));
+    for (auto* label : {&time, &tempo})
+        label->setFont(small);
 }

@@ -89,3 +89,30 @@ TEST(HotCuePads, PaintsAFilledPadInItsColour)
     const auto empty = image.getPixelAt(pads.padArea(3).getRight() - 6, pads.padArea(3).getBottom() - 6);
     EXPECT_LT(empty.getBlue(), 80);
 }
+
+// In the dual view a deck's row is under half the page wide: a pad is then hardly wider than tall,
+// and its letter and its time must not write over one another.
+TEST(HotCuePads, TheLetterAndTheTimeOfASetPadNeverShareARectAndFitTheirPad)
+{
+    a3t::Cue cue;
+    cue.kind = a3t::Cue::Kind::hot;
+    cue.slot = 0;
+    cue.time = 683.0; // 11:23: the longest time
+    HotCues hot({cue});
+    for (const auto size : {juce::Point<int>{900, 40}, juce::Point<int>{470, 41}, juce::Point<int>{640, 44}})
+    {
+        HotCuePads pads("A");
+        pads.setSize(size.x, size.y);
+        pads.show(hot, true);
+        const auto pad = pads.padArea(0);
+        EXPECT_FALSE(pads.letterArea(0).isEmpty());
+        EXPECT_FALSE(pads.timeArea(0).isEmpty());
+        EXPECT_FALSE(pads.letterArea(0).intersects(pads.timeArea(0))) << size.x;
+        EXPECT_TRUE(pad.contains(pads.letterArea(0))) << size.x;
+        EXPECT_TRUE(pad.contains(pads.timeArea(0))) << size.x;
+        const auto timeFont = juce::FontOptions((float)pads.getHeight() * 0.32f);
+        const auto text = pads.padText(0).fromFirstOccurrenceOf(" ", false, false);
+        EXPECT_LE(juce::GlyphArrangement::getStringWidth(juce::Font(timeFont), text), (float)pads.timeArea(0).getWidth())
+            << "the time fits its area at " << size.x;
+    }
+}

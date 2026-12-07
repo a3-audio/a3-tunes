@@ -61,10 +61,12 @@ public:
 
 private:
     struct Strip;
+    class KnobLook;
     void timerCallback() override;
     void paintMeter(juce::Graphics&, juce::Rectangle<int> area, Mixer::Level) const;
 
     Mixer& mixer;
+    std::unique_ptr<KnobLook> knobLook; // before the sliders that use it: it goes last
     std::vector<std::unique_ptr<Strip>> strips;
     juce::Slider mainFader, boothKnob;
     juce::Label mainLabel, boothLabel;

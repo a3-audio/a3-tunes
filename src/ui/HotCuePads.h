@@ -28,6 +28,10 @@ public:
     void clickAt(juce::Point<float> point);
 
     juce::Rectangle<int> padArea(int pad) const;
+    // Where a pad's letter and its time are written, inside the pad: side by side on a wide pad, the letter over
+    // the time on one hardly wider than tall (a deck's row in the dual view).
+    juce::Rectangle<int> letterArea(int pad) const;
+    juce::Rectangle<int> timeArea(int pad) const;
     juce::Rectangle<int> deleteArea() const;
     bool padSet(int pad) const { return pad >= 0 && pad < HotCues::pads && shown[(size_t)pad].set; }
     juce::Colour padColour(int pad) const { return shown[(size_t)pad].colour; }

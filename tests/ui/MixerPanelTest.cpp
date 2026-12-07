@@ -160,3 +160,36 @@ TEST(MixerPanel, TheKnobsStandInOneColumnOfOneSize)
         EXPECT_EQ(panel.caption(Control::eqMid, d)->getText(), "MID");
     }
 }
+
+// The dual view hands the desk a quarter of the page: a knob then has 25 to 40 pixels, and JUCE's
+// own knob insets ten pixels all round, which left a 5 pixel dot at 1366x768. The knob fills its
+// bounds by a share instead.
+TEST(MixerPanel, AKnobFillsMostOfItsBoundsAtTheSizesTheDualViewGivesIt)
+{
+    for (const auto size : {juce::Point<int>{410, 340}, juce::Point<int>{432, 416}, juce::Point<int>{330, 500}})
+    {
+        Mixer mixer;
+        MixerPanel panel(mixer);
+        panel.setSize(size.x, size.y);
+        panel.slider(Control::eqHigh, 0).setValue(0.8, juce::dontSendNotification);
+        const auto image = panel.createComponentSnapshot(panel.getLocalBounds(), false, 1.0f);
+        const auto bounds = panel.slider(Control::eqHigh, 0).getBounds();
+        ASSERT_GT(bounds.getWidth(), 0);
+        const juce::Image::BitmapData pixels(image, juce::Image::BitmapData::readOnly);
+        int left = bounds.getRight(), right = bounds.getX();
+        for (int y = bounds.getY(); y < bounds.getBottom(); ++y)
+            for (int x = bounds.getX(); x < bounds.getRight(); ++x)
+            {
+                const auto c = pixels.getPixelColour(x, y);
+                const auto d = std::abs(c.getRed() - palette::panel.getRed()) + std::abs(c.getGreen() - palette::panel.getGreen())
+                               + std::abs(c.getBlue() - palette::panel.getBlue());
+                if (d > 12)
+                {
+                    left = std::min(left, x);
+                    right = std::max(right, x);
+                }
+            }
+        EXPECT_GE((right - left + 1) * 10, bounds.getWidth() * 7)
+            << "the knob spans " << (right - left + 1) << " of " << bounds.getWidth() << " px at " << size.x << "x" << size.y;
+    }
+}
