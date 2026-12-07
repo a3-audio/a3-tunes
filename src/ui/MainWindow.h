@@ -31,6 +31,7 @@ class EditorSession;
 class EventDocument;
 class EventPanel;
 class LibraryList;
+class MixerPanel;
 class OriginalOnlyBar;
 class SeparationQueue;
 class ShotKeys;
@@ -109,6 +110,8 @@ public:
 
     TabBar& tabBar();
     WaveformStrip& strip();
+    // The desk on the PLAY page (the decks' Mixer, DeckEngine::mixer).
+    MixerPanel& mixerPanel();
     LibraryList& library();
     TransportBar& transport();
     ShotKeys& shotKeys();

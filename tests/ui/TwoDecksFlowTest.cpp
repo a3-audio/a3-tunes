@@ -5,6 +5,7 @@
 #include "ui/EditorSession.h"
 #include "ui/LibraryList.h"
 #include "ui/MainWindow.h"
+#include "ui/MixerPanel.h"
 #include "ui/TabBar.h"
 #include "ui/TransportBar.h"
 #include "ui/WaveformStrip.h"
@@ -298,6 +299,32 @@ TEST_F(TwoDecksFlow, PicturesWhenAsked)
     picture("two-decks-a-selected.png");
     window->tabBar().select(tabs::Tab::browse);
     picture("library-load-keys.png");
+
+    // Slice 4: the desk while both decks play, its controls moved off their start.
+    window->tabBar().select(tabs::Tab::play);
+    auto& desk = window->mixerPanel();
+    desk.slider(MixerPanel::Control::eqLow, 1).setValue(0.15, juce::sendNotificationSync);
+    desk.slider(MixerPanel::Control::eqHigh, 0).setValue(0.7, juce::sendNotificationSync);
+    desk.filterKey(0).triggerClick();
+    desk.slider(MixerPanel::Control::filter, 0).setValue(0.3, juce::sendNotificationSync);
+    desk.stemSlider(1, 2).setValue(0.4, juce::sendNotificationSync);
+    desk.muteKey(0, 3).triggerClick();
+    desk.slider(MixerPanel::Control::volume, 1).setValue(0.8, juce::sendNotificationSync);
+    player(0).play();
+    player(1).play();
+    for (int tick = 0; tick < 10; ++tick)
+    {
+        blocks(blocksPerSecond / 10);
+        uitest::pumpFor(35);
+    }
+    window->refreshTransport();
+    picture("mixer-playing-1440.png");
+    window->setSize(1366, 768);
+    blocks(blocksPerSecond / 10);
+    uitest::pumpFor(35);
+    picture("mixer-playing-1366.png");
+    player(0).pause();
+    player(1).pause();
 
     juce::String status;
     for (const auto& line : juce::StringArray::fromLines(juce::File("/proc/self/status").loadFileAsString()))

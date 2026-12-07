@@ -12,6 +12,7 @@
 #include "EventPublisher.h"
 #include "LibraryIndex.h"
 #include "LibraryList.h"
+#include "MixerPanel.h"
 #include "OriginalOnlyBar.h"
 #include "Palette.h"
 #include "SaveEvents.h"
@@ -39,6 +40,7 @@ constexpr int minimumWidth = 900, minimumHeight = 560;
 constexpr int refreshHz = 30;
 // Shares of the content's own size (the PLAY page, mockup tunes-play-edit3d).
 constexpr float laneHeightShare = 0.5f;    // of what the bars leave: the sphere and the strip; the panel below
+constexpr float mixerWidthShare = 0.24f;  // of the page under the bars: the desk at its right
 constexpr float sphereWidthShare = 0.3f;   // of the page at most; else as wide as the strip is tall
 constexpr float lineHeightPerFont = 1.7f;  // of the default font's height
 const char* const deckAnalysisCacheName = "deck-analysis-cache.xml"; // the decks' grids and sections
@@ -101,6 +103,7 @@ public:
         addAndMakeVisible(strip);
         addAndMakeVisible(panel);
         addAndMakeVisible(sphere);
+        addAndMakeVisible(mixer);
         addAndMakeVisible(library);
         addAndMakeVisible(status);
         addAndMakeVisible(problem);
@@ -604,7 +607,7 @@ public:
     void showPage()
     {
         const auto play = tabBar.model().page() == tabs::Page::playEdit;
-        for (auto* c : std::initializer_list<juce::Component*>{&transport, &shots, &strip, &sphere, &panel})
+        for (auto* c : std::initializer_list<juce::Component*>{&transport, &shots, &strip, &sphere, &panel, &mixer})
             c->setVisible(play);
         for (auto* header : headers)
             header->setVisible(play);
@@ -631,6 +634,7 @@ public:
         transport.setBounds(area.removeFromTop(juce::roundToInt((float)line * transportLines)));
         shots.setBounds(area.removeFromTop(juce::roundToInt((float)line * shotKeyLines)));
         const auto gap = juce::roundToInt((float)line * pageGapLines);
+        mixer.setBounds(area.removeFromRight(juce::roundToInt((float)area.getWidth() * mixerWidthShare)).withTrimmedLeft(gap));
         auto lanes = area.removeFromTop(juce::roundToInt((float)area.getHeight() * laneHeightShare));
         sphere.setBounds(lanes.removeFromLeft(
             std::min(lanes.getHeight(), juce::roundToInt((float)lanes.getWidth() * sphereWidthShare))));
@@ -871,6 +875,7 @@ public:
     // After the session, whose preview it hands the decoder to: it goes first.
     std::unique_ptr<SpeakerOutput> output;
     TransportBar transport;
+    MixerPanel mixer{session.decks().mixer()};
     WaveformStrip strip;
     std::unique_ptr<EventDocument> document;
     std::unique_ptr<EventPublisher> publisher; // after the document: it goes first
@@ -1440,6 +1445,11 @@ void MainWindow::attachOutputDevice(OutputDevice device, SpeakerPorts ports)
 SpeakerOutput& MainWindow::output()
 {
     return *content->output;
+}
+
+MixerPanel& MainWindow::mixerPanel()
+{
+    return content->mixer;
 }
 
 juce::TooltipWindow& MainWindow::tooltipWindow()
