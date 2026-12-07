@@ -12,9 +12,11 @@
 // (Plan 15.4c) the speakers' ports. An older file is read whole, its missing fields take their
 // defaults, and the next save writes version 4;
 // an older Tunes then refuses the file without writing over it (its version check), so neither
-// side loses anything.
+// side loses anything. The output's "booth" and the "audio" block came later within version 4, as
+// fields with defaults: an older Tunes of version 4 reads past them (and drops them when it saves).
 #pragma once
 
+#include "AudioBlock.h"
 #include "PreviewMode.h"
 
 #include <SeparationCost.h>
@@ -103,6 +105,8 @@ struct Settings
     bool separationNoticeSeen = false;
 
     OutputSettings output;
+    // The audio block, frames per callback (AudioBlock.h): one of audioblock::choices().
+    int audioBlock = audioblock::defaultFrames;
 
     bool operator==(const Settings&) const;
     bool operator!=(const Settings& other) const { return !(*this == other); }

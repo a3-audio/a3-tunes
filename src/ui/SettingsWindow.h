@@ -46,6 +46,10 @@ struct TokenPlace
 //               (LayoutEditor.h): a layout is designed there and saved among Tunes' own; A3 Core's
 //               are only ever a start, never written. Delete layout... removes one of Tunes' own
 //               after asking, naming its folder; A3 Core's and the one playing are never deleted.
+//               Block: the audio block, 64 / 128 / 256 / 512 frames (64 marked over budget with two
+//               decks), applied at once the way A3 Core's engine sets it on PipeWire (AudioBlock.h) and
+//               saved once applied; the line under it is what the device runs, read twice a second,
+//               or why the choice was refused.
 // Every change is saved at once through the store; a store that may not write says so at the top.
 // The owner hears about the folders (onRootsChanged, onRescan). The panel is taller than a window
 // may be: SettingsWindow scrolls it.
@@ -55,8 +59,9 @@ class LayoutEditorWindow;
 class SettingsPanel : public juce::Component
 {
 public:
-    // `output` null: the OUTPUT section only says it is not available here.
-    SettingsPanel(SettingsStore&, TokenPlace, SpeakerOutput* output = nullptr);
+    // `output` null: the OUTPUT section only says it is not available here. `block` null, or not
+    // attached to a device: the block says no device is open and cannot be chosen.
+    SettingsPanel(SettingsStore&, TokenPlace, SpeakerOutput* output = nullptr, BlockControl* block = nullptr);
     ~SettingsPanel() override;
 
     std::function<void()> onRootsChanged;
@@ -90,6 +95,14 @@ public:
     bool boothShown() const;
     void chooseLayout(int index); // in layoutChoices()
     void choosePort(int row, const juce::String& peer); // in portRows(); empty: not linked
+    // The audio block (AudioBlock.h): applied to the device at once, saved only when that worked; the
+    // box goes back to what was when it did not.
+    void chooseBlock(int frames);
+    bool blockSelectable() const;
+    juce::StringArray blockChoices() const;
+    int shownBlock() const;
+    // What the device runs now (BlockControl::status), or why the last choice was refused.
+    juce::String blockStatus() const;
     // The playback ports walked again (the window is shown again: a card may have come or gone).
     void refreshOutput();
     // The layout editor: a new layout, or the one shown under Speaker layout as its start.
@@ -139,7 +152,7 @@ public:
     juce::String chosenPort(int row) const; // empty: not linked
     bool portsSelectable() const;
     std::vector<juce::ComboBox*> portBoxes() const;
-    // The OUTPUT section, heading to status line (for its pictures).
+    // The OUTPUT section, heading to the block's line (for its pictures).
     juce::Rectangle<int> outputArea() const;
     // The height the content needs at the panel's width (rows, not the window, decide it).
     int naturalHeight();
@@ -165,6 +178,7 @@ private:
     void naturalHeightChanged();
     void showOutput();
     void showPorts();
+    void showBlock();
     bool applyOutput(const OutputSettings&);
     const SpeakerLayout* shownLayout() const; // the one the layout box shows; null when none
     void openLayoutEditor(const SpeakerLayout* start);
@@ -201,6 +215,10 @@ private:
     juce::Label modeCaption{{}, "Preview mode at start"};
     juce::TextButton fullButton{"FULL"}, deckButton{"DECK"};
     SpeakerOutput* output = nullptr;
+    BlockControl* block = nullptr;
+    juce::Label blockCaption{{}, "Block"}, blockStatusLabel;
+    juce::ComboBox blockBox;
+    juce::TimedCallback blockTicker{[this] { showBlock(); }};
     std::vector<SpeakerLayout> shownLayouts;
     juce::Label outputHeading{{}, "OUTPUT"}, outputCaption{{}, "Heard on"}, layoutCaption{{}, "Speaker layout"},
         outputStatusLabel;
@@ -225,7 +243,7 @@ private:
 class SettingsWindow : public juce::DocumentWindow
 {
 public:
-    SettingsWindow(SettingsStore&, TokenPlace, SpeakerOutput* output = nullptr);
+    SettingsWindow(SettingsStore&, TokenPlace, SpeakerOutput* output = nullptr, BlockControl* block = nullptr);
     SettingsPanel& panel() { return *content; }
     void closeButtonPressed() override;
 

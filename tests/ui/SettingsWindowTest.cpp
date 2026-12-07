@@ -5,6 +5,7 @@
 #include "ui/LibraryIndex.h"
 #include "ui/LibraryList.h"
 #include "ui/MainWindow.h"
+#include "ui/OutputLevels.h"
 #include "ui/SettingsWindow.h"
 #include "ui/TransportBar.h"
 #include "ui/SpatialPreview.h"
@@ -351,8 +352,9 @@ TEST(SettingsWindow, TheFieldsKeepTheHeightOfTheButtonsAtAnyWindowSize)
                     << "a field is " << child->getHeight() << " px high, the buttons " << buttonHeight << ", at "
                     << size.x << "x" << size.y;
             }
-        // provider, address, server token, model set, cost mode, price; Modal token id and secret; speaker layout
-        EXPECT_EQ(fields, 9);
+        // provider, address, server token, model set, cost mode, price; Modal token id and secret; speaker
+        // layout; block
+        EXPECT_EQ(fields, 10);
     }
 }
 
@@ -1321,4 +1323,179 @@ TEST(SettingsWindow, OutputPicturesWhenAsked)
             writePicture(*scroller, folder.getChildFile("output-layout-keys-" + juce::String(size.x) + "x" + juce::String(size.y) + ".png"));
         }
     }
+}
+
+namespace
+{
+// The application's device as BlockControl drives it (BlockDevice): what ran, what reopened, and the
+// frames the device reports, which the test moves as PipeWire would.
+struct FakeBlockDevice
+{
+    std::vector<audioblock::Command> ran;
+    std::vector<int> reopened;
+    int exitCode = 0;
+    int frames = 0;
+    double nowMs = 0.0;
+
+    BlockDevice hooks()
+    {
+        BlockDevice device;
+        device.run = [this](const audioblock::Command& command) {
+            ran.push_back(command);
+            return exitCode;
+        };
+        device.setClientLatency = [](const juce::String&) {};
+        device.reopen = [this](int block) {
+            reopened.push_back(block);
+            return juce::String();
+        };
+        device.current = [this] { return frames; };
+        device.nowMs = [this] { return nowMs; };
+        return device;
+    }
+};
+} // namespace
+
+// Settings, OUTPUT, Block: the four choices, 64 marked; a choice is applied to the device at once (the
+// forced quantum, the device reopened) and saved; the line under it shows what the device runs.
+TEST(SettingsWindow, TheBlockIsChosenAppliedSavedAndShownAsTheDeviceRunsIt)
+{
+    Home h;
+    MainWindow window({}, h.index, h.place());
+    FakeBlockDevice device;
+    device.frames = 128;
+    window.attachBlockDevice(device.hooks());
+    ASSERT_EQ(device.ran.size(), 1u) << "the stored block is forced at start";
+    EXPECT_EQ(device.ran[0], audioblock::forceQuantumCommand(128));
+    window.openSettings();
+    auto& panel = *window.settingsPanel();
+    EXPECT_TRUE(panel.blockSelectable());
+    EXPECT_EQ(panel.blockChoices(),
+              juce::StringArray({"64 frames (1.5 ms), over budget with two decks", "128 frames (2.9 ms)", "256 frames (5.8 ms)",
+                                 "512 frames (11.6 ms)"}));
+    EXPECT_EQ(panel.shownBlock(), 128);
+    EXPECT_EQ(panel.blockStatus(), "In effect: 128 frames (2.9 ms)");
+
+    panel.chooseBlock(256);
+    EXPECT_EQ(device.ran.back(), audioblock::forceQuantumCommand(256));
+    EXPECT_EQ(device.reopened, std::vector<int>{256});
+    EXPECT_EQ(h.saved().audioBlock, 256) << "saved once applied";
+    EXPECT_EQ(panel.shownBlock(), 256);
+    device.frames = 256;
+    panel.refreshOutput();
+    EXPECT_EQ(panel.blockStatus(), "In effect: 256 frames (5.8 ms)");
+}
+
+// pw-metadata refused (no PipeWire): said in plain words, nothing saved, the box back on what was.
+TEST(SettingsWindow, ARefusedBlockIsSaidAndNotSaved)
+{
+    Home h;
+    MainWindow window({}, h.index, h.place());
+    FakeBlockDevice device;
+    device.frames = 128;
+    window.attachBlockDevice(device.hooks());
+    window.openSettings();
+    auto& panel = *window.settingsPanel();
+    device.exitCode = 1;
+    panel.chooseBlock(512);
+    EXPECT_EQ(h.saved().audioBlock, 128);
+    EXPECT_EQ(panel.shownBlock(), 128);
+    EXPECT_TRUE(panel.blockStatus().contains("pw-metadata")) << panel.blockStatus();
+    EXPECT_TRUE(device.reopened.empty());
+}
+
+// A device that keeps another block (another client holds the graph) is said once PipeWire had its
+// moment; the choice stays saved, as asked.
+TEST(SettingsWindow, ADeviceThatKeepsAnotherBlockIsSaid)
+{
+    Home h;
+    MainWindow window({}, h.index, h.place());
+    FakeBlockDevice device;
+    device.frames = 128;
+    window.attachBlockDevice(device.hooks());
+    window.openSettings();
+    auto& panel = *window.settingsPanel();
+    panel.chooseBlock(64);
+    device.nowMs += BlockControl::settleMs + 1.0;
+    panel.refreshOutput();
+    EXPECT_TRUE(panel.blockStatus().contains("not 64")) << panel.blockStatus();
+    EXPECT_EQ(h.saved().audioBlock, 64);
+}
+
+// The saved block is the one forced at the next start.
+TEST(SettingsWindow, TheSavedBlockIsForcedAtStart)
+{
+    Home h;
+    {
+        SettingsStore store(h.settingsFile);
+        ASSERT_TRUE(store.update([](Settings& s) { s.audioBlock = 512; })) << store.problem();
+    }
+    MainWindow window({}, h.index, h.place());
+    FakeBlockDevice device;
+    window.attachBlockDevice(device.hooks());
+    ASSERT_FALSE(device.ran.empty());
+    EXPECT_EQ(device.ran[0], audioblock::forceQuantumCommand(512));
+}
+
+TEST(SettingsWindow, WithoutADeviceTheBlockSaysSo)
+{
+    Home h;
+    MainWindow window({}, h.index, h.place());
+    window.openSettings();
+    auto& panel = *window.settingsPanel();
+    EXPECT_FALSE(panel.blockSelectable());
+    EXPECT_TRUE(panel.blockStatus().contains("No audio device")) << panel.blockStatus();
+    panel.chooseBlock(256);
+    EXPECT_EQ(h.saved().audioBlock, 128) << "nothing saved";
+}
+
+// The header's BOOTH pot follows the Booth: greyed until it plays on channels 3-4; PHONES greyed while
+// the speakers play.
+TEST(SettingsWindow, TheHeaderPotsFollowWhatPlays)
+{
+    Home h;
+    h.installLayouts();
+    MainWindow window({}, h.index, h.place());
+    FakeCard card;
+    window.attachOutputDevice(card.hooks());
+    auto& levels = window.outputLevels();
+    EXPECT_FALSE(levels.pot(Mixer::Output::booth).isEnabled());
+    EXPECT_TRUE(levels.pot(Mixer::Output::phones).isEnabled());
+    window.openSettings();
+    auto& panel = *window.settingsPanel();
+    panel.chooseBooth(true);
+    EXPECT_TRUE(levels.pot(Mixer::Output::booth).isEnabled());
+    panel.chooseOutput(OutputKind::speakers);
+    EXPECT_FALSE(levels.pot(Mixer::Output::booth).isEnabled());
+    EXPECT_FALSE(levels.pot(Mixer::Output::phones).isEnabled());
+    EXPECT_TRUE(levels.pot(Mixer::Output::main).isEnabled());
+    panel.chooseOutput(OutputKind::phones);
+    EXPECT_TRUE(levels.pot(Mixer::Output::phones).isEnabled());
+    EXPECT_TRUE(levels.pot(Mixer::Output::booth).isEnabled()) << "the Booth comes back with the phones";
+}
+
+// Pictures of the block row: in effect, applying, and a device that keeps another block.
+TEST(SettingsWindow, BlockPicturesWhenAsked)
+{
+    const auto folder = juce::File(juce::SystemStats::getEnvironmentVariable("A3TUNES_TEST_PICTURES", {}));
+    if (folder == juce::File())
+        GTEST_SKIP() << "A3TUNES_TEST_PICTURES is not set";
+    Home h;
+    MainWindow window({}, h.index, h.place());
+    FakeCard card;
+    window.attachOutputDevice(card.hooks());
+    FakeBlockDevice device;
+    device.frames = 128;
+    window.attachBlockDevice(device.hooks());
+    window.openSettings();
+    auto& panel = *window.settingsPanel();
+    panel.refreshOutput();
+    writeOutputPicture(panel, folder.getChildFile("block-in-effect.png"));
+    panel.chooseBlock(64);
+    device.nowMs += BlockControl::settleMs + 1.0;
+    panel.refreshOutput();
+    writeOutputPicture(panel, folder.getChildFile("block-kept-by-graph.png"));
+    device.exitCode = 1;
+    panel.chooseBlock(256);
+    writeOutputPicture(panel, folder.getChildFile("block-refused.png"));
 }
