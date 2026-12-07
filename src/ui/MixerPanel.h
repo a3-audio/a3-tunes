@@ -44,6 +44,8 @@ public:
     juce::Button& muteKey(int deck, int stem);
     juce::Button& filterKey(int deck);
     juce::Button& filterModeKey(int deck);
+    // A knob's caption (GAIN, HI, MID, LOW, FILTER); null for VOLUME, which is a fader.
+    const juce::Label* caption(Control, int deck) const;
 
     // The bars as shown now (peaks, linear), painted at once; the timer feeds them from the Mixer.
     void showLevels(const Levels&);

@@ -5,6 +5,7 @@
 #include "Palette.h"
 
 #include <cmath>
+#include <iterator>
 
 namespace
 {
@@ -12,8 +13,9 @@ namespace
 constexpr float channelWidthShare = 0.4f; // of the panel's width, each channel; MAIN gets the rest
 constexpr float gapShare = 0.02f;         // of the panel's width
 constexpr float labelShare = 0.05f;       // of the panel's height: the deck letter, the captions
-constexpr float knobRowsShare = 0.42f;    // of a channel's height: GAIN, the EQ, the filter
-constexpr float keyShare = 0.06f;         // of a channel's height: the filter keys, the mutes
+constexpr float knobRowsShare = 0.5f;     // of a channel's height: GAIN, HI, MID, LOW, FILTER and its keys
+constexpr float keyShare = 0.06f;         // of a channel's height: the mutes
+constexpr float captionWidthShare = 0.4f; // of a knob's row: its caption, left of the knob
 constexpr float meterWidthShare = 0.18f;  // of a fader's column
 constexpr float fallPerTick = 0.85f;      // the meters' fall, per timer tick
 constexpr int meterHz = 30;
@@ -32,6 +34,7 @@ const char* controlName(MixerPanel::Control control)
     return "";
 }
 
+// Top to bottom, as on a DJ mixer's channel.
 constexpr MixerPanel::Control knobs[] = {MixerPanel::Control::gain, MixerPanel::Control::eqHigh, MixerPanel::Control::eqMid,
                                          MixerPanel::Control::eqLow, MixerPanel::Control::filter};
 
@@ -63,7 +66,7 @@ void styleKey(juce::TextButton& key, const juce::String& name, juce::Colour on)
     key.setColour(juce::TextButton::textColourOnId, palette::background);
 }
 
-void caption(juce::Label& label, const juce::String& text)
+void styleCaption(juce::Label& label, const juce::String& text)
 {
     label.setName(text);
     label.setText(text, juce::dontSendNotification);
@@ -76,6 +79,7 @@ void caption(juce::Label& label, const juce::String& text)
 struct MixerPanel::Strip
 {
     std::array<juce::Slider, 6> controls; // by Control
+    std::array<juce::Label, 5> captions;  // the knobs' (all but VOLUME), by Control
     std::array<juce::Slider, Mixer::stems> stems;
     std::array<juce::TextButton, Mixer::stems> mutes;
     juce::TextButton filterOn{"FX"}, filterMode{"HP"};
@@ -102,6 +106,13 @@ MixerPanel::MixerPanel(Mixer& desk) : mixer(desk)
                                                              : juce::Slider::RotaryHorizontalVerticalDrag);
             bindToDesk(slider, *values[c], deckName + " " + controlName(control));
             addAndMakeVisible(slider);
+            if (control == Control::volume)
+                continue;
+            auto& label = strip->captions[c];
+            styleCaption(label, controlName(control));
+            label.setName(deckName + " " + controlName(control) + " caption");
+            label.setJustificationType(juce::Justification::centredRight);
+            addAndMakeVisible(label);
         }
         for (int s = 0; s < Mixer::stems; ++s)
         {
@@ -114,6 +125,8 @@ MixerPanel::MixerPanel(Mixer& desk) : mixer(desk)
             auto& mute = strip->mutes[(size_t)s];
             styleKey(mute, deckName + " mute " + juce::String(s + 1), palette::rec);
             mute.setButtonText("M");
+            // Connected edges leave the narrow key's text the room the rounded ends would take.
+            mute.setConnectedEdges(juce::Button::ConnectedOnLeft | juce::Button::ConnectedOnRight);
             mute.setToggleState(mixer.stemMute(d, s).load(), juce::dontSendNotification);
             mute.setTooltip("Mute stem " + juce::String(s + 1) + " of deck " + deckName);
             auto* flag = &mixer.stemMute(d, s);
@@ -141,7 +154,7 @@ MixerPanel::MixerPanel(Mixer& desk) : mixer(desk)
         showMode();
         addAndMakeVisible(strip->filterMode);
 
-        caption(strip->letter, deckName);
+        styleCaption(strip->letter, deckName);
         strip->letter.setColour(juce::Label::textColourId, palette::text);
         addAndMakeVisible(strip->letter);
         strips.push_back(std::move(strip));
@@ -150,8 +163,8 @@ MixerPanel::MixerPanel(Mixer& desk) : mixer(desk)
     bindToDesk(mainFader, mixer.main, "MAIN");
     boothKnob.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
     bindToDesk(boothKnob, mixer.booth, "BOOTH");
-    caption(mainLabel, "MAIN");
-    caption(boothLabel, "BOOTH");
+    styleCaption(mainLabel, "MAIN");
+    styleCaption(boothLabel, "BOOTH");
     for (auto* c : std::initializer_list<juce::Component*>{&mainFader, &boothKnob, &mainLabel, &boothLabel})
         addAndMakeVisible(c);
     startTimerHz(meterHz);
@@ -165,6 +178,10 @@ juce::Slider& MixerPanel::masterSlider(bool booth) { return booth ? boothKnob : 
 juce::Button& MixerPanel::muteKey(int deck, int stem) { return strips[(size_t)deck]->mutes[(size_t)stem]; }
 juce::Button& MixerPanel::filterKey(int deck) { return strips[(size_t)deck]->filterOn; }
 juce::Button& MixerPanel::filterModeKey(int deck) { return strips[(size_t)deck]->filterMode; }
+const juce::Label* MixerPanel::caption(Control control, int deck) const
+{
+    return control == Control::volume ? nullptr : &strips[(size_t)deck]->captions[(size_t)control];
+}
 
 float MixerPanel::meterShare(float peak)
 {
@@ -226,33 +243,36 @@ void MixerPanel::resized()
     const auto gap = std::max(1, juce::roundToInt((float)getWidth() * gapShare));
     const auto labelHeight = juce::roundToInt((float)getHeight() * labelShare);
     const auto channelWidth = juce::roundToInt((float)getWidth() * channelWidthShare);
+    int knobSide = 0;
     for (auto& strip : strips)
     {
         auto column = area.removeFromLeft(channelWidth).reduced(gap);
         area.removeFromLeft(gap);
         strip->letter.setBounds(column.removeFromTop(labelHeight));
-        // GAIN, then HI / MID / LOW, then the filter knob beside its two keys.
+        // GAIN, HI, MID, LOW, FILTER one under the other, each with its caption at the left; then the
+        // filter's two keys.
         auto knobArea = column.removeFromTop(juce::roundToInt((float)column.getHeight() * knobRowsShare));
-        const auto row = knobArea.getHeight() / 3;
-        auto gainRow = knobArea.removeFromTop(row);
-        strip->control(Control::gain).setBounds(gainRow.withSizeKeepingCentre(row, row).reduced(gap / 2));
-        auto eqRow = knobArea.removeFromTop(row);
-        const auto eqWidth = eqRow.getWidth() / 3;
-        for (auto control : {Control::eqHigh, Control::eqMid, Control::eqLow})
-            strip->control(control).setBounds(eqRow.removeFromLeft(eqWidth).reduced(gap / 2));
-        auto filterRow = knobArea;
-        strip->control(Control::filter).setBounds(filterRow.removeFromLeft(filterRow.getWidth() / 2).reduced(gap / 2));
-        const auto keyHeight = filterRow.getHeight() / 2;
-        strip->filterOn.setBounds(filterRow.removeFromTop(keyHeight).reduced(gap / 2));
-        strip->filterMode.setBounds(filterRow.reduced(gap / 2));
+        const auto row = knobArea.getHeight() / ((int)std::size(knobs) + 1);
+        const auto captionWidth = juce::roundToInt((float)knobArea.getWidth() * captionWidthShare);
+        knobSide = std::min(row, knobArea.getWidth() - captionWidth);
+        for (auto control : knobs)
+        {
+            auto line = knobArea.removeFromTop(row);
+            strip->captions[(size_t)control].setBounds(line.removeFromLeft(captionWidth).reduced(gap / 2, 0));
+            strip->control(control).setBounds(line.withSizeKeepingCentre(knobSide, knobSide));
+        }
+        auto keys = knobArea.removeFromTop(row).reduced(0, gap / 2);
+        strip->filterOn.setBounds(keys.removeFromLeft(keys.getWidth() / 2).reduced(gap / 2, 0));
+        strip->filterMode.setBounds(keys.reduced(gap / 2, 0));
 
         // The mutes under the faders; the four stem faders, then VOLUME with its meter.
-        auto keys = column.removeFromBottom(juce::roundToInt((float)getHeight() * keyShare));
+        auto mutes = column.removeFromBottom(juce::roundToInt((float)getHeight() * keyShare));
+        column.removeFromBottom(gap);
         const auto faderWidth = column.getWidth() / (Mixer::stems + 2);
         for (int s = 0; s < Mixer::stems; ++s)
         {
             strip->stems[(size_t)s].setBounds(column.removeFromLeft(faderWidth));
-            strip->mutes[(size_t)s].setBounds(keys.removeFromLeft(faderWidth).reduced(gap / 2, 0));
+            strip->mutes[(size_t)s].setBounds(mutes.removeFromLeft(faderWidth));
         }
         column.removeFromLeft(gap);
         auto volume = column;
@@ -260,10 +280,12 @@ void MixerPanel::resized()
         volume.removeFromRight(gap);
         strip->control(Control::volume).setBounds(volume);
     }
+    // MAIN: its fader and meter; BOOTH under it, a knob of the channels' size.
     auto master = area.reduced(gap);
     mainLabel.setBounds(master.removeFromTop(labelHeight));
-    const auto boothSide = std::min(master.getWidth(), juce::roundToInt((float)master.getHeight() * knobRowsShare / 3.0f));
+    const auto boothSide = std::min(master.getWidth(), knobSide);
     auto boothArea = master.removeFromBottom(boothSide + labelHeight);
+    master.removeFromBottom(gap);
     boothLabel.setBounds(boothArea.removeFromBottom(labelHeight));
     boothKnob.setBounds(boothArea.withSizeKeepingCentre(boothSide, boothSide));
     mainMeter = master.removeFromRight(std::max(2, juce::roundToInt((float)master.getWidth() * meterWidthShare * 2.0f)));

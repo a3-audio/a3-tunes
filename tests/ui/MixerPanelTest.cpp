@@ -135,3 +135,28 @@ TEST(MixerPanel, MetersPaintWhatPlays)
         << "deck B's meter is dark";
     EXPECT_GT(uitest::pixelsUnlike(image, panel.mainMeterArea(), palette::background), 0);
 }
+
+// A channel reads top to bottom as on a DJ mixer: GAIN, HI, MID, LOW, FILTER, one knob each, all of
+// one size and big enough to grab, each with its caption.
+TEST(MixerPanel, TheKnobsStandInOneColumnOfOneSize)
+{
+    Mixer mixer;
+    MixerPanel panel(mixer);
+    panel.setSize(330, 640);
+    for (int d = 0; d < Mixer::channels; ++d)
+    {
+        const auto first = panel.slider(Control::gain, d).getBounds();
+        EXPECT_GE(std::min(first.getWidth(), first.getHeight()), panel.getHeight() / 16) << "deck " << d;
+        int lastY = first.getY() - 1;
+        for (auto control : {Control::gain, Control::eqHigh, Control::eqMid, Control::eqLow, Control::filter})
+        {
+            const auto knob = panel.slider(control, d).getBounds();
+            EXPECT_EQ(knob.getWidth(), first.getWidth());
+            EXPECT_EQ(knob.getHeight(), first.getHeight());
+            EXPECT_GT(knob.getY(), lastY) << "below the one before";
+            lastY = knob.getY();
+        }
+        EXPECT_NE(panel.caption(Control::eqMid, d), nullptr);
+        EXPECT_EQ(panel.caption(Control::eqMid, d)->getText(), "MID");
+    }
+}
