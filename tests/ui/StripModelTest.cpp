@@ -220,10 +220,10 @@ TEST(StripModel, MarkerAtHitsEveryKind)
     const auto markers = stripMarkers(events, data, 60.0);
     const auto laneHeight = 100.0f, block = laneHeight * eventmarkers::blockHeightShare;
 
-    EXPECT_EQ(markerAt(markers, 110.0f, laneHeight + laneHeight * 0.34f + block * 0.5f, window), 0) << "a shot in its lane's shot row";
-    EXPECT_EQ(markerAt(markers, 310.0f, 2.0f * laneHeight + laneHeight * 0.01f + block * 0.5f, window), 1)
+    EXPECT_EQ(markerAt(markers, 110.0f, laneHeight + laneHeight * 0.39f + block * 0.5f, window), 0) << "a shot in its lane's shot row";
+    EXPECT_EQ(markerAt(markers, 310.0f, 2.0f * laneHeight + laneHeight * 0.04f + block * 0.5f, window), 1)
         << "a pos in its lane's top row";
-    EXPECT_EQ(markerAt(markers, 501.0f, laneHeight * 0.67f + block * 0.5f, window), 2) << "a width reset: a tick at its time";
+    EXPECT_EQ(markerAt(markers, 501.0f, laneHeight * 0.74f + block * 0.5f, window), 2) << "a width reset: a tick at its time";
     EXPECT_EQ(markerAt(markers, 700.0f, 190.0f, window), -1) << "nothing there: the shot's row is above";
 }
 
@@ -380,4 +380,34 @@ TEST(StripModel, ACueFlagCarriesTheCuesOwnColourAndOtherFlagsNone)
     EXPECT_EQ(flags[1].colour, juce::Colour(0xff2040ff));
     EXPECT_EQ(flags[2].colour, HotCues::defaultColour()) << "a hot cue without a colour: the pad green";
     EXPECT_FALSE(flags[3].colour.has_value()) << "a memory cue keeps the orange";
+}
+
+// The chip is small text: about half its block's height, and it gives way, whole to glyph to nothing,
+// rather than spill over the block or its neighbour (maintainer, 2026-12-07: "zu fett").
+TEST(StripModel, ChipTextIsAboutHalfItsBlocksHeight)
+{
+    EXPECT_LE(chipFontHeight(40.0f), 40.0f * 0.5f + 0.001f);
+    EXPECT_GE(chipFontHeight(40.0f), 40.0f * 0.4f);
+    EXPECT_FLOAT_EQ(chipFontHeight(80.0f), 2.0f * chipFontHeight(40.0f)) << "a share, not a size";
+}
+
+TEST(StripModel, ChipGivesWayFromWholeToGlyphToNothing)
+{
+    const auto padding = 4.0f;
+    EXPECT_EQ(chipFit(100.0f, 10.0f, 120.0f, padding), ChipFit::full);
+    EXPECT_EQ(chipFit(100.0f, 10.0f, 100.0f + padding, padding), ChipFit::full) << "exactly fits";
+    EXPECT_EQ(chipFit(100.0f, 10.0f, 60.0f, padding), ChipFit::glyphOnly) << "no room for the name, room for the glyph";
+    EXPECT_EQ(chipFit(100.0f, 10.0f, 14.0f, padding), ChipFit::glyphOnly) << "exactly the glyph";
+    EXPECT_EQ(chipFit(100.0f, 10.0f, 13.9f, padding), ChipFit::none) << "not even the glyph";
+    EXPECT_EQ(chipFit(100.0f, 10.0f, -5.0f, padding), ChipFit::none);
+}
+
+TEST(StripModel, TheNowTagIsASmallOutlinedChip)
+{
+    const auto tag = nowTagRect(juce::Rectangle<float>(100.0f, 20.0f, 400.0f, 40.0f));
+    EXPECT_LE(tag.getHeight(), 40.0f * 0.6f + 0.001f);
+    EXPECT_LE(tag.getWidth(), 40.0f * 2.5f + 0.001f);
+    EXPECT_TRUE(juce::Rectangle<float>(100.0f, 20.0f, 400.0f, 40.0f).contains(tag)) << "inside its block";
+    EXPECT_NEAR(tag.getCentreY(), 40.0f, 0.01f) << "centred in the block";
+    EXPECT_GT(tag.getX(), 100.0f + 200.0f) << "at the block's right end";
 }

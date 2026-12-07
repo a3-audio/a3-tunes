@@ -93,6 +93,19 @@ int markerAt(const std::vector<StripMarker>&, float x, float y, const eventmarke
 // without a usable grid.
 double runBars(const a3t::A3tData&, const StripMarker&);
 
+// The chip's text is small: this share of its block's height (maintainer, 2026-12-07: the events were
+// "zu fett"), so the waveform stays the picture and the text is a label, not a headline.
+constexpr float chipFontShare = 0.5f;
+float chipFontHeight(float blockHeight);
+
+// How much of the chip fits into `available` pixels from the block's left edge, after `padding`: the whole
+// text, the glyph alone, or nothing. Text is dropped, never cut or let over the block's end.
+enum class ChipFit { full, glyphOnly, none };
+ChipFit chipFit(float fullWidth, float glyphWidth, float available, float padding);
+
+// The NOW tag at a block's right end: a small chip, shares of the block's height.
+juce::Rectangle<float> nowTagRect(const juce::Rectangle<float>& block);
+
 // A bar number on the label strip: bar `bar` (from 1) starts at `seconds`.
 struct BarLabel
 {

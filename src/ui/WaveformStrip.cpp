@@ -20,27 +20,22 @@ constexpr float textHeightShare = 0.28f; // of a row
 // The mockup's event look (2026-12-06).
 constexpr float labelStripShare = 0.09f;    // of the strip's height: bar numbers and flags
 constexpr float labelSpacingShare = 0.07f;  // of the wave area's width: the least between two bar numbers
-constexpr float fillAlpha = 0.22f;          // a block's fill: the waveform reads through it; a path's part twice over
-constexpr float outlineAlpha = 0.85f;
+constexpr float fillAlpha = 0.14f;          // a block's fill: the waveform reads through it; a path's part twice over
+constexpr float outlineAlpha = 0.7f;
+constexpr float backingAlpha = 0.5f;        // the lane's own dark under a block: the chip reads over loud peaks
+constexpr float highlightShare = 0.06f;     // the editor's stem hairline, of a block's height
 constexpr float dimAlpha = 0.35f;           // an inactive event: fill and outline, and its chip text
 constexpr float passedFactor = 0.45f;       // the part before the playhead, against the rest
 constexpr float cornerShare = 0.2f;         // of a block's height
 constexpr float outlineShare = 0.12f;       // the selection's outline, of a block's height
-constexpr float chipHeightShare = 0.62f;    // chip text, of a block's height
 constexpr float chipPadShare = 0.3f;        // left of the chip, of a block's height
-constexpr float nowWidthShare = 2.6f, nowHeightShare = 0.6f; // the NOW tag, of a block's height
-constexpr float nowMinBlockShare = 5.0f;    // a block shows NOW from this many of its heights wide
+constexpr float nowMinBlockShare = 4.5f;    // a block shows NOW from this many of its heights wide
 constexpr float cueLineAlpha = 0.8f;        // a cue's line through the lanes
 constexpr float flagHeightShare = 0.55f;    // a flag, of the label strip
 
 juce::Rectangle<float> toJuce(const eventmarkers::Rect& r)
 {
     return {r.x, r.y, r.w, r.h};
-}
-
-float chipFontHeight(const juce::Rectangle<float>& block)
-{
-    return block.getHeight() * chipHeightShare;
 }
 
 float textWidth(const juce::FontOptions& font, const juce::String& text)
@@ -50,44 +45,43 @@ float textWidth(const juce::FontOptions& font, const juce::String& text)
     return arrangement.getBoundingBox(0, -1, true).getWidth();
 }
 
-juce::Rectangle<float> nowTagIn(const juce::Rectangle<float>& block)
-{
-    const auto h = block.getHeight() * nowHeightShare;
-    return {block.getRight() - block.getHeight() * 0.2f - block.getHeight() * nowWidthShare,
-            block.getY() + (block.getHeight() - h) * 0.5f, block.getHeight() * nowWidthShare, h};
-}
-
-// The chip: the glyph bold in the stem's colour, then the name and the length. Cut short, with an ellipsis,
-// before `right`.
+// The chip: the glyph bold in the stem's colour, then the name and the length. What does not fit before `right`
+// is dropped (the name and length first, then the glyph), never cut or run over the block's end.
 void paintChip(juce::Graphics& g, const StripMarker& m, double bars, const juce::Rectangle<float>& block, float right,
                float alpha)
 {
     const auto text = juce::String::fromUTF8(eventmarkers::chipText(m.marker.kind, bars).c_str());
     const auto space = text.indexOfChar(' ');
     const auto glyph = text.substring(0, space), rest = text.substring(space);
-    const auto fontHeight = chipFontHeight(block);
+    const auto fontHeight = chipFontHeight(block.getHeight());
     const juce::FontOptions bold(fontHeight, juce::Font::bold), plain(fontHeight);
-    const auto x = block.getX() + block.getHeight() * chipPadShare;
+    const auto padding = block.getHeight() * chipPadShare;
     const auto glyphWidth = textWidth(bold, glyph);
-    if (x + glyphWidth > right)
+    const auto restWidth = textWidth(plain, rest);
+    const auto fit = chipFit(glyphWidth + restWidth, glyphWidth, right - block.getX(), padding);
+    if (fit == ChipFit::none)
         return;
+    const auto x = block.getX() + padding;
     const auto area = [&](float left, float to) { return juce::Rectangle<float>(left, block.getY(), to - left, block.getHeight()); };
     const auto stem = palette::stem(m.marker.stem);
     g.setFont(bold);
     g.setColour((m.marker.active ? stem : stem.withAlpha(dimAlpha)).withMultipliedAlpha(alpha));
     g.drawText(glyph, area(x, x + glyphWidth + 1.0f), juce::Justification::centredLeft, false);
+    if (fit == ChipFit::glyphOnly)
+        return;
     g.setFont(plain);
     g.setColour((m.marker.active ? palette::text : palette::textDim).withMultipliedAlpha(alpha));
-    g.drawText(rest, area(x + glyphWidth, right), juce::Justification::centredLeft, true);
+    g.drawText(rest, area(x + glyphWidth, right), juce::Justification::centredLeft, false);
 }
 
+// NOW: a small outlined chip in the stem's colour, no fill, so it does not shout over the waveform.
 void paintNowTag(juce::Graphics& g, const StripMarker& m, const juce::Rectangle<float>& block, float alpha)
 {
-    const auto tag = nowTagIn(block);
-    g.setColour(palette::stem(m.marker.stem).withMultipliedAlpha(alpha));
-    g.fillRoundedRectangle(tag, tag.getHeight() * 0.3f);
+    const auto tag = nowTagRect(block);
+    const auto colour = palette::stem(m.marker.stem).withMultipliedAlpha(alpha);
+    g.setColour(colour);
+    g.drawRoundedRectangle(tag.reduced(0.5f), tag.getHeight() * 0.3f, 1.0f);
     g.setFont(juce::FontOptions(tag.getHeight() * 0.7f, juce::Font::bold));
-    g.setColour(palette::background.withMultipliedAlpha(alpha));
     g.drawText("NOW", tag, juce::Justification::centred, false);
 }
 
@@ -107,6 +101,8 @@ void paintBlockBody(juce::Graphics& g, const StripMarker& m, const juce::Rectang
     const auto corner = block.getHeight() * cornerShare;
     const auto active = m.marker.active;
 
+    g.setColour(palette::background.withAlpha(backingAlpha * (active ? 1.0f : dimAlpha) * alpha));
+    g.fillRoundedRectangle(block, corner);
     g.setColour(colour.withAlpha((active ? fillAlpha : fillAlpha * dimAlpha) * alpha));
     g.fillRoundedRectangle(block, corner);
     if (look.pathRight > block.getX())
@@ -122,7 +118,7 @@ void paintBlockBody(juce::Graphics& g, const StripMarker& m, const juce::Rectang
     const auto isTick = block.getWidth() < block.getHeight();
     if (isTick)
         return;
-    const auto right = look.now ? nowTagIn(block).getX() - block.getHeight() * 0.1f : block.getRight();
+    const auto right = look.now ? nowTagRect(block).getX() - block.getHeight() * 0.1f : block.getRight();
     paintChip(g, m, look.bars, block, right, alpha);
     if (look.now)
         paintNowTag(g, m, block, alpha);
@@ -132,7 +128,7 @@ void paintBlockBody(juce::Graphics& g, const StripMarker& m, const juce::Rectang
 // is not. The selected one gets a white outline (and always its chip); one of the editor's stem
 // (eventmarkers::highlighted) a hairline in the colour the sphere rings it with.
 void paintBlock(juce::Graphics& g, const StripMarker& m, const juce::Rectangle<float>& block, const BlockLook& look,
-                float playheadX, bool selected, bool highlighted, const eventmarkers::Window& window)
+                float playheadX, bool selected, bool highlighted)
 {
     const auto split = juce::roundToInt(playheadX);
     constexpr int far = 1000000; // a clip is a rectangle: these reach beyond any strip
@@ -155,7 +151,7 @@ void paintBlock(juce::Graphics& g, const StripMarker& m, const juce::Rectangle<f
     if (highlighted && !selected)
     {
         g.setColour(palette::selected);
-        g.drawRect(block.expanded(1.0f), eventmarkers::highlightOutline(window));
+        g.drawRect(block.expanded(1.0f), std::max(2.0f, block.getHeight() * highlightShare)); // two pixels at least: one would blur over two
     }
     if (!selected)
         return;
@@ -352,6 +348,12 @@ bool WaveformStrip::nowTagShown(int index) const
            && block.getWidth() >= block.getHeight() * nowMinBlockShare;
 }
 
+// The limit counts the blocks in view, not the track's whole list.
+bool WaveformStrip::chipsShown() const
+{
+    return markersInView(markers.markers(), markerWindow()) <= eventmarkers::maxLetteredMarkers;
+}
+
 std::vector<BarLabel> WaveformStrip::barLabelsShown() const
 {
     if (track == nullptr || waveArea().getWidth() <= 0)
@@ -510,8 +512,7 @@ void WaveformStrip::paintMarkers(juce::Graphics& g) const
     const auto window = markerWindow();
     const auto& list = markers.markers();
 
-    // The limit counts the blocks in view, not the track's whole list.
-    const auto lettersFit = markersInView(list, window) <= eventmarkers::maxLetteredMarkers;
+    const auto lettersFit = chipsShown();
     const auto playheadX = (float)waveArea().getWidth() * playheadShare;
     const auto paintOne = [&](int i, bool isSelected) {
         const auto& m = list[(size_t)i];
@@ -525,7 +526,7 @@ void WaveformStrip::paintMarkers(juce::Graphics& g) const
         if (m.pathEndSeconds > m.seconds && m.pathEndSeconds < m.runEndSeconds)
             look.pathRight = eventmarkers::xOf(window, m.pathEndSeconds);
         paintBlock(g, m, toJuce(*rect), look, playheadX, isSelected,
-                   eventmarkers::highlighted(m.marker, highlightedStem), window);
+                   eventmarkers::highlighted(m.marker, highlightedStem));
     };
     for (const auto i : drawOrder)
         if (i != selected)

@@ -270,6 +270,28 @@ std::vector<StripFlag> stripFlags(const std::vector<a3t::Phrase>& phrases, const
     return flags;
 }
 
+float chipFontHeight(float blockHeight)
+{
+    return blockHeight * chipFontShare;
+}
+
+ChipFit chipFit(float fullWidth, float glyphWidth, float available, float padding)
+{
+    if (fullWidth + padding <= available)
+        return ChipFit::full;
+    if (glyphWidth + padding <= available)
+        return ChipFit::glyphOnly;
+    return ChipFit::none;
+}
+
+juce::Rectangle<float> nowTagRect(const juce::Rectangle<float>& block)
+{
+    constexpr float widthShare = 2.3f, heightShare = 0.5f, marginShare = 0.2f; // of the block's height
+    const auto height = block.getHeight();
+    const auto tagHeight = height * heightShare, tagWidth = height * widthShare;
+    return {block.getRight() - height * marginShare - tagWidth, block.getY() + (height - tagHeight) * 0.5f, tagWidth, tagHeight};
+}
+
 std::pair<int, int> peakRange(const a3t::Waveform& waveform, int track, long long firstColumn, long long endColumn)
 {
     const auto columns = (long long)waveform.columns();

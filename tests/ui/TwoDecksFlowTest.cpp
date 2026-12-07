@@ -595,6 +595,35 @@ TEST_F(TwoDecksFlow, DualViewPicturesWhenAsked)
             ASSERT_TRUE(window->document()->insertEvent(e).ok());
         }
     }
+    // Shorter runs around the playhead, as a set's own events are: the picture then shows blocks of
+    // different lengths and kinds, not only the one pos run to the track's end.
+    const auto shotAt = [](int stem, double beat, a3t::Shape shape, double bars, bool reversed) {
+        a3t::Event e;
+        e.stem = stem;
+        e.beat = beat;
+        e.shape = shape;
+        e.bars = bars;
+        e.reversed = reversed;
+        return e;
+    };
+    const double bpm[2] = {128.0, 130.0}, now[2] = {60.0, 75.0};
+    for (int deck = 0; deck < DeckEngine::decks; ++deck)
+    {
+        window->selectDeck(deck);
+        const auto beat = [&](double secondsFromNow) { return (now[deck] + secondsFromNow) * bpm[deck] / 60.0; };
+        for (const auto& e : {shotAt(0, beat(-12.0), a3t::Shape::orbit, 4.0, false), shotAt(0, beat(2.0), a3t::Shape::orbit, 8.0, true),
+                              shotAt(1, beat(-4.0), a3t::Shape::rise, 8.0, false), shotAt(1, beat(14.0), a3t::Shape::scat, 2.0, false),
+                              shotAt(2, beat(5.0), a3t::Shape::ping, 4.0, false), shotAt(3, beat(-8.0), a3t::Shape::orbit, 8.0, false)})
+        {
+            const auto edit = window->document()->insertEvent(e);
+            ASSERT_TRUE(edit.ok()) << edit.error;
+        }
+        auto resetAt = setpos(2, beat(-20.0), 90.0);
+        ASSERT_TRUE(window->document()->insertEvent(resetAt).ok());
+        resetAt.type = a3t::EventType::resetpos;
+        resetAt.beat = beat(10.0);
+        ASSERT_TRUE(window->document()->insertEvent(resetAt).ok());
+    }
     window->selectDeck(0);
     player(0).setPosition(60.0);
     player(1).setPosition(75.0);

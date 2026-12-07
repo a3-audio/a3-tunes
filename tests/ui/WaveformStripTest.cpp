@@ -345,8 +345,8 @@ TEST_F(Strip, TheBlockUnderThePlayheadCarriesNow)
     strip.setTrack(five());
     strip.setPlayheadSeconds(1.2);
     strip.setSpanSeconds(4.0);
-    // Two pos events of one stem: 0.5 s to 1.5 s, then 1.5 s to the track's end.
-    strip.setEvents({event(a3t::EventType::setpos, 1, 0.0), event(a3t::EventType::setpos, 1, 2.0)});
+    // Two pos events of one stem: 0.5 s to 1.8 s, then a short one from 1.8 s to the track's end.
+    strip.setEvents({event(a3t::EventType::setpos, 1, 0.0), event(a3t::EventType::setpos, 1, 2.6)});
     paint(strip);
     EXPECT_TRUE(strip.nowTagShown(0));
     EXPECT_FALSE(strip.nowTagShown(1)) << "it starts after the playhead";
@@ -388,13 +388,13 @@ TEST_F(Strip, ManyMarkersGoWithoutChips)
         return shots;
     };
     paint(strip); // lays the strip out
-    // Right of the playhead line, which is as grey as the text; the part before it is dimmed.
-    const auto lane = waveOf(0).withTrimmedLeft(waveOf(0).getWidth() / 2 + 4);
 
     strip.setEvents(shotsOf(1)); // 17 in view
-    EXPECT_GT(chipPixels(paint(strip), lane), 8) << "chips";
+    paint(strip);
+    EXPECT_TRUE(strip.chipsShown()) << "chips";
     strip.setEvents(shotsOf(4)); // 68 in view
-    EXPECT_EQ(chipPixels(paint(strip), lane), 0) << "no chips";
+    paint(strip);
+    EXPECT_FALSE(strip.chipsShown()) << "no chips";
 }
 
 TEST_F(Strip, AClickOnAPosOrWidthMarkerSelectsIt)

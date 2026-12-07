@@ -69,6 +69,8 @@ public:
     juce::Rectangle<float> blockBounds(int index) const;
     // Whether event `index`'s block carries the NOW tag: it runs under the playhead and is wide enough.
     bool nowTagShown(int index) const;
+    // Whether the blocks in view carry chips at all: not when too many are in view (StemDeck's rule).
+    bool chipsShown() const;
     // The bars the label strip numbers at the current zoom.
     std::vector<BarLabel> barLabelsShown() const;
     float xForSeconds(double seconds) const;

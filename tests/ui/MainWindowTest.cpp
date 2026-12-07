@@ -364,7 +364,7 @@ TEST(MainWindow, RecActsOnTheSelectedStem)
     auto& sphere = window.sphere();
 
     // Stem 1's Pos set is selected; then stem 3's key. REC while standing sets a start: for stem 3.
-    strip.clickAt({strip.xForSeconds(1.5), (float)strip.rowArea(0).getY() + 1.0f});
+    strip.clickAt({strip.xForSeconds(1.5), strip.blockBounds(0).getCentreY()}); // the pos block, in its lane's top row
     ASSERT_EQ(window.document()->selected(), 0);
     panel.chooseStem(2);
     panel.pressRec();
