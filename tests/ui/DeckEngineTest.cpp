@@ -263,14 +263,122 @@ TEST_F(DeckEngineTest, FullHoldsEveryStem3d)
         EXPECT_EQ(engine->deck(0).spatialPorts().deckSpatial()->movingGainNow(s), 0.0f) << "DECK: stem " << s;
 }
 
+// Slice 4: a stem fader at 0 takes exactly that stem out, before the spatial encoder (the player's
+// stem gain): with 3D off the deck is the plain sum of the other stems.
+TEST_F(DeckEngineTest, AStemFaderAtZeroTakesOutThatStemAlone)
+{
+    auto engine = engineWith(true, true, false, false, false);
+    engine->mixer().stemFader(0, 1).store(0.0f);
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    juce::ThreadPool pool;
+    AnalysisCache cache{temp.dir.getChildFile("analysis.xml")};
+    DeckHost reference(formats, pool, cache, DeckEngine::tunesLayout());
+    ASSERT_TRUE(reference.prepare(rate, block));
+    ASSERT_EQ(reference.load(setOf(songA)), juce::String());
+    ASSERT_TRUE(uitest::pumpUntil([&] { return reference.player().isReady(); }));
+    reference.player().setStemGain(1, 0.0f);
+    reference.player().play();
+
+    const auto heard = render(*engine, halfSecond);
+    EXPECT_EQ(engine->deck(0).player().getStemGain(1), 0.0f);
+    EXPECT_EQ(engine->deck(0).player().getStemGain(0), 1.0f);
+    engine->mixer().stemMute(1, 0).store(true);
+    render(*engine, 1);
+    EXPECT_TRUE(engine->deck(1).player().isStemMuted(0)) << "a mute key reaches the player";
+    EXPECT_FALSE(engine->deck(0).player().isStemMuted(0));
+    Channels expected(2);
+    juce::AudioBuffer<float> spatial(DeckEngine::tunesLayout().channels, block);
+    for (int b = 0; b < halfSecond; ++b)
+    {
+        const auto& pairs = reference.render(spatial, 0, block);
+        for (int side = 0; side < 2; ++side)
+            for (int i = 0; i < block; ++i)
+            {
+                float s = 0.0f;
+                for (int stem = 0; stem < StemSet::numStems; ++stem)
+                    s += pairs.getSample(2 * stem + side, i);
+                expected[(size_t)side].push_back(s);
+            }
+    }
+    for (int side = 0; side < 2; ++side)
+    {
+        EXPECT_GT(energy(heard[(size_t)side]), 1e-4);
+        EXPECT_LT(largestDifference(heard[(size_t)side], expected[(size_t)side]), 1e-4f);
+    }
+    pool.removeAllJobs(true, 5000);
+}
+
+// A channel's VOLUME at 0 leaves the other deck, alone, on the phones and on the speakers.
+TEST_F(DeckEngineTest, AChannelAtZeroLeavesTheOtherDeck)
+{
+    for (const bool speakers : {false, true})
+    {
+        auto onlyB = engineWith(true, false, true, true);
+        auto both = engineWith(true, true, true, true);
+        both->mixer().channel(0).volume.store(0.0f);
+        const int channels = speakers ? 8 : 2;
+        if (speakers)
+            for (auto* engine : {onlyB.get(), both.get()})
+            {
+                juce::String error;
+                engine->setSpeakers(SpeakerDecoder::load(speakerfix::layoutFixture("default-4.1"), error));
+                ASSERT_EQ(error, juce::String());
+            }
+        const auto b = render(*onlyB, halfSecond, channels), heard = render(*both, halfSecond, channels);
+        for (int c = 0; c < (speakers ? 5 : 2); ++c)
+        {
+            EXPECT_GT(energy(heard[(size_t)c]), 1e-6) << "output " << c + 1;
+            std::vector<float> tailHeard(heard[(size_t)c].begin() + 8 * block, heard[(size_t)c].end());
+            std::vector<float> tailB(b[(size_t)c].begin() + 8 * block, b[(size_t)c].end());
+            EXPECT_LT(largestDifference(tailHeard, tailB), 1e-5f) << (speakers ? "speakers" : "phones") << ", output " << c + 1;
+        }
+    }
+}
+
+// Booth: Main again at its own level, on the device's third and fourth channels (phones only).
+TEST_F(DeckEngineTest, BoothIsMainOnTheNextPair)
+{
+    auto engine = engineWith(true, true, true, true);
+    auto heard = render(*engine, halfSecond, 4);
+    for (int side = 0; side < 2; ++side)
+    {
+        EXPECT_GT(energy(heard[(size_t)side]), 1e-4);
+        EXPECT_EQ(heard[(size_t)side + 2], heard[(size_t)side]) << "BOOTH at 1 is Main bit for bit";
+    }
+    engine->mixer().booth.store(0.0f);
+    heard = render(*engine, halfSecond, 4);
+    for (int side = 0; side < 2; ++side)
+    {
+        EXPECT_GT(energy(heard[(size_t)side]), 1e-4) << "Main plays on";
+        EXPECT_EQ(energy(std::vector<float>(heard[(size_t)side + 2].begin() + 8 * block, heard[(size_t)side + 2].end())), 0.0);
+    }
+}
+
 // Review Focus 1: both decks playing with key lock, a loop and live shots, at 64 and 128 frames.
 // Records the worst and the mean block against the block's real time; fails only above it.
 TEST_F(DeckEngineTest, BlockTimeWithTwoDecks)
 {
     for (const int frames : {64, 128})
+        for (const bool speakers : {false, true})
     {
         auto engine = std::make_unique<DeckEngine>();
         engine->prepareToPlay(frames, rate);
+        // Slice 4: both channels off their defaults, the DJ filter on (it always runs, on or off).
+        for (int d = 0; d < DeckEngine::decks; ++d)
+        {
+            auto& channel = engine->mixer().channel(d);
+            channel.eqLow.store(0.3f);
+            channel.eqHigh.store(0.7f);
+            channel.volume.store(0.9f);
+            channel.filterOn.store(1.0f);
+        }
+        if (speakers)
+        {
+            juce::String error;
+            engine->setSpeakers(SpeakerDecoder::load(speakerfix::layoutFixture("default-4.1"), error));
+            ASSERT_EQ(error, juce::String());
+        }
         ASSERT_EQ(engine->load(0, setOf(songA)), juce::String());
         ASSERT_EQ(engine->load(1, setOf(songB)), juce::String());
         ASSERT_TRUE(uitest::pumpUntil([&] { return engine->deck(0).player().isReady() && engine->deck(1).player().isReady(); }));
@@ -282,7 +390,7 @@ TEST_F(DeckEngineTest, BlockTimeWithTwoDecks)
             player.setLoop(1.0, 3.0);
             player.play();
         }
-        juce::AudioBuffer<float> buffer(2, frames);
+        juce::AudioBuffer<float> buffer(speakers ? 5 : 2, frames);
         const auto blocks = 4 * (int)rate / frames;
         double worst = 0.0, total = 0.0;
         for (int b = 0; b < blocks; ++b)
@@ -301,10 +409,11 @@ TEST_F(DeckEngineTest, BlockTimeWithTwoDecks)
         }
         const auto budget = 1e6 * frames / rate;
         const auto mean = total / (blocks - 64);
-        std::cout << "[ timing   ] " << frames << " frames: worst " << worst << " us, mean " << mean << " us, budget "
+        std::cout << "[ timing   ] " << (speakers ? "speakers " : "phones ") << frames << " frames: worst " << worst << " us, mean " << mean << " us, budget "
                   << budget << " us" << std::endl;
-        RecordProperty("worst_us_" + std::to_string(frames), (int)worst);
-        RecordProperty("mean_us_" + std::to_string(frames), (int)mean);
+        const std::string where = (speakers ? "speakers_" : "phones_") + std::to_string(frames);
+        RecordProperty("worst_us_" + where, (int)worst);
+        RecordProperty("mean_us_" + where, (int)mean);
         EXPECT_LT(mean, budget) << "two decks keep up on average";
     }
 }

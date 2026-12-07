@@ -10,6 +10,7 @@ namespace
 {
 constexpr int bformatAt = 0;
 constexpr int phonesAt = 25;
+static_assert(SpeakerDecoder::busChannels == Mixer::bformatChannels, "the desk's deck strip is the decoder's bus");
 
 // The phones carry each deck's main mix through its own binaural decoder: LEVEL full, CUE<->MIX at
 // MIX, as the 3D preview did; deck 3D is full, the decoder runs while the phones are the output.
@@ -110,6 +111,10 @@ void DeckEngine::prepareToPlay(int samplesPerBlockExpected, double newSampleRate
         threeDWeight[d].setCurrentAndTargetValue(threeD((int)d) && threeDApplies((int)d) ? 1.0f : 0.0f);
     }
     mix.setSize(2, samplesPerBlockExpected);
+    mixBus.setSize(SpeakerDecoder::busChannels, samplesPerBlockExpected);
+    mainPair.setSize(2, samplesPerBlockExpected);
+    boothPair.setSize(2, samplesPerBlockExpected);
+    desk.prepare(newSampleRate, samplesPerBlockExpected);
     if (const auto decoder = std::atomic_load(&speakers))
         decoder->prepare(newSampleRate, samplesPerBlockExpected);
     blockSize = samplesPerBlockExpected;
@@ -132,6 +137,7 @@ void DeckEngine::getNextAudioBlock(const juce::AudioSourceChannelInfo& info)
 
 void DeckEngine::renderChunk(juce::AudioBuffer<float>& out, int startSample, int count)
 {
+    applyStemControls();
     for (int d = 0; d < decks; ++d)
     {
         const auto& stemPairs = hosts[(size_t)d]->render(spatial[(size_t)d], 0, count);
@@ -141,6 +147,19 @@ void DeckEngine::renderChunk(juce::AudioBuffer<float>& out, int startSample, int
     if (const auto decoder = std::atomic_load(&speakers))
         return mixSpeakers(*decoder, out, startSample, count);
     mixPhones(out, startSample, count);
+}
+
+// The desk's stem faders and mutes are the players' stem gain and mute: before the spatial encoder,
+// so each acts on its stem alone (and the mute after the encoder, ruling R5, as the deck has it).
+void DeckEngine::applyStemControls()
+{
+    for (int d = 0; d < decks; ++d)
+        for (int stem = 0; stem < Mixer::stems; ++stem)
+        {
+            auto& player = hosts[(size_t)d]->player();
+            player.setStemGain(stem, desk.stemGain(d, stem));
+            player.setStemMuted(stem, desk.stemMute(d, stem).load(std::memory_order_relaxed));
+        }
 }
 
 // The deck's stems after their knob and mute, as one stereo pair.
@@ -162,53 +181,57 @@ void DeckEngine::fillWeights(int d, int count)
         w[i] = smoothed.getNextValue();
 }
 
-// Each deck's plain sum and its binaural pair, crossfaded by its 3D weight, onto out's first pair.
+// Each deck's plain sum and its binaural pair, crossfaded by its 3D weight (in place, in plain), is
+// the deck's pair; the desk's channels take them to Main on out's first pair and Booth on its second.
 void DeckEngine::mixPhones(juce::AudioBuffer<float>& out, int startSample, int count)
 {
-    const auto sides = std::min(2, out.getNumChannels());
-    for (int side = 0; side < sides; ++side)
-    {
-        auto* target = out.getWritePointer(side, startSample);
-        for (int d = 0; d < decks; ++d)
-        {
-            const auto* dry = plain[(size_t)d].getReadPointer(side);
-            const auto* binaural = spatial[(size_t)d].getReadPointer(phonesAt + side);
-            const auto* w = weight[(size_t)d].getReadPointer(0);
-            for (int i = 0; i < count; ++i)
-                target[i] += dry[i] + (binaural[i] - dry[i]) * w[i];
-        }
-    }
-}
-
-// The front encoding is linear: the decks' weighted plain sums are encoded once (replacing the
-// bus), then each deck's weighted B-format is added; the zone decodes the sum onto out.
-void DeckEngine::mixSpeakers(SpeakerDecoder& decoder, juce::AudioBuffer<float>& out, int startSample, int count)
-{
-    mix.clear(0, count);
+    std::array<const float* const*, decks> pairs{};
     for (int d = 0; d < decks; ++d)
     {
         const auto* w = weight[(size_t)d].getReadPointer(0);
         for (int side = 0; side < 2; ++side)
         {
-            auto* target = mix.getWritePointer(side);
-            const auto* dry = plain[(size_t)d].getReadPointer(side);
+            auto* pair = plain[(size_t)d].getWritePointer(side);
+            const auto* binaural = spatial[(size_t)d].getReadPointer(phonesAt + side);
             for (int i = 0; i < count; ++i)
-                target[i] += dry[i] * (1.0f - w[i]);
+                pair[i] += (binaural[i] - pair[i]) * w[i];
         }
+        pairs[(size_t)d] = plain[(size_t)d].getArrayOfReadPointers();
     }
-    decoder.encodeFront(mix.getReadPointer(0), mix.getReadPointer(1), count);
-    auto& bus = decoder.bus();
+    const bool booth = out.getNumChannels() >= 4;
+    desk.mixPairs(pairs, mainPair.getArrayOfWritePointers(), booth ? boothPair.getArrayOfWritePointers() : nullptr, count);
+    for (int side = 0; side < std::min(2, out.getNumChannels()); ++side)
+        out.copyFrom(side, startSample, mainPair, side, 0, count);
+    if (booth)
+        for (int side = 0; side < 2; ++side)
+            out.copyFrom(2 + side, startSample, boothPair, side, 0, count);
+}
+
+// Each deck's B-format at its 3D weight and its plain pair at the rest (both in place) through the
+// desk's channels: the plain sum is encoded at the front (replacing the decoder's bus; the encoding is
+// linear), the B-format sum added, and the zone decodes it onto out.
+void DeckEngine::mixSpeakers(SpeakerDecoder& decoder, juce::AudioBuffer<float>& out, int startSample, int count)
+{
+    std::array<const float* const*, decks> bformat{}, pairs{};
     for (int d = 0; d < decks; ++d)
     {
         const auto* w = weight[(size_t)d].getReadPointer(0);
-        for (int c = 0; c < SpeakerDecoder::busChannels; ++c)
+        for (int side = 0; side < 2; ++side)
         {
-            auto* target = bus.getWritePointer(c);
-            const auto* deckBus = spatial[(size_t)d].getReadPointer(bformatAt + c);
+            auto* dry = plain[(size_t)d].getWritePointer(side);
             for (int i = 0; i < count; ++i)
-                target[i] += deckBus[i] * w[i];
+                dry[i] *= 1.0f - w[i];
         }
+        for (int c = 0; c < SpeakerDecoder::busChannels; ++c)
+            juce::FloatVectorOperations::multiply(spatial[(size_t)d].getWritePointer(bformatAt + c), w, count);
+        bformat[(size_t)d] = spatial[(size_t)d].getArrayOfReadPointers() + bformatAt;
+        pairs[(size_t)d] = plain[(size_t)d].getArrayOfReadPointers();
     }
+    desk.mixSpatial(bformat, pairs, mixBus.getArrayOfWritePointers(), mix.getArrayOfWritePointers(), count);
+    decoder.encodeFront(mix.getReadPointer(0), mix.getReadPointer(1), count);
+    auto& bus = decoder.bus();
+    for (int c = 0; c < SpeakerDecoder::busChannels; ++c)
+        bus.addFrom(c, 0, mixBus, c, 0, count);
     decoder.decode(count);
     decoder.writeTo(out, startSample, count);
 }

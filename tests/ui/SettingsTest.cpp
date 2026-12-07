@@ -70,6 +70,7 @@ TEST(Settings, ARoundTripKeepsEveryField)
     settings.separationNoticeSeen = true;
     settings.output = {OutputKind::speakers, juce::File("/home/u/.config/a3/engine/spatial/room"),
                        {"system:playback_3", "", "Scarlett 18i20:playback_AUX4"}};
+    settings.output.booth = true;
     juce::String problem;
     ASSERT_TRUE(saveSettings(file, settings, problem)) << problem;
     const auto loaded = loadSettings(file);
@@ -87,6 +88,7 @@ TEST(Settings, ARoundTripKeepsEveryField)
         [](Settings& c) { c.output.kind = OutputKind::phones; },
         [](Settings& c) { c.output.layout = juce::File("/usr/share/a3-engine/spatial"); },
         [](Settings& c) { c.output.ports.set(1, "system:playback_2"); },
+        [](Settings& c) { c.output.booth = false; },
     };
     for (size_t i = 0; i < changes.size(); ++i)
     {

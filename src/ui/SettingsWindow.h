@@ -85,6 +85,9 @@ public:
     void enterPrice(const juce::String&); // as typed, then committed (Return or focus lost)
     void pressNoticeOk();
     void chooseOutput(OutputKind);
+    // The Booth beside the phones (OutputSettings::booth): played first, saved only when it plays.
+    void chooseBooth(bool on);
+    bool boothShown() const;
     void chooseLayout(int index); // in layoutChoices()
     void choosePort(int row, const juce::String& peer); // in portRows(); empty: not linked
     // The playback ports walked again (the window is shown again: a card may have come or gone).
@@ -202,6 +205,7 @@ private:
     juce::Label outputHeading{{}, "OUTPUT"}, outputCaption{{}, "Heard on"}, layoutCaption{{}, "Speaker layout"},
         outputStatusLabel;
     juce::TextButton phonesButton{"Phones (binaural)"}, speakersButton{"Speakers"};
+    juce::ToggleButton boothToggle{"Booth on channels 3-4 (Main again, at BOOTH; with the phones)"};
     juce::ComboBox layoutBox;
     juce::TextButton newLayoutButton{"New layout..."}, editLayoutButton{"Edit layout..."},
         deleteLayoutButton{"Delete layout..."};

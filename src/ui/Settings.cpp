@@ -187,6 +187,7 @@ void readOutput(const juce::var& output, Settings& settings)
     if (layout.isString() && juce::File::isAbsolutePath(layout.toString()))
         settings.output.layout = juce::File(layout.toString());
     settings.output.ports = readPorts(output["ports"]);
+    settings.output.booth = (bool)output.getProperty("booth", false);
 }
 
 juce::var outputJson(const OutputSettings& output)
@@ -194,6 +195,7 @@ juce::var outputJson(const OutputSettings& output)
     auto object = std::make_unique<juce::DynamicObject>();
     object->setProperty("kind", outputKindWord(output.kind));
     object->setProperty("layout", output.layout == juce::File() ? juce::String() : output.layout.getFullPathName());
+    object->setProperty("booth", output.booth);
     juce::Array<juce::var> ports;
     for (const auto& port : output.ports)
         ports.add(port);

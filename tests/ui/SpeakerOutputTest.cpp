@@ -141,6 +141,55 @@ TEST_F(Output, ARefusedChoiceKeepsWhatPlays)
     EXPECT_EQ(device.opened, (std::vector<int>{5, 7, 5})) << "after a refusal the old channels are asked for again";
 }
 
+// Slice 4: the Booth is Main again on the device's next pair, beside the phones (not beside speakers).
+TEST_F(Output, TheBoothOpensTheNextPairBesideThePhones)
+{
+    SpeakerOutput output(preview.get(), places);
+    output.attachDevice(device.hooks());
+    OutputSettings phones;
+    phones.booth = true;
+    ASSERT_TRUE(output.apply(phones)) << output.problem();
+    EXPECT_EQ(device.opened, std::vector<int>{4});
+    EXPECT_TRUE(output.boothOn());
+    EXPECT_EQ(output.summary(), "Phones (binaural), Booth on channels 3-4");
+
+    auto speakers = this->speakers(places.coreInstalled);
+    speakers.booth = true;
+    ASSERT_TRUE(output.apply(speakers)) << output.problem();
+    EXPECT_FALSE(output.boothOn()) << "phones or speakers: the Booth goes with the phones";
+    ASSERT_TRUE(output.apply(phones)) << output.problem();
+    EXPECT_EQ(device.opened, (std::vector<int>{4, 5, 4})) << "back to the phones and the Booth";
+    EXPECT_TRUE(output.boothOn());
+
+    phones.booth = false;
+    ASSERT_TRUE(output.apply(phones)) << output.problem();
+    EXPECT_EQ(device.opened, (std::vector<int>{4, 5, 4, 2}));
+    EXPECT_FALSE(output.boothOn());
+    EXPECT_EQ(output.summary(), "Phones (binaural)");
+}
+
+TEST_F(Output, ABoothTheDeviceCannotOpenIsSaidAndThePhonesPlayOn)
+{
+    SpeakerOutput output(preview.get(), places);
+    device.channels = 2;
+    output.attachDevice(device.hooks());
+    OutputSettings phones;
+    phones.booth = true;
+    EXPECT_FALSE(output.apply(phones));
+    EXPECT_EQ(output.problem(), "Booth not used: the audio device has 2 output channels, the Booth needs 4. "
+                                "Still playing on the phones.");
+    EXPECT_TRUE(device.opened.empty());
+    EXPECT_FALSE(output.boothOn());
+
+    device.channels = 8;
+    device.refusal = "JACK said no";
+    EXPECT_FALSE(output.apply(phones));
+    EXPECT_EQ(output.problem(), "Booth not used: the audio device could not open 4 channels (JACK said no). "
+                                "Still playing on the phones.");
+    EXPECT_EQ(device.opened, (std::vector<int>{4, 2})) << "after a refusal the phones' two again";
+    EXPECT_FALSE(output.boothOn());
+}
+
 TEST_F(Output, WithoutADeviceOrAPreviewSpeakersAreRefused)
 {
     SpeakerOutput output(preview.get(), places);

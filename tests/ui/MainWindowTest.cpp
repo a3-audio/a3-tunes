@@ -3,6 +3,8 @@
 #include "EventPanel.h"
 #include "ui/EditorSession.h"
 #include "ui/MainWindow.h"
+#include "ui/DeckEngine.h"
+#include "ui/MixerPanel.h"
 #include "ui/LibraryList.h"
 #include "ui/TabBar.h"
 #include "ui/TransportBar.h"
@@ -130,6 +132,35 @@ TEST(MainWindow, ThePlayPageHasTheSphereLeftOfTheStripAndThePanelUnderBoth)
     EXPECT_GE(panel.getRight(), strip.getRight());
     EXPECT_TRUE(window.eventPanel().tiled()) << "wide: the editor's tiles";
     EXPECT_GE(window.eventPanel().tileTitles().size(), 4);
+}
+
+// Slice 4: the desk stands at the PLAY page's right, beside the sphere, the strip and the editor,
+// over none of them; its controls are the decks' own desk.
+TEST(MainWindow, ThePlayPageHasTheMixerAtItsRight)
+{
+    tiny::TempDir temp;
+    MainWindow window(temp.dir, indexIn(temp));
+    for (auto size : {juce::Point<int>{1440, 900}, juce::Point<int>{1366, 768}})
+    {
+        window.setSize(size.x, size.y);
+        window.showTrack(trackWith(temp, {}));
+        auto& mixer = window.mixerPanel();
+        const auto desk = mixer.getBounds();
+        EXPECT_TRUE(mixer.isVisible());
+        ASSERT_FALSE(desk.isEmpty());
+        for (const juce::Component* c : {(juce::Component*)&window.strip(), (juce::Component*)&window.eventPanel(),
+                                         (juce::Component*)&window.sphere()})
+        {
+            EXPECT_FALSE(c->getBounds().isEmpty());
+            EXPECT_FALSE(c->getBounds().intersects(desk)) << size.x << "x" << size.y;
+            EXPECT_LE(c->getRight(), desk.getX());
+        }
+    }
+    window.mixerPanel().slider(MixerPanel::Control::volume, 1).setValue(0.25, juce::sendNotificationSync);
+    EXPECT_FLOAT_EQ(window.session().decks().mixer().channel(1).volume.load(), 0.25f);
+
+    window.tabBar().select(tabs::Tab::browse);
+    EXPECT_FALSE(window.mixerPanel().isVisible()) << "the library page has no desk";
 }
 
 // Tabs (CDJ page plan, Phase 1): BROWSE first, a shown track brings PLAY up, the library is a page

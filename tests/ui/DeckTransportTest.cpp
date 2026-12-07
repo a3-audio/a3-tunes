@@ -26,6 +26,9 @@ struct Transport : ::testing::Test
     // The player reports where it has read to, and its resampler reads a few frames ahead of what
     // is heard (3 at a ratio of 1, measured); PlaybackEngine read no further than it played.
     static constexpr double readAhead = 4.0;
+    // A stopped deck leaves the desk's EQ ringing out (Core's channel does the same): far below anything
+    // heard (-180 dBFS), not exactly 0 as the plain sum was before the desk.
+    static constexpr float deskRingOut = 1e-9f;
 
     Transport()
     {
@@ -80,15 +83,17 @@ TEST_F(Transport, SumsFourSourcesWithGain)
 {
     load({stem(10000, 2, constant(0.1f, 0.1f)), stem(10000, 2, constant(0.2f, 0.2f)), stem(10000, 2, constant(0.3f, 0.3f)),
           stem(10000, 2, constant(0.4f, -0.4f))});
-    auto& player = transport.deck().player();
-    player.setStemGain(1, 0.5f);
-    player.setStemGain(2, 0.0f);
-    player.setStemGain(3, 2.0f);
+    // The desk's stem faders are the player's stem gains (Core's stage law: 0 dB at the top).
+    auto& desk = decks.mixer();
+    const auto deck = transport.selected();
+    desk.stemFader(deck, 1).store(0.5f);
+    desk.stemFader(deck, 2).store(0.0f);
+    const auto half = desk.stemGain(deck, 1);
     transport.play();
     for (int b = 0; b < 8; ++b) // past the gains' 20 ms ramp
         render();
-    EXPECT_NEAR(buffer.getSample(0, 100), 0.1f + 0.1f + 0.0f + 0.8f, 1e-5f);
-    EXPECT_NEAR(buffer.getSample(1, 100), 0.1f + 0.1f + 0.0f - 0.8f, 1e-5f);
+    EXPECT_NEAR(buffer.getSample(0, 100), 0.1f + 0.2f * half + 0.0f + 0.4f, 1e-5f);
+    EXPECT_NEAR(buffer.getSample(1, 100), 0.1f + 0.2f * half + 0.0f - 0.4f, 1e-5f);
     EXPECT_EQ(transport.sourceCount(), 4);
 }
 
@@ -116,7 +121,7 @@ TEST_F(Transport, PausedGivesSilenceAndKeepsPosition)
     render();
     transport.pause();
     render();
-    EXPECT_EQ(buffer.getMagnitude(0, blockSize), 0.0f);
+    EXPECT_LT(buffer.getMagnitude(0, blockSize), deskRingOut);
     EXPECT_NEAR((double)transport.positionFrames(), 500 + blockSize, readAhead);
 }
 
@@ -127,12 +132,12 @@ TEST_F(Transport, StopsAtTheEndWithSilence)
     transport.play();
     render(32);
     EXPECT_NEAR(buffer.getSample(0, 9), 0.5f, 1e-6f);
-    EXPECT_EQ(buffer.getMagnitude(0, 10, 22), 0.0f);
-    EXPECT_EQ(buffer.getMagnitude(1, 10, 22), 0.0f);
+    EXPECT_LT(buffer.getMagnitude(0, 10, 22), deskRingOut);
+    EXPECT_LT(buffer.getMagnitude(1, 10, 22), deskRingOut);
     EXPECT_FALSE(transport.playing());
     EXPECT_EQ(transport.positionFrames(), 1000);
     render(32);
-    EXPECT_EQ(buffer.getMagnitude(0, 32), 0.0f);
+    EXPECT_LT(buffer.getMagnitude(0, 32), deskRingOut);
 }
 
 TEST_F(Transport, MonoSourceGoesToBothChannels)

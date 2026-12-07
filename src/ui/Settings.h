@@ -71,10 +71,12 @@ struct OutputSettings
     // tops: a3::zonePortNames); an empty entry leaves that output unlinked. None saved (or a list for
     // another layout's count): the default, outputs 1:1 onto the graph's first playback ports.
     juce::StringArray ports;
+    // The Booth (Main again at its own level) on the device's channels 3-4, beside the phones.
+    bool booth = false;
 
     bool operator==(const OutputSettings& other) const
     {
-        return kind == other.kind && layout == other.layout && ports == other.ports;
+        return kind == other.kind && layout == other.layout && ports == other.ports && booth == other.booth;
     }
     bool operator!=(const OutputSettings& other) const { return !(*this == other); }
 };

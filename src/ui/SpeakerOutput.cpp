@@ -7,8 +7,6 @@
 
 namespace
 {
-constexpr int phonesChannels = 2;
-
 // The saved routing when it is this layout's (one peer per port); otherwise 1:1 onto the graph's
 // first playback ports, the outputs past them unlinked.
 juce::StringArray routingFor(int outputs, const juce::StringArray& saved, const juce::StringArray& playback)
@@ -69,7 +67,7 @@ std::vector<SpeakerLayout> SpeakerOutput::layouts() const
 bool SpeakerOutput::apply(const OutputSettings& wanted)
 {
     if (wanted.kind == OutputKind::phones)
-        return usePhones();
+        return usePhones(wanted.booth);
     return useSpeakers(wanted);
 }
 
@@ -90,15 +88,50 @@ bool SpeakerOutput::refuse(const juce::String& why)
     return false;
 }
 
-bool SpeakerOutput::usePhones()
+bool SpeakerOutput::usePhones(bool booth)
 {
     lastProblem.clear();
-    if (!speakersOn())
+    const bool wasSpeakers = speakersOn();
+    if (wasSpeakers)
+        stopSpeakers();
+    const bool played = setBooth(booth);
+    if (wasSpeakers && onChange)
+        onChange();
+    return played;
+}
+
+// The phones' pair, or the phones and the Booth (channels 1-4); a device that cannot is said, and the
+// phones play on as they were.
+bool SpeakerOutput::setBooth(bool on)
+{
+    const int wanted = on ? boothChannels : phonesChannels;
+    if (wanted == phonesWidth)
         return true;
-    stopSpeakers();
+    if (!hasDevice())
+    {
+        if (on)
+            return refuseBooth("no audio device is open");
+        phonesWidth = wanted;
+        return true;
+    }
+    if (const auto available = device.channels(); available < wanted)
+        return refuseBooth("the audio device has " + juce::String(available) + " output channels, the Booth needs "
+                           + juce::String(wanted));
+    if (const auto refusal = device.useFirst(wanted); refusal.isNotEmpty())
+    {
+        device.useFirst(phonesWidth);
+        return refuseBooth("the audio device could not open " + juce::String(wanted) + " channels (" + refusal + ")");
+    }
+    phonesWidth = wanted;
     if (onChange)
         onChange();
     return true;
+}
+
+bool SpeakerOutput::refuseBooth(const juce::String& why)
+{
+    lastProblem = "Booth not used: " + why + ". Still playing on the phones.";
+    return false;
 }
 
 // The ports' client closes first, so the speakers never get the phones' pair; a device that played
@@ -108,7 +141,7 @@ void SpeakerOutput::stopSpeakers()
     if (onOwnPorts)
         ports.close();
     else if (hasDevice())
-        device.useFirst(phonesChannels);
+        device.useFirst(phonesWidth);
     onOwnPorts = false;
     preview->setSpeakers(nullptr);
     decoder.reset();
@@ -174,7 +207,7 @@ bool SpeakerOutput::playOnOwnPorts(std::shared_ptr<SpeakerDecoder> next, const S
         return false;
     }
     if (deviceHadThem && hasDevice())
-        device.useFirst(phonesChannels);
+        device.useFirst(phonesWidth);
     onOwnPorts = true;
     portsProblem.clear();
     peers = routingFor(next->outputs(), saved, ports.playbackPorts());
@@ -195,7 +228,7 @@ bool SpeakerOutput::playOnDevice(std::shared_ptr<SpeakerDecoder> next, const Spe
                       + " needs " + juce::String(needed) + noPorts);
     if (const auto refusal = device.useFirst(needed); refusal.isNotEmpty())
     {
-        device.useFirst(speakersOn() ? decoder->outputs() : phonesChannels);
+        device.useFirst(speakersOn() ? decoder->outputs() : phonesWidth);
         return refuse("the audio device could not open " + juce::String(needed) + " channels (" + refusal + ")" + noPorts);
     }
     install(std::move(next), chosen);
@@ -250,7 +283,7 @@ bool SpeakerOutput::routePorts(const juce::StringArray& next)
 juce::String SpeakerOutput::summary() const
 {
     if (!speakersOn())
-        return "Phones (binaural)";
+        return boothOn() ? "Phones (binaural), Booth on channels 3-4" : "Phones (binaural)";
     const auto outputs = decoder->outputs();
     if (onOwnPorts)
     {
