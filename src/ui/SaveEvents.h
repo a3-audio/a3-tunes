@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "HotCues.h"
 #include "LoadedTrack.h"
 
 #include <a3t/Reader.h>
@@ -39,7 +40,10 @@ struct SaveResult
 // it (shown with the events, or one Tunes does not touch, or one that appeared since), the file is no longer the one read (uuid), it holds more than the
 // reader keeps (a save would drop the rest), or the events break the format's rules. The result is
 // read back and compared.
-SaveResult saveEvents(const SaveBase&, std::vector<a3t::Event> events);
+// `hotCues`, when given, are the track's hot cue pads: they replace the file's hot cues of slots 0..7
+// (HotCues::mergedInto) and every other cue stays as the file holds it. Without them the file's cues
+// are not touched.
+SaveResult saveEvents(const SaveBase&, std::vector<a3t::Event> events, const HotCues* hotCues = nullptr);
 
 // The steps of a fold that touch the disk, replaceable so a test can make each one fail.
 struct FoldSteps
@@ -65,4 +69,6 @@ juce::String foldQuestion(const SaveBase&);
 // rewrite) and the sidecar stays where it was. Refused, with nothing written, unless the sidecar
 // was applied at load and is still those bytes, and for every reason saveEvents refuses; also when
 // the sidecar holds keys this a3t cannot carry into the file.
-SaveResult foldSidecar(const SaveBase&, std::vector<a3t::Event> events, const FoldSteps& = {});
+// `hotCues` as saveEvents takes them, over the cues the sidecar's overlay gives.
+SaveResult foldSidecar(const SaveBase&, std::vector<a3t::Event> events, const FoldSteps& = {},
+                       const HotCues* hotCues = nullptr);

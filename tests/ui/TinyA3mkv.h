@@ -32,6 +32,7 @@ struct Spec
     int columnsPerSecond = 50;
     bool grid = true; // 120 BPM, first beat at 0.5 s
     std::vector<a3t::Event> events;
+    std::vector<a3t::Cue> cues;
     juce::String title = "Tiny";
 };
 
@@ -94,6 +95,7 @@ inline juce::File write(const juce::File& dir, const juce::String& name, const S
         request.data.analysis.grid = grid;
     }
     request.data.events = spec.events;
+    request.data.cues = spec.cues;
     if (spec.waveform)
         request.attachments.waveform = waveformFor(spec);
     request.output = dir.getChildFile(name + ".a3mkv");

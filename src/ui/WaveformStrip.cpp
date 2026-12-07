@@ -4,6 +4,7 @@
 
 #include "Palette.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <optional>
@@ -16,162 +17,160 @@ constexpr float playheadShare = 0.5f;   // of the wave area's width
 constexpr float peakHeightShare = 0.92f;
 constexpr float textHeightShare = 0.28f; // of a row
 
-// The deck's marker look (StemDeck's EventMarkerView), so a track reads the same in both.
-constexpr float runAlpha = 0.3f;         // a run's band: the waveform reads through it; a path's part twice over
-constexpr float dimAlpha = 0.3f, dimLetterAlpha = 0.7f; // an inactive event
-constexpr float cornerShare = 0.25f;     // of a block's height
-constexpr float outlineShare = 0.15f;    // the selection's outline, of a block's height
-constexpr float letterShare = 0.85f;     // of a block's height
-constexpr float edgeShare = 0.5f;        // a pos or width block against a shot's (eventmarkers)
+// The mockup's event look (2026-12-06).
+constexpr float labelStripShare = 0.09f;    // of the strip's height: bar numbers and flags
+constexpr float labelSpacingShare = 0.07f;  // of the wave area's width: the least between two bar numbers
+constexpr float fillAlpha = 0.22f;          // a block's fill: the waveform reads through it; a path's part twice over
+constexpr float outlineAlpha = 0.85f;
+constexpr float dimAlpha = 0.35f;           // an inactive event: fill and outline, and its chip text
+constexpr float passedFactor = 0.45f;       // the part before the playhead, against the rest
+constexpr float cornerShare = 0.2f;         // of a block's height
+constexpr float outlineShare = 0.12f;       // the selection's outline, of a block's height
+constexpr float chipHeightShare = 0.62f;    // chip text, of a block's height
+constexpr float chipPadShare = 0.3f;        // left of the chip, of a block's height
+constexpr float nowWidthShare = 2.6f, nowHeightShare = 0.6f; // the NOW tag, of a block's height
+constexpr float nowMinBlockShare = 5.0f;    // a block shows NOW from this many of its heights wide
+constexpr float cueLineAlpha = 0.8f;        // a cue's line through the lanes
+constexpr float flagHeightShare = 0.55f;    // a flag, of the label strip
 
 juce::Rectangle<float> toJuce(const eventmarkers::Rect& r)
 {
     return {r.x, r.y, r.w, r.h};
 }
 
-const juce::String& glyphString(eventmarkers::Kind kind)
+float chipFontHeight(const juce::Rectangle<float>& block)
 {
-    static const std::array<juce::String, eventmarkers::glyphCount> glyphs = [] {
-        std::array<juce::String, eventmarkers::glyphCount> texts;
-        for (int i = 0; i < eventmarkers::glyphCount; ++i)
-            texts[(size_t)i] = juce::String::fromUTF8(eventmarkers::glyphText(i));
-        return texts;
-    }();
-    return glyphs[(size_t)eventmarkers::glyphIndex(kind)];
+    return block.getHeight() * chipHeightShare;
 }
 
-// Where a run lies: a lane's middle (a shot), its top edge (a pos) or its bottom edge (a width).
-constexpr size_t placesPerLane = 3, places = (size_t)eventmarkers::laneCount * placesPerLane;
-
-size_t placeOf(const eventmarkers::Marker& m)
+float textWidth(const juce::FontOptions& font, const juce::String& text)
 {
-    const auto lane = (size_t)juce::jlimit(0, eventmarkers::laneCount - 1, m.stem);
-    const auto isPos = m.kind == eventmarkers::Kind::posSet || m.kind == eventmarkers::Kind::posReset;
-    const auto band = eventmarkers::isShot(m.kind) ? 0 : isPos ? 1 : 2;
-    return lane * placesPerLane + (size_t)band;
+    juce::GlyphArrangement arrangement;
+    arrangement.addLineOfText(juce::Font(font), text, 0.0f, 0.0f);
+    return arrangement.getBoundingBox(0, -1, true).getWidth();
 }
 
-// Bands of one place that overlap or touch are filled as one, as on the deck: a fill per run of
-// them, not per event, and an even alpha where they meet. A place's bands come in order of their
-// start (the events are sorted by beat).
-class MergedRuns
+juce::Rectangle<float> nowTagIn(const juce::Rectangle<float>& block)
 {
-public:
-    explicit MergedRuns(juce::Graphics& graphics) : g(graphics) {}
+    const auto h = block.getHeight() * nowHeightShare;
+    return {block.getRight() - block.getHeight() * 0.2f - block.getHeight() * nowWidthShare,
+            block.getY() + (block.getHeight() - h) * 0.5f, block.getHeight() * nowWidthShare, h};
+}
 
-    // Fills the bands still open; call it once all are added.
-    void finish()
-    {
-        for (size_t place = 0; place < places; ++place)
-            flush(place);
-    }
+// The chip: the glyph bold in the stem's colour, then the name and the length. Cut short, with an ellipsis,
+// before `right`.
+void paintChip(juce::Graphics& g, const StripMarker& m, double bars, const juce::Rectangle<float>& block, float right,
+               float alpha)
+{
+    const auto text = juce::String::fromUTF8(eventmarkers::chipText(m.marker.kind, bars).c_str());
+    const auto space = text.indexOfChar(' ');
+    const auto glyph = text.substring(0, space), rest = text.substring(space);
+    const auto fontHeight = chipFontHeight(block);
+    const juce::FontOptions bold(fontHeight, juce::Font::bold), plain(fontHeight);
+    const auto x = block.getX() + block.getHeight() * chipPadShare;
+    const auto glyphWidth = textWidth(bold, glyph);
+    if (x + glyphWidth > right)
+        return;
+    const auto area = [&](float left, float to) { return juce::Rectangle<float>(left, block.getY(), to - left, block.getHeight()); };
+    const auto stem = palette::stem(m.marker.stem);
+    g.setFont(bold);
+    g.setColour((m.marker.active ? stem : stem.withAlpha(dimAlpha)).withMultipliedAlpha(alpha));
+    g.drawText(glyph, area(x, x + glyphWidth + 1.0f), juce::Justification::centredLeft, false);
+    g.setFont(plain);
+    g.setColour((m.marker.active ? palette::text : palette::textDim).withMultipliedAlpha(alpha));
+    g.drawText(rest, area(x + glyphWidth, right), juce::Justification::centredLeft, true);
+}
 
-    void add(size_t place, int stem, const eventmarkers::Rect& band)
-    {
-        auto& run = open[place];
-        if (run && band.x <= run->x + run->w)
-        {
-            run->w = std::max(run->x + run->w, band.x + band.w) - run->x;
-            return;
-        }
-        flush(place);
-        run = band;
-        stems[place] = stem;
-    }
+void paintNowTag(juce::Graphics& g, const StripMarker& m, const juce::Rectangle<float>& block, float alpha)
+{
+    const auto tag = nowTagIn(block);
+    g.setColour(palette::stem(m.marker.stem).withMultipliedAlpha(alpha));
+    g.fillRoundedRectangle(tag, tag.getHeight() * 0.3f);
+    g.setFont(juce::FontOptions(tag.getHeight() * 0.7f, juce::Font::bold));
+    g.setColour(palette::background.withMultipliedAlpha(alpha));
+    g.drawText("NOW", tag, juce::Justification::centred, false);
+}
 
-private:
-    void flush(size_t place)
-    {
-        if (open[place])
-        {
-            g.setColour(palette::stem(stems[place]).withAlpha(runAlpha));
-            g.fillRect(toJuce(*open[place]));
-        }
-        open[place].reset();
-    }
-
-    juce::Graphics& g;
-    std::array<std::optional<eventmarkers::Rect>, places> open;
-    std::array<int, places> stems{};
+struct BlockLook
+{
+    bool chip = false;     // the chip's text fits the rule (few enough in view, or selected)
+    bool now = false;
+    double bars = 0.0;
+    float pathRight = 0.0f; // x where the path's brighter part ends; <= the block's left: none
 };
 
-// Each event's run from its marker on, and the part of it its path covers once more, brighter.
-void paintRuns(juce::Graphics& g, const std::vector<StripMarker>& markers, const eventmarkers::Window& window)
+// One block in the part of it that `g`'s clip lets through, its brightness times `alpha`.
+void paintBlockBody(juce::Graphics& g, const StripMarker& m, const juce::Rectangle<float>& block, const BlockLook& look,
+                    float alpha)
 {
-    MergedRuns runs(g), paths(g);
-    for (const auto& m : markers)
+    const auto colour = palette::stem(m.marker.stem);
+    const auto corner = block.getHeight() * cornerShare;
+    const auto active = m.marker.active;
+
+    g.setColour(colour.withAlpha((active ? fillAlpha : fillAlpha * dimAlpha) * alpha));
+    g.fillRoundedRectangle(block, corner);
+    if (look.pathRight > block.getX())
     {
-        if (!m.shown)
-            continue;
-        if (const auto band = eventmarkers::lengthRect(m.marker, m.seconds, m.runEndSeconds, window))
-            runs.add(placeOf(m.marker), m.marker.stem, *band);
-        if (m.pathEndSeconds <= m.seconds || m.pathEndSeconds >= m.runEndSeconds)
-            continue;
-        if (const auto path = eventmarkers::lengthRect(m.marker, m.seconds, m.pathEndSeconds, window))
-            paths.add(placeOf(m.marker), m.marker.stem, *path);
+        g.setColour(colour.withAlpha(fillAlpha * alpha));
+        g.fillRect(block.withRight(std::min(look.pathRight, block.getRight())));
     }
-    runs.finish();
-    paths.finish();
+    g.setColour(colour.withAlpha((active ? outlineAlpha : dimAlpha) * alpha));
+    g.drawRoundedRectangle(block.reduced(0.5f), corner, 1.0f);
+
+    if (!look.chip)
+        return;
+    const auto isTick = block.getWidth() < block.getHeight();
+    if (isTick)
+        return;
+    const auto right = look.now ? nowTagIn(block).getX() - block.getHeight() * 0.1f : block.getRight();
+    paintChip(g, m, look.bars, block, right, alpha);
+    if (look.now)
+        paintNowTag(g, m, block, alpha);
+}
+
+// A block in its stem's colour, dim when inactive. The part before the playhead is dimmed, the rest
+// is not. The selected one gets a white outline (and always its chip); one of the editor's stem
+// (eventmarkers::highlighted) a hairline in the colour the sphere rings it with.
+void paintBlock(juce::Graphics& g, const StripMarker& m, const juce::Rectangle<float>& block, const BlockLook& look,
+                float playheadX, bool selected, bool highlighted, const eventmarkers::Window& window)
+{
+    const auto split = juce::roundToInt(playheadX);
+    constexpr int far = 1000000; // a clip is a rectangle: these reach beyond any strip
+    const auto allPassed = block.getRight() <= playheadX, nonePassed = block.getX() >= playheadX;
+    if (!nonePassed)
+    {
+        const juce::Graphics::ScopedSaveState state(g);
+        if (!allPassed)
+            g.reduceClipRegion(juce::Rectangle<int>(-far, -far, far + split, 2 * far));
+        paintBlockBody(g, m, block, look, passedFactor);
+    }
+    if (!allPassed)
+    {
+        const juce::Graphics::ScopedSaveState state(g);
+        if (!nonePassed)
+            g.reduceClipRegion(juce::Rectangle<int>(split, -far, far, 2 * far));
+        paintBlockBody(g, m, block, look, 1.0f);
+    }
+
+    if (highlighted && !selected)
+    {
+        g.setColour(palette::selected);
+        g.drawRect(block.expanded(1.0f), eventmarkers::highlightOutline(window));
+    }
+    if (!selected)
+        return;
+    g.setColour(juce::Colours::white);
+    const auto outline = std::max(1.0f, block.getHeight() * outlineShare);
+    g.drawRoundedRectangle(block.expanded(1.0f), block.getHeight() * cornerShare, outline);
 }
 
 size_t markersInView(const std::vector<StripMarker>& markers, const eventmarkers::Window& window)
 {
     size_t inView = 0;
     for (const auto& m : markers)
-        if (m.shown && eventmarkers::markerRect(m.marker, m.seconds, window))
+        if (m.shown && eventmarkers::blockRect(m.marker, m.seconds, m.runEndSeconds, window))
             ++inView;
     return inView;
-}
-
-// A block in its stem's colour, dim when inactive, its letter cut out in the background's colour.
-// Unlettered (too many in view) its corners are square: a path per marker is what hundreds of
-// them cannot afford. A pos or width block, half of which lies in the neighbouring lane, carries a
-// hairline in the background's colour. The selected one keeps its letter and gets a white outline;
-// one of the editor's stem (eventmarkers::highlighted) a hairline in the colour the sphere rings it with.
-void paintMarker(juce::Graphics& g, const StripMarker& m, const eventmarkers::Window& window, bool lettersFit,
-                 bool selected, bool highlighted)
-{
-    const auto r = eventmarkers::markerRect(m.marker, m.seconds, window);
-    if (!r)
-        return;
-    const auto rect = toJuce(*r);
-    const auto colour = palette::stem(m.marker.stem);
-    const auto lettered = lettersFit || selected;
-    const auto corner = rect.getHeight() * cornerShare;
-
-    g.setColour(m.marker.active ? colour : colour.withAlpha(dimAlpha));
-    if (lettered)
-        g.fillRoundedRectangle(rect, corner);
-    else
-        g.fillRect(rect);
-
-    if (lettered)
-    {
-        if (!eventmarkers::isShot(m.marker.kind))
-        {
-            g.setColour(palette::background);
-            g.drawRoundedRectangle(rect, corner, 1.0f);
-        }
-        const auto shotHeight = window.height / (float)eventmarkers::laneCount * eventmarkers::heightShare;
-        const auto blockHeight = eventmarkers::isShot(m.marker.kind) ? shotHeight : shotHeight * edgeShare;
-        g.setFont(juce::FontOptions(blockHeight * letterShare, juce::Font::bold));
-        g.setColour(m.marker.active ? palette::background : colour.withAlpha(dimLetterAlpha));
-        g.drawText(glyphString(m.marker.kind), rect, juce::Justification::centred, false);
-    }
-
-    if (highlighted && !selected)
-    {
-        g.setColour(palette::selected);
-        g.drawRect(rect.expanded(1.0f), eventmarkers::highlightOutline(window));
-    }
-    if (!selected)
-        return;
-    g.setColour(juce::Colours::white);
-    const auto outline = std::max(1.0f, rect.getHeight() * outlineShare);
-    if (lettered)
-        g.drawRoundedRectangle(rect.expanded(1.0f), corner, outline);
-    else
-        g.drawRect(rect.expanded(1.0f), std::max(1.0f, outline * 0.5f));
 }
 } // namespace
 
@@ -184,8 +183,38 @@ void WaveformStrip::setTrack(std::shared_ptr<const LoadedTrack> newTrack)
 {
     track = std::move(newTrack);
     selected = -1;
+    phrases = track != nullptr ? track->open.data.phrases : std::vector<a3t::Phrase>{};
+    cues = track != nullptr ? track->open.data.cues : std::vector<a3t::Cue>{};
+    rebuildFlags();
     setEvents(track != nullptr ? track->events : std::vector<a3t::Event>{});
     rebuildRows();
+}
+
+void WaveformStrip::rebuildFlags()
+{
+    flags = stripFlags(phrases, cues);
+}
+
+void WaveformStrip::setCues(std::vector<a3t::Cue> newCues)
+{
+    cues = std::move(newCues);
+    rebuildFlags();
+    repaint();
+}
+
+std::vector<float> WaveformStrip::cueLinesShown() const
+{
+    std::vector<float> lines;
+    const auto wave = waveArea();
+    for (const auto& flag : flags)
+    {
+        if (flag.kind != StripFlag::Kind::cue)
+            continue;
+        const auto x = xForSeconds(flag.seconds);
+        if (x >= (float)wave.getX() && x < (float)wave.getRight())
+            lines.push_back(x);
+    }
+    return lines;
 }
 
 double WaveformStrip::trackSeconds() const
@@ -200,6 +229,14 @@ void WaveformStrip::setEvents(std::vector<a3t::Event> newEvents)
     events = std::move(newEvents);
     static const a3t::A3tData noTrack;
     markers.build(events, track != nullptr ? track->open.data : noTrack, trackSeconds());
+    const auto& list = markers.markers();
+    drawOrder.clear();
+    for (size_t i = 0; i < list.size(); ++i)
+        if (list[i].shown)
+            drawOrder.push_back((int)i);
+    std::stable_sort(drawOrder.begin(), drawOrder.end(), [&list](int a, int b) {
+        return list[(size_t)a].runEndSeconds - list[(size_t)a].seconds > list[(size_t)b].runEndSeconds - list[(size_t)b].seconds;
+    });
     if (selected >= (int)events.size())
         selected = -1;
     repaint();
@@ -273,32 +310,57 @@ juce::Rectangle<int> WaveformStrip::rowArea(int row) const
     const auto count = rowCount();
     if (row < 0 || row >= count)
         return {};
-    const auto margin = markerMargin();
-    const auto inner = getHeight() - 2 * margin;
-    const auto top = margin + inner * row / count;
-    const auto bottom = margin + inner * (row + 1) / count;
+    const auto top0 = labelHeight();
+    const auto inner = getHeight() - top0;
+    const auto top = top0 + inner * row / count;
+    const auto bottom = top0 + inner * (row + 1) / count;
     return {0, top, getWidth(), bottom - top};
 }
 
-// How far, in lane heights, the outermost markers reach beyond their lane: half a pos (or width)
-// marker, which straddles the lane's edge, and the selection's outline around it. Asked of the
-// shared model, so it follows the markers' size.
-static float markerOverhangShare()
-{
-    eventmarkers::Marker pos;
-    pos.kind = eventmarkers::Kind::posSet;
-    const eventmarkers::Window oneHighLanes{0.0, 1.0, 1.0e6f, (float)eventmarkers::laneCount};
-    const auto rect = eventmarkers::markerRect(pos, 0.0, oneHighLanes);
-    return rect ? -rect->y + rect->h * outlineShare : 0.0f;
-}
-
-int WaveformStrip::markerMargin() const
+int WaveformStrip::labelHeight() const
 {
     if (stripMode != StripMode::stems || rowCount() == 0)
         return 0;
-    static const auto share = markerOverhangShare();
-    const auto lane = (float)getHeight() / ((float)rowCount() + 2.0f * share);
-    return juce::roundToInt(lane * share);
+    return juce::roundToInt((float)getHeight() * labelStripShare);
+}
+
+juce::Rectangle<int> WaveformStrip::labelArea() const
+{
+    return {0, 0, labelHeight() > 0 ? getWidth() : 0, labelHeight()};
+}
+
+juce::Rectangle<float> WaveformStrip::blockBounds(int index) const
+{
+    const auto& list = markers.markers();
+    if (index < 0 || (size_t)index >= list.size() || !list[(size_t)index].shown)
+        return {};
+    const auto& m = list[(size_t)index];
+    const auto rect = eventmarkers::blockRect(m.marker, m.seconds, m.runEndSeconds, markerWindow());
+    if (!rect)
+        return {};
+    return toJuce(*rect).translated((float)waveArea().getX(), (float)labelHeight());
+}
+
+bool WaveformStrip::nowTagShown(int index) const
+{
+    const auto& list = markers.markers();
+    if (index < 0 || (size_t)index >= list.size())
+        return false;
+    const auto& m = list[(size_t)index];
+    const auto block = blockBounds(index);
+    return m.shown && m.marker.active && m.runEndSeconds > m.seconds && m.seconds <= playhead && playhead < m.runEndSeconds
+           && block.getWidth() >= block.getHeight() * nowMinBlockShare;
+}
+
+std::vector<BarLabel> WaveformStrip::barLabelsShown() const
+{
+    if (track == nullptr || waveArea().getWidth() <= 0)
+        return {};
+    const auto g = grid();
+    const auto start = (double)g.originColumn * g.secondsPerColumn;
+    const auto width = (double)waveArea().getWidth();
+    return barLabels(track->open.data, start, start + width * g.secondsPerColumn,
+                     width * labelSpacingShare * g.secondsPerColumn);
 }
 
 waveformColumns::Grid WaveformStrip::grid() const
@@ -312,7 +374,7 @@ eventmarkers::Window WaveformStrip::markerWindow() const
     const auto g = grid();
     const auto rowsShown = std::max(1, rowCount());
     return {(double)g.originColumn * g.secondsPerColumn, g.secondsPerColumn, (float)waveArea().getWidth(),
-            (float)(getHeight() - 2 * markerMargin()) * (float)eventmarkers::laneCount / (float)rowsShown};
+            (float)(getHeight() - labelHeight()) * (float)eventmarkers::laneCount / (float)rowsShown};
 }
 
 float WaveformStrip::xForSeconds(double seconds) const
@@ -358,14 +420,36 @@ void WaveformStrip::paint(juce::Graphics& g)
         g.setColour(palette::outline);
         g.drawHorizontalLine(rowArea(row).getBottom() - 1, 0.0f, (float)getWidth());
     }
+    paintCueLines(g);
     // Over every row at once: a pos or width marker reaches into the neighbouring lane.
     if (stripMode == StripMode::stems)
         paintMarkers(g);
     paintLabels(g);
+    paintLabelStrip(g);
 
     const auto x = (float)waveArea().getX() + (float)waveArea().getWidth() * playheadShare;
     g.setColour(palette::playhead);
     g.drawLine(x, 0.0f, x, (float)getHeight(), std::max(1.0f, (float)getWidth() * 0.0015f));
+}
+
+// A cue's time, as a thin line through every lane in the cue's colour, over the waves and under the blocks.
+void WaveformStrip::paintCueLines(juce::Graphics& g) const
+{
+    if (rowCount() == 0)
+        return;
+    const auto top = (float)rowArea(0).getY();
+    const auto bottom = (float)rowArea(rowCount() - 1).getBottom();
+    const auto width = std::max(1.0f, (float)getWidth() * 0.0015f);
+    for (const auto& flag : flags)
+    {
+        if (flag.kind != StripFlag::Kind::cue)
+            continue;
+        const auto x = xForSeconds(flag.seconds);
+        if (x < (float)waveArea().getX() || x >= (float)waveArea().getRight())
+            continue;
+        g.setColour(flag.colour.value_or(palette::selected).withAlpha(cueLineAlpha));
+        g.fillRect(x - width * 0.5f, top, width, bottom - top);
+    }
 }
 
 void WaveformStrip::paintLabels(juce::Graphics& g) const
@@ -416,26 +500,81 @@ void WaveformStrip::paintPeaks(juce::Graphics& g, int row) const
     }
 }
 
-// The runs first, so no band covers a marker; then the pos and width markers, the shots over them
-// (a shot on the same beat leaves their outer half visible), and the selected one last.
+// Each event's block, the longest first so a shorter one lies over it (and is the one a click hits),
+// the selected one last.
 void WaveformStrip::paintMarkers(juce::Graphics& g) const
 {
     const juce::Graphics::ScopedSaveState state(g);
     g.reduceClipRegion(waveArea());
-    g.setOrigin(waveArea().getTopLeft().translated(0, markerMargin()));
+    g.setOrigin(waveArea().getTopLeft().translated(0, labelHeight()));
     const auto window = markerWindow();
-    paintRuns(g, markers.markers(), window);
-
-    // The limit counts the markers in view, not the track's whole list.
-    const auto lettersFit = markersInView(markers.markers(), window) <= eventmarkers::maxLetteredMarkers;
     const auto& list = markers.markers();
-    for (const auto shots : {false, true})
-        for (size_t i = 0; i < list.size(); ++i)
-            if (list[i].shown && (int)i != selected && eventmarkers::isShot(list[i].marker.kind) == shots)
-                paintMarker(g, list[i], window, lettersFit, false,
-                            eventmarkers::highlighted(list[i].marker, highlightedStem));
+
+    // The limit counts the blocks in view, not the track's whole list.
+    const auto lettersFit = markersInView(list, window) <= eventmarkers::maxLetteredMarkers;
+    const auto playheadX = (float)waveArea().getWidth() * playheadShare;
+    const auto paintOne = [&](int i, bool isSelected) {
+        const auto& m = list[(size_t)i];
+        const auto rect = eventmarkers::blockRect(m.marker, m.seconds, m.runEndSeconds, window);
+        if (!rect)
+            return;
+        BlockLook look;
+        look.chip = lettersFit || isSelected;
+        look.bars = runBars(track->open.data, m);
+        look.now = nowTagShown(i);
+        if (m.pathEndSeconds > m.seconds && m.pathEndSeconds < m.runEndSeconds)
+            look.pathRight = eventmarkers::xOf(window, m.pathEndSeconds);
+        paintBlock(g, m, toJuce(*rect), look, playheadX, isSelected,
+                   eventmarkers::highlighted(m.marker, highlightedStem), window);
+    };
+    for (const auto i : drawOrder)
+        if (i != selected)
+            paintOne(i, false);
     if (selected >= 0 && (size_t)selected < list.size() && list[(size_t)selected].shown)
-        paintMarker(g, list[(size_t)selected], window, lettersFit, true, false);
+        paintOne(selected, true);
+}
+
+// Bar numbers in the upper part of the strip, with a tick at each bar; phrase and cue flags below.
+void WaveformStrip::paintLabelStrip(juce::Graphics& g) const
+{
+    const auto area = labelArea();
+    if (area.isEmpty())
+        return;
+    g.setColour(palette::panel);
+    g.fillRect(area);
+    g.setColour(palette::outline);
+    g.drawHorizontalLine(area.getBottom() - 1, 0.0f, (float)getWidth());
+
+    const juce::Graphics::ScopedSaveState state(g);
+    g.reduceClipRegion(waveArea().getIntersection(area));
+    const auto height = (float)area.getHeight();
+    g.setFont(juce::FontOptions(height * 0.42f));
+    for (const auto& label : barLabelsShown())
+    {
+        const auto x = xForSeconds(label.seconds);
+        g.setColour(palette::outline);
+        g.drawVerticalLine(juce::roundToInt(x), height * 0.55f, height);
+        g.setColour(palette::textDim);
+        g.drawText(juce::String(label.bar), juce::Rectangle<float>(x + 2.0f, 0.0f, height * 3.0f, height * 0.5f),
+                   juce::Justification::centredLeft, false);
+    }
+
+    const auto flagHeight = height * flagHeightShare;
+    const auto flagFont = juce::FontOptions(flagHeight * 0.7f, juce::Font::bold);
+    g.setFont(flagFont);
+    for (const auto& flag : flags)
+    {
+        const auto x = xForSeconds(flag.seconds);
+        const auto width = textWidth(flagFont, flag.text) + flagHeight * 0.8f;
+        if (x + width < (float)waveArea().getX() || x > (float)getWidth())
+            continue;
+        const juce::Rectangle<float> chip(x, height - flagHeight - 1.0f, width, flagHeight);
+        const auto fill = flag.colour.value_or(flag.kind == StripFlag::Kind::section ? palette::section : palette::selected);
+        g.setColour(fill);
+        g.fillRoundedRectangle(chip, flagHeight * 0.25f);
+        g.setColour(fill.getPerceivedBrightness() > 0.35f ? palette::background : palette::text);
+        g.drawText(flag.text, chip, juce::Justification::centred, false);
+    }
 }
 
 void WaveformStrip::resized()
@@ -454,7 +593,7 @@ void WaveformStrip::clickAt(juce::Point<float> point)
     }
     if (stripMode == StripMode::stems)
     {
-        const auto hit = markerAt(markers.markers(), point.x - (float)waveArea().getX(), point.y - (float)markerMargin(),
+        const auto hit = markerAt(markers.markers(), point.x - (float)waveArea().getX(), point.y - (float)labelHeight(),
                                   markerWindow());
         if (hit >= 0)
         {

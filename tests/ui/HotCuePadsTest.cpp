@@ -1,0 +1,91 @@
+// SPDX-FileCopyrightText: 2026 Raphael Eismann
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "ui/HotCuePads.h"
+
+#include <gtest/gtest.h>
+
+TEST(HotCuePads, EightPadsAfterDeleteAcrossTheRowWithoutOverlap)
+{
+    HotCuePads pads("A");
+    pads.setSize(900, 40);
+    auto previous = pads.deleteArea();
+    EXPECT_GT(previous.getWidth(), pads.padArea(0).getWidth()) << "DELETE is a wider key";
+    for (int pad = 0; pad < HotCues::pads; ++pad)
+    {
+        const auto area = pads.padArea(pad);
+        EXPECT_GT(area.getX(), previous.getRight()) << "pad " << pad;
+        EXPECT_GE(area.getWidth(), 20);
+        previous = area;
+    }
+    EXPECT_LE(previous.getRight(), pads.getWidth());
+}
+
+TEST(HotCuePads, ShowsSetPadsWithTheirColourAndTime)
+{
+    HotCuePads pads("A");
+    pads.setSize(900, 40);
+    a3t::Cue cue;
+    cue.kind = a3t::Cue::Kind::hot;
+    cue.slot = 2;
+    cue.time = 83.4;
+    cue.colour = "#ff0000";
+    HotCues hot({cue});
+    pads.show(hot, true);
+    EXPECT_TRUE(pads.padSet(2));
+    EXPECT_FALSE(pads.padSet(1));
+    EXPECT_EQ(pads.padColour(2), juce::Colour(0xffff0000));
+    EXPECT_EQ(pads.padText(2), "C 1:23");
+    EXPECT_EQ(pads.padText(1), "B");
+    EXPECT_FALSE(pads.deleteLit());
+    hot.setDeleteArmed(true);
+    pads.show(hot, true);
+    EXPECT_TRUE(pads.deleteLit());
+}
+
+TEST(HotCuePads, ClicksSayWhichPadOrDelete)
+{
+    HotCuePads pads("B");
+    pads.setSize(900, 40);
+    pads.show({}, true);
+    std::vector<int> pressed;
+    int deletes = 0;
+    pads.onPad = [&](int pad) { pressed.push_back(pad); };
+    pads.onDelete = [&] { ++deletes; };
+    pads.clickAt(pads.padArea(5).getCentre().toFloat());
+    pads.clickAt(pads.deleteArea().getCentre().toFloat());
+    pads.clickAt({pads.padArea(0).getRight() + 0.0f, 20.0f}); // in the gap
+    EXPECT_EQ(pressed, std::vector<int>({5}));
+    EXPECT_EQ(deletes, 1);
+}
+
+TEST(HotCuePads, AnEmptyDeckTakesNoPress)
+{
+    HotCuePads pads("A");
+    pads.setSize(900, 40);
+    pads.show({}, false);
+    int presses = 0;
+    pads.onPad = [&](int) { ++presses; };
+    pads.onDelete = [&] { ++presses; };
+    pads.pressPad(0);
+    pads.pressDelete();
+    EXPECT_EQ(presses, 0);
+    EXPECT_FALSE(pads.enabled());
+}
+
+TEST(HotCuePads, PaintsAFilledPadInItsColour)
+{
+    HotCuePads pads("A");
+    pads.setSize(900, 60);
+    a3t::Cue cue;
+    cue.kind = a3t::Cue::Kind::hot;
+    cue.slot = 4;
+    cue.time = 1.0;
+    cue.colour = "#2040ff";
+    pads.show(HotCues({cue}), true);
+    const auto image = pads.createComponentSnapshot(pads.getLocalBounds());
+    const auto inside = pads.padArea(4).getBottomRight() - juce::Point<int>(6, 6); // clear of the text
+    const auto colour = image.getPixelAt(inside.x, inside.y);
+    EXPECT_GT(colour.getBlue(), colour.getRed() + 60);
+    const auto empty = image.getPixelAt(pads.padArea(3).getRight() - 6, pads.padArea(3).getBottom() - 6);
+    EXPECT_LT(empty.getBlue(), 80);
+}

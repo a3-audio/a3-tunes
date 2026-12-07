@@ -30,6 +30,8 @@ class DeckHeader;
 class EditorSession;
 class EventDocument;
 class EventPanel;
+class HotCuePads;
+class HotCues;
 class LibraryList;
 class OriginalOnlyBar;
 class SeparationQueue;
@@ -118,6 +120,9 @@ public:
     // The shown track's events being edited; null without a track.
     EventDocument* document();
     DeckHeader& deckHeader(int deck);
+    // A deck's hot cue pads (A-H, DELETE) and the cues behind them, shown deck or not.
+    HotCuePads& hotCuePads(int deck);
+    const HotCues& hotCues(int deck) const;
 
     // What the 30 Hz timer does: playhead, position text, Play/Pause.
     void refreshTransport();

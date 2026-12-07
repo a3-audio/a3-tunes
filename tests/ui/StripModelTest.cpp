@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Raphael Eismann
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "ui/HotCues.h"
 #include "ui/StripModel.h"
 
 #include <gtest/gtest.h>
@@ -208,8 +209,8 @@ TEST(StripModel, WithoutAGridNoMarkerIsShown)
     EXPECT_FALSE(markers[1].shown);
 }
 
-// Tunes edits every kind, so a click finds a pos or width marker too (the deck's hit test takes
-// shots only).
+// Tunes edits every kind, so a click finds a pos or width block too (the deck's hit test takes
+// shots only). The strip draws a block from the event's start to its end, in a row of its own per kind.
 TEST(StripModel, MarkerAtHitsEveryKind)
 {
     const auto data = withGrid(60.0, 0.0);         // a beat is a second
@@ -217,23 +218,37 @@ TEST(StripModel, MarkerAtHitsEveryKind)
     const std::vector<a3t::Event> events{shot(1, 1.0), of(a3t::EventType::setpos, 2, 3.0),
                                          of(a3t::EventType::resetwidth, 0, 5.0)};
     const auto markers = stripMarkers(events, data, 60.0);
+    const auto laneHeight = 100.0f, block = laneHeight * eventmarkers::blockHeightShare;
 
-    EXPECT_EQ(markerAt(markers, 100.0f, 150.0f, window), 0) << "a shot in its lane's middle";
-    EXPECT_EQ(markerAt(markers, 300.0f, 195.0f, window), 1) << "a pos on its lane's top edge";
-    EXPECT_EQ(markerAt(markers, 500.0f, 105.0f, window), 2) << "a width on its lane's bottom edge";
-    EXPECT_EQ(markerAt(markers, 700.0f, 150.0f, window), -1) << "nothing there";
+    EXPECT_EQ(markerAt(markers, 110.0f, laneHeight + laneHeight * 0.34f + block * 0.5f, window), 0) << "a shot in its lane's shot row";
+    EXPECT_EQ(markerAt(markers, 310.0f, 2.0f * laneHeight + laneHeight * 0.01f + block * 0.5f, window), 1)
+        << "a pos in its lane's top row";
+    EXPECT_EQ(markerAt(markers, 501.0f, laneHeight * 0.67f + block * 0.5f, window), 2) << "a width reset: a tick at its time";
+    EXPECT_EQ(markerAt(markers, 700.0f, 190.0f, window), -1) << "nothing there: the shot's row is above";
 }
 
-TEST(StripModel, MarkerAtTakesTheNearest)
+TEST(StripModel, MarkerAtFindsTheBlockAlongItsWholeLength)
 {
     const auto data = withGrid(60.0, 0.0);
     const eventmarkers::Window window{0.0, 0.01, 800.0f, 400.0f};
-    // A shot and a pos of one stem on one beat: the pos sits on the lane's top edge (y 100), the
-    // shot in its middle (y 150).
+    const auto markers = stripMarkers({shot(1, 1.0)}, data, 60.0);   // an orbit runs several bars from 1 s
+    ASSERT_TRUE(markers[0].shown);
+    ASSERT_GT(markers[0].runEndSeconds, markers[0].seconds + 1.0);
+    const auto y = 100.0f + 100.0f * 0.34f + 5.0f;
+    ASSERT_GT(markers[0].runEndSeconds, 4.0);
+    EXPECT_EQ(markerAt(markers, 400.0f, y, window), 0) << "3 s into the run, far from the start";
+    EXPECT_EQ(markerAt(markers, 50.0f, y, window), -1) << "before it starts";
+}
+
+// Overlapping runs of different kinds sit in rows of their own, so each can be hit.
+TEST(StripModel, MarkerAtSeparatesAPosAndAShotOnOneBeat)
+{
+    const auto data = withGrid(60.0, 0.0);
+    const eventmarkers::Window window{0.0, 0.01, 800.0f, 400.0f};
     const auto markers = stripMarkers({of(a3t::EventType::setpos, 1, 2.0), shot(1, 2.0)}, data, 60.0);
 
-    EXPECT_EQ(markerAt(markers, 200.0f, 108.0f, window), 0);
-    EXPECT_EQ(markerAt(markers, 200.0f, 140.0f, window), 1);
+    EXPECT_EQ(markerAt(markers, 210.0f, 100.0f + 10.0f, window), 0);
+    EXPECT_EQ(markerAt(markers, 210.0f, 100.0f + 50.0f, window), 1);
 }
 
 TEST(StripModel, MarkerAtSkipsHiddenMarkers)
@@ -264,4 +279,105 @@ TEST(StripModel, TheBuilderReusesItsBuffers)
     EXPECT_DOUBLE_EQ(again[0].seconds, 0.75) << "and holds the new values";
     events.pop_back();
     EXPECT_EQ(builder.build(events, data, 60.0).size(), 2u) << "fewer events, fewer markers";
+}
+
+TEST(StripModel, RunBarsCountsTheRunInBarsOfTheGrid)
+{
+    auto data = withGrid(120.0, 0.0); // a bar is 2 s
+    StripMarker m;
+    m.shown = true;
+    m.seconds = 1.0;
+    m.runEndSeconds = 9.0;
+    EXPECT_DOUBLE_EQ(runBars(data, m), 4.0);
+    m.runEndSeconds = m.seconds;
+    EXPECT_DOUBLE_EQ(runBars(data, m), 0.0) << "no length: a tick";
+    m.runEndSeconds = 9.0;
+    data.analysis.grid->beatsPerBar = 3;
+    EXPECT_NEAR(runBars(data, m), 8.0 / 1.5, 1e-9);
+    EXPECT_DOUBLE_EQ(runBars(a3t::A3tData{}, m), 0.0) << "without a grid";
+}
+
+TEST(StripModel, BarLabelsAreEveryNthBarFarEnoughApart)
+{
+    const auto data = withGrid(120.0, 0.5); // a bar is 2 s, bar 1 at 0.5 s
+    const auto sparse = barLabels(data, 0.0, 20.0, 3.0);
+    ASSERT_GE(sparse.size(), 3u);
+    EXPECT_EQ(sparse[0].bar, 1);
+    EXPECT_NEAR(sparse[0].seconds, 0.5, 1e-9);
+    EXPECT_EQ(sparse[1].bar, 3) << "every second bar: 4 s >= 3 s";
+    EXPECT_NEAR(sparse[1].seconds, 4.5, 1e-9);
+
+    const auto dense = barLabels(data, 0.0, 20.0, 1.0);
+    EXPECT_EQ(dense[1].bar, 2);
+    EXPECT_TRUE(barLabels(a3t::A3tData{}, 0.0, 20.0, 1.0).empty()) << "without a grid";
+    for (const auto& label : barLabels(data, 0.0, 20.0, 1.0))
+    {
+        EXPECT_GE(label.seconds, 0.0);
+        EXPECT_LE(label.seconds, 20.0);
+    }
+}
+
+TEST(StripModel, BarLabelsSkipTimeBeforeTheFirstBar)
+{
+    const auto data = withGrid(120.0, 5.0);
+    const auto labels = barLabels(data, 0.0, 12.0, 1.0);
+    ASSERT_FALSE(labels.empty());
+    EXPECT_EQ(labels.front().bar, 1);
+    EXPECT_NEAR(labels.front().seconds, 5.0, 1e-9);
+}
+
+TEST(StripModel, FlagsAreThePhrasesAndTheCuesInTimeOrder)
+{
+    a3t::A3tData data;
+    a3t::Phrase build;
+    build.kind = a3t::Phrase::Kind::up;
+    build.start = 20.0;
+    build.label = "Build";
+    a3t::Phrase intro;
+    intro.kind = a3t::Phrase::Kind::intro;
+    intro.start = 0.0;
+    data.phrases = {build, intro};
+    a3t::Cue hot;
+    hot.kind = a3t::Cue::Kind::hot;
+    hot.slot = 2;
+    hot.time = 10.0;
+    a3t::Cue memory;
+    memory.kind = a3t::Cue::Kind::memory;
+    memory.time = 5.0;
+    memory.name = "Drop";
+    data.cues = {hot, memory};
+
+    const auto flags = stripFlags(data);
+    ASSERT_EQ(flags.size(), 4u);
+    EXPECT_EQ(flags[0].text, "Intro") << "a phrase without a label is named by its kind";
+    EXPECT_EQ(flags[0].kind, StripFlag::Kind::section);
+    EXPECT_EQ(flags[1].text, "Drop");
+    EXPECT_EQ(flags[1].kind, StripFlag::Kind::cue);
+    EXPECT_EQ(flags[2].text, "C") << "a hot cue is its pad's letter";
+    EXPECT_EQ(flags[3].text, "Build");
+    EXPECT_TRUE(stripFlags(a3t::A3tData{}).empty());
+}
+
+TEST(StripModel, ACueFlagCarriesTheCuesOwnColourAndOtherFlagsNone)
+{
+    a3t::Phrase intro;
+    a3t::Cue hot;
+    hot.kind = a3t::Cue::Kind::hot;
+    hot.slot = 0;
+    hot.time = 1.0;
+    hot.colour = "#2040ff";
+    a3t::Cue green;
+    green.kind = a3t::Cue::Kind::hot;
+    green.slot = 1;
+    green.time = 2.0;
+    a3t::Cue memory;
+    memory.kind = a3t::Cue::Kind::memory;
+    memory.time = 3.0;
+    memory.colour = "#ff0000";
+    const auto flags = stripFlags({intro}, {hot, green, memory});
+    ASSERT_EQ(flags.size(), 4u);
+    EXPECT_FALSE(flags[0].colour.has_value()) << "a phrase: the section green";
+    EXPECT_EQ(flags[1].colour, juce::Colour(0xff2040ff));
+    EXPECT_EQ(flags[2].colour, HotCues::defaultColour()) << "a hot cue without a colour: the pad green";
+    EXPECT_FALSE(flags[3].colour.has_value()) << "a memory cue keeps the orange";
 }

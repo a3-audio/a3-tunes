@@ -16,6 +16,8 @@ inline const juce::Colour textDim{0xff8b8e94};
 inline const juce::Colour playhead{0xffdcdcdc};
 inline const juce::Colour selected{0xffff8a3d}; // orange
 inline const juce::Colour original{0xffb7bac0};
+// A phrase flag on the strip's label strip (the mockup's green section tag); cues use `selected`.
+inline const juce::Colour section{0xff3ec27f};
 // Record: the armed REC key and the blob it moves; idle, the key keeps a dark red ground so it is
 // found by its colour before it is armed (the mockup's --rec).
 inline const juce::Colour rec{0xffe0566b};

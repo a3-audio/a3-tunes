@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "StripModel.h"
 
+#include "HotCues.h"
+
 #include "A3tAdapter.h"
 
 #include <algorithm>
@@ -163,15 +165,109 @@ int markerAt(const std::vector<StripMarker>& markers, float x, float y, const ev
 {
     // A click is rare, so the model's lists are made here rather than kept beside `markers`.
     std::vector<eventmarkers::Marker> models;
-    std::vector<double> seconds;
-    models.reserve(markers.size());
-    seconds.reserve(markers.size());
-    for (const auto& m : markers)
+    std::vector<double> starts, ends;
+    std::vector<int> indices;
+    for (size_t i = 0; i < markers.size(); ++i)
     {
-        models.push_back(m.marker);
-        seconds.push_back(m.shown ? m.seconds : std::numeric_limits<double>::quiet_NaN());
+        if (!markers[i].shown)
+            continue;
+        models.push_back(markers[i].marker);
+        starts.push_back(markers[i].seconds);
+        ends.push_back(markers[i].runEndSeconds);
+        indices.push_back((int)i);
     }
-    return eventmarkers::hitMarkerAny(models, seconds, x, y, window, eventmarkers::fingertipReach(window));
+    const auto hit = eventmarkers::hitBlock(models, starts, ends, x, y, window);
+    return hit < 0 ? -1 : indices[(size_t)hit];
+}
+
+namespace
+{
+int beatsPerBarOf(const a3t::A3tData& data)
+{
+    const auto& grid = data.analysis.grid;
+    return grid && grid->beatsPerBar >= 1 && grid->beatsPerBar <= 32 ? grid->beatsPerBar : 4;
+}
+} // namespace
+
+double runBars(const a3t::A3tData& data, const StripMarker& marker)
+{
+    const auto grid = a3tadapter::gridFrom(data.analysis);
+    if (!grid || !(marker.runEndSeconds > marker.seconds))
+        return 0.0;
+    return (marker.runEndSeconds - marker.seconds) * grid->bpm / 60.0 / (double)beatsPerBarOf(data);
+}
+
+std::vector<BarLabel> barLabels(const a3t::A3tData& data, double startSeconds, double endSeconds, double minSpacingSeconds)
+{
+    const auto grid = a3tadapter::gridFrom(data.analysis);
+    if (!grid || !std::isfinite(startSeconds) || !std::isfinite(endSeconds) || endSeconds < startSeconds)
+        return {};
+    const auto barSeconds = (double)beatsPerBarOf(data) * 60.0 / grid->bpm;
+    auto step = 1;
+    while ((double)step * barSeconds < minSpacingSeconds && step < (1 << 20))
+        step *= 2;
+
+    const auto firstBar = std::max(0LL, (long long)std::ceil((startSeconds - grid->firstBeat) / barSeconds - 1e-9));
+    const auto alignedFirst = (firstBar + step - 1) / step * step; // bar index (from 0) divisible by step
+    std::vector<BarLabel> labels;
+    for (auto index = alignedFirst;; index += step)
+    {
+        const auto seconds = grid->firstBeat + (double)index * barSeconds;
+        if (seconds > endSeconds)
+            break;
+        labels.push_back({seconds, (int)index + 1});
+    }
+    return labels;
+}
+
+namespace
+{
+juce::String phraseName(const a3t::Phrase& phrase)
+{
+    if (phrase.label.isNotEmpty())
+        return phrase.label;
+    using Kind = a3t::Phrase::Kind;
+    switch (phrase.kind)
+    {
+        case Kind::intro: return "Intro";
+        case Kind::up: return "Up";
+        case Kind::down: return "Down";
+        case Kind::chorus: return "Chorus";
+        case Kind::bridge: return "Bridge";
+        case Kind::outro: return "Outro";
+    }
+    return {};
+}
+
+juce::String cueName(const a3t::Cue& cue)
+{
+    if (cue.name.isNotEmpty())
+        return cue.name;
+    if (cue.kind == a3t::Cue::Kind::hot && cue.slot >= 0 && cue.slot < 26)
+        return juce::String::charToString((juce::juce_wchar)('A' + cue.slot));
+    return "CUE";
+}
+} // namespace
+
+std::vector<StripFlag> stripFlags(const a3t::A3tData& data)
+{
+    return stripFlags(data.phrases, data.cues);
+}
+
+std::vector<StripFlag> stripFlags(const std::vector<a3t::Phrase>& phrases, const std::vector<a3t::Cue>& cues)
+{
+    std::vector<StripFlag> flags;
+    for (const auto& phrase : phrases)
+        flags.push_back({StripFlag::Kind::section, phrase.start, phraseName(phrase), std::nullopt});
+    for (const auto& cue : cues)
+    {
+        std::optional<juce::Colour> colour;
+        if (cue.kind == a3t::Cue::Kind::hot)
+            colour = HotCues::parseColour(cue.colour).value_or(HotCues::defaultColour());
+        flags.push_back({StripFlag::Kind::cue, cue.time, cueName(cue), colour});
+    }
+    std::stable_sort(flags.begin(), flags.end(), [](const StripFlag& a, const StripFlag& b) { return a.seconds < b.seconds; });
+    return flags;
 }
 
 std::pair<int, int> peakRange(const a3t::Waveform& waveform, int track, long long firstColumn, long long endColumn)
