@@ -284,6 +284,13 @@ ChipFit chipFit(float fullWidth, float glyphWidth, float available, float paddin
     return ChipFit::none;
 }
 
+juce::Rectangle<float> chipBackingRect(const juce::Rectangle<float>& block, float textWidth, float padding)
+{
+    const auto left = block.getX() + padding * 0.3f;
+    const auto right = std::min(block.getRight(), block.getX() + padding + textWidth + padding * 0.6f);
+    return {left, block.getY(), std::max(0.0f, right - left), block.getHeight()};
+}
+
 juce::Rectangle<float> nowTagRect(const juce::Rectangle<float>& block)
 {
     constexpr float widthShare = 2.3f, heightShare = 0.5f, marginShare = 0.2f; // of the block's height

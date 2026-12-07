@@ -402,6 +402,21 @@ TEST(StripModel, ChipGivesWayFromWholeToGlyphToNothing)
     EXPECT_EQ(chipFit(100.0f, 10.0f, -5.0f, padding), ChipFit::none);
 }
 
+TEST(StripModel, TheChipBackingHugsTheTextInsideTheBlock)
+{
+    const juce::Rectangle<float> block(100.0f, 20.0f, 400.0f, 20.0f);
+    const auto padding = 6.0f;
+    const auto backing = chipBackingRect(block, 80.0f, padding);
+    EXPECT_TRUE(block.contains(backing));
+    EXPECT_GE(backing.getWidth(), 80.0f + padding) << "covers the text, from just left of it to just right";
+    EXPECT_LT(backing.getWidth(), 80.0f + 2.5f * padding) << "a pill round the text, not the whole block";
+    EXPECT_LT(backing.getX(), block.getX() + padding) << "starts left of the text";
+    EXPECT_FLOAT_EQ(backing.getHeight(), block.getHeight());
+
+    const auto narrow = chipBackingRect(juce::Rectangle<float>(100.0f, 20.0f, 30.0f, 20.0f), 80.0f, padding);
+    EXPECT_LE(narrow.getRight(), 130.0f + 0.001f) << "never past the block's end";
+}
+
 TEST(StripModel, TheNowTagIsASmallOutlinedChip)
 {
     const auto tag = nowTagRect(juce::Rectangle<float>(100.0f, 20.0f, 400.0f, 40.0f));

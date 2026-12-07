@@ -71,6 +71,9 @@ public:
     bool nowTagShown(int index) const;
     // Whether the blocks in view carry chips at all: not when too many are in view (StemDeck's rule).
     bool chipsShown() const;
+    // Whether event `index`'s block draws a chip: the count rule allows it, it has room, and no block on top of
+    // it in its row covers it (eventmarkers::visibleChips).
+    bool chipShown(int index) const;
     // The bars the label strip numbers at the current zoom.
     std::vector<BarLabel> barLabelsShown() const;
     float xForSeconds(double seconds) const;
@@ -100,6 +103,8 @@ private:
     void paintMarkers(juce::Graphics&) const;
     void paintCueLines(juce::Graphics&) const;
     void rebuildFlags();
+    bool nowTagFits(int index) const;
+    std::vector<eventmarkers::ChipVisibility> chipVisibility() const;
 
     std::shared_ptr<const LoadedTrack> track;
     StripMode stripMode = StripMode::stems;

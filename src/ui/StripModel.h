@@ -103,6 +103,10 @@ float chipFontHeight(float blockHeight);
 enum class ChipFit { full, glyphOnly, none };
 ChipFit chipFit(float fullWidth, float glyphWidth, float available, float padding);
 
+// The dark pill behind a chip's text: from just left of the text to just right of it, the block's height, inside
+// the block. `textWidth` is the drawn text's width from where it starts (block left + padding).
+juce::Rectangle<float> chipBackingRect(const juce::Rectangle<float>& block, float textWidth, float padding);
+
 // The NOW tag at a block's right end: a small chip, shares of the block's height.
 juce::Rectangle<float> nowTagRect(const juce::Rectangle<float>& block);
 

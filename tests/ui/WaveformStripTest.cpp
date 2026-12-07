@@ -397,6 +397,63 @@ TEST_F(Strip, ManyMarkersGoWithoutChips)
     EXPECT_FALSE(strip.chipsShown()) << "no chips";
 }
 
+// Two shots of one stem whose blocks overlap in the shot row: only the one on top (the shorter, drawn
+// later) keeps its chip and NOW tag; the covered one stays a plain block.
+TEST_F(Strip, OverlappingBlocksOfARowShowOneChip)
+{
+    strip.setTrack(five());
+    strip.setPlayheadSeconds(0.9);
+    strip.setSpanSeconds(4.0);
+    strip.setEvents({tiny::shot(0, 0.5), tiny::shot(0, 0.55)});
+    paint(strip);
+    const auto first = strip.blockBounds(0), second = strip.blockBounds(1);
+    ASSERT_FALSE(first.isEmpty());
+    ASSERT_FALSE(second.isEmpty());
+    ASSERT_NEAR(first.getY(), second.getY(), 0.01f) << "one row";
+    ASSERT_LT(second.getX() - first.getX(), first.getHeight() * 3.0f) << "the second starts inside the first's chip";
+    const auto topmost = second.getWidth() <= first.getWidth() ? 1 : 0;
+    EXPECT_TRUE(strip.chipShown(topmost));
+    EXPECT_FALSE(strip.chipShown(1 - topmost)) << "covered";
+    EXPECT_FALSE(strip.nowTagShown(1 - topmost)) << "a covered block has no NOW tag either";
+}
+
+TEST_F(Strip, BlocksInDifferentRowsKeepTheirChips)
+{
+    strip.setTrack(five());
+    strip.setPlayheadSeconds(1.0);
+    strip.setSpanSeconds(4.0);
+    strip.setEvents({event(a3t::EventType::setpos, 1, 1.0), tiny::shot(1, 1.0), event(a3t::EventType::setwidth, 1, 1.0)});
+    paint(strip);
+    for (int i = 0; i < 3; ++i)
+        EXPECT_TRUE(strip.chipShown(i)) << i;
+}
+
+// The chip sits on a dark pill of its own, so it reads over the lane's densest peaks (the shot row is in the
+// middle): the pixel just left of the text is darker with the chip than without.
+TEST_F(Strip, TheChipHasADarkBackingOverLoudPeaks)
+{
+    strip.setTrack(five());
+    strip.setPlayheadSeconds(0.2);
+    strip.setSpanSeconds(4.0);
+    const auto probe = [&](std::vector<a3t::Event> events) {
+        strip.setEvents(std::move(events));
+        const auto image = paint(strip);
+        const auto block = strip.blockBounds(0);
+        const auto x = juce::roundToInt(block.getX() + block.getHeight() * 0.3f * 0.5f);
+        return std::pair<float, bool>(brightnessAt(image, x, juce::roundToInt(block.getCentreY())), strip.chipShown(0));
+    };
+    const auto withChip = probe({tiny::shot(1, 0.5)});
+    std::vector<a3t::Event> crowded{tiny::shot(1, 0.5)};
+    for (const auto stem : {0, 2, 3})
+        for (int i = 0; i < 25; ++i)
+            crowded.push_back(tiny::shot(stem, 0.6 + i * 0.05));
+    a3t::sortEvents(crowded);
+    const auto withoutChip = probe(crowded);
+    ASSERT_TRUE(withChip.second);
+    ASSERT_FALSE(withoutChip.second) << "too many in view: no chips";
+    EXPECT_LT(withChip.first + 0.02f, withoutChip.first);
+}
+
 TEST_F(Strip, AClickOnAPosOrWidthMarkerSelectsIt)
 {
     strip.setTrack(five());
