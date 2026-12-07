@@ -82,6 +82,7 @@ TEST(MainWindow, ShowingATrackPutsItInTheStrip)
     ASSERT_NE(loaded.track, nullptr) << loaded.error;
 
     MainWindow window(temp.dir, indexIn(temp));
+    window.tabBar().select(tabs::Tab::edit); // the editor's page (PLAY is the dual view)
     window.showTrack(loaded.track);
     EXPECT_TRUE(window.strip().isVisible());
     EXPECT_EQ(window.strip().rowCount(), 4);
@@ -120,6 +121,7 @@ TEST(MainWindow, ThePlayPageHasTheSphereLeftOfTheStripAndThePanelUnderBoth)
 {
     tiny::TempDir temp;
     MainWindow window(temp.dir, indexIn(temp));
+    window.tabBar().select(tabs::Tab::edit); // the editor's page (PLAY is the dual view)
     window.setSize(1440, 900);
     window.showTrack(trackWith(temp, {}));
     const auto strip = window.strip().getBounds(), panel = window.eventPanel().getBounds(),
@@ -141,6 +143,7 @@ TEST(MainWindow, ThePlayPageHasTheMixerAtItsRight)
 {
     tiny::TempDir temp;
     MainWindow window(temp.dir, indexIn(temp));
+    window.tabBar().select(tabs::Tab::edit); // the editor's page (PLAY is the dual view)
     for (auto size : {juce::Point<int>{1440, 900}, juce::Point<int>{1366, 768}})
     {
         window.setSize(size.x, size.y);
@@ -171,6 +174,7 @@ TEST(MainWindow, TheHotCuePadsAndTheMixerShareThePlayPage)
 {
     tiny::TempDir temp;
     MainWindow window(temp.dir, indexIn(temp));
+    window.tabBar().select(tabs::Tab::edit); // the editor's page (PLAY is the dual view)
     for (auto size : {juce::Point<int>{1440, 900}, juce::Point<int>{1366, 768}})
     {
         window.setSize(size.x, size.y);
@@ -214,15 +218,19 @@ TEST(MainWindow, TheTabsSwitchThePages)
     window.showTrack(trackWith(temp, {}));
     EXPECT_EQ(bar.model().active(), tabs::Tab::play);
     EXPECT_FALSE(window.library().isVisible());
-    for (const juce::Component* c : {(juce::Component*)&window.strip(), (juce::Component*)&window.eventPanel(),
+    for (const juce::Component* c : {(juce::Component*)&window.dualStrip(0), (juce::Component*)&window.dualStrip(1),
                                      (juce::Component*)&window.sphere(), (juce::Component*)&window.transport()})
     {
         EXPECT_TRUE(c->isVisible());
         EXPECT_FALSE(c->getBounds().isEmpty());
     }
+    EXPECT_FALSE(window.strip().isVisible()) << "PLAY is the dual view: the editor's strip and panel are EDIT's";
+    EXPECT_FALSE(window.eventPanel().isVisible());
 
     bar.select(tabs::Tab::edit);
-    EXPECT_TRUE(window.strip().isVisible()) << "PLAY and EDIT > 3D are one page";
+    EXPECT_TRUE(window.strip().isVisible()) << "EDIT > 3D is the editor's page, as it was";
+    EXPECT_TRUE(window.eventPanel().isVisible());
+    EXPECT_FALSE(window.dualStrip(0).isVisible());
     window.showTrack(trackWith(temp, {}));
     EXPECT_EQ(bar.model().active(), tabs::Tab::edit) << "a track shown on the page stays there";
 
@@ -277,6 +285,7 @@ TEST(MainWindow, SelectingAMarkerSelectsTheDocumentEvent)
 {
     tiny::TempDir temp;
     MainWindow window(temp.dir, indexIn(temp));
+    window.tabBar().select(tabs::Tab::edit); // the editor's page (PLAY is the dual view)
     window.showTrack(trackWith(temp, {tiny::shot(1, 2.0)})); // stem 2 at 1.5 s
     ASSERT_NE(window.document(), nullptr);
     EXPECT_FALSE(window.eventPanel().canEdit());
@@ -312,6 +321,7 @@ TEST(MainWindow, TunesWiringSelectsStemFromStrip)
 {
     tiny::TempDir temp;
     MainWindow window(temp.dir, indexIn(temp));
+    window.tabBar().select(tabs::Tab::edit); // the editor's page (PLAY is the dual view)
     window.showTrack(trackWith(temp, {tiny::shot(1, 2.0)})); // stem 2 at 1.5 s
     auto& strip = window.strip();
     auto& panel = window.eventPanel();
@@ -338,6 +348,7 @@ TEST(MainWindow, RecActsOnTheSelectedStem)
 {
     tiny::TempDir temp;
     MainWindow window(temp.dir, indexIn(temp));
+    window.tabBar().select(tabs::Tab::edit); // the editor's page (PLAY is the dual view)
     a3t::Event pos;
     pos.type = a3t::EventType::setpos;
     pos.stem = 0;
@@ -385,6 +396,7 @@ TEST(MainWindow, AClickOnAStemsLaneChoosesThatStem)
 {
     tiny::TempDir temp;
     MainWindow window(temp.dir, indexIn(temp));
+    window.tabBar().select(tabs::Tab::edit); // the editor's page (PLAY is the dual view)
     window.setSize(1440, 900);
     window.showTrack(trackWith(temp, {tiny::shot(1, 2.0)})); // stem 2 at 1.5 s
     auto& strip = window.strip();
@@ -405,6 +417,7 @@ TEST(MainWindow, ThePlayPageHasTheListenTile)
 {
     tiny::TempDir temp;
     MainWindow window(temp.dir, indexIn(temp));
+    window.tabBar().select(tabs::Tab::edit); // the editor's page (PLAY is the dual view)
     window.setSize(1440, 900);
     window.showTrack(trackWith(temp, {}));
     auto& panel = window.eventPanel();

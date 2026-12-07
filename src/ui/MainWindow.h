@@ -27,6 +27,7 @@ struct SettingsPlace
 };
 
 class DeckHeader;
+class DeckOverview;
 class EditorSession;
 class EventDocument;
 class EventPanel;
@@ -37,6 +38,7 @@ class MixerPanel;
 class OriginalOnlyBar;
 class SeparationQueue;
 class ShotKeys;
+class SphereBlobs;
 class SphereView;
 class TabBar;
 class TransportBar;
@@ -120,6 +122,11 @@ public:
     EditorSession& session();
     EventPanel& eventPanel();
     SphereView& sphere();
+    // The dual view (the PLAY tab): the deck's own zoomed strip and whole-track overview, and what is
+    // laid over the sphere there (the eight blobs' deck rings and pairs).
+    WaveformStrip& dualStrip(int deck);
+    DeckOverview& deckOverview(int deck);
+    SphereBlobs& sphereBlobs();
     // The shown track's events being edited; null without a track.
     EventDocument* document();
     DeckHeader& deckHeader(int deck);

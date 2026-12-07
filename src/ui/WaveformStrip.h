@@ -38,6 +38,7 @@ public:
     void setMode(StripMode);
     StripMode mode() const { return stripMode; }
     void setPlayheadSeconds(double);
+    double playheadSeconds() const { return playhead; }
     void setSpanSeconds(double);
     double spanSeconds() const { return span; }
     void zoomBy(float wheelDelta);

@@ -1,6 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Raphael Eismann
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "EventPanel.h"
 #include "ui/DeckEngine.h"
+#include "ui/DeckOverview.h"
+#include "ui/DualView.h"
+#include "ui/SphereBlobs.h"
 #include "ui/DeckHeader.h"
 #include "ui/EditorSession.h"
 #include "ui/HotCuePads.h"
@@ -15,6 +19,7 @@
 #include "TinyA3mkv.h"
 
 #include <EventDocument.h>
+#include <SphereView.h>
 
 #include <gtest/gtest.h>
 
@@ -371,4 +376,267 @@ TEST_F(TwoDecksFlow, ASaveWhileTheDeckDecodesKeepsItsAudio)
     }
     EXPECT_GT(peak, 0.01f) << "the deck plays what it decoded";
     EXPECT_TRUE(loadTrack(file).track != nullptr) << "and the file opens, with the saved event";
+}
+
+// ---- Slice 5: the PLAY page as a dual view ------------------------------------------------------
+
+namespace
+{
+const juce::Point<int> laptopSizes[] = {{1366, 768}, {1440, 900}, {1920, 1080}};
+} // namespace
+
+// PLAY: deck A left, deck B right, the sphere square in the middle with the desk under it; the
+// editor's strip and panel are the EDIT tab's.
+TEST_F(TwoDecksFlow, ThePlayPageIsTheDualView)
+{
+    ASSERT_TRUE(loads(0, four));
+    ASSERT_TRUE(loads(1, two));
+    for (const auto size : laptopSizes)
+    {
+        window->setSize(size.x, size.y);
+        window->tabBar().select(tabs::Tab::browse);
+        window->tabBar().select(tabs::Tab::play);
+        const auto where = juce::String(size.x) + "x" + juce::String(size.y);
+        const auto page = window->getContentComponent()->getLocalBounds();
+
+        EXPECT_FALSE(window->strip().isVisible()) << "the EDIT tab's strip, " << where;
+        EXPECT_FALSE(window->eventPanel().isVisible()) << where;
+        std::vector<juce::Component*> shown{&window->deckHeader(0), &window->deckHeader(1), &window->hotCuePads(0),
+                                            &window->hotCuePads(1), &window->dualStrip(0), &window->dualStrip(1),
+                                            &window->deckOverview(0), &window->deckOverview(1), &window->sphere(),
+                                            &window->sphereBlobs(), &window->mixerPanel()};
+        for (auto* c : shown)
+        {
+            EXPECT_TRUE(c->isVisible()) << where;
+            EXPECT_FALSE(c->getBounds().isEmpty()) << where;
+            EXPECT_TRUE(page.contains(c->getBounds())) << where;
+        }
+        for (auto* a : shown)
+            for (auto* b : shown)
+                if (a != b && b != &window->sphereBlobs() && a != &window->sphereBlobs())
+                    EXPECT_FALSE(a->getBounds().intersects(b->getBounds())) << a->getName() << "/" << b->getName() << " " << where;
+        EXPECT_EQ(window->sphereBlobs().getBounds(), window->sphere().getBounds()) << "the overlay sits on the sphere";
+
+        const auto sphere = window->sphere().getBounds();
+        EXPECT_EQ(sphere.getWidth(), sphere.getHeight()) << "square, " << where;
+        EXPECT_NEAR(sphere.getCentreX(), page.getCentreX(), 2) << "centred, " << where;
+        EXPECT_LE(window->dualStrip(0).getRight(), sphere.getX()) << "A is left of the sphere, " << where;
+        EXPECT_GE(window->dualStrip(1).getX(), sphere.getRight()) << "B is right of it, " << where;
+        EXPECT_GE(window->mixerPanel().getY(), sphere.getBottom()) << "the desk under the sphere, " << where;
+        EXPECT_NEAR(window->mixerPanel().getBounds().getCentreX(), sphere.getCentreX(), 2);
+        EXPECT_LE(window->deckHeader(0).getRight(), sphere.getX());
+        EXPECT_GE(window->deckHeader(1).getX(), sphere.getRight());
+        EXPECT_LE(window->deckHeader(0).getBottom(), window->hotCuePads(0).getY());
+        EXPECT_LE(window->hotCuePads(0).getBottom(), window->dualStrip(0).getY());
+        EXPECT_LE(window->dualStrip(0).getBottom(), window->deckOverview(0).getY());
+        EXPECT_GE(window->dualStrip(0).getHeight(), page.getHeight() / 3) << "a strip stays readable, " << where;
+        EXPECT_GE(window->mixerPanel().getHeight(), page.getHeight() / 3) << where;
+        for (int deck = 0; deck < DeckEngine::decks; ++deck)
+        {
+            const auto& pads = window->hotCuePads(deck);
+            for (int pad = 0; pad < HotCues::pads; ++pad)
+                EXPECT_GE(pads.padArea(pad).getWidth(), 20) << "pad " << pad << " " << where;
+        }
+
+        const auto& desk = window->mixerPanel();
+        for (auto* a : desk.getChildren())
+        {
+            if (!a->isVisible())
+                continue;
+            EXPECT_FALSE(a->getBounds().isEmpty()) << a->getName() << " " << where;
+            EXPECT_TRUE(desk.getLocalBounds().contains(a->getBounds())) << a->getName() << " " << where;
+            for (auto* b : desk.getChildren())
+                if (a != b && b->isVisible())
+                    EXPECT_FALSE(a->getBounds().intersects(b->getBounds())) << a->getName() << "/" << b->getName() << " " << where;
+        }
+    }
+}
+
+TEST_F(TwoDecksFlow, TheEditTabIsThePageAsItWas)
+{
+    ASSERT_TRUE(loads(0, four));
+    window->setSize(1440, 900);
+    window->tabBar().select(tabs::Tab::edit);
+    EXPECT_TRUE(window->strip().isVisible());
+    EXPECT_TRUE(window->eventPanel().isVisible());
+    EXPECT_TRUE(window->sphere().isVisible());
+    EXPECT_FALSE(window->dualStrip(0).isVisible());
+    EXPECT_FALSE(window->dualStrip(1).isVisible());
+    EXPECT_FALSE(window->deckOverview(0).isVisible());
+    EXPECT_FALSE(window->sphereBlobs().isVisible());
+    EXPECT_LE(window->sphere().getRight(), window->strip().getX()) << "the sphere left of the strip";
+    EXPECT_GE(window->eventPanel().getY(), window->strip().getBottom());
+    EXPECT_TRUE(window->mixerPanel().isVisible()) << "the desk stays at the right";
+    EXPECT_GE(window->mixerPanel().getX(), window->strip().getRight());
+
+    window->tabBar().select(tabs::Tab::play);
+    EXPECT_TRUE(window->dualStrip(0).isVisible()) << "back on PLAY the dual view returns";
+    EXPECT_FALSE(window->eventPanel().isVisible());
+}
+
+TEST_F(TwoDecksFlow, EachDecksStripAndOverviewShowItsOwnTrackAndPlayhead)
+{
+    ASSERT_TRUE(loads(0, four));
+    ASSERT_TRUE(loads(1, two));
+    player(0).setPosition(3.0);
+    player(1).setPosition(1.0);
+    window->refreshTransport();
+    EXPECT_EQ(window->dualStrip(0).rowCount(), 4);
+    EXPECT_EQ(window->dualStrip(1).rowCount(), 2);
+    EXPECT_NEAR(window->deckOverview(0).lengthSeconds(), 6.0, 0.05);
+    EXPECT_NEAR(window->dualStrip(0).playheadSeconds(), 3.0, 0.05);
+    EXPECT_NEAR(window->dualStrip(1).playheadSeconds(), 1.0, 0.05);
+    EXPECT_NEAR(window->deckOverview(0).playheadSeconds(), 3.0, 0.05);
+    EXPECT_NEAR(window->deckOverview(1).playheadSeconds(), 1.0, 0.05);
+}
+
+TEST_F(TwoDecksFlow, AnEditShowsInThatDecksStripOnly)
+{
+    ASSERT_TRUE(loads(0, four));
+    ASSERT_TRUE(loads(1, two));
+    window->selectDeck(0);
+    ASSERT_TRUE(window->document()->insertEvent(setpos(0, 0.0, 120.0)).ok());
+    window->eventPanel().onEdited(); // as the panel reports an edit
+    EXPECT_EQ(window->dualStrip(0).shownEvents().size(), 1u);
+    EXPECT_TRUE(window->dualStrip(1).shownEvents().empty());
+}
+
+// A click in the other deck's strip selects that deck and seeks it; nothing else moves.
+TEST_F(TwoDecksFlow, AClickInAStripSeeksThatDeckAndSelectsIt)
+{
+    ASSERT_TRUE(loads(0, four));
+    ASSERT_TRUE(loads(1, two));
+    window->selectDeck(0);
+    player(0).play();
+    blocks(4);
+    const auto seeksA = player(0).seeks();
+    const auto playingB = player(1).isPlaying();
+    window->dualStrip(1).onSeek(2.5);
+    EXPECT_EQ(session().transport().selected(), 1);
+    EXPECT_NEAR(player(1).getPosition(), 2.5, 0.02);
+    EXPECT_EQ(player(1).isPlaying(), playingB) << "a seek is not a start";
+    EXPECT_TRUE(player(0).isPlaying());
+    EXPECT_EQ(player(0).seeks(), seeksA) << "A was not moved";
+
+    window->deckOverview(0).onSeek(1.5);
+    EXPECT_EQ(session().transport().selected(), 0);
+    EXPECT_NEAR(player(0).getPosition(), 1.5, 0.02);
+}
+
+// Eight blobs for a deck of four stems beside a deck of four; the position of each is its deck's
+// events at that deck's own playhead.
+TEST_F(TwoDecksFlow, TheSphereShowsBothDecksStemsAtTheirOwnPlayheads)
+{
+    tiny::Spec a;
+    a.title = "A";
+    a.seconds = 12.0;
+    a.events = {setpos(0, 0.0, 90.0), setpos(0, 8.0, -90.0)};
+    tiny::Spec b;
+    b.title = "B";
+    b.seconds = 12.0;
+    b.events = {setpos(1, 0.0, 45.0)};
+    const auto fileA = tiny::write(music, "blobs-a", a), fileB = tiny::write(music, "blobs-b", b);
+    ASSERT_TRUE(loads(0, fileA));
+    ASSERT_TRUE(loads(1, fileB));
+    window->tabBar().select(tabs::Tab::play);
+    player(0).setPosition(1.0); // 120 BPM, first beat at 0.5 s: beat 1: A's stem 0 is at 90
+    player(1).setPosition(1.0);
+    window->refreshTransport();
+    const auto& blobs = window->sphereBlobs();
+    ASSERT_EQ(blobs.blobCount(), 8);
+    EXPECT_FLOAT_EQ(blobs.blob(0).direction.azimuth, 90.0f);
+    EXPECT_EQ(blobs.blob(4).deck, 1);
+    EXPECT_FLOAT_EQ(blobs.blob(5).direction.azimuth, 45.0f) << "B's stem 1";
+    EXPECT_FLOAT_EQ(blobs.blob(4).direction.azimuth, 0.0f);
+
+    player(0).setPosition(10.0); // past A's second event, B stays
+    window->refreshTransport();
+    EXPECT_FLOAT_EQ(blobs.blob(0).direction.azimuth, -90.0f);
+    EXPECT_FLOAT_EQ(blobs.blob(5).direction.azimuth, 45.0f);
+    EXPECT_EQ(blobs.selectedBlob(), window->eventPanel().selectedStem() + 4 * session().transport().selected());
+}
+
+TEST_F(TwoDecksFlow, TheSphereOfTheDualViewDoesNotRecord)
+{
+    ASSERT_TRUE(loads(0, four));
+    window->tabBar().select(tabs::Tab::edit);
+    window->eventPanel().pressRec();
+    EXPECT_TRUE(window->sphere().recArmed());
+    window->tabBar().select(tabs::Tab::play);
+    EXPECT_FALSE(window->sphere().recArmed()) << "no stray press in the middle records a stem";
+    window->tabBar().select(tabs::Tab::edit);
+    EXPECT_TRUE(window->sphere().recArmed()) << "and the EDIT tab is armed as it was left";
+}
+
+// Pictures of the dual view at the laptop's sizes (and the EDIT tab for comparison) when
+// A3TUNES_TEST_PICTURES names a folder; A3TUNES_TEST_SET_A / _B take copies of two real sets.
+TEST_F(TwoDecksFlow, DualViewPicturesWhenAsked)
+{
+    const auto folder = juce::SystemStats::getEnvironmentVariable("A3TUNES_TEST_PICTURES", {});
+    if (folder.isEmpty())
+        GTEST_SKIP() << "A3TUNES_TEST_PICTURES is not set";
+    const auto setA = juce::SystemStats::getEnvironmentVariable("A3TUNES_TEST_SET_A", four.getFullPathName());
+    const auto setB = juce::SystemStats::getEnvironmentVariable("A3TUNES_TEST_SET_B", two.getFullPathName());
+    window->setSize(1440, 900);
+    window->openFileInto(0, juce::File(setA));
+    ASSERT_TRUE(uitest::pumpUntil([&] { return session().trackOf(0) != nullptr && !session().loading() && player(0).isReady(); }, 120000));
+    window->openFileInto(1, juce::File(setB));
+    ASSERT_TRUE(uitest::pumpUntil([&] { return session().trackOf(1) != nullptr && !session().loading() && player(1).isReady(); }, 120000));
+    // The two decks' stems spread over the sphere, so the picture shows eight blobs and not one.
+    const double azimuths[2][4] = {{50.0, 130.0, -50.0, -130.0}, {20.0, 160.0, -20.0, -160.0}};
+    const double elevations[2][4] = {{10.0, 30.0, 10.0, 30.0}, {50.0, 10.0, 50.0, 10.0}};
+    for (int deck = 0; deck < DeckEngine::decks; ++deck)
+    {
+        window->selectDeck(deck);
+        for (int stem = 0; stem < 4; ++stem)
+        {
+            auto e = setpos(stem, 0.0, azimuths[deck][stem]);
+            e.elevation = elevations[deck][stem];
+            ASSERT_TRUE(window->document()->insertEvent(e).ok());
+        }
+    }
+    window->selectDeck(0);
+    player(0).setPosition(60.0);
+    player(1).setPosition(75.0);
+    for (int pad = 0; pad < 3; ++pad)
+    {
+        player(0).setPosition(56.0 + 4.0 * pad);
+        window->hotCuePads(0).pressPad(pad);
+    }
+    player(1).setPosition(70.0);
+    window->hotCuePads(1).pressPad(0);
+    player(0).pause();
+    player(0).setPosition(60.0);
+    player(1).pause();
+    player(1).setPosition(75.0);
+    player(0).play();
+    player(1).play();
+
+    const auto picture = [&](const juce::String& name) {
+        auto* content = window->getContentComponent();
+        const auto image = content->createComponentSnapshot(content->getLocalBounds());
+        const auto out = juce::File(folder).getChildFile(name);
+        out.deleteFile();
+        juce::FileOutputStream stream(out);
+        ASSERT_TRUE(stream.openedOk());
+        EXPECT_TRUE(juce::PNGImageFormat().writeImageToStream(image, stream));
+    };
+    window->tabBar().select(tabs::Tab::play);
+    for (const auto size : laptopSizes)
+    {
+        window->setSize(size.x, size.y);
+        for (int tick = 0; tick < 10; ++tick)
+        {
+            blocks(blocksPerSecond / 10);
+            uitest::pumpFor(35);
+        }
+        window->refreshTransport();
+        picture("dual-view-" + juce::String(size.x) + "x" + juce::String(size.y) + ".png");
+    }
+    window->tabBar().select(tabs::Tab::edit);
+    window->setSize(1440, 900);
+    window->refreshTransport();
+    picture("edit-tab-1440x900.png");
+    player(0).pause();
+    player(1).pause();
 }

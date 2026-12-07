@@ -27,6 +27,9 @@
 #include "TabBar.h"
 #include "TransportBar.h"
 #include "WaveformStrip.h"
+#include "DeckOverview.h"
+#include "DualView.h"
+#include "SphereBlobs.h"
 
 #include <SeparationServer.h>
 
@@ -47,9 +50,9 @@ constexpr float sphereWidthShare = 0.3f;   // of the page at most; else as wide 
 constexpr float lineHeightPerFont = 1.7f;  // of the default font's height
 const char* const deckAnalysisCacheName = "deck-analysis-cache.xml"; // the decks' grids and sections
 constexpr float tabLines = 2.1f;           // the tab row, in line heights
-constexpr float deckHeaderLines = 2.0f;    // the decks' headers across the top of PLAY, in line heights
-constexpr float hotCuePadLines = 1.7f;     // the decks' hot cue pads under the headers, in line heights
-constexpr float pageGapLines = 0.3f;       // between the sphere, the strip and the panel
+using dualview::deckHeaderLines; // the decks' headers across the top of PLAY, in line heights
+using dualview::hotCuePadLines;  // the decks' hot cue pads under the headers, in line heights
+using dualview::pageGapLines;    // between the sphere, the strip and the panel
 constexpr float transportLines = 2.2f;     // in line heights
 constexpr float shotKeyLines = 1.8f;       // the shot keys' row, in line heights
 constexpr float originalOnlyLines = 1.4f;  // the original-only bar, in line heights
@@ -108,6 +111,11 @@ public:
         addAndMakeVisible(strip);
         addAndMakeVisible(panel);
         addAndMakeVisible(sphere);
+        addChildComponent(sphereBlobs);
+        for (auto& dualStrip : dualStrips)
+            addChildComponent(dualStrip);
+        for (auto& overview : overviews)
+            addChildComponent(overview);
         addAndMakeVisible(mixer);
         addAndMakeVisible(library);
         addAndMakeVisible(status);
@@ -463,13 +471,19 @@ public:
         return true;
     }
 
-    // The deck's pads, and for the shown deck the strip's cue flags and lines.
+    // The deck's pads, and the cue flags and lines of its strips: the shown deck's editing strip and
+    // the dual view's strip and overview of the deck.
     void showHotCues(int deck)
     {
         const auto track = session.trackOf(deck);
         padRows[(size_t)deck]->show(hotCues[(size_t)deck], track != nullptr && !track->originalOnly());
-        if (deck == session.transport().selected() && track != nullptr)
-            strip.setCues(hotCues[(size_t)deck].mergedInto(track->open.data.cues));
+        if (track == nullptr)
+            return;
+        const auto cues = hotCues[(size_t)deck].mergedInto(track->open.data.cues);
+        if (deck == session.transport().selected())
+            strip.setCues(cues);
+        dualStrips[(size_t)deck].setCues(cues);
+        overviews[(size_t)deck].setCues(cues);
     }
 
     void showHeaders()
@@ -521,9 +535,12 @@ public:
         refreshEditor();
     }
 
-    // The sphere at the playhead and the selection, after any change of either.
+    // The sphere at the playhead and the selection, after any change of either; on the PLAY tab the dual
+    // view's strips, overviews and blobs.
     void refreshEditor()
     {
+        if (dualPage())
+            return refreshDual();
         if (document == nullptr)
             return;
         const auto beat = playheadBeat.value_or(std::numeric_limits<double>::lowest());
@@ -533,17 +550,105 @@ public:
         panel.setShownWidth(a3t::poseAt(document->events(), stem, beat, {}).width);
         sphere.setSelectedStem(stem);
         strip.setSelectedStem(stem);
+        sphere.setTrails(trailsOfSelection(stem));
+    }
+
+    // One path per stem, the selected event's on the editor's stem.
+    std::vector<std::vector<SphereView::Direction>> trailsOfSelection(int stem) const
+    {
         std::vector<std::vector<SphereView::Direction>> trails((size_t)std::max(stemCount, stem + 1));
         const auto index = document->selected();
-        if (index >= 0)
+        if (index < 0)
+            return trails;
+        // The panel keeps the selected event on its stem, so the path is the stem's.
+        const auto& event = document->events()[(size_t)index];
+        if (event.stem == stem)
+            for (const auto& point : trailOf(event))
+                trails[(size_t)stem].push_back({point.azimuth, point.elevation});
+        return trails;
+    }
+
+    // ---- the dual view (the PLAY tab) -------------------------------------------------------------
+
+    bool dualPage() const { return tabBar.model().active() == tabs::Tab::play; }
+
+    // The events a deck shows: its own document (the shown deck's, or the one parked while the other
+    // is shown), the file's as they were read when it has none; null without a track.
+    const std::vector<a3t::Event>* eventsOf(int deck) const
+    {
+        const auto* shown = deck == session.transport().selected() ? document.get() : parked[(size_t)deck].document.get();
+        if (shown != nullptr)
+            return &shown->events();
+        const auto track = session.trackOf(deck);
+        return track != nullptr ? &track->events : nullptr;
+    }
+
+    void refreshDual()
+    {
+        const auto selectedDeck = session.transport().selected();
+        std::array<dualview::DeckInput, DeckEngine::decks> inputs;
+        for (int d = 0; d < DeckEngine::decks; ++d)
         {
-            // The panel keeps the selected event on its stem, so the path is the stem's.
-            const auto& event = document->events()[(size_t)index];
-            if (event.stem == stem)
-                for (const auto& point : trailOf(event))
-                    trails[(size_t)stem].push_back({point.azimuth, point.elevation});
+            const auto track = session.trackOf(d);
+            auto& dualStrip = dualStrips[(size_t)d];
+            if (shownTrack[(size_t)d] != track)
+            {
+                shownTrack[(size_t)d] = track;
+                dualStrip.setTrack(track);
+                overviews[(size_t)d].setTrack(track);
+                showHotCues(d);
+            }
+            dualStrip.setMode(session.mode());
+            const auto seconds = session.decks().deck(d).player().getPosition();
+            dualStrip.setPlayheadSeconds(seconds);
+            overviews[(size_t)d].setPlayheadSeconds(seconds);
+            const auto* events = eventsOf(d);
+            if (events != nullptr && dualStrip.shownEvents() != *events)
+                dualStrip.setEvents(*events);
+            const auto isSelected = d == selectedDeck;
+            const auto wantedEvent = isSelected && document != nullptr ? document->selected() : -1;
+            if (dualStrip.selectedEvent() != wantedEvent)
+                dualStrip.setSelectedEvent(wantedEvent);
+            dualStrip.setSelectedStem(isSelected ? panel.selectedStem() : -1);
+            if (track == nullptr)
+                continue;
+            inputs[(size_t)d] = {events, track->stemCount(), secondsToBeat(track->open.data, seconds)};
         }
-        sphere.setTrails(std::move(trails));
+        sphereBlobs.setBlobs(dualview::blobsFor(inputs));
+        sphereBlobs.setSelected(selectedDeck, panel.selectedStem());
+        showSelectedTrail();
+    }
+
+    // The selected event's path, whichever deck it is on, as the editor draws it.
+    void showSelectedTrail()
+    {
+        std::vector<SphereView::Direction> trail;
+        if (document != nullptr && document->selected() >= 0)
+            for (const auto& point : trailOf(document->events()[(size_t)document->selected()]))
+                trail.push_back({point.azimuth, point.elevation});
+        sphere.setTrail(std::move(trail));
+    }
+
+    // The tab's page changed: the sphere is the editor's (its tabs, REC) or the dual view's (top view
+    // only, no REC press), and what each page shows is brought up to date.
+    void showSphereFor(bool dual)
+    {
+        if (dual)
+        {
+            editorView = sphere.view();
+            sphere.setView(SphereView::View::top);
+            sphere.setDirections({});
+            sphere.setTrails({});
+            sphere.setSelectedStem(-1);
+            sphere.setRecArmed(false);
+        }
+        else
+        {
+            sphere.setTrail({});
+            sphere.setView(editorView);
+            sphere.setRecArmed(panel.recArmed());
+        }
+        sphere.setTabsShown(!dual);
     }
 
     // An empty text clears a file's problem; a device problem stays, as the device stays unusable,
@@ -684,14 +789,29 @@ public:
     void showPage()
     {
         const auto play = tabBar.model().page() == tabs::Page::playEdit;
-        for (auto* c : std::initializer_list<juce::Component*>{&transport, &shots, &strip, &sphere, &panel, &mixer})
+        const auto dual = play && dualPage();
+        const auto edit = play && !dual;
+        for (auto* c : std::initializer_list<juce::Component*>{&transport, &shots, &sphere, &mixer})
             c->setVisible(play);
-        for (auto* header : headers)
-            header->setVisible(play);
-        for (auto* row : padRows)
-            row->setVisible(play);
+        for (auto* c : std::initializer_list<juce::Component*>{&strip, &panel})
+            c->setVisible(edit);
+        sphereBlobs.setVisible(dual);
+        for (int d = 0; d < DeckEngine::decks; ++d)
+        {
+            dualStrips[(size_t)d].setVisible(dual);
+            overviews[(size_t)d].setVisible(dual);
+            headers[(size_t)d]->setVisible(play);
+            padRows[(size_t)d]->setVisible(play);
+        }
         library.setVisible(!play);
+        for (auto* header : headers)
+            header->setStacked(dual); // under half the page wide in the dual view
+        if (play && dual != sphereIsDual)
+            showSphereFor(dual);
+        sphereIsDual = dual;
         resized();
+        if (play)
+            refreshEditor();
     }
 
     void resized() override
@@ -706,6 +826,18 @@ public:
         status.setBounds(statusArea);
         library.setBounds(area);
 
+        layoutEditPage(area, line);
+        if (dualPage())
+            layoutDualPage(area, line);
+        placeListenKeys();
+    }
+
+    // The EDIT tab's page: headers and pads across the top, the transport and the shot keys, the sphere
+    // left of the strip with the panel under both and the desk at the right. Also done for the PLAY tab
+    // (it sets the bounds the strip and the panel keep while hidden); layoutDualPage then moves the
+    // shared parts.
+    void layoutEditPage(juce::Rectangle<int> area, int line)
+    {
         auto heads = area.removeFromTop(juce::roundToInt((float)line * deckHeaderLines));
         const auto headWidth = heads.getWidth() / DeckEngine::decks;
         for (auto* header : headers)
@@ -722,16 +854,34 @@ public:
             std::min(lanes.getHeight(), juce::roundToInt((float)lanes.getWidth() * sphereWidthShare))));
         strip.setBounds(lanes.withTrimmedLeft(gap));
         panel.setBounds(area.withTrimmedTop(gap));
-        placeListenKeys();
+    }
+
+    // The PLAY tab's page: the transport and the shot keys across the top, under them dualview::layoutFor.
+    void layoutDualPage(juce::Rectangle<int> area, int line)
+    {
+        transport.setBounds(area.removeFromTop(juce::roundToInt((float)line * transportLines)));
+        shots.setBounds(area.removeFromTop(juce::roundToInt((float)line * shotKeyLines)));
+        const auto layout = dualview::layoutFor(area, line);
+        for (int d = 0; d < DeckEngine::decks; ++d)
+        {
+            headers[(size_t)d]->setBounds(layout.header[d]);
+            padRows[(size_t)d]->setBounds(layout.pads[d]);
+            dualStrips[(size_t)d].setBounds(layout.strip[d]);
+            overviews[(size_t)d].setBounds(layout.overview[d]);
+        }
+        sphere.setBounds(layout.sphere);
+        sphereBlobs.setBounds(layout.sphere);
+        mixer.setBounds(layout.mixer);
     }
 
     // LISTEN: in the editor's tile when it lays out in tiles (the mockup), else in the transport.
     void placeListenKeys()
     {
         auto& keys = transport.listenKeys();
-        if (panel.tiled() && keys.getParentComponent() != &panel)
+        const auto inPanel = !dualPage() && panel.tiled(); // the panel is the EDIT tab's: hidden on PLAY
+        if (inPanel && keys.getParentComponent() != &panel)
             panel.setHostTile("LISTEN", &keys);
-        else if (!panel.tiled() && keys.getParentComponent() != &transport)
+        else if (!inPanel && keys.getParentComponent() != &transport)
         {
             panel.setHostTile({}, nullptr);
             transport.keepListenKeys();
@@ -965,6 +1115,9 @@ public:
     SaveBase saveBase;
     int stemCount = 0;
     std::array<ParkedEditor, DeckEngine::decks> parked;
+    std::array<std::shared_ptr<const LoadedTrack>, DeckEngine::decks> shownTrack; // what the dual view's strips hold
+    bool sphereIsDual = false;                             // the sphere is set up as the dual view's
+    SphereView::View editorView = SphereView::View::top;   // the editor's view, kept while the dual view takes the sphere
     DeckHeader deckA{"A"}, deckB{"B"};
     std::array<DeckHeader*, DeckEngine::decks> headers{&deckA, &deckB};
     HotCuePads padsA{"A"}, padsB{"B"};
@@ -974,6 +1127,9 @@ public:
     const EditorStyle editorStyle = editorStyleFromPalette(); // before the widgets that read it
     EventPanel panel{editorStyle};
     SphereView sphere{editorStyle};
+    SphereBlobs sphereBlobs{sphere};
+    std::array<WaveformStrip, DeckEngine::decks> dualStrips; // the dual view's own, one a deck
+    std::array<DeckOverview, DeckEngine::decks> overviews;
     LibraryList library;
     OriginalOnlyBar originalOnly;
     // After the bar: it goes first, so a job's last report never reaches a bar that is gone.
@@ -1022,7 +1178,8 @@ private:
         tabBar.onEffect = [this](tabs::Effect effect) {
             if (effect == tabs::Effect::openMenu)
                 return openSettings();
-            if (effect == tabs::Effect::showPage)
+            // PLAY and EDIT are one page to the tab model, two layouts to the window: the lit key moving is enough.
+            if (effect == tabs::Effect::showPage || effect == tabs::Effect::mark)
                 showPage();
         };
         library.onOpen = [this](const juce::File& file) { openFile(file); };
@@ -1071,6 +1228,7 @@ private:
             session.transport().seekFrames((juce::int64)(seconds * editorSampleRate));
             refreshTransport();
         };
+        wireDualView();
         session.onProgress = [this](const juce::String& text) { showStatus(text); };
         // A mode switch reloads the deck, which takes its own events with the set: the edited ones go again.
         session.onDeckReloaded = [this](int deck) {
@@ -1171,6 +1329,33 @@ private:
         else
             rec->release();
         afterRec();
+    }
+
+    // The dual view's strips and overviews: a press chooses the deck it is on, as its header does.
+    void wireDualView()
+    {
+        for (int d = 0; d < DeckEngine::decks; ++d)
+        {
+            const auto seekDeck = [this, d](double seconds) {
+                selectDeck(d);
+                DeckTransport::seekPlayerToSeconds(session.decks().deck(d).player(), seconds);
+                refreshTransport();
+            };
+            dualStrips[(size_t)d].onSeek = seekDeck;
+            overviews[(size_t)d].onSeek = seekDeck;
+            dualStrips[(size_t)d].onSelectStem = [this, d](int stem) {
+                selectDeck(d);
+                panel.chooseStem(stem);
+            };
+            dualStrips[(size_t)d].onSelectEvent = [this, d](int index) {
+                selectDeck(d);
+                if (document == nullptr)
+                    return;
+                document->select(index);
+                panel.refresh();
+                refreshEditor();
+            };
+        }
     }
 
     void afterRec()
@@ -1459,6 +1644,21 @@ EventPanel& MainWindow::eventPanel()
 SphereView& MainWindow::sphere()
 {
     return content->sphere;
+}
+
+SphereBlobs& MainWindow::sphereBlobs()
+{
+    return content->sphereBlobs;
+}
+
+WaveformStrip& MainWindow::dualStrip(int deck)
+{
+    return content->dualStrips[(size_t)deck];
+}
+
+DeckOverview& MainWindow::deckOverview(int deck)
+{
+    return content->overviews[(size_t)deck];
 }
 
 EventDocument* MainWindow::document()
