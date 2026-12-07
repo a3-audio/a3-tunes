@@ -1167,6 +1167,7 @@ private:
             return beat.value_or(std::numeric_limits<double>::quiet_NaN());
         };
         host.recArmed = [this] { return panel.recArmed(); };
+        host.editing = [this] { return tabBar.model().page() == tabs::Page::playEdit && !dualPage(); };
         host.typing = [] {
             return dynamic_cast<juce::TextEditor*>(juce::Component::getCurrentlyFocusedComponent()) != nullptr;
         };

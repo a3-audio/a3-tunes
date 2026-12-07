@@ -29,7 +29,9 @@ class EventDocument;
 // through a3-analysis' ShotRecorder): while playing, a press that starts or arms a shot becomes an
 // event where it will start (the next bar's first beat; SHIFT: the beat now, snapped by QUANTIZE);
 // while paused it only places one at the playhead (the nearest beat with QUANTIZE) and plays
-// nothing. One press is one undo step of the document. Refused: SLOT TAKEN, LIST FULL, NO GRID, as
+// nothing. In the editor (Host::editing) a paused deck places so without REC too: the editor is
+// where events are set, so a press there never just arms a shot nobody hears. A placed event is
+// selected, as the deck selects it. One press is one undo step of the document. Refused: SLOT TAKEN, LIST FULL, NO GRID, as
 // the deck's strip says it (NO GRID also after a press on a track without a grid, whose REC is
 // dark). Keys are not taken while a text field has the keyboard, and a key held
 // down presses once (the keyboard's repeat is not a press).
@@ -45,6 +47,7 @@ public:
         std::function<bool()> playing;
         std::function<double()> beatNow;          // the playhead's beat; not finite without a grid
         std::function<bool()> recArmed;           // 3D REC
+        std::function<bool()> editing;            // the editor is shown: a standing deck places without REC
         std::function<bool()> typing;             // a text field has the keyboard
     };
 

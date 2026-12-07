@@ -97,7 +97,7 @@ int ShotKeys::stemNow() const
     return stem >= 0 && stem < DeckMotion::stems ? stem : -1;
 }
 
-// As the deck: a press goes into the shot engine; with 3D REC, a paused deck only places it, a
+// As the deck: a press goes into the shot engine; with 3D REC (or in the editor), a paused deck only places it, a
 // playing one records the press that starts or arms a shot (one that stops the running shape or
 // takes back an armed press would restart the stem or hit the taken slot) and that the queue took.
 ShotKeys::Outcome ShotKeys::press(motionlite::Shape shape, bool shift)
@@ -106,7 +106,9 @@ ShotKeys::Outcome ShotKeys::press(motionlite::Shape shape, bool shift)
     const auto stem = stemNow();
     if (motion == nullptr || stem < 0)
         return Outcome::ignored;
-    const bool rec = host.recArmed && host.recArmed() && host.document && host.document() != nullptr;
+    const bool hasDocument = host.document && host.document() != nullptr;
+    const bool rec = host.recArmed && host.recArmed() && hasDocument;
+    const bool editing = host.editing && host.editing() && hasDocument;
     const bool playing = host.playing && host.playing();
     const auto beat = host.beatNow ? host.beatNow() : shotrecorder::noBeat;
     const auto seed = (std::uint64_t)juce::Random::getSystemRandom().nextInt64();
@@ -114,7 +116,7 @@ ShotKeys::Outcome ShotKeys::press(motionlite::Shape shape, bool shift)
     const auto reversed = motion->reversed(stem);
     const auto speed = motion->speed(stem);
 
-    if (rec && !playing)
+    if ((rec || editing) && !playing)
         return record(shotrecorder::eventAtPlayhead(stem, shape, beat, lengthBars, reversed, seed, quantize(), speed),
                       Outcome::placed);
 
@@ -145,6 +147,8 @@ ShotKeys::Outcome ShotKeys::record(const std::optional<stemevents::Event>& event
         return refuse(Outcome::listFull, "LIST FULL");
     if (!placed.ok())
         return refuse(Outcome::ignored, juce::String(placed.error));
+    if (done == Outcome::placed)
+        document->select(placed.index);
     noteLabel.setText({}, juce::dontSendNotification);
     if (onRecorded)
         onRecorded();

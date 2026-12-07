@@ -191,7 +191,8 @@ if(A3TUNES_GUI)
         tests/ui/TabBarTest.cpp tests/ui/DeckLinkTest.cpp tests/ui/DeckSetsTest.cpp tests/ui/DeckEngineTest.cpp tests/ui/DeckTransportTest.cpp tests/ui/DeckEditorTest.cpp
         tests/ui/DeckHeaderTest.cpp tests/ui/TwoDecksFlowTest.cpp
         tests/ui/HotCuesTest.cpp tests/ui/HotCuePadsTest.cpp tests/ui/HotCuesFlowTest.cpp
-        tests/ui/MixerTest.cpp tests/ui/MixerPanelTest.cpp tests/ui/DualViewTest.cpp tests/ui/SphereBlobsTest.cpp tests/ui/DeckOverviewTest.cpp)
+        tests/ui/MixerTest.cpp tests/ui/MixerPanelTest.cpp tests/ui/DualViewTest.cpp tests/ui/SphereBlobsTest.cpp tests/ui/DeckOverviewTest.cpp
+        tests/ui/EditorEventsTest.cpp)
     # PrivateJackServer.h (a private jackd for the JACK client's tests) from a3-library's tests, last,
     # so none of its other headers stands in for one of ours.
     target_include_directories(a3tunes-gui-tests PRIVATE tests/ui tests)
