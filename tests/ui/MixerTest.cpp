@@ -294,8 +294,87 @@ TEST_F(MixerTest, MetersReadThePlayingChannelOnly)
     EXPECT_GT(a.post, 0.1f);
     EXPECT_EQ(b.pre, 0.0f);
     EXPECT_EQ(b.post, 0.0f);
-    EXPECT_GT(mixer.takeMainLevel(), 0.1f);
-    EXPECT_EQ(mixer.takeMainLevel(), 0.0f) << "a take resets the peak";
+    EXPECT_GT(mixer.takeOutputLevel(Mixer::Output::main).peak, 0.1f);
+    EXPECT_EQ(mixer.takeOutputLevel(Mixer::Output::main).peak, 0.0f) << "a take resets the peak";
+}
+
+// PHONES is the level of the headphone pair (the phones' Main on the device's first pair), after MAIN:
+// MAIN sets the mix, PHONES what reaches the ears. The Booth takes the sum before MAIN and is not touched.
+TEST_F(MixerTest, PhonesIsTheHeadphonePairsLevelAfterMain)
+{
+    EXPECT_EQ(mixer.phones.load(), 1.0f) << "unity at start, as MAIN and BOOTH";
+    const auto a = noise(2, 20), b = noise(2, 21);
+    const auto unity = mixPairs(mixer, a, b);
+
+    Mixer quieter;
+    quieter.prepare(rate, block);
+    quieter.phones.store(0.5f);
+    quieter.main.store(0.8f);
+    const auto run = mixPairs(quieter, a, b);
+    const auto expectedDb = 20.0 * std::log10(a3::laws::stageGain(0.5) * a3::laws::stageGain(0.8));
+    for (int side = 0; side < 2; ++side)
+    {
+        const auto db = 10.0 * std::log10(energy(run.main[(size_t)side], block * 8) / energy(unity.main[(size_t)side], block * 8));
+        EXPECT_NEAR(db, expectedDb, 0.05) << "PHONES and MAIN in series on the phones' pair";
+        EXPECT_EQ(run.booth[(size_t)side], unity.booth[(size_t)side]) << "the Booth hears neither";
+    }
+
+    Mixer silent;
+    silent.prepare(rate, block);
+    silent.phones.store(0.0f);
+    const auto none = mixPairs(silent, a, b);
+    for (int side = 0; side < 2; ++side)
+    {
+        for (int i = block * 8; i < frames; ++i) // after the 10 ms fade
+            ASSERT_EQ(none.main[(size_t)side][(size_t)i], 0.0f) << "PHONES 0 is silence";
+        EXPECT_GT(energy(none.booth[(size_t)side]), 1e-3) << "the Booth plays on";
+    }
+}
+
+// Each header meter reads its own path's output: MAIN after MAIN (before PHONES), PHONES the pair the
+// phones get, BOOTH the Booth pair; peak since the last take, RMS now (a3::Meters).
+TEST_F(MixerTest, OutputMetersReadTheirOwnPath)
+{
+    using Output = Mixer::Output;
+    mixer.phones.store(0.0f);
+    mixPairs(mixer, noise(2, 22), noise(2, 23), true);
+    for (auto output : {Output::main, Output::booth, Output::phones})
+        mixer.takeOutputLevel(output); // past PHONES' 10 ms glide down and the Booth's last block
+    mixPairs(mixer, noise(2, 22), noise(2, 23), false);
+    const auto main = mixer.takeOutputLevel(Output::main);
+    EXPECT_GT(main.peak, 0.1f);
+    EXPECT_GT(main.rms, 0.05f);
+    EXPECT_LE(main.rms, main.peak);
+    const auto phones = mixer.takeOutputLevel(Output::phones);
+    EXPECT_LT(phones.peak, 1e-3f) << "PHONES 0: its meter falls, MAIN's does not";
+    EXPECT_LT(phones.rms, 1e-3f);
+    const auto booth = mixer.takeOutputLevel(Output::booth);
+    EXPECT_EQ(booth.peak, 0.0f) << "no Booth pair: nothing to read";
+    EXPECT_LT(booth.rms, 1e-3f) << "and its RMS falls, it does not stand at the last value";
+
+    mixer.phones.store(1.0f);
+    mixPairs(mixer, noise(2, 24), noise(2, 25), true);
+    EXPECT_GT(mixer.takeOutputLevel(Output::phones).peak, 0.1f);
+    EXPECT_GT(mixer.takeOutputLevel(Output::booth).rms, 0.05f);
+    EXPECT_EQ(mixer.takeOutputLevel(Output::phones).peak, 0.0f) << "a take resets the peak";
+}
+
+// On the speakers there are no phones and no Booth: only MAIN's meter moves.
+TEST_F(MixerTest, OnTheSpeakersOnlyMainIsMetered)
+{
+    using Output = Mixer::Output;
+    const auto b16 = noise(Mixer::bformatChannels, 26);
+    const auto pair = noise(2, 27);
+    Planes bus = silence(Mixer::bformatChannels), plain = silence(2);
+    for (int at0 = 0; at0 < frames; at0 += block)
+    {
+        const auto p16 = at(b16, at0), pp = at(pair, at0);
+        auto pbus = at(bus, at0), pplain = at(plain, at0);
+        mixer.mixSpatial({p16.data(), p16.data()}, {pp.data(), pp.data()}, pbus.data(), pplain.data(), block);
+    }
+    EXPECT_GT(mixer.takeOutputLevel(Output::main).peak, 0.1f);
+    EXPECT_EQ(mixer.takeOutputLevel(Output::phones).peak, 0.0f);
+    EXPECT_EQ(mixer.takeOutputLevel(Output::booth).peak, 0.0f);
 }
 
 TEST_F(MixerTest, NoAllocationWhileMixing)
