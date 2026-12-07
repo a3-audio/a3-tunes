@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "Mixer.h"
 #include "SpeakerSink.h"
 
 #include <DeckHost.h>
@@ -17,10 +18,11 @@
 
 class SpeakerDecoder;
 
-// A3 Tunes' two fixed decks, A and B (a3-deck's DeckHost each), summed at unity (no desk yet, S4)
-// and heard as the 3D preview was: on the phones each deck's own binaural render of its main mix,
-// on speakers the decks' B-format through one layout's main zone (SpeakerDecoder) -- phones or
-// speakers, not both. A deck with 3D off, or one playing an original (no stems), is heard as its
+// A3 Tunes' two fixed decks, A and B (a3-deck's DeckHost each), through the desk (Mixer: a channel
+// per deck, MAIN, BOOTH, the stem faders) and heard as the 3D preview was: on the phones each deck's
+// own binaural render of its main mix, on speakers the decks' B-format through one layout's main
+// zone (SpeakerDecoder) -- phones or speakers, not both. On the phones Main is out's first pair and
+// Booth its second, when out has one. A deck with 3D off, or one playing an original (no stems), is heard as its
 // plain stereo sum: on the phones as it is, on speakers encoded at the front (width 60); a switch
 // crossfades over 10 ms. FULL (setEnvelopeHeld) holds every stem fully 3D; DECK lets them rest in
 // the bed until a shot lifts them, as StemDeck plays.
@@ -55,6 +57,9 @@ public:
     void setEnvelopeHeld(bool held);
     bool envelopeHeld() const { return held; }
     bool prepared() const { return blockSize > 0; }
+    // The desk between the decks and the outputs (Mixer.h): its channels, stem faders, MAIN, BOOTH.
+    Mixer& mixer() { return desk; }
+    const Mixer& mixer() const { return desk; }
 
     void setSpeakers(std::shared_ptr<SpeakerDecoder>) override;
     int speakerOutputs() const override;
@@ -71,6 +76,7 @@ public:
 
 private:
     void renderChunk(juce::AudioBuffer<float>& out, int startSample, int count);
+    void applyStemControls();
     void sumPlain(int deck, const juce::AudioBuffer<float>& stemPairs, int count);
     void fillWeights(int deck, int count);
     void mixPhones(juce::AudioBuffer<float>& out, int startSample, int count);
@@ -84,6 +90,7 @@ private:
     std::array<std::unique_ptr<DeckHost>, decks> hosts;
     juce::String problem;
 
+    Mixer desk;
     std::array<std::atomic<bool>, decks> threeDOn{};
     std::array<std::atomic<bool>, decks> stemsLoaded{};
     bool held = true;
@@ -94,7 +101,7 @@ private:
     double sampleRate = 44100.0;
     int blockSize = 0;
     std::array<juce::AudioBuffer<float>, decks> spatial, plain, weight;
-    juce::AudioBuffer<float> mix;
+    juce::AudioBuffer<float> mix, mixBus, mainPair, boothPair;
     std::array<juce::LinearSmoothedValue<float>, decks> threeDWeight;
 
     JUCE_DECLARE_NON_COPYABLE(DeckEngine)
