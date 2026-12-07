@@ -749,6 +749,32 @@ TEST(SettingsWindow, ChoosingSpeakersPlaysThemSavesItAndTheTransportShowsIt)
         << "the layout is kept for the next time speakers are chosen";
 }
 
+TEST(SettingsWindow, TheBoothKeyOpensTheNextPairAndIsSaved)
+{
+    Home h;
+    MainWindow window({}, h.index, h.place());
+    FakeCard card;
+    window.attachOutputDevice(card.hooks());
+    window.openSettings();
+    auto& panel = *window.settingsPanel();
+    EXPECT_FALSE(panel.boothShown());
+    panel.chooseBooth(true);
+    EXPECT_TRUE(panel.boothShown());
+    EXPECT_TRUE(window.output().boothOn());
+    EXPECT_EQ(card.opened.back(), 4);
+    EXPECT_TRUE(h.saved().output.booth);
+    EXPECT_TRUE(panel.outputStatus().contains("Booth on channels 3-4")) << panel.outputStatus();
+
+    card.channels = 2;
+    panel.chooseBooth(false);
+    EXPECT_FALSE(window.output().boothOn());
+    EXPECT_FALSE(h.saved().output.booth);
+    panel.chooseBooth(true);
+    EXPECT_FALSE(panel.boothShown()) << "a card with two channels has no Booth";
+    EXPECT_FALSE(h.saved().output.booth) << "nothing saved that does not play";
+    EXPECT_TRUE(panel.outputStatus().contains("Booth not used")) << panel.outputStatus();
+}
+
 TEST(SettingsWindow, ACardWithTooFewChannelsIsSaidAndNothingChanges)
 {
     Home h;

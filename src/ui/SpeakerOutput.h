@@ -68,6 +68,8 @@ public:
     // what plays is up to date; false, and problem(), when the new files could not be played.
     bool reload(const juce::File& layout, const OutputSettings&);
     bool speakersOn() const { return decoder != nullptr; }
+    // The Booth plays on the device's channels 3-4 (phones only: the speakers take the device).
+    bool boothOn() const { return !speakersOn() && phonesWidth == boothChannels; }
     // The speakers play on JACK ports of their own (not on the device's channels).
     bool ownPorts() const { return speakersOn() && onOwnPorts; }
     // Those ports, in the layout's order; empty unless ownPorts().
@@ -94,7 +96,10 @@ public:
 
 private:
     bool refuse(const juce::String& why);
-    bool usePhones();
+    bool usePhones(bool booth);
+    bool setBooth(bool on);
+    bool refuseBooth(const juce::String& why);
+    static constexpr int phonesChannels = 2, boothChannels = 4;
     bool useSpeakers(const OutputSettings&, bool rebuild = false);
     bool playOnOwnPorts(std::shared_ptr<SpeakerDecoder>, const SpeakerLayout&, const juce::StringArray& saved);
     bool playOnDevice(std::shared_ptr<SpeakerDecoder>, const SpeakerLayout&);
@@ -109,6 +114,7 @@ private:
     std::shared_ptr<SpeakerDecoder> decoder;
     SpeakerLayout playing;
     bool onOwnPorts = false;
+    int phonesWidth = phonesChannels; // what the device plays on while the phones do: 2, or 4 with the Booth
     juce::StringArray peers;
     juce::String portsProblem; // why the speakers are on the device and not on ports of their own
     juce::String lastProblem;

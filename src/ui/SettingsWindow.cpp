@@ -220,6 +220,9 @@ SettingsPanel::SettingsPanel(SettingsStore& store, TokenPlace place, SpeakerOutp
         addAndMakeVisible(button);
     }
     phonesButton.onClick = [this] { chooseOutput(OutputKind::phones); };
+    boothToggle.setColour(juce::ToggleButton::textColourId, palette::text);
+    boothToggle.onClick = [this] { chooseBooth(boothToggle.getToggleState()); };
+    addAndMakeVisible(boothToggle);
     speakersButton.onClick = [this] { chooseOutput(OutputKind::speakers); };
     layoutBox.setTextWhenNoChoicesAvailable("no speaker layouts");
     layoutBox.setTextWhenNothingSelected("none on this machine");
@@ -557,6 +560,8 @@ void SettingsPanel::showOutput()
     const bool speakers = output != nullptr && output->speakersOn();
     (speakers ? speakersButton : phonesButton).setToggleState(true, juce::dontSendNotification);
     speakersButton.setEnabled(!shownLayouts.empty());
+    boothToggle.setToggleState(output != nullptr && output->boothOn(), juce::dontSendNotification);
+    boothToggle.setEnabled(output != nullptr && !speakers);
 
     layoutBox.clear(juce::dontSendNotification);
     const auto wanted = speakers ? output->playingLayout().directory : store.get().output.layout;
@@ -577,7 +582,7 @@ void SettingsPanel::showOutput()
     if (output == nullptr)
         text = "The output cannot be chosen here: the phones play.";
     else if (shownLayouts.empty())
-        text = noLayoutsText + " New layout... designs one.";
+        text = noLayoutsText + " New layout... designs one." + (output->boothOn() ? " Booth on channels 3-4." : "");
     else
         text = "Heard on: " + output->summary() + ".";
     const bool refused = output != nullptr && output->problem().isNotEmpty();
@@ -832,6 +837,20 @@ void SettingsPanel::chooseOutput(OutputKind kind)
     if (!applyOutput(next))
         return say("Output not changed");
     say(kind == OutputKind::speakers ? "Speakers: " + output->playingLayout().name : juce::String("Phones (binaural)"));
+}
+
+void SettingsPanel::chooseBooth(bool on)
+{
+    auto next = store.get().output;
+    next.booth = on;
+    if (!applyOutput(next))
+        return say("Booth not changed");
+    say(on ? "Booth on channels 3-4" : "Booth off");
+}
+
+bool SettingsPanel::boothShown() const
+{
+    return boothToggle.getToggleState();
 }
 
 void SettingsPanel::chooseLayout(int index)
@@ -1109,6 +1128,7 @@ std::vector<SettingsPanel::Line> SettingsPanel::lines()
     all.push_back(one(outputHeading));
     const auto outputButtons = buttonsIn({&phonesButton, &speakersButton});
     all.push_back(captioned(outputCaption, outputButtons));
+    all.push_back(one(boothToggle));
     all.push_back(captioned(layoutCaption, field(layoutBox)));
     all.push_back({row, buttonsIn({&newLayoutButton, &editLayoutButton, &deleteLayoutButton})});
     for (auto& port : ports)
