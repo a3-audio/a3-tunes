@@ -49,6 +49,26 @@ TEST(Settings, AMissingFileIsTheDefaults)
     EXPECT_EQ(loaded.settings.output.kind, OutputKind::phones);
     EXPECT_EQ(loaded.settings.output.layout, juce::File());
     EXPECT_TRUE(loaded.settings.output.ports.isEmpty()) << "the speakers' default routing: 1:1 onto the playback ports";
+    EXPECT_EQ(loaded.settings.audioBlock, 128) << "the block measured inside the budget with two decks";
+}
+
+// The block is one of the offered choices; anything else in the file (hand-edited, another version's)
+// is the default, and the rest of the file is read as it is. A file without it (version 4 before the
+// block) takes the default too.
+TEST(Settings, ABlockNotOfferedIsTheDefault)
+{
+    tiny::TempDir temp;
+    const auto file = settingsFileIn(temp.dir.getChildFile("config"));
+    for (const auto* block : {"100", "1024", "\"big\"", "-64", "{}"})
+    {
+        const auto loaded = loadKept(file, juce::String("{\"version\": 4, \"preview\": {\"on\": false}, \"audio\": {\"block\": ")
+                                               + block + "}}");
+        EXPECT_TRUE(loaded.problem.isEmpty()) << loaded.problem;
+        EXPECT_EQ(loaded.settings.audioBlock, 128) << block;
+        EXPECT_FALSE(loaded.settings.previewOn) << "the rest is read";
+    }
+    EXPECT_EQ(loadKept(file, "{\"version\": 4, \"audio\": {\"block\": 512}}").settings.audioBlock, 512);
+    EXPECT_EQ(loadKept(file, "{\"version\": 4}").settings.audioBlock, 128);
 }
 
 TEST(Settings, ARoundTripKeepsEveryField)
@@ -71,6 +91,7 @@ TEST(Settings, ARoundTripKeepsEveryField)
     settings.output = {OutputKind::speakers, juce::File("/home/u/.config/a3/engine/spatial/room"),
                        {"system:playback_3", "", "Scarlett 18i20:playback_AUX4"}};
     settings.output.booth = true;
+    settings.audioBlock = 256;
     juce::String problem;
     ASSERT_TRUE(saveSettings(file, settings, problem)) << problem;
     const auto loaded = loadSettings(file);
@@ -89,6 +110,7 @@ TEST(Settings, ARoundTripKeepsEveryField)
         [](Settings& c) { c.output.layout = juce::File("/usr/share/a3-engine/spatial"); },
         [](Settings& c) { c.output.ports.set(1, "system:playback_2"); },
         [](Settings& c) { c.output.booth = false; },
+        [](Settings& c) { c.audioBlock = 512; },
     };
     for (size_t i = 0; i < changes.size(); ++i)
     {

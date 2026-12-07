@@ -9,6 +9,9 @@
 // main_top_1, ...), linked to the chosen playback ports; the engine leaves the device for them and
 // comes back with the phones. Where that client cannot open, the speakers play on the device's
 // first channels: as many as the layout has outputs, never fewer.
+// The block (Settings, OUTPUT, Block; AudioBlock.h) is forced before the device opens, as A3 Core's
+// engine does: pw-metadata's clock.force-quantum, and PIPEWIRE_LATENCY for the JACK clients this
+// process opens from then on. A change forces the new block and opens the device again.
 #include "ui/EditorSession.h"
 #include "ui/GuiOptions.h"
 #include "ui/JackSpeakers.h"
@@ -19,6 +22,7 @@
 
 #include <juce_audio_devices/juce_audio_devices.h>
 
+#include <cstdlib>
 #include <iostream>
 
 namespace
@@ -26,6 +30,24 @@ namespace
 constexpr int exitOk = 0, exitFailure = 2;
 constexpr int screenshotPollMs = 100;
 constexpr int screenshotTimeoutMs = 30 * 60 * 1000; // a first scan of a big library on a busy disk is slow
+constexpr int commandTimeoutMs = 5000;               // pw-metadata answers at once; a hung one is a failure
+
+// Runs a command, its output discarded: the exit code, -1 when it could not start or did not end.
+int runCommand(const audioblock::Command& command)
+{
+    juce::StringArray words;
+    for (const auto& word : command)
+        words.add(word);
+    juce::ChildProcess process;
+    if (!process.start(words, 0))
+        return -1;
+    if (!process.waitForProcessToFinish(commandTimeoutMs))
+    {
+        process.kill();
+        return -1;
+    }
+    return (int)process.getExitCode();
+}
 
 class A3TunesGui : public juce::JUCEApplication, private juce::Timer
 {
@@ -98,6 +120,8 @@ private:
     // dialog, and the window stays usable without sound.
     void openAudio()
     {
+        // Before the device opens: its JACK client takes the block's latency when it is made.
+        window->attachBlockDevice(blockDevice());
         const auto error = startJack();
         if (error.isNotEmpty())
             return window->showDeviceProblem("Audio device: " + error);
@@ -113,6 +137,35 @@ private:
         });
         window->attachOutputDevice({[this] { return outputChannels(); }, [this](int count) { return useFirstOutputs(count); }},
                                    speakers->hooks());
+    }
+
+    BlockDevice blockDevice()
+    {
+        BlockDevice device;
+        device.run = runCommand;
+        device.setClientLatency = [](const juce::String& latency) { ::setenv("PIPEWIRE_LATENCY", latency.toRawUTF8(), 1); };
+        device.reopen = [this](int frames) { return reopenDevice(frames); };
+        device.current = [this] {
+            auto* open = devices.getCurrentAudioDevice();
+            return open != nullptr ? open->getCurrentBufferSizeSamples() : 0;
+        };
+        device.sampleRate = editorSampleRate;
+        return device;
+    }
+
+    // The device closed and opened again with its setup (channels, rate): a new JACK client, which takes
+    // the new latency, and the engine prepared at the block the graph now runs. Nothing open: nothing to do.
+    juce::String reopenDevice(int frames)
+    {
+        if (devices.getCurrentAudioDevice() == nullptr)
+            return {};
+        auto setup = devices.getAudioDeviceSetup();
+        setup.bufferSize = frames; // JUCE's JACK device ignores it; another device type takes it
+        devices.closeAudioDevice();
+        auto error = devices.setAudioDeviceSetup(setup, true);
+        if (error.isEmpty() && devices.getCurrentAudioDevice() == nullptr)
+            error = "no device opened";
+        return error;
     }
 
     // The channels the device can open: JUCE's JACK device has as many as the client it is

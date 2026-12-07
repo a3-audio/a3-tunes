@@ -3,6 +3,7 @@
 #include "SettingsWindow.h"
 
 #include "LayoutEditor.h"
+#include "LoadedTrack.h"
 #include "Palette.h"
 #include "SeparationSettings.h"
 #include "SpeakerOutput.h"
@@ -34,6 +35,8 @@ constexpr int checkRows = 2;
 constexpr int licenceRows = 4;
 constexpr int costRows = 2;
 constexpr int outputStatusRows = 3;
+constexpr int blockStatusRows = 2;
+constexpr int blockTicksHz = 2; // the block's line follows the device
 
 const juce::String secretBullet = juce::String::charToString((juce::juce_wchar)0x2022);
 
@@ -115,8 +118,8 @@ private:
     SettingsStore& store;
 };
 
-SettingsPanel::SettingsPanel(SettingsStore& store, TokenPlace place, SpeakerOutput* output)
-    : store(store), place(std::move(place)), roots(std::make_unique<Roots>(store)), output(output)
+SettingsPanel::SettingsPanel(SettingsStore& store, TokenPlace place, SpeakerOutput* output, BlockControl* block)
+    : store(store), place(std::move(place)), roots(std::make_unique<Roots>(store)), output(output), block(block)
 {
     for (auto* heading : {&libraryHeading, &separationHeading, &previewHeading, &oldPathHeading, &outputHeading})
     {
@@ -134,7 +137,7 @@ SettingsPanel::SettingsPanel(SettingsStore& store, TokenPlace place, SpeakerOutp
         styleWrapped(*wrapped, palette::textDim);
         addAndMakeVisible(wrapped);
     }
-    for (auto* wrapped : {&noticeLabel, &checkLabel, &outputStatusLabel})
+    for (auto* wrapped : {&noticeLabel, &checkLabel, &outputStatusLabel, &blockStatusLabel})
     {
         styleWrapped(*wrapped, palette::text);
         addAndMakeVisible(wrapped);
@@ -224,6 +227,17 @@ SettingsPanel::SettingsPanel(SettingsStore& store, TokenPlace place, SpeakerOutp
     boothToggle.onClick = [this] { chooseBooth(boothToggle.getToggleState()); };
     addAndMakeVisible(boothToggle);
     speakersButton.onClick = [this] { chooseOutput(OutputKind::speakers); };
+    styleCaption(blockCaption);
+    addAndMakeVisible(blockCaption);
+    for (size_t i = 0; i < audioblock::choices().size(); ++i)
+        blockBox.addItem(audioblock::choiceText(audioblock::choices()[i], editorSampleRate), (int)i + 1);
+    blockBox.setTooltip("Frames per audio callback: the forced PipeWire quantum, as A3 Core sets its block");
+    blockBox.onChange = [this] {
+        if (const auto id = blockBox.getSelectedId(); id > 0)
+            chooseBlock(audioblock::choices()[(size_t)id - 1]);
+    };
+    addAndMakeVisible(blockBox);
+    addAndMakeVisible(blockStatusLabel);
     layoutBox.setTextWhenNoChoicesAvailable("no speaker layouts");
     layoutBox.setTextWhenNothingSelected("none on this machine");
     layoutBox.onChange = [this] { chooseLayout(layoutBox.getSelectedId() - 1); };
@@ -250,6 +264,8 @@ SettingsPanel::SettingsPanel(SettingsStore& store, TokenPlace place, SpeakerOutp
                      : juce::String("No server set: enter its address and press Save"));
     showStore();
     showOutput();
+    showBlock();
+    blockTicker.startTimerHz(blockTicksHz);
     refreshTokenStatus();
     setSize(rowHeight() * panelWidthInRows, naturalHeight());
 }
@@ -646,6 +662,7 @@ void SettingsPanel::showPorts()
 
 void SettingsPanel::refreshOutput()
 {
+    showBlock();
     showOutput();
 }
 
@@ -903,7 +920,7 @@ juce::String SettingsPanel::outputStatus() const
 juce::Rectangle<int> SettingsPanel::outputArea() const
 {
     const auto margin = juce::roundToInt((float)rowHeight() * marginPerRow);
-    return outputHeading.getBounds().getUnion(outputStatusLabel.getBounds()).expanded(margin, margin / 2)
+    return outputHeading.getBounds().getUnion(blockStatusLabel.getBounds()).expanded(margin, margin / 2)
         .getIntersection(getLocalBounds());
 }
 
@@ -1134,6 +1151,10 @@ std::vector<SettingsPanel::Line> SettingsPanel::lines()
     for (auto& port : ports)
         all.push_back(captioned(*port.caption, field(*port.box)));
     all.push_back(rows(outputStatusLabel, outputStatusRows));
+    all.push_back(captioned(blockCaption, [this, fieldInset](juce::Rectangle<int> r) {
+        blockBox.setBounds(r.removeFromLeft(r.getWidth() * 2 / 3).reduced(0, fieldInset));
+    }));
+    all.push_back(rows(blockStatusLabel, blockStatusRows));
     all.push_back(gap(row / 2));
     all.push_back(one(noteLabel));
     all.push_back(gap(margin));
@@ -1191,11 +1212,11 @@ private:
     SettingsPanel& panel;
 };
 
-SettingsWindow::SettingsWindow(SettingsStore& store, TokenPlace place, SpeakerOutput* output)
+SettingsWindow::SettingsWindow(SettingsStore& store, TokenPlace place, SpeakerOutput* output, BlockControl* block)
     : juce::DocumentWindow("A3 Tunes Settings", palette::panel, juce::DocumentWindow::closeButton, false)
 {
     setUsingNativeTitleBar(true);
-    content = new SettingsPanel(store, std::move(place), output);
+    content = new SettingsPanel(store, std::move(place), output, block);
     auto* scroller = new Scroller(content);
     scroller->setSize(rowHeight() * panelWidthInRows + scroller->getScrollBarThickness(),
                       std::min(content->naturalHeight(), rowHeight() * openingRows));
@@ -1206,4 +1227,55 @@ SettingsWindow::SettingsWindow(SettingsStore& store, TokenPlace place, SpeakerOu
 void SettingsWindow::closeButtonPressed()
 {
     setVisible(false);
+}
+
+// The box on the block in use (the saved one before a device is attached), the line on what the
+// device runs.
+void SettingsPanel::showBlock()
+{
+    const auto chosen = block != nullptr ? block->chosen() : store.get().audioBlock;
+    const auto& all = audioblock::choices();
+    const auto at = std::find(all.begin(), all.end(), chosen);
+    blockBox.setSelectedId(at == all.end() ? 0 : (int)std::distance(all.begin(), at) + 1, juce::dontSendNotification);
+    blockBox.setEnabled(blockSelectable());
+    blockStatusLabel.setText(blockStatus(), juce::dontSendNotification);
+}
+
+// Saved once it is forced (the graph runs at it, or is asked to); a refusal leaves the saved one.
+void SettingsPanel::chooseBlock(int frames)
+{
+    if (block == nullptr)
+    {
+        showBlock();
+        return say("Block not changed: no audio device");
+    }
+    const auto result = block->apply(frames);
+    if (block->chosen() == frames)
+        store.update([frames](Settings& s) { s.audioBlock = frames; });
+    showBlock();
+    say(result.wasOk() ? "Block: " + audioblock::choiceText(frames, editorSampleRate) : juce::String("Block not changed"));
+}
+
+bool SettingsPanel::blockSelectable() const
+{
+    return block != nullptr && block->attached();
+}
+
+juce::StringArray SettingsPanel::blockChoices() const
+{
+    juce::StringArray texts;
+    for (int i = 0; i < blockBox.getNumItems(); ++i)
+        texts.add(blockBox.getItemText(i));
+    return texts;
+}
+
+int SettingsPanel::shownBlock() const
+{
+    const auto id = blockBox.getSelectedId();
+    return id > 0 ? audioblock::choices()[(size_t)id - 1] : 0;
+}
+
+juce::String SettingsPanel::blockStatus() const
+{
+    return block != nullptr ? block->status() : BlockControl().status();
 }

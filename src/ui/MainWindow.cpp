@@ -15,6 +15,7 @@
 #include "LibraryIndex.h"
 #include "LibraryList.h"
 #include "MixerPanel.h"
+#include "OutputLevels.h"
 #include "OriginalOnlyBar.h"
 #include "Palette.h"
 #include "SaveEvents.h"
@@ -97,6 +98,7 @@ public:
         output->onChange = [this] { showOutput(); };
         setWantsKeyboardFocus(true);
         addAndMakeVisible(tabBar);
+        addAndMakeVisible(outputLevels);
         status.setColour(juce::Label::textColourId, palette::textDim);
         problem.setColour(juce::Label::textColourId, palette::selected);
         problem.setJustificationType(juce::Justification::centredRight);
@@ -836,7 +838,10 @@ public:
     {
         auto area = getLocalBounds();
         const auto line = lineHeight();
-        tabBar.setBounds(area.removeFromTop(juce::roundToInt((float)line * tabLines)));
+        // The tab row: the tabs, and at its right end MAIN, BOOTH and PHONES (OutputLevels).
+        auto tabRow = area.removeFromTop(juce::roundToInt((float)line * tabLines));
+        outputLevels.setBounds(tabRow.removeFromRight(OutputLevels::widthFor(tabRow.getHeight())));
+        tabBar.setBounds(tabRow);
         if (originalOnly.isVisible())
             originalOnly.setBounds(area.removeFromTop(juce::roundToInt((float)line * originalOnlyLines)));
         auto statusArea = area.removeFromBottom(line);
@@ -912,7 +917,7 @@ public:
     {
         if (settingsWindow == nullptr)
         {
-            settingsWindow = std::make_unique<SettingsWindow>(store, tokenPlace, output.get());
+            settingsWindow = std::make_unique<SettingsWindow>(store, tokenPlace, output.get(), &block);
             auto& panel = settingsWindow->panel();
             panel.onRootsChanged = [this] { rootsChanged(); };
             panel.onRescan = [this] { startScan(); };
@@ -939,9 +944,19 @@ public:
         showOutput();
     }
 
+    void attachBlockDevice(BlockDevice device)
+    {
+        block.attach(std::move(device));
+        block.start(store.get().audioBlock);
+    }
+
+    // The transport's indicator, and the header's pots for what plays: the Booth beside the phones, the
+    // phones while they are the output (MAIN always).
     void showOutput()
     {
         transport.setOutput(output->indicator(), output->summary());
+        outputLevels.setAvailable(Mixer::Output::booth, output->boothOn());
+        outputLevels.setAvailable(Mixer::Output::phones, !output->speakersOn());
     }
 
     // ---- separation (Plan 15.3) ----------------------------------------------------------------
@@ -1126,6 +1141,8 @@ public:
     std::unique_ptr<SpeakerOutput> output;
     TransportBar transport;
     MixerPanel mixer{session.decks().mixer()};
+    OutputLevels outputLevels{session.decks().mixer()};
+    BlockControl block;
     WaveformStrip strip;
     std::unique_ptr<EventDocument> document;
     std::unique_ptr<EventPublisher> publisher; // after the document: it goes first
@@ -1766,6 +1783,16 @@ SpeakerOutput& MainWindow::output()
 MixerPanel& MainWindow::mixerPanel()
 {
     return content->mixer;
+}
+
+OutputLevels& MainWindow::outputLevels()
+{
+    return content->outputLevels;
+}
+
+void MainWindow::attachBlockDevice(BlockDevice device)
+{
+    content->attachBlockDevice(std::move(device));
 }
 
 juce::TooltipWindow& MainWindow::tooltipWindow()

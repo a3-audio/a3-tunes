@@ -28,6 +28,8 @@ public:
     const tabs::TabModel& model() const { return tabModel; }
     const juce::TextButton& key(tabs::Tab) const;
     const juce::TextButton& key(tabs::Sub) const;
+    // The short line at the right end; hidden where it would not fit whole.
+    const juce::Label& hint() const { return hintLabel; }
 
     void paint(juce::Graphics&) override;
     void paintOverChildren(juce::Graphics&) override;
@@ -40,7 +42,7 @@ private:
     tabs::TabModel tabModel;
     std::array<juce::TextButton, tabs::tabCount> keys;
     std::array<juce::TextButton, tabs::subCount> subKeys;
-    juce::Label hint;
+    juce::Label hintLabel;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(TabBar)
 };

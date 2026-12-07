@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Raphael Eismann
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "ui/DeskLook.h"
 #include "ui/MixerPanel.h"
 #include "ui/Palette.h"
 #include "MessagePump.h"
@@ -21,15 +22,12 @@ TEST(MixerPanel, ShowsTheDesksValues)
     Mixer mixer;
     mixer.channel(1).eqLow.store(0.25f);
     mixer.stemFader(0, 2).store(0.4f);
-    mixer.booth.store(0.7f);
     MixerPanel panel(mixer);
     EXPECT_DOUBLE_EQ(panel.slider(Control::gain, 0).getValue(), 1.0);
     EXPECT_DOUBLE_EQ(panel.slider(Control::volume, 0).getValue(), 1.0);
     EXPECT_DOUBLE_EQ(panel.slider(Control::eqMid, 0).getValue(), 0.5);
     EXPECT_FLOAT_EQ((float)panel.slider(Control::eqLow, 1).getValue(), 0.25f);
     EXPECT_FLOAT_EQ((float)panel.stemSlider(0, 2).getValue(), 0.4f);
-    EXPECT_FLOAT_EQ((float)panel.masterSlider(false).getValue(), 1.0f) << "MAIN";
-    EXPECT_FLOAT_EQ((float)panel.masterSlider(true).getValue(), 0.7f) << "BOOTH";
     EXPECT_FALSE(panel.muteKey(0, 0).getToggleState());
     EXPECT_FALSE(panel.filterKey(0).getToggleState());
 }
@@ -46,8 +44,6 @@ TEST(MixerPanel, ControlsWriteTheDesk)
     panel.slider(Control::filter, 1).setValue(0.8, juce::sendNotificationSync);
     panel.slider(Control::volume, 0).setValue(0.3, juce::sendNotificationSync);
     panel.stemSlider(1, 3).setValue(0.2, juce::sendNotificationSync);
-    panel.masterSlider(false).setValue(0.5, juce::sendNotificationSync);
-    panel.masterSlider(true).setValue(0.0, juce::sendNotificationSync);
     EXPECT_FLOAT_EQ(mixer.channel(1).gain.load(), 0.6f);
     EXPECT_FLOAT_EQ(mixer.channel(0).eqHigh.load(), 0.1f);
     EXPECT_FLOAT_EQ(mixer.channel(1).eqMid.load(), 0.9f);
@@ -55,8 +51,6 @@ TEST(MixerPanel, ControlsWriteTheDesk)
     EXPECT_FLOAT_EQ(mixer.filter(1).frequency.load(), 0.8f);
     EXPECT_FLOAT_EQ(mixer.channel(0).volume.load(), 0.3f);
     EXPECT_FLOAT_EQ(mixer.stemFader(1, 3).load(), 0.2f);
-    EXPECT_FLOAT_EQ(mixer.main.load(), 0.5f);
-    EXPECT_FLOAT_EQ(mixer.booth.load(), 0.0f);
 
     panel.filterKey(1).triggerClick(); // a click is posted: the message loop delivers it
     uitest::pumpFor(20);
@@ -88,12 +82,30 @@ TEST(MixerPanel, ADoubleClickReturnsToTheStart)
 
 TEST(MixerPanel, MeterShareIsDecibels)
 {
-    EXPECT_EQ(MixerPanel::meterShare(0.0f), 0.0f);
-    EXPECT_EQ(MixerPanel::meterShare(1.0f), 1.0f) << "0 dBFS fills the bar";
-    EXPECT_EQ(MixerPanel::meterShare(2.0f), 1.0f);
-    EXPECT_EQ(MixerPanel::meterShare(juce::Decibels::decibelsToGain(-60.0f)), 0.0f);
-    EXPECT_NEAR(MixerPanel::meterShare(juce::Decibels::decibelsToGain(-30.0f)), 0.5f, 1e-5f);
-    EXPECT_LT(MixerPanel::meterShare(0.1f), MixerPanel::meterShare(0.2f));
+    EXPECT_EQ(desk::meterShare(0.0f), 0.0f);
+    EXPECT_EQ(desk::meterShare(1.0f), 1.0f) << "0 dBFS fills the bar";
+    EXPECT_EQ(desk::meterShare(2.0f), 1.0f);
+    EXPECT_EQ(desk::meterShare(juce::Decibels::decibelsToGain(-60.0f)), 0.0f);
+    EXPECT_NEAR(desk::meterShare(juce::Decibels::decibelsToGain(-30.0f)), 0.5f, 1e-5f);
+    EXPECT_LT(desk::meterShare(0.1f), desk::meterShare(0.2f));
+}
+
+// The long MAIN fader, its meter and the BOOTH knob left the panel for the header row (OutputLevels):
+// the panel holds the two channels only, and they share its width.
+TEST(MixerPanel, HoldsTheChannelsOnlyNoMasterColumn)
+{
+    Mixer mixer;
+    MixerPanel panel(mixer);
+    panel.setSize(400, 520);
+    for (auto* child : panel.getChildren())
+    {
+        EXPECT_FALSE(child->getName().startsWith("MAIN")) << child->getName();
+        EXPECT_FALSE(child->getName().startsWith("BOOTH")) << child->getName();
+    }
+    EXPECT_EQ(panel.getNumChildComponents(), 2 * (6 + 5 + 4 + 4 + 2 + 1));
+    const auto a = panel.slider(Control::volume, 0).getBounds(), b = panel.slider(Control::volume, 1).getBounds();
+    EXPECT_GT(panel.meterArea(1).getRight(), panel.getWidth() * 9 / 10) << "deck B reaches the panel's right edge";
+    EXPECT_NEAR(a.getWidth(), b.getWidth(), 1);
 }
 
 // Laid out at the sizes it gets on the PLAY page: every part inside, none on top of another.
@@ -105,7 +117,7 @@ TEST(MixerPanel, LayoutHasNoOverlap)
     {
         panel.setSize(size.x, size.y);
         const auto children = panel.getChildren();
-        EXPECT_GE(children.size(), 2 * (6 + 4 + 4 + 2 + 1) + 4) << "both channels and the master column";
+        EXPECT_GE(children.size(), 2 * (6 + 4 + 4 + 2 + 1)) << "both channels";
         for (auto* a : children)
         {
             if (!a->isVisible())
@@ -126,14 +138,12 @@ TEST(MixerPanel, MetersPaintWhatPlays)
     panel.setSize(360, 520);
     MixerPanel::Levels levels;
     levels.channels[0] = {1.0f, 1.0f};
-    levels.main = 1.0f;
     panel.showLevels(levels);
     const auto image = panel.createComponentSnapshot(panel.getLocalBounds());
     EXPECT_GT(uitest::pixelsUnlike(image, panel.meterArea(0), palette::background), panel.meterArea(0).getWidth())
         << "deck A's meter is lit";
     EXPECT_EQ(uitest::pixelsUnlike(image, panel.meterArea(1).reduced(1), palette::background), 0)
         << "deck B's meter is dark";
-    EXPECT_GT(uitest::pixelsUnlike(image, panel.mainMeterArea(), palette::background), 0);
 }
 
 // A channel reads top to bottom as on a DJ mixer: GAIN, HI, MID, LOW, FILTER, one knob each, all of

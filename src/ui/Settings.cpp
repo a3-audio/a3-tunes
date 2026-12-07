@@ -203,6 +203,15 @@ juce::var outputJson(const OutputSettings& output)
     return juce::var(object.release());
 }
 
+// The block when it is one of the choices; anything else (a hand edit, another version's) is the default.
+int readBlock(const juce::var& audio)
+{
+    const auto& block = audio["block"];
+    if (!block.isInt() && !block.isInt64())
+        return audioblock::defaultFrames;
+    return audioblock::offered((int)block) ? (int)block : audioblock::defaultFrames;
+}
+
 LoadedSettings unreadable(const juce::File& file, const juce::String& why)
 {
     LoadedSettings loaded;
@@ -257,6 +266,7 @@ std::optional<Settings> settingsFrom(const juce::var& root, juce::String& why)
     }
     readSeparation(root["separation"], settings);
     readOutput(root["output"], settings);
+    settings.audioBlock = readBlock(root["audio"]);
     return settings;
 }
 
@@ -277,6 +287,9 @@ juce::String jsonOf(const Settings& settings)
     root->setProperty("preview", preview.release());
     root->setProperty("separation", separationJson(settings));
     root->setProperty("output", outputJson(settings.output));
+    auto audio = std::make_unique<juce::DynamicObject>();
+    audio->setProperty("block", settings.audioBlock);
+    root->setProperty("audio", audio.release());
     return juce::JSON::toString(juce::var(root.release())) + "\n";
 }
 } // namespace
@@ -289,7 +302,8 @@ bool Settings::operator==(const Settings& other) const
            && checkedEndpoint == other.checkedEndpoint && knownSets == other.knownSets
            && checkedCostHint.gpuSecondsPerAudioSecondPerRun == other.checkedCostHint.gpuSecondsPerAudioSecondPerRun
            && checkedCostHint.measured == other.checkedCostHint.measured
-           && separationNoticeSeen == other.separationNoticeSeen && output == other.output;
+           && separationNoticeSeen == other.separationNoticeSeen && output == other.output
+           && audioBlock == other.audioBlock;
 }
 
 juce::File settingsFolderIn(const juce::File& home)

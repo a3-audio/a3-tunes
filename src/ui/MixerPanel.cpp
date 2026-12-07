@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "MixerPanel.h"
 
+#include "DeskLook.h"
 #include "Palette.h"
 
 #include <cmath>
@@ -10,7 +11,6 @@
 namespace
 {
 // Shares of what they hang on (no pixel sizes).
-constexpr float channelWidthShare = 0.4f; // of the panel's width, each channel; MAIN gets the rest
 constexpr float gapShare = 0.02f;         // of the panel's width
 constexpr float labelShare = 0.05f;       // of the panel's height: the deck letter, the captions
 constexpr float knobRowsShare = 0.5f;     // of a channel's height: GAIN, HI, MID, LOW, FILTER and its keys
@@ -38,24 +38,6 @@ const char* controlName(MixerPanel::Control control)
 constexpr MixerPanel::Control knobs[] = {MixerPanel::Control::gain, MixerPanel::Control::eqHigh, MixerPanel::Control::eqMid,
                                          MixerPanel::Control::eqLow, MixerPanel::Control::filter};
 
-// A slider bound to a desk value: it shows the value at start, writes every change, and a double
-// click brings back the value it started with.
-void bindToDesk(juce::Slider& slider, std::atomic<float>& value, const juce::String& name)
-{
-    slider.setName(name);
-    slider.setRange(0.0, 1.0);
-    slider.setValue(value.load(), juce::dontSendNotification);
-    slider.setDoubleClickReturnValue(true, value.load());
-    slider.setTextBoxStyle(juce::Slider::NoTextBox, true, 0, 0);
-    slider.setColour(juce::Slider::rotarySliderFillColourId, palette::selected);
-    slider.setColour(juce::Slider::rotarySliderOutlineColourId, palette::outline);
-    slider.setColour(juce::Slider::trackColourId, palette::outline);
-    slider.setColour(juce::Slider::thumbColourId, palette::text);
-    slider.setColour(juce::Slider::backgroundColourId, palette::background);
-    slider.setTooltip(name);
-    slider.onValueChange = [&slider, &value] { value.store((float)slider.getValue()); };
-}
-
 void styleKey(juce::TextButton& key, const juce::String& name, juce::Colour on)
 {
     key.setName(name);
@@ -76,45 +58,6 @@ void styleCaption(juce::Label& label, const juce::String& text)
 }
 } // namespace
 
-// JUCE's own knob insets ten pixels all round and its arc is at most eight pixels thick: in the dual
-// view a knob has 25 to 40 pixels and that left a dot. The same drawing with its inset and its arc a
-// share of the knob's side.
-class MixerPanel::KnobLook : public juce::LookAndFeel_V4
-{
-public:
-    void drawRotarySlider(juce::Graphics& g, int x, int y, int width, int height, float position, float startAngle,
-                          float endAngle, juce::Slider& slider) override
-    {
-        const auto bounds = juce::Rectangle<int>(x, y, width, height).toFloat();
-        const auto side = std::min(bounds.getWidth(), bounds.getHeight());
-        const auto radius = side * (0.5f - insetShare);
-        const auto thickness = side * arcShare;
-        const auto arcRadius = radius - thickness * 0.5f;
-        const auto centre = bounds.getCentre();
-        const auto angle = startAngle + position * (endAngle - startAngle);
-
-        juce::Path track;
-        track.addCentredArc(centre.x, centre.y, arcRadius, arcRadius, 0.0f, startAngle, endAngle, true);
-        g.setColour(slider.findColour(juce::Slider::rotarySliderOutlineColourId));
-        g.strokePath(track, juce::PathStrokeType(thickness, juce::PathStrokeType::curved, juce::PathStrokeType::butt));
-        if (slider.isEnabled())
-        {
-            juce::Path value;
-            value.addCentredArc(centre.x, centre.y, arcRadius, arcRadius, 0.0f, startAngle, angle, true);
-            g.setColour(slider.findColour(juce::Slider::rotarySliderFillColourId));
-            g.strokePath(value, juce::PathStrokeType(thickness, juce::PathStrokeType::curved, juce::PathStrokeType::butt));
-        }
-        const auto thumb = thickness * 2.0f;
-        const juce::Point<float> thumbAt(centre.x + arcRadius * std::cos(angle - juce::MathConstants<float>::halfPi),
-                                         centre.y + arcRadius * std::sin(angle - juce::MathConstants<float>::halfPi));
-        g.setColour(slider.findColour(juce::Slider::thumbColourId));
-        g.fillEllipse(juce::Rectangle<float>(thumb, thumb).withCentre(thumbAt));
-    }
-
-private:
-    static constexpr float insetShare = 0.06f, arcShare = 0.13f; // of the knob's side
-};
-
 struct MixerPanel::Strip
 {
     std::array<juce::Slider, 6> controls; // by Control
@@ -128,7 +71,7 @@ struct MixerPanel::Strip
     juce::Slider& control(Control c) { return controls[(size_t)c]; }
 };
 
-MixerPanel::MixerPanel(Mixer& desk) : mixer(desk), knobLook(std::make_unique<KnobLook>())
+MixerPanel::MixerPanel(Mixer& desk) : mixer(desk), knobLook(std::make_unique<desk::KnobLook>())
 {
     setLookAndFeel(knobLook.get());
     for (int d = 0; d < Mixer::channels; ++d)
@@ -144,7 +87,7 @@ MixerPanel::MixerPanel(Mixer& desk) : mixer(desk), knobLook(std::make_unique<Kno
             const auto control = (Control)c;
             slider.setSliderStyle(control == Control::volume ? juce::Slider::LinearVertical
                                                              : juce::Slider::RotaryHorizontalVerticalDrag);
-            bindToDesk(slider, *values[c], deckName + " " + controlName(control));
+            desk::bindToDesk(slider, *values[c], deckName + " " + controlName(control));
             addAndMakeVisible(slider);
             if (control == Control::volume)
                 continue;
@@ -158,7 +101,7 @@ MixerPanel::MixerPanel(Mixer& desk) : mixer(desk), knobLook(std::make_unique<Kno
         {
             auto& fader = strip->stems[(size_t)s];
             fader.setSliderStyle(juce::Slider::LinearVertical);
-            bindToDesk(fader, mixer.stemFader(d, s), deckName + " stem " + juce::String(s + 1));
+            desk::bindToDesk(fader, mixer.stemFader(d, s), deckName + " stem " + juce::String(s + 1));
             fader.setColour(juce::Slider::thumbColourId, palette::stem(s));
             addAndMakeVisible(fader);
 
@@ -199,14 +142,6 @@ MixerPanel::MixerPanel(Mixer& desk) : mixer(desk), knobLook(std::make_unique<Kno
         addAndMakeVisible(strip->letter);
         strips.push_back(std::move(strip));
     }
-    mainFader.setSliderStyle(juce::Slider::LinearVertical);
-    bindToDesk(mainFader, mixer.main, "MAIN");
-    boothKnob.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
-    bindToDesk(boothKnob, mixer.booth, "BOOTH");
-    styleCaption(mainLabel, "MAIN");
-    styleCaption(boothLabel, "BOOTH");
-    for (auto* c : std::initializer_list<juce::Component*>{&mainFader, &boothKnob, &mainLabel, &boothLabel})
-        addAndMakeVisible(c);
     startTimerHz(meterHz);
 }
 
@@ -217,7 +152,6 @@ MixerPanel::~MixerPanel()
 
 juce::Slider& MixerPanel::slider(Control control, int deck) { return strips[(size_t)deck]->control(control); }
 juce::Slider& MixerPanel::stemSlider(int deck, int stem) { return strips[(size_t)deck]->stems[(size_t)stem]; }
-juce::Slider& MixerPanel::masterSlider(bool booth) { return booth ? boothKnob : mainFader; }
 juce::Button& MixerPanel::muteKey(int deck, int stem) { return strips[(size_t)deck]->mutes[(size_t)stem]; }
 juce::Button& MixerPanel::filterKey(int deck) { return strips[(size_t)deck]->filterOn; }
 juce::Button& MixerPanel::filterModeKey(int deck) { return strips[(size_t)deck]->filterMode; }
@@ -226,16 +160,7 @@ const juce::Label* MixerPanel::caption(Control control, int deck) const
     return control == Control::volume ? nullptr : &strips[(size_t)deck]->captions[(size_t)control];
 }
 
-float MixerPanel::meterShare(float peak)
-{
-    if (!(peak > 0.0f))
-        return 0.0f;
-    const auto db = juce::Decibels::gainToDecibels(peak, meterFloorDb);
-    return juce::jlimit(0.0f, 1.0f, 1.0f - db / meterFloorDb);
-}
-
 juce::Rectangle<int> MixerPanel::meterArea(int deck) const { return strips[(size_t)deck]->meter; }
-juce::Rectangle<int> MixerPanel::mainMeterArea() const { return mainMeter; }
 
 void MixerPanel::showLevels(const Levels& levels)
 {
@@ -253,7 +178,6 @@ void MixerPanel::timerCallback()
         next.channels[(size_t)d] = {std::max(taken.pre, shown.channels[(size_t)d].pre * fallPerTick),
                                     std::max(taken.post, shown.channels[(size_t)d].post * fallPerTick)};
     }
-    next.main = std::max(mixer.takeMainLevel(), shown.main * fallPerTick);
     showLevels(next);
 }
 
@@ -266,7 +190,7 @@ void MixerPanel::paintMeter(juce::Graphics& g, juce::Rectangle<int> area, Mixer:
     const auto pre = bars.removeFromLeft(bars.getWidth() / 2.0f), post = bars;
     const auto fill = [&g](juce::Rectangle<float> bar, float peak, juce::Colour colour) {
         g.setColour(colour);
-        g.fillRect(bar.withTop(bar.getBottom() - bar.getHeight() * meterShare(peak)));
+        g.fillRect(bar.withTop(bar.getBottom() - bar.getHeight() * desk::meterShare(peak)));
     };
     fill(pre, level.pre, palette::textDim);
     fill(post, level.post, level.post >= 1.0f ? palette::rec : palette::selected);
@@ -277,7 +201,6 @@ void MixerPanel::paint(juce::Graphics& g)
     g.fillAll(palette::panel);
     for (int d = 0; d < Mixer::channels; ++d)
         paintMeter(g, strips[(size_t)d]->meter, shown.channels[(size_t)d]);
-    paintMeter(g, mainMeter, {shown.main, shown.main});
 }
 
 void MixerPanel::resized()
@@ -285,8 +208,8 @@ void MixerPanel::resized()
     auto area = getLocalBounds();
     const auto gap = std::max(1, juce::roundToInt((float)getWidth() * gapShare));
     const auto labelHeight = juce::roundToInt((float)getHeight() * labelShare);
-    const auto channelWidth = juce::roundToInt((float)getWidth() * channelWidthShare);
-    int knobSide = 0;
+    // The two channels share the width alike, the gap between them taken first.
+    const auto channelWidth = (getWidth() - gap * (Mixer::channels - 1)) / Mixer::channels;
     for (auto& strip : strips)
     {
         auto column = area.removeFromLeft(channelWidth).reduced(gap);
@@ -297,7 +220,7 @@ void MixerPanel::resized()
         auto knobArea = column.removeFromTop(juce::roundToInt((float)column.getHeight() * knobRowsShare));
         const auto row = knobArea.getHeight() / ((int)std::size(knobs) + 1);
         const auto captionWidth = juce::roundToInt((float)knobArea.getWidth() * captionWidthShare);
-        knobSide = std::min(row, knobArea.getWidth() - captionWidth);
+        const auto knobSide = std::min(row, knobArea.getWidth() - captionWidth);
         for (auto control : knobs)
         {
             auto line = knobArea.removeFromTop(row);
@@ -323,15 +246,4 @@ void MixerPanel::resized()
         volume.removeFromRight(gap);
         strip->control(Control::volume).setBounds(volume);
     }
-    // MAIN: its fader and meter; BOOTH under it, a knob of the channels' size.
-    auto master = area.reduced(gap);
-    mainLabel.setBounds(master.removeFromTop(labelHeight));
-    const auto boothSide = std::min(master.getWidth(), knobSide);
-    auto boothArea = master.removeFromBottom(boothSide + labelHeight);
-    master.removeFromBottom(gap);
-    boothLabel.setBounds(boothArea.removeFromBottom(labelHeight));
-    boothKnob.setBounds(boothArea.withSizeKeepingCentre(boothSide, boothSide));
-    mainMeter = master.removeFromRight(std::max(2, juce::roundToInt((float)master.getWidth() * meterWidthShare * 2.0f)));
-    master.removeFromRight(gap);
-    mainFader.setBounds(master);
 }

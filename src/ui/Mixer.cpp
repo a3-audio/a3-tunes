@@ -9,7 +9,7 @@
 
 namespace
 {
-constexpr double stageRampSeconds = 0.01; // MAIN and BOOTH glide as Core's stages do (10 ms)
+constexpr double stageRampSeconds = 0.01; // MAIN, BOOTH and PHONES glide as Core's stages do (10 ms)
 
 // Plain sums, scaled by a gain curve: the planes the strips leave are summed per deck.
 void addInto(float* target, const float* source, int numSamples)
@@ -17,22 +17,6 @@ void addInto(float* target, const float* source, int numSamples)
     juce::FloatVectorOperations::add(target, source, numSamples);
 }
 
-float peakOf(const float* const* io, int numChannels, int numSamples)
-{
-    float peak = 0.0f;
-    for (int ch = 0; ch < numChannels; ++ch)
-        for (int i = 0; i < numSamples; ++i)
-            peak = std::max(peak, std::abs(io[ch][i]));
-    return peak;
-}
-
-void fetchMax(std::atomic<float>& target, float value)
-{
-    auto now = target.load(std::memory_order_relaxed);
-    while (value > now && !target.compare_exchange_weak(now, value, std::memory_order_relaxed))
-    {
-    }
-}
 // A stage's gain over the block: its glide, or one value (exactly 1 at 0 dB) when it stands.
 void stage(juce::LinearSmoothedValue<float>& gain, float target, float* curve, int numSamples)
 {
@@ -83,11 +67,14 @@ void Mixer::prepare(double sampleRate, int maxBlock)
     steady.setSize(2, blockSize);
     sum.setSize(2, blockSize);
     strip16.setSize(bformatChannels, blockSize);
-    gains.setSize(2, blockSize);
-    for (auto* stage : {&mainGain, &boothGain})
+    gains.setSize(3, blockSize);
+    for (auto* stage : {&mainGain, &boothGain, &phonesGain})
         stage->reset(sampleRate, stageRampSeconds);
     mainGain.setCurrentAndTargetValue((float)a3::laws::stageGain(main.load()));
     boothGain.setCurrentAndTargetValue((float)a3::laws::stageGain(booth.load()));
+    phonesGain.setCurrentAndTargetValue((float)a3::laws::stageGain(phones.load()));
+    for (auto& m : outputMeters)
+        m.prepare(sampleRate);
 }
 
 // The analog strip at 3D 0 is TRIM -> EQ -> DJ filter -> VOLUME on a pair: moving is exactly 0 and
@@ -120,15 +107,25 @@ void Mixer::mixPairs(const std::array<const float* const*, channels>& pairs, flo
 
     float* mainCurve = gains.getWritePointer(0);
     float* boothCurve = gains.getWritePointer(1);
+    float* phonesCurve = gains.getWritePointer(2);
     stage(mainGain, (float)a3::laws::stageGain(main.load(std::memory_order_relaxed)), mainCurve, numSamples);
     stage(boothGain, (float)a3::laws::stageGain(booth.load(std::memory_order_relaxed)), boothCurve, numSamples);
+    stage(phonesGain, (float)a3::laws::stageGain(phones.load(std::memory_order_relaxed)), phonesCurve, numSamples);
     for (int side = 0; side < 2; ++side)
     {
         juce::FloatVectorOperations::multiply(mainOut[side], sum.getReadPointer(side), mainCurve, numSamples);
         if (boothOut != nullptr)
             juce::FloatVectorOperations::multiply(boothOut[side], sum.getReadPointer(side), boothCurve, numSamples);
     }
-    notePeak(mainOut, 2, numSamples);
+    meter(Output::main).push(mainOut, numSamples);
+    if (boothOut != nullptr)
+        meter(Output::booth).push(boothOut, numSamples);
+    else
+        meterSilence(Output::booth, numSamples);
+    // PHONES after MAIN, in place: at its top (exactly 1) the pair is Main bit for bit.
+    for (int side = 0; side < 2; ++side)
+        juce::FloatVectorOperations::multiply(mainOut[side], phonesCurve, numSamples);
+    meter(Output::phones).push(mainOut, numSamples);
 }
 
 void Mixer::mixSpatial(const std::array<const float* const*, channels>& bformat,
@@ -160,15 +157,24 @@ void Mixer::mixSpatial(const std::array<const float* const*, channels>& bformat,
         juce::FloatVectorOperations::multiply(bus[ch], mainCurve, numSamples);
     for (int side = 0; side < 2; ++side)
         juce::FloatVectorOperations::multiply(plainOut[side], sum.getReadPointer(side), mainCurve, numSamples);
-    // W carries the level of a B-format bus (as Core's deck meters read it).
-    const float* w[1]{bus[0]};
-    notePeak(w, 1, numSamples);
-    notePeak(plainOut, 2, numSamples);
+    // W carries the level of a B-format bus (as Core's deck meters read it); MAIN's meter reads the larger
+    // of it and the plain pair, sample by sample (the strips are done with `moving`: it is free here).
+    for (int side = 0; side < 2; ++side)
+    {
+        auto* larger = moving.getWritePointer(side);
+        for (int i = 0; i < numSamples; ++i)
+            larger[i] = std::max(std::abs(plainOut[side][i]), std::abs(bus[0][i]));
+    }
+    meter(Output::main).push(moving.getArrayOfReadPointers(), numSamples);
+    meterSilence(Output::booth, numSamples);
+    meterSilence(Output::phones, numSamples);
 }
 
-void Mixer::notePeak(const float* const* io, int numChannels, int numSamples)
+// An output that does not play this block: its meter falls (`steady` is free once the strips ran).
+void Mixer::meterSilence(Output output, int numSamples)
 {
-    fetchMax(mainPeak, peakOf(io, numChannels, numSamples));
+    steady.clear(0, numSamples);
+    meter(output).push(steady.getArrayOfReadPointers(), numSamples);
 }
 
 Mixer::Level Mixer::takeChannelLevel(int deck)
@@ -179,7 +185,8 @@ Mixer::Level Mixer::takeChannelLevel(int deck)
     return {std::max({pair.prePeak[0], pair.prePeak[1], pre.peak}), std::max({pair.postPeak[0], pair.postPeak[1], post.peak})};
 }
 
-float Mixer::takeMainLevel()
+Mixer::OutputLevel Mixer::takeOutputLevel(Output output)
 {
-    return mainPeak.exchange(0.0f);
+    auto& m = meter(output);
+    return {std::max(m.takePeak(0), m.takePeak(1)), std::max(m.rms(0), m.rms(1))};
 }
