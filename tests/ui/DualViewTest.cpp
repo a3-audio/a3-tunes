@@ -177,6 +177,23 @@ TEST(DualView, ADeckWithoutATrackHasNoBlobsAndWithoutAGridStaysAtItsHomes)
     EXPECT_FLOAT_EQ(blobs[0].direction.azimuth, 0.0f);
 }
 
+// A deck that plays hands in the poses its spatial engine plays: those are the blobs, not the events'
+// homes (a shot moves a stem without any setpos), so the picture is where the sound is.
+TEST(DualView, APlayedPoseWinsOverTheEvents)
+{
+    const std::vector<a3t::Event> events{setpos(1, 0.0, 90.0, 10.0)};
+    dualview::DeckInput a{&events, 2, 8.0};
+    a.played = std::vector<StemDirection>{{-30.0f, 5.0f, 80.0f}, {120.0f, 40.0f, 20.0f}, {1.0f, 1.0f, 1.0f}};
+    dualview::DeckInput b{&events, 2, 8.0};
+    const auto blobs = dualview::blobsFor({a, b});
+    ASSERT_EQ(blobs.size(), 4u) << "the stem count still decides";
+    EXPECT_FLOAT_EQ(blobs[0].direction.azimuth, -30.0f);
+    EXPECT_FLOAT_EQ(blobs[0].direction.width, 80.0f);
+    EXPECT_FLOAT_EQ(blobs[1].direction.azimuth, 120.0f) << "the played pose, not the setpos at 90";
+    EXPECT_FLOAT_EQ(blobs[1].direction.elevation, 40.0f);
+    EXPECT_FLOAT_EQ(blobs[3].direction.azimuth, 90.0f) << "a deck without played poses: its events";
+}
+
 TEST(DualView, ThePairSitsAHalfWidthEitherSideOfTheCentre)
 {
     const auto front = dualview::pairEnds({0.0f, 0.0f, 60.0f});

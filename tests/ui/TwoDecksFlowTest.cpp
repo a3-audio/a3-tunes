@@ -524,7 +524,8 @@ TEST_F(TwoDecksFlow, AClickInAStripSeeksThatDeckAndSelectsIt)
 }
 
 // Eight blobs for a deck of four stems beside a deck of four; the position of each is its deck's
-// events at that deck's own playhead.
+// events at that deck's own playhead, as the deck plays them: a block runs after each seek, as the
+// device runs them (the blobs show what the spatial engine last played).
 TEST_F(TwoDecksFlow, TheSphereShowsBothDecksStemsAtTheirOwnPlayheads)
 {
     tiny::Spec a;
@@ -541,6 +542,7 @@ TEST_F(TwoDecksFlow, TheSphereShowsBothDecksStemsAtTheirOwnPlayheads)
     window->tabBar().select(tabs::Tab::play);
     player(0).setPosition(1.0); // 120 BPM, first beat at 0.5 s: beat 1: A's stem 0 is at 90
     player(1).setPosition(1.0);
+    blocks(2);
     window->refreshTransport();
     const auto& blobs = window->sphereBlobs();
     ASSERT_EQ(blobs.blobCount(), 8);
@@ -550,6 +552,7 @@ TEST_F(TwoDecksFlow, TheSphereShowsBothDecksStemsAtTheirOwnPlayheads)
     EXPECT_FLOAT_EQ(blobs.blob(4).direction.azimuth, 0.0f);
 
     player(0).setPosition(10.0); // past A's second event, B stays
+    blocks(2);
     window->refreshTransport();
     EXPECT_FLOAT_EQ(blobs.blob(0).direction.azimuth, -90.0f);
     EXPECT_FLOAT_EQ(blobs.blob(5).direction.azimuth, 45.0f);

@@ -63,9 +63,12 @@ std::vector<Blob> blobsFor(const std::array<DeckInput, decks>& inputs)
         const auto& input = inputs[(size_t)deck];
         if (input.events == nullptr || input.stemCount <= 0)
             continue;
-        const auto directions = directionsAt(*input.events, input.stemCount,
-                                             input.beat.value_or(std::numeric_limits<double>::lowest()));
-        for (size_t stem = 0; stem < directions.size(); ++stem)
+        const auto directions = input.played.empty()
+                                    ? directionsAt(*input.events, input.stemCount,
+                                                   input.beat.value_or(std::numeric_limits<double>::lowest()))
+                                    : input.played;
+        const auto shown = std::min((size_t)input.stemCount, directions.size());
+        for (size_t stem = 0; stem < shown; ++stem)
             blobs.push_back({deck, (int)stem, directions[stem]});
     }
     return blobs;

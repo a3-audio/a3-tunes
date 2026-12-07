@@ -51,14 +51,19 @@ struct Blob
 
 // What a deck contributes: its events (sorted as a3t sorts them), how many stems it has (0: no track
 // loaded, no blobs) and its playhead in beats (none without a grid: the stems stay at their homes).
+// `played`: where the deck's spatial engine plays each stem now (DeckMotion::posePlayed, what the
+// encoders get: setpos homes and the shots' movement); when given, those are the blobs, so the
+// picture is where the sound is. Empty (no spatial engine): the events' poses at the playhead.
 struct DeckInput
 {
     const std::vector<a3t::Event>* events = nullptr;
     int stemCount = 0;
     std::optional<double> beat;
+    std::vector<StemDirection> played;
 };
 
-// Deck A's stems, then deck B's, each where its own events put it at its own playhead.
+// Deck A's stems, then deck B's, each where its deck plays it (or its own events put it at its own
+// playhead).
 std::vector<Blob> blobsFor(const std::array<DeckInput, decks>&);
 
 struct Point

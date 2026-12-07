@@ -612,11 +612,29 @@ public:
             dualStrip.setSelectedStem(isSelected ? panel.selectedStem() : -1);
             if (track == nullptr)
                 continue;
-            inputs[(size_t)d] = {events, track->stemCount(), secondsToBeat(track->open.data, seconds)};
+            inputs[(size_t)d] = {events, track->stemCount(), secondsToBeat(track->open.data, seconds), playedPoses(d)};
         }
         sphereBlobs.setBlobs(dualview::blobsFor(inputs));
         sphereBlobs.setSelected(selectedDeck, panel.selectedStem());
         showSelectedTrail();
+    }
+
+    // Where deck `deck`'s spatial engine plays its stems now, as the audio thread last published it
+    // (DeckMotion::posePlayed, StemDeck's viewer's source too); empty while no block runs through
+    // a spatial engine (none, or the decks not prepared), and the blobs show the events' poses.
+    std::vector<StemDirection> playedPoses(int deck)
+    {
+        const auto& decks = session.decks();
+        if (!decks.prepared() || decks.spatialProblem().isNotEmpty())
+            return {};
+        const auto& motion = decks.deck(deck).spatialPorts().motion();
+        std::vector<StemDirection> poses;
+        for (int stem = 0; stem < DeckMotion::stems; ++stem)
+        {
+            const auto pose = motion.posePlayed(stem);
+            poses.push_back({pose.azimuth, pose.elevation, pose.width});
+        }
+        return poses;
     }
 
     // The selected event's path, whichever deck it is on, as the editor draws it.

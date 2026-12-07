@@ -6,6 +6,7 @@
 #include "ui/LoadedTrack.h"
 #include "ui/MainWindow.h"
 #include "ui/ShotKeys.h"
+#include "ui/SphereBlobs.h"
 #include "ui/TabBar.h"
 #include "ui/WaveformStrip.h"
 #include "DeckPlay.h"
@@ -183,3 +184,69 @@ TEST_F(EditorEvents, CtrlSSavesThePlacedEvent)
     EXPECT_NEAR(reread.track->events[0].beat, placed.beat, 1e-9);
 }
 
+// ---- The dual view's blobs follow what the decks play -------------------------------------------
+
+namespace
+{
+a3t::Event orbitAt(int stem, double beat, double bars)
+{
+    a3t::Event e;
+    e.type = a3t::EventType::shot;
+    e.stem = stem;
+    e.beat = beat;
+    e.shape = a3t::Shape::orbit;
+    e.bars = bars;
+    e.seed = 7;
+    return e;
+}
+} // namespace
+
+// A set's ORBIT moves its stem's blob while the deck plays through it, and the blob stands where
+// the deck's spatial engine puts the stem (DeckMotion::posePlayed, which the encoders get): picture
+// and sound agree. Deck B's blobs follow deck B.
+TEST_F(EditorEvents, TheBlobsFollowTheEventsTheDecksPlay)
+{
+    tiny::Spec spec;
+    spec.seconds = 12.0;
+    spec.title = "Orbit";
+    spec.events = {orbitAt(1, 2.0, 2.0)}; // beats 2..10: 1.5 s .. 5.5 s
+    const auto orbiting = tiny::write(music, "orbit", spec);
+    ASSERT_TRUE(loads(0, fileA));
+    ASSERT_TRUE(loads(1, orbiting));
+    window->tabBar().select(tabs::Tab::play);
+    player(1).setPosition(1.0);
+    player(1).play();
+
+    juce::AudioBuffer<float> buffer(2, blockSize);
+    const auto render = [&](double seconds) {
+        for (int b = 0; b < (int)(seconds * 44100.0 / blockSize); ++b)
+            session().decks().getNextAudioBlock(juce::AudioSourceChannelInfo(buffer));
+        window->refreshTransport();
+    };
+    const auto& blobs = window->sphereBlobs();
+    const auto& motion = session().decks().deck(1).spatialPorts().motion();
+    const auto blobOfB = [&](int stem) { return blobs.blob(4 + stem).direction; };
+
+    render(0.25); // before the event: stem 1 at its home
+    ASSERT_EQ(blobs.blobCount(), 8);
+    const auto home = blobOfB(1);
+    std::vector<float> azimuths;
+    for (int step = 0; step < 6; ++step)
+    {
+        render(0.5);
+        const auto shown = blobOfB(1);
+        const auto played = motion.posePlayed(1);
+        EXPECT_FLOAT_EQ(shown.azimuth, played.azimuth) << "the blob is where the deck plays it, step " << step;
+        EXPECT_FLOAT_EQ(shown.elevation, played.elevation) << step;
+        EXPECT_FLOAT_EQ(shown.width, played.width) << step;
+        azimuths.push_back(shown.azimuth);
+    }
+    int moved = 0;
+    for (const auto azimuth : azimuths)
+        moved += std::abs(azimuth - home.azimuth) > 1.0f;
+    EXPECT_GE(moved, 3) << "the orbit moves the blob";
+    EXPECT_NE(azimuths.front(), azimuths.back()) << "and keeps moving";
+    EXPECT_FLOAT_EQ(blobOfB(0).azimuth, motion.posePlayed(0).azimuth) << "a stem without an event stays at its home";
+    EXPECT_FLOAT_EQ(blobs.blob(1).direction.azimuth, session().decks().deck(0).spatialPorts().motion().posePlayed(1).azimuth)
+        << "deck A's blobs follow deck A";
+}
