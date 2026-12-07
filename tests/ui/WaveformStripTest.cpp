@@ -466,6 +466,70 @@ TEST_F(Strip, TheChipHasADarkBackingOverLoudPeaks)
     EXPECT_LT(withChip.first + 0.02f, withoutChip.first);
 }
 
+namespace
+{
+a3t::Event shotOf(int stem, double beat, double bars)
+{
+    auto e = tiny::shot(stem, beat);
+    e.bars = bars;
+    return e;
+}
+} // namespace
+
+// The stem 4 picture: a 4-bar orbit on top of an 8-bar one, the lower block ending a hair inside the NOW tag of the
+// upper. Its outline ran through the letters ("NO" + "NOW"), so the tag drops.
+TEST_F(Strip, ANowTagDropsWhereTheEndOfTheBlockBelowCutsIt)
+{
+    tiny::Spec spec;
+    spec.seconds = 6.0;
+    spec.events = {shotOf(3, 0.0, 1.0), shotOf(3, 2.25, 0.5)}; // 0.5 .. 2.5 s and 1.625 .. 2.625 s at 120 BPM
+    strip.setTrack(load(tiny::write(temp.dir, "cut", spec)));
+    strip.setPlayheadSeconds(2.0);
+    strip.setSpanSeconds(4.0);
+    paint(strip);
+    const auto below = strip.blockBounds(0), top = strip.blockBounds(1);
+    ASSERT_FALSE(below.isEmpty());
+    ASSERT_FALSE(top.isEmpty());
+    ASSERT_NEAR(below.getY(), top.getY(), 0.01f) << "one row";
+    const auto tag = nowTagRect(top);
+    ASSERT_GT(below.getRight(), tag.getX()) << "the lower block ends inside the tag...";
+    ASSERT_LT(below.getRight(), top.getRight()) << "...and short of the upper block's end";
+    EXPECT_FALSE(strip.nowTagShown(1));
+    EXPECT_FALSE(strip.nowTagShown(0)) << "covered by the block on top";
+}
+
+// Two blocks of a row under the playhead: only the one on top speaks, even where the lower one's tag is clear.
+TEST_F(Strip, OnlyTheTopBlockAtThePlayheadCarriesNow)
+{
+    tiny::Spec spec;
+    spec.seconds = 8.0;
+    spec.events = {shotOf(3, 0.0, 2.0), shotOf(3, 1.5, 0.5)}; // 0.5 .. 4.5 s and 1.25 .. 2.25 s
+    strip.setTrack(load(tiny::write(temp.dir, "top", spec)));
+    strip.setPlayheadSeconds(1.5);
+    strip.setSpanSeconds(6.0);
+    paint(strip);
+    ASSERT_FALSE(strip.blockBounds(0).isEmpty());
+    ASSERT_LT(strip.blockBounds(1).getRight(), nowTagRect(strip.blockBounds(0)).getX()) << "the lower tag is clear of the upper block";
+    EXPECT_TRUE(strip.nowTagShown(1));
+    EXPECT_FALSE(strip.nowTagShown(0));
+}
+
+// The NOW tag sits on a dark pill of its own, as the chip: over the lane's densest peaks its text stays readable.
+TEST_F(Strip, TheNowTagHasADarkBackingOverLoudPeaks)
+{
+    strip.setTrack(five());
+    strip.setPlayheadSeconds(1.0);
+    strip.setSpanSeconds(4.0);
+    strip.setEvents({tiny::shot(1, 0.5)});
+    const auto image = paint(strip);
+    ASSERT_TRUE(strip.nowTagShown(0));
+    const auto tag = nowTagRect(strip.blockBounds(0));
+    const auto y = juce::roundToInt(tag.getCentreY());
+    const auto inside = brightnessAt(image, juce::roundToInt(tag.getX() + tag.getHeight() * 0.3f), y);
+    const auto outside = brightnessAt(image, juce::roundToInt(tag.getX() - tag.getHeight() * 0.5f), y);
+    EXPECT_LT(inside + 0.02f, outside);
+}
+
 TEST_F(Strip, AClickOnAPosOrWidthMarkerSelectsIt)
 {
     strip.setTrack(five());

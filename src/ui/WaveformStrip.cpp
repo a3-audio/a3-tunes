@@ -95,7 +95,7 @@ void paintChip(juce::Graphics& g, const StripMarker& m, const ChipLayout& layout
     const auto stem = palette::stem(m.marker.stem);
     // A dark pill of its own under the text: the shot row lies in the lane's middle, over the densest peaks.
     const auto textReach = layout.reach() - layout.padding;
-    g.setColour(palette::background.withAlpha(chipBackingAlpha * (m.marker.active ? 1.0f : dimAlpha) * alpha));
+    g.setColour(palette::background.withAlpha(chipBackingAlpha * (m.marker.active ? 1.0f : dimAlpha)));
     g.fillRoundedRectangle(chipBackingRect(block, textReach, layout.padding), block.getHeight() * cornerShare);
     g.setFont(layout.bold);
     g.setColour((m.marker.active ? stem : stem.withAlpha(dimAlpha)).withMultipliedAlpha(alpha));
@@ -112,6 +112,9 @@ void paintNowTag(juce::Graphics& g, const StripMarker& m, const juce::Rectangle<
 {
     const auto tag = nowTagRect(block);
     const auto colour = palette::stem(m.marker.stem).withMultipliedAlpha(alpha);
+    // The lane's own dark inside the outline, as under a chip: the stem's peaks have its colour too.
+    g.setColour(palette::background.withAlpha(chipBackingAlpha * (m.marker.active ? 1.0f : dimAlpha)));
+    g.fillRoundedRectangle(tag, tag.getHeight() * 0.3f);
     g.setColour(colour);
     g.drawRoundedRectangle(tag.reduced(0.5f), tag.getHeight() * 0.3f, 1.0f);
     g.setFont(juce::FontOptions(tag.getHeight() * 0.7f, juce::Font::bold));
@@ -421,7 +424,7 @@ std::vector<eventmarkers::ChipVisibility> WaveformStrip::chipVisibility() const
         slots.push_back(slot);
         slotMarker.push_back(i);
     }
-    const auto shown = eventmarkers::visibleChips(slots);
+    const auto shown = eventmarkers::visibleChips(slots, (float)waveArea().getWidth() * playheadShare);
     std::vector<eventmarkers::ChipVisibility> byMarker(list.size());
     for (size_t k = 0; k < slotMarker.size(); ++k)
         byMarker[(size_t)slotMarker[k]] = shown[k];
