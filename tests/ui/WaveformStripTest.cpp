@@ -98,10 +98,9 @@ TEST_F(Strip, ASelectedEventIsOutlinedInWhite)
     strip.setPlayheadSeconds(1.0);
     strip.setSpanSeconds(4.0);
     paint(strip); // lays the strip out
-    const auto x = juce::roundToInt(strip.xForSeconds(1.5));
-    const auto row = waveOf(1);
-    ASSERT_TRUE(strip.waveArea().contains(x, row.getCentreY()));
-    const auto around = juce::Rectangle<int>(x - 60, row.getY(), 120, row.getHeight());
+    const auto block = strip.blockBounds(0).toNearestInt();
+    ASSERT_FALSE(block.isEmpty());
+    const auto around = block.expanded(4);
     EXPECT_EQ(pixelsNear(paint(strip), around, juce::Colours::white), 0) << "unselected: no outline";
 
     strip.setSelectedEvent(0);
@@ -151,7 +150,7 @@ TEST_F(Strip, AClickOnAMarkerSelectsIt)
     strip.onSelectEvent = [&selected](int i) { selected = i; };
     strip.onSeek = [&seeked](double s) { seeked = s; };
 
-    strip.clickAt({strip.xForSeconds(1.5) + 1.0f, (float)waveOf(1).getCentreY()});
+    strip.clickAt(strip.blockBounds(0).getCentre());
     EXPECT_EQ(selected, 0);
     EXPECT_EQ(strip.selectedEvent(), 0);
     EXPECT_LT(seeked, 0.0) << "a marker click does not seek";
@@ -203,10 +202,10 @@ TEST_F(Strip, SetEventsMovesTheMarkers)
     strip.onSelectEvent = [&selected](int i) { selected = i; };
     strip.onSeek = [&seeked](double s) { seeked = s; };
 
-    strip.clickAt({strip.xForSeconds(1.5), (float)waveOf(1).getCentreY()});
-    EXPECT_EQ(selected, -2) << "the old place has no marker";
-    EXPECT_NEAR(seeked, 1.5, 0.02);
-    strip.clickAt({strip.xForSeconds(1.0), (float)waveOf(1).getCentreY()});
+    strip.clickAt({strip.xForSeconds(0.6), (float)waveOf(1).getCentreY()});
+    EXPECT_EQ(selected, -2) << "before the block starts";
+    EXPECT_NEAR(seeked, 0.6, 0.02);
+    strip.clickAt({strip.xForSeconds(1.0) + 2.0f, strip.blockBounds(0).getCentreY()});
     EXPECT_EQ(selected, 0);
 }
 
@@ -219,118 +218,163 @@ a3t::Event event(a3t::EventType type, int stem, double beat)
     return e;
 }
 
+// Bright, nearly grey pixels: the chip's text (palette::text), which no stem colour is.
+int chipPixels(const juce::Image& image, juce::Rectangle<int> area)
+{
+    const juce::Image::BitmapData pixels(image, juce::Image::BitmapData::readOnly);
+    area = area.getIntersection(image.getBounds());
+    int count = 0;
+    for (int y = area.getY(); y < area.getBottom(); ++y)
+        for (int x = area.getX(); x < area.getRight(); ++x)
+        {
+            const auto c = pixels.getPixelColour(x, y);
+            if (c.getBrightness() > 0.6f && c.getSaturation() < 0.15f)
+                ++count;
+        }
+    return count;
+}
+
 float brightnessAt(const juce::Image& image, int x, int y)
 {
     return image.getPixelAt(x, y).getBrightness();
 }
 } // namespace
 
-// The run from a set event on: a translucent band on its lane's edge, the part its path covers
-// brighter (StemDeck's EventMarkerView). Shown for every event, selected or not, as on the deck.
-TEST_F(Strip, APathShowsItsSpan)
+namespace
 {
-    strip.setTrack(five()); // 2 s long
-    strip.setPlayheadSeconds(1.0);
-    strip.setSpanSeconds(4.0);
-    auto pos = event(a3t::EventType::setpos, 1, 1.0); // 1.0 s
-    pos.path = {{1.0, 40.0, 0.0}};                     // until 1.5 s; its run goes on to the track's end
-    strip.setEvents({pos});
-    const auto image = paint(strip);
-
-    const auto y = waveOf(1).getY() + 2; // on the lane's top edge, inside the band
-    const auto background = palette::background.getBrightness();
-    const auto pathFrom = juce::roundToInt(strip.xForSeconds(1.0)) + 30, pathTo = juce::roundToInt(strip.xForSeconds(1.5)) - 3;
-    const auto runFrom = pathTo + 6, runTo = juce::roundToInt(strip.xForSeconds(2.0)) - 3;
-    ASSERT_LT(pathFrom, pathTo);
-    for (int x = pathFrom; x < pathTo; x += 4)
-        EXPECT_GT(brightnessAt(image, x, y), brightnessAt(image, runFrom + 2, y) + 0.02f) << "the path is brighter, x " << x;
-    for (int x = runFrom; x < runTo; x += 4)
-        EXPECT_GT(brightnessAt(image, x, y), background + 0.02f) << "the run is marked, x " << x;
-    EXPECT_NEAR(brightnessAt(image, juce::roundToInt(strip.xForSeconds(2.0)) + 5, y), background, 0.01f)
-        << "and ends with the track";
-}
-
-// Stem-coloured blocks with the event's letter, as on the deck.
-TEST_F(Strip, AShotIsAStemColouredLetteredBlock)
+// Stem 0's pos block from 0.5 s to the track's end: wide, and clear of the stem's small peaks.
+std::vector<a3t::Event> longPosOnStem0()
 {
-    strip.setTrack(five()); // a shot of stem 2 at 1.5 s
-    strip.setPlayheadSeconds(1.0);
-    strip.setSpanSeconds(4.0);
-    const auto image = paint(strip);
-
-    const auto x = juce::roundToInt(strip.xForSeconds(1.5));
-    const auto row = waveOf(1);
-    // Above the row's peaks (they reach 16 px from the middle), inside the block (90 % of the row).
-    EXPECT_GT(pixelsNear(image, {x - 30, row.getY() + 5, 60, 10}, palette::stem(1)), 300);
-    // The letter is cut out in the background's colour.
-    EXPECT_GT(pixelsNear(image, {x - 20, row.getCentreY() - 15, 40, 30}, palette::background), 10);
+    return {event(a3t::EventType::setpos, 0, 0.0)};
 }
+} // namespace
 
-TEST_F(Strip, APosMarkerStraddlesItsLaneTopEdge)
+// The mockup's look (2026-12-06): a thin block, its left edge the event's start, its width the
+// event's length; the lane's waveform reads between the blocks.
+TEST_F(Strip, ABlockRunsFromItsStartToItsEnd)
 {
     strip.setTrack(five());
     strip.setPlayheadSeconds(1.0);
     strip.setSpanSeconds(4.0);
-    strip.setEvents({event(a3t::EventType::setpos, 1, 1.0)}); // 1.0 s
-    const auto image = paint(strip);
-
-    const auto x = juce::roundToInt(strip.xForSeconds(1.0));
-    const auto edge = waveOf(1).getY();
-    EXPECT_GT(pixelsNear(image, {x - 20, edge - 11, 40, 9}, palette::stem(1)), 120) << "half in the lane above";
-    EXPECT_GT(pixelsNear(image, {x - 20, edge + 3, 40, 9}, palette::stem(1)), 120) << "half in its own lane";
-    EXPECT_EQ(pixelsNear(image, {x - 20, waveOf(1).getBottom() - 12, 40, 9}, palette::stem(1)), 0)
-        << "nothing at the lane's bottom";
+    strip.setEvents({event(a3t::EventType::setpos, 1, 1.0)}); // 1.0 s, to the track's end at 2.0 s
+    paint(strip);
+    const auto block = strip.blockBounds(0);
+    EXPECT_NEAR(block.getX(), strip.xForSeconds(1.0), 1.0f);
+    EXPECT_NEAR(block.getRight(), strip.xForSeconds(2.0), 1.0f);
+    const auto row = strip.rowArea(1);
+    EXPECT_LE(block.getHeight(), (float)row.getHeight() * eventmarkers::blockHeightShare + 1.0f) << "thin";
+    EXPECT_GE(block.getY(), (float)row.getY());
+    EXPECT_LE(block.getBottom(), (float)row.getBottom()) << "inside its own lane";
 }
 
-TEST_F(Strip, AWidthMarkerStraddlesItsLaneBottomEdge)
+TEST_F(Strip, AnEventsWidthIsItsLength)
 {
     strip.setTrack(five());
     strip.setPlayheadSeconds(1.0);
     strip.setSpanSeconds(4.0);
-    strip.setEvents({event(a3t::EventType::setwidth, 1, 1.0)});
-    const auto image = paint(strip);
-
-    const auto x = juce::roundToInt(strip.xForSeconds(1.0));
-    const auto edge = waveOf(1).getBottom();
-    EXPECT_GT(pixelsNear(image, {x - 20, edge - 11, 40, 9}, palette::stem(1)), 120) << "half in its own lane";
-    EXPECT_GT(pixelsNear(image, {x - 20, edge + 3, 40, 9}, palette::stem(1)), 120) << "half in the lane below";
-    EXPECT_EQ(pixelsNear(image, {x - 20, waveOf(1).getY() + 3, 40, 9}, palette::stem(1)), 0)
-        << "nothing at the lane's top";
+    // Two pos events of one stem: the first runs 1.0 s to the second, the second 0.5 s to the track's end.
+    strip.setEvents({event(a3t::EventType::setpos, 1, 0.0), event(a3t::EventType::setpos, 1, 2.0)});
+    paint(strip);
+    EXPECT_NEAR(strip.blockBounds(0).getWidth(), 2.0f * strip.blockBounds(1).getWidth(), 1.5f);
 }
 
-TEST_F(Strip, AnInactiveMarkerIsDim)
+TEST_F(Strip, ABlockIsDrawnInItsStemColourWithAChip)
+{
+    strip.setTrack(five());
+    strip.setPlayheadSeconds(0.3); // before the block: nothing dimmed, and the playhead line clear of its chip
+    strip.setSpanSeconds(4.0);
+    strip.setEvents(longPosOnStem0());
+    const auto image = paint(strip);
+    const auto block = strip.blockBounds(0).toNearestInt();
+    ASSERT_GT(block.getWidth(), 150);
+    EXPECT_GT(uitest::pixelsUnlike(image, block, palette::background), block.getWidth() * block.getHeight() * 7 / 10)
+        << "a translucent fill the waveform reads through";
+    EXPECT_GT(uitest::pixelsUnlike(image, block.withHeight(3), palette::background), block.getWidth() / 2) << "outlined";
+    EXPECT_GT(chipPixels(image, block.reduced(0, 2)), 8) << "the chip's text";
+}
+
+TEST_F(Strip, ATickCarriesNoChipText)
+{
+    strip.setTrack(five());
+    strip.setPlayheadSeconds(1.5);
+    strip.setSpanSeconds(4.0);
+    strip.setEvents({event(a3t::EventType::resetpos, 0, 1.0)});
+    const auto image = paint(strip);
+    const auto tick = strip.blockBounds(0).toNearestInt();
+    ASSERT_FALSE(tick.isEmpty());
+    EXPECT_LT(tick.getWidth(), tick.getHeight());
+    EXPECT_EQ(chipPixels(image, tick.expanded(10, 0)), 0);
+}
+
+// Pos, shot and width of one stem on one beat do not hide each other: a row each, inside the lane.
+TEST_F(Strip, EachKindHasItsOwnRowInTheLane)
 {
     strip.setTrack(five());
     strip.setPlayheadSeconds(1.0);
     strip.setSpanSeconds(4.0);
-    auto quiet = tiny::shot(1, 2.0); // 1.5 s
-    quiet.active = false;
-    strip.setEvents({quiet});
-    const auto image = paint(strip);
-
-    const auto x = juce::roundToInt(strip.xForSeconds(1.5));
-    const juce::Rectangle<int> block{x - 30, waveOf(1).getY() + 5, 60, 10};
-    EXPECT_EQ(pixelsNear(image, block, palette::stem(1)), 0) << "not in the full colour";
-    EXPECT_GT(uitest::pixelsUnlike(image, block, palette::background), 300) << "but drawn";
+    strip.setEvents({event(a3t::EventType::setpos, 1, 1.0), tiny::shot(1, 1.0), event(a3t::EventType::setwidth, 1, 1.0)});
+    paint(strip);
+    const auto row = strip.rowArea(1).toFloat();
+    float lastBottom = row.getY();
+    for (const auto kind : {0, 1, 2}) // a3t order: setpos, shot, setwidth
+    {
+        const auto block = strip.blockBounds(kind);
+        ASSERT_FALSE(block.isEmpty()) << kind;
+        EXPECT_GE(block.getY(), lastBottom - 0.01f) << "no overlap, kind " << kind;
+        EXPECT_LE(block.getBottom(), row.getBottom() + 0.01f);
+        lastBottom = block.getBottom();
+    }
 }
 
-// The selected marker comes last, so a shot on the same beat does not cover its outline.
+// The run's brightness: the part before the playhead is dimmed, as the events that have passed.
+TEST_F(Strip, ThePartBeforeThePlayheadIsDim)
+{
+    strip.setTrack(five());
+    strip.setPlayheadSeconds(1.2);
+    strip.setSpanSeconds(4.0);
+    strip.setEvents(longPosOnStem0());
+    const auto image = paint(strip);
+    const auto block = strip.blockBounds(0);
+    const auto y = juce::roundToInt(block.getBottom()) - 3;
+    EXPECT_LT(brightnessAt(image, juce::roundToInt(strip.xForSeconds(0.9)), y) + 0.02f,
+              brightnessAt(image, juce::roundToInt(strip.xForSeconds(1.6)), y));
+}
+
+TEST_F(Strip, TheBlockUnderThePlayheadCarriesNow)
+{
+    strip.setTrack(five());
+    strip.setPlayheadSeconds(1.2);
+    strip.setSpanSeconds(4.0);
+    // Two pos events of one stem: 0.5 s to 1.5 s, then 1.5 s to the track's end.
+    strip.setEvents({event(a3t::EventType::setpos, 1, 0.0), event(a3t::EventType::setpos, 1, 2.0)});
+    paint(strip);
+    EXPECT_TRUE(strip.nowTagShown(0));
+    EXPECT_FALSE(strip.nowTagShown(1)) << "it starts after the playhead";
+    strip.setPlayheadSeconds(1.8);
+    paint(strip);
+    EXPECT_FALSE(strip.nowTagShown(0)) << "the playhead is past its end";
+    EXPECT_FALSE(strip.nowTagShown(1)) << "under the playhead, but too short for the tag beside its chip";
+}
+
+// A pos run on a block of one lane may be drawn over by a shorter one; the selected block is drawn last.
 TEST_F(Strip, TheSelectedMarkerIsDrawnLast)
 {
     strip.setTrack(five());
     strip.setPlayheadSeconds(1.0);
     strip.setSpanSeconds(4.0);
-    strip.setEvents({event(a3t::EventType::setpos, 1, 1.0), tiny::shot(1, 1.0)}); // a3t order: the pos first
+    strip.setEvents({tiny::shot(0, 0.0), tiny::shot(0, 1.0)}); // two shots of one stem: the second inside the first's run
+    paint(strip);
+    const auto outer = strip.blockBounds(0), inner = strip.blockBounds(1);
+    ASSERT_GT(outer.getWidth(), inner.getWidth());
     strip.setSelectedEvent(0);
     const auto image = paint(strip);
-
-    const auto x = juce::roundToInt(strip.xForSeconds(1.0));
-    // The pos marker's lower edge lies over the shot's block.
-    EXPECT_GT(pixelsNear(image, {x - 25, waveOf(1).getY() + 12, 50, 9}, juce::Colours::white), 10);
+    const auto top = juce::Rectangle<int>(juce::roundToInt(inner.getX()) + 4, juce::roundToInt(outer.getY()) - 2,
+                                          juce::roundToInt(inner.getWidth()) - 8, 4);
+    EXPECT_GT(pixelsNear(image, top, juce::Colours::white), top.getWidth() / 2) << "the outline over the shorter block";
 }
 
-// Above eventmarkers::maxLetteredMarkers in view the blocks go without letters (StemDeck's rule).
-TEST_F(Strip, ManyMarkersGoWithoutLetters)
+// Above eventmarkers::maxLetteredMarkers in view the blocks go without chips (StemDeck's rule).
+TEST_F(Strip, ManyMarkersGoWithoutChips)
 {
     strip.setTrack(five());
     strip.setPlayheadSeconds(1.5);
@@ -339,23 +383,20 @@ TEST_F(Strip, ManyMarkersGoWithoutLetters)
         std::vector<a3t::Event> shots;
         for (int stem = 0; stem < stems; ++stem)
             for (int i = 0; i < 17; ++i)
-                shots.push_back(tiny::shot(stem, i * 0.25)); // 0.5 .. 2.5 s
+                shots.push_back(tiny::shot(stem, i * 0.25)); // 0.5 .. 2.5 s, all in view
         a3t::sortEvents(shots);
         return shots;
     };
-    // Between the first and the last marker of stem 1, around its row's middle.
     paint(strip); // lays the strip out
-    const auto from = juce::roundToInt(strip.xForSeconds(0.5)), to = juce::roundToInt(strip.xForSeconds(2.5));
-    const juce::Rectangle<int> lane{from, waveOf(0).getCentreY() - 12, to - from, 24};
+    // Right of the playhead line, which is as grey as the text; the part before it is dimmed.
+    const auto lane = waveOf(0).withTrimmedLeft(waveOf(0).getWidth() / 2 + 4);
 
     strip.setEvents(shotsOf(1)); // 17 in view
-    EXPECT_GT(pixelsNear(paint(strip), lane, palette::background), 20) << "lettered";
+    EXPECT_GT(chipPixels(paint(strip), lane), 8) << "chips";
     strip.setEvents(shotsOf(4)); // 68 in view
-    EXPECT_LT(pixelsNear(paint(strip), lane, palette::background), 5) << "no letters";
+    EXPECT_EQ(chipPixels(paint(strip), lane), 0) << "no chips";
 }
 
-// Tunes edits every kind (the deck selects shots only): a click on a pos or width marker, which
-// straddles its lane's edge, selects it even from the neighbouring lane.
 TEST_F(Strip, AClickOnAPosOrWidthMarkerSelectsIt)
 {
     strip.setTrack(five());
@@ -368,50 +409,50 @@ TEST_F(Strip, AClickOnAPosOrWidthMarkerSelectsIt)
     strip.onSelectEvent = [&selected](int i) { selected = i; };
     strip.onSeek = [&seeked](double s) { seeked = s; };
 
-    strip.clickAt({strip.xForSeconds(1.0), (float)waveOf(1).getY() - 6.0f});
+    strip.clickAt(strip.blockBounds(0).getCentre());
     EXPECT_EQ(selected, 0);
-    strip.clickAt({strip.xForSeconds(1.5), (float)waveOf(1).getBottom() + 6.0f});
+    strip.clickAt({strip.blockBounds(1).getX() + 1.0f, strip.blockBounds(1).getCentreY()});
     EXPECT_EQ(selected, 1);
     EXPECT_EQ(strip.selectedEvent(), 1);
     EXPECT_LT(seeked, 0.0) << "a marker click does not seek";
 }
 
-// The strip keeps a margin above the first row and below the last, so the markers that straddle
-// the outer edges (Stem 1's pos, Stem 4's width) show whole, selection outline included.
-TEST_F(Strip, TheOuterEdgeMarkersShowWhole)
+// The blocks stay inside their lanes (no overhang), so the lanes fill the strip below the label strip.
+TEST_F(Strip, TheLanesFillTheStripBelowTheLabelStrip)
 {
     strip.setTrack(five());
-    strip.setPlayheadSeconds(1.0);
-    strip.setSpanSeconds(4.0);
-    strip.setEvents({event(a3t::EventType::setpos, 0, 1.0), event(a3t::EventType::setwidth, 3, 3.0)});
-    strip.setSelectedEvent(0);
-    const auto image = paint(strip);
-
-    const auto pos = juce::roundToInt(strip.xForSeconds(1.0)), width = juce::roundToInt(strip.xForSeconds(2.0));
-    const auto top = waveOf(0).getY(), bottom = waveOf(3).getBottom();
-    ASSERT_GT(top, 0) << "a margin above the first row";
-    ASSERT_LT(bottom, image.getHeight()) << "and below the last";
-    // The markers reach into the margins ...
-    EXPECT_GT(pixelsNear(image, {pos - 20, 0, 40, top}, palette::stem(0)), 40);
-    EXPECT_GT(pixelsNear(image, {width - 20, bottom, 40, image.getHeight() - bottom}, palette::stem(3)), 40);
-    // ... but end before the strip's edge: the outermost line is clear, the outline too.
-    const juce::Rectangle<int> firstLine{pos - 30, 0, 60, 1}, lastLine{width - 30, image.getHeight() - 1, 60, 1};
-    EXPECT_EQ(pixelsNear(image, firstLine, palette::stem(0)) + pixelsNear(image, firstLine, juce::Colours::white), 0);
-    EXPECT_EQ(pixelsNear(image, lastLine, palette::stem(3)), 0);
+    paint(strip);
+    const auto labels = strip.labelArea();
+    EXPECT_GT(labels.getHeight(), 0);
+    EXPECT_EQ(strip.rowArea(0).getY(), labels.getBottom());
+    EXPECT_EQ(strip.rowArea(3).getBottom(), strip.getHeight());
 }
 
-// The margin follows the marker's size, which follows the row: no fixed pixels.
-TEST_F(Strip, TheMarginScalesWithTheStrip)
+// The label strip follows the strip's size, no fixed pixels.
+TEST_F(Strip, TheLabelStripScalesWithTheStrip)
 {
     strip.setTrack(five());
     strip.setBounds(0, 0, 800, 300);
-    const auto small = waveOf(0).getY();
+    const auto small = strip.labelArea().getHeight();
     strip.setBounds(0, 0, 800, 600);
-    const auto large = waveOf(0).getY();
+    const auto large = strip.labelArea().getHeight();
     EXPECT_GT(small, 0);
     EXPECT_NEAR(large, 2 * small, 1);
     strip.setMode(StripMode::original);
-    EXPECT_EQ(waveOf(0).getY(), 0) << "the original row has no markers, so no margin";
+    EXPECT_EQ(strip.labelArea().getHeight(), 0) << "the original row has no events, so no label strip";
+    EXPECT_EQ(strip.rowArea(0).getY(), 0);
+}
+
+TEST_F(Strip, TheLabelStripNumbersTheBars)
+{
+    strip.setTrack(five()); // 120 BPM from 0.5 s: bar 1 at 0.5 s
+    strip.setPlayheadSeconds(1.0);
+    strip.setSpanSeconds(4.0);
+    const auto image = paint(strip);
+    const auto labels = strip.labelArea().withTrimmedLeft(strip.waveArea().getX());
+    EXPECT_GT(uitest::pixelsUnlike(image, labels, palette::background), 20) << "bar numbers";
+    EXPECT_FALSE(strip.barLabelsShown().empty());
+    EXPECT_EQ(strip.barLabelsShown().front().bar, 1);
 }
 
 // Plan 11, Task 5.5: the editor's selected stem has its markers outlined (eventmarkers::highlighted),
@@ -441,9 +482,6 @@ TEST_F(Strip, TheSelectedStemsMarkersAreHighlighted)
     EXPECT_EQ(pixelsNear(highlighted, around(1), juce::Colours::white), 0) << "highlighted is not selected";
 }
 
-// Plan 11, Task 5.3: the width marker of one stem and the pos marker of the next sit on the same
-// line, and on one beat they cover each other. The click goes to the one whose lane holds the
-// point (eventmarkers::hitMarkerAny), whatever the events' order.
 TEST_F(Strip, ClickSelectsAWidthMarkerAtTheOverlap)
 {
     strip.setTrack(five());
@@ -458,18 +496,15 @@ TEST_F(Strip, ClickSelectsAWidthMarkerAtTheOverlap)
         strip.setEvents(widthFirst ? std::vector<a3t::Event>{width, pos} : std::vector<a3t::Event>{pos, width});
         paint(strip);
         const auto widthIndex = widthFirst ? 0 : 1, posIndex = 1 - widthIndex;
-        const auto line = (float)waveOf(1).getBottom(), x = strip.xForSeconds(1.0);
 
-        strip.clickAt({x, line - 4.0f});
-        EXPECT_EQ(selected, widthIndex) << "inside stem 2's row: its width (width first: " << widthFirst << ")";
-        strip.clickAt({x, line + 4.0f});
-        EXPECT_EQ(selected, posIndex) << "inside stem 3's row: its pos (width first: " << widthFirst << ")";
+        strip.clickAt(strip.blockBounds(widthIndex).getCentre());
+        EXPECT_EQ(selected, widthIndex) << "stem 2's width (width first: " << widthFirst << ")";
+        strip.clickAt(strip.blockBounds(posIndex).getCentre());
+        EXPECT_EQ(selected, posIndex) << "stem 3's pos (width first: " << widthFirst << ")";
     }
 }
 
-// What worked before the shared hit test still does: a shot in its row's middle, the nearer of a
-// shot and a pos on one beat, a pos from the row above, and a click beside every marker seeks.
-TEST_F(Strip, ClickBehaviourForShotsAndPosUnchanged)
+TEST_F(Strip, ClickBehaviourForShotsAndPos)
 {
     strip.setTrack(five());
     strip.setPlayheadSeconds(1.0);
@@ -481,12 +516,11 @@ TEST_F(Strip, ClickBehaviourForShotsAndPosUnchanged)
     strip.onSelectEvent = [&selected](int i) { selected = i; };
     strip.onSeek = [&seeked](double s) { seeked = s; };
 
-    strip.clickAt({strip.xForSeconds(1.5), (float)waveOf(1).getCentreY()});
-    EXPECT_EQ(selected, 0) << "the shot in its row's middle";
-    strip.clickAt({strip.xForSeconds(1.5), (float)waveOf(1).getY() + 2.0f});
-    EXPECT_EQ(selected, 1) << "the pos on the same beat, nearer to the row's top";
-    strip.clickAt({strip.xForSeconds(2.5), (float)waveOf(2).getY() - 5.0f});
-    EXPECT_EQ(selected, 2) << "a pos from the row above";
+    // a3t order: the pos of stem 2 (index 1 of the list as given) keeps its place; find blocks by index.
+    strip.clickAt(strip.blockBounds(0).getCentre());
+    EXPECT_EQ(selected, 0) << "the shot in its row";
+    strip.clickAt(strip.blockBounds(1).getCentre());
+    EXPECT_EQ(selected, 1) << "the pos of the same beat, in the row above";
     EXPECT_LT(seeked, 0.0);
 
     strip.clickAt({strip.xForSeconds(0.5), (float)waveOf(0).getCentreY()});
@@ -535,7 +569,7 @@ TEST_F(Strip, AMarkerOrTheOriginalChoosesNoStemByItself)
     paint(strip);
     int chosen = -1;
     strip.onSelectStem = [&chosen](int stem) { chosen = stem; };
-    strip.clickAt({strip.xForSeconds(1.5) + 1.0f, (float)waveOf(1).getCentreY()});
+    strip.clickAt(strip.blockBounds(0).getCentre());
     EXPECT_EQ(chosen, -1) << "a marker selects its event; the window takes its stem from there";
 
     strip.setMode(StripMode::original);

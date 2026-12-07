@@ -81,10 +81,39 @@ private:
     std::vector<StripMarker> list;
 };
 
-// The shown marker under (x, y) within the model's fingertip, of any kind: Tunes edits them all, while
-// eventmarkers::hitMarker (the deck's) finds shots only. The model's eventmarkers::hitMarkerAny
-// decides, overlaps included; -1 if none.
+// The shown event's block under (x, y), of any kind: Tunes edits them all, while
+// eventmarkers::hitMarker (the deck's) finds shots only. The strip draws each event as a block from its
+// start to its end (eventmarkers::blockRect), and eventmarkers::hitBlock decides, overlaps included;
+// -1 if none. The index is the markers' (the events').
 int markerAt(const std::vector<StripMarker>&, float x, float y, const eventmarkers::Window&);
+
+// How long a marker's run is in bars of the grid (the chip's "4 bars"); 0 for a tick (no length) and
+// without a usable grid.
+double runBars(const a3t::A3tData&, const StripMarker&);
+
+// A bar number on the label strip: bar `bar` (from 1) starts at `seconds`.
+struct BarLabel
+{
+    double seconds = 0.0;
+    int bar = 1;
+};
+
+// The bars to number in [startSeconds, endSeconds]: every 1st, 2nd, 4th, 8th ... bar, the smallest step
+// whose labels are at least `minSpacingSeconds` apart. Empty without a usable grid. Bars before the
+// grid's first beat do not exist.
+std::vector<BarLabel> barLabels(const a3t::A3tData&, double startSeconds, double endSeconds, double minSpacingSeconds);
+
+// A flag on the label strip: a phrase's start (the section it opens) or a cue point.
+struct StripFlag
+{
+    enum class Kind { section, cue } kind = Kind::cue;
+    double seconds = 0.0;
+    juce::String text;
+};
+
+// The track's phrases and cues in time order, as flags: a phrase by its label, else its kind's name; a
+// cue by its name, else a hot cue by its pad's letter (A..) and a memory cue "CUE".
+std::vector<StripFlag> stripFlags(const a3t::A3tData&);
 
 // Min and max (sample x 127) of `track` over waveform columns [firstColumn, endColumn); columns
 // outside the track count as silence, so a range wholly outside gives {0, 0}.

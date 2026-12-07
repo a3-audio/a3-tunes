@@ -12,10 +12,12 @@
 #include <memory>
 
 // The track's waveform rows around a fixed playhead: one row per stem with its event markers, or
-// the original alone. The markers come from the shared model (a3-analysis eventmarkers) and look as
-// on the deck: a stem-coloured lettered block per event, a pos marker on its lane's top edge and a
-// width marker on its bottom edge, each event's run a translucent band under them. A click seeks,
-// a click on a marker of any kind selects it, the wheel zooms. Reads the stored waveform (no
+// the original alone. The events come from the shared model (a3-analysis eventmarkers) and look as in
+// the mockup (2026-12-06): a thin stem-coloured block per event, its left edge the event's start and its
+// width the event's length, with a chip ("> ORBIT . 4 bars"); a pos, a shot and a width run each in a row
+// of their lane. The part before the playhead is dimmed, the block under it carries NOW, and a label strip
+// above the lanes numbers the bars and flags phrases and cues. (StemDeck draws the same model with its own,
+// centred blocks.) A click seeks, a click on a block of any kind selects it, the wheel zooms. Reads the stored waveform (no
 // decoding); a file without one says "no waveform" in every row.
 class WaveformStrip : public juce::Component
 {
@@ -53,6 +55,15 @@ public:
     juce::String rowLabel(int row) const;
     juce::Rectangle<int> waveArea() const;
     juce::Rectangle<int> rowArea(int row) const;
+    // The label strip above the lanes, the strip's full width (its left part is the name column);
+    // empty in original mode, which has no events.
+    juce::Rectangle<int> labelArea() const;
+    // Event `index`'s block, in the strip's coordinates, cut at the wave area; empty if the event is not shown.
+    juce::Rectangle<float> blockBounds(int index) const;
+    // Whether event `index`'s block carries the NOW tag: it runs under the playhead and is wide enough.
+    bool nowTagShown(int index) const;
+    // The bars the label strip numbers at the current zoom.
+    std::vector<BarLabel> barLabelsShown() const;
     float xForSeconds(double seconds) const;
     // What the strip says instead of peaks, and where in a row; empty when it draws them.
     juce::String notice() const;
@@ -68,9 +79,9 @@ private:
     waveformColumns::Grid grid() const;
     // The wave area as the shared model sees it: x from the area's left, four lanes of a row each.
     eventmarkers::Window markerWindow() const;
-    // Above the first row and below the last in stems mode, so the markers that straddle the outer
-    // lane edges (Stem 1's pos, the last stem's width) show whole; 0 in original mode (no markers).
-    int markerMargin() const;
+    // The label strip's height in stems mode; 0 in original mode (no events, no strip).
+    int labelHeight() const;
+    void paintLabelStrip(juce::Graphics&) const;
     double secondsAtX(float x) const;
     double trackSeconds() const;
     juce::Colour rowColour(int row) const;
@@ -91,6 +102,8 @@ private:
     std::vector<juce::String> rowNames; // label per row
     std::vector<a3t::Event> events;
     StripMarkerBuilder markers;         // per event; its buffers kept across setEvents
+    std::vector<int> drawOrder;         // shown events, the longest run first: a shorter block lies over a longer
+    std::vector<StripFlag> flags;       // the track's phrases and cues
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(WaveformStrip)
 };
