@@ -30,6 +30,7 @@ constexpr float chipHeightShare = 0.62f;    // chip text, of a block's height
 constexpr float chipPadShare = 0.3f;        // left of the chip, of a block's height
 constexpr float nowWidthShare = 2.6f, nowHeightShare = 0.6f; // the NOW tag, of a block's height
 constexpr float nowMinBlockShare = 5.0f;    // a block shows NOW from this many of its heights wide
+constexpr float cueLineAlpha = 0.8f;        // a cue's line through the lanes
 constexpr float flagHeightShare = 0.55f;    // a flag, of the label strip
 
 juce::Rectangle<float> toJuce(const eventmarkers::Rect& r)
@@ -182,9 +183,38 @@ void WaveformStrip::setTrack(std::shared_ptr<const LoadedTrack> newTrack)
 {
     track = std::move(newTrack);
     selected = -1;
-    flags = track != nullptr ? stripFlags(track->open.data) : std::vector<StripFlag>{};
+    phrases = track != nullptr ? track->open.data.phrases : std::vector<a3t::Phrase>{};
+    cues = track != nullptr ? track->open.data.cues : std::vector<a3t::Cue>{};
+    rebuildFlags();
     setEvents(track != nullptr ? track->events : std::vector<a3t::Event>{});
     rebuildRows();
+}
+
+void WaveformStrip::rebuildFlags()
+{
+    flags = stripFlags(phrases, cues);
+}
+
+void WaveformStrip::setCues(std::vector<a3t::Cue> newCues)
+{
+    cues = std::move(newCues);
+    rebuildFlags();
+    repaint();
+}
+
+std::vector<float> WaveformStrip::cueLinesShown() const
+{
+    std::vector<float> lines;
+    const auto wave = waveArea();
+    for (const auto& flag : flags)
+    {
+        if (flag.kind != StripFlag::Kind::cue)
+            continue;
+        const auto x = xForSeconds(flag.seconds);
+        if (x >= (float)wave.getX() && x < (float)wave.getRight())
+            lines.push_back(x);
+    }
+    return lines;
 }
 
 double WaveformStrip::trackSeconds() const
@@ -390,6 +420,7 @@ void WaveformStrip::paint(juce::Graphics& g)
         g.setColour(palette::outline);
         g.drawHorizontalLine(rowArea(row).getBottom() - 1, 0.0f, (float)getWidth());
     }
+    paintCueLines(g);
     // Over every row at once: a pos or width marker reaches into the neighbouring lane.
     if (stripMode == StripMode::stems)
         paintMarkers(g);
@@ -399,6 +430,26 @@ void WaveformStrip::paint(juce::Graphics& g)
     const auto x = (float)waveArea().getX() + (float)waveArea().getWidth() * playheadShare;
     g.setColour(palette::playhead);
     g.drawLine(x, 0.0f, x, (float)getHeight(), std::max(1.0f, (float)getWidth() * 0.0015f));
+}
+
+// A cue's time, as a thin line through every lane in the cue's colour, over the waves and under the blocks.
+void WaveformStrip::paintCueLines(juce::Graphics& g) const
+{
+    if (rowCount() == 0)
+        return;
+    const auto top = (float)rowArea(0).getY();
+    const auto bottom = (float)rowArea(rowCount() - 1).getBottom();
+    const auto width = std::max(1.0f, (float)getWidth() * 0.0015f);
+    for (const auto& flag : flags)
+    {
+        if (flag.kind != StripFlag::Kind::cue)
+            continue;
+        const auto x = xForSeconds(flag.seconds);
+        if (x < (float)waveArea().getX() || x >= (float)waveArea().getRight())
+            continue;
+        g.setColour(flag.colour.value_or(palette::selected).withAlpha(cueLineAlpha));
+        g.fillRect(x - width * 0.5f, top, width, bottom - top);
+    }
 }
 
 void WaveformStrip::paintLabels(juce::Graphics& g) const
@@ -518,9 +569,10 @@ void WaveformStrip::paintLabelStrip(juce::Graphics& g) const
         if (x + width < (float)waveArea().getX() || x > (float)getWidth())
             continue;
         const juce::Rectangle<float> chip(x, height - flagHeight - 1.0f, width, flagHeight);
-        g.setColour(flag.kind == StripFlag::Kind::section ? palette::section : palette::selected);
+        const auto fill = flag.colour.value_or(flag.kind == StripFlag::Kind::section ? palette::section : palette::selected);
+        g.setColour(fill);
         g.fillRoundedRectangle(chip, flagHeight * 0.25f);
-        g.setColour(palette::background);
+        g.setColour(fill.getPerceivedBrightness() > 0.35f ? palette::background : palette::text);
         g.drawText(flag.text, chip, juce::Justification::centred, false);
     }
 }

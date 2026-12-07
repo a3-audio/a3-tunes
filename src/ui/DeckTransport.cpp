@@ -34,6 +34,12 @@ void DeckTransport::seekFrames(juce::int64 frame)
     deck().player().setPosition(((double)frame + 0.5) / editorSampleRate);
 }
 
+void DeckTransport::seekPlayerToSeconds(StemDeckPlayer& player, double seconds)
+{
+    const auto frame = (juce::int64)std::llround(seconds * editorSampleRate);
+    player.setPosition(((double)frame + 0.5) / editorSampleRate);
+}
+
 juce::int64 DeckTransport::positionFrames() const
 {
     return (juce::int64)std::llround(deck().player().getPosition() * editorSampleRate);

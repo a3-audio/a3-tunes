@@ -4,6 +4,7 @@
 #include "EventDocument.h"
 #include "EventPanel.h"
 #include "ui/MainWindow.h"
+#include "ui/HotCues.h"
 #include "ui/SaveEvents.h"
 #include "MessagePump.h"
 #include "TinyA3mkv.h"
@@ -12,6 +13,8 @@
 #include <a3t/Writer.h>
 
 #include <gtest/gtest.h>
+
+#include <algorithm>
 
 #include <sys/stat.h>
 
@@ -190,6 +193,95 @@ TEST(SaveEvents, ASecondSaveUsesTheNewStamp)
     const auto second = saveEvents(base, {setpos(0, 2.0)});
     ASSERT_TRUE(second.ok()) << second.error;
     EXPECT_EQ(a3t::openTrack(f.file).data.events[0].beat, 2.0);
+}
+
+namespace
+{
+a3t::Cue cueAt(a3t::Cue::Kind kind, int slot, double time, const juce::String& name = {})
+{
+    a3t::Cue c;
+    c.kind = kind;
+    c.slot = slot;
+    c.time = time;
+    c.name = name;
+    return c;
+}
+} // namespace
+
+TEST(SaveEvents, HotCuesGoIntoTheFileAndTheOtherCuesStay)
+{
+    tiny::TempDir temp;
+    tiny::Spec spec;
+    spec.cues = {cueAt(a3t::Cue::Kind::memory, 0, 0.5, "mem"), cueAt(a3t::Cue::Kind::hot, 1, 1.0),
+                 cueAt(a3t::Cue::Kind::hot, 9, 1.5, "slot nine"), cueAt(a3t::Cue::Kind::load, 0, 0.1)};
+    const auto file = tiny::write(temp.dir, "hot", spec);
+    const auto track = loadTrack(file).track;
+    ASSERT_NE(track, nullptr);
+
+    // The file keeps cues in its own order (sorted by the writer): compare with what it holds, by kind and slot.
+    const auto before = a3t::openTrack(file).data.cues;
+    const auto find = [&before](a3t::Cue::Kind kind, int slot) {
+        for (const auto& c : before)
+            if (c.kind == kind && (slot < 0 /* any slot */ || c.slot == slot))
+                return c;
+        ADD_FAILURE() << "no such cue in the file";
+        return a3t::Cue{};
+    };
+    HotCues hot(track->open.data.cues);
+    hot.press(0, 0.75, 2.0);
+    hot.setDeleteArmed(true);
+    hot.press(1, 0.0, 2.0);
+    const auto packets = audioPackets(file);
+
+    const auto saved = saveEvents(saveBaseOf(*track), track->events, &hot);
+    ASSERT_TRUE(saved.ok()) << saved.error;
+
+    const auto after = a3t::openTrack(file).data.cues;
+    ASSERT_EQ(after.size(), 4u);
+    const auto has = [&after](const a3t::Cue& wanted) {
+        return std::any_of(after.begin(), after.end(), [&wanted](const a3t::Cue& c) { return hotcues::same(c, wanted); });
+    };
+    EXPECT_TRUE(has(find(a3t::Cue::Kind::memory, -1))) << "memory cue as it was";
+    EXPECT_TRUE(has(find(a3t::Cue::Kind::hot, 9))) << "slot 9 as it was";
+    EXPECT_TRUE(has(find(a3t::Cue::Kind::load, -1))) << "load cue as it was";
+    const auto gone = std::none_of(after.begin(), after.end(),
+                                   [](const a3t::Cue& c) { return c.kind == a3t::Cue::Kind::hot && c.slot == 1; });
+    EXPECT_TRUE(gone) << "the deleted pad";
+    const auto fresh = std::find_if(after.begin(), after.end(),
+                                    [](const a3t::Cue& c) { return c.kind == a3t::Cue::Kind::hot && c.slot == 0; });
+    ASSERT_NE(fresh, after.end());
+    EXPECT_DOUBLE_EQ(fresh->time, 0.75);
+    EXPECT_EQ(audioPackets(file), packets);
+    EXPECT_TRUE(a3t::verifyTrack(file).ok);
+    EXPECT_EQ(namesIn(temp.dir), juce::StringArray("hot.a3mkv")) << "no temporary left";
+}
+
+TEST(SaveEvents, WithoutHotCuesTheFilesCuesAreNotTouched)
+{
+    tiny::TempDir temp;
+    tiny::Spec spec;
+    spec.cues = {cueAt(a3t::Cue::Kind::hot, 2, 1.0)};
+    const auto file = tiny::write(temp.dir, "plain", spec);
+    const auto track = loadTrack(file).track;
+    ASSERT_NE(track, nullptr);
+    ASSERT_TRUE(saveEvents(saveBaseOf(*track), {tiny::shot(1, 2.0)}).ok());
+    EXPECT_TRUE(hotcues::same(a3t::openTrack(file).data.cues, spec.cues));
+}
+
+TEST(SaveEvents, HotCuesOfAFileTheOtherPartsChangedUnderUsAreRefusedLikeEvents)
+{
+    tiny::TempDir temp;
+    const auto file = tiny::write(temp.dir, "stale");
+    const auto track = loadTrack(file).track;
+    ASSERT_NE(track, nullptr);
+    auto other = a3t::openTrack(file).data;
+    other.track.title = "elsewhere";
+    ASSERT_TRUE(a3t::rewriteMetadata(file, other).ok);
+    HotCues hot;
+    hot.press(0, 1.0, 2.0);
+    const auto bytes = bytesOf(file);
+    EXPECT_FALSE(saveEvents(saveBaseOf(*track), {}, &hot).ok());
+    EXPECT_EQ(bytesOf(file), bytes);
 }
 
 namespace

@@ -1,0 +1,56 @@
+// SPDX-FileCopyrightText: 2026 Raphael Eismann
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include "HotCues.h"
+
+#include <juce_gui_basics/juce_gui_basics.h>
+
+#include <array>
+#include <functional>
+
+// One deck's row of hot cue pads, A to H, and the DELETE toggle before them (the CDJ-3000's hot cue
+// buttons and CALL/DELETE). A set pad is filled in its cue's colour and shows its time; an empty one
+// is an outline. The armed DELETE is lit, so what a press on a pad will do is always on the screen.
+// It shows what it is told (HotCues); the window decides what a press does. Pads of an empty deck
+// are dimmed and take no press.
+class HotCuePads : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    explicit HotCuePads(const juce::String& deckLetter);
+
+    void show(const HotCues&, bool deckLoaded);
+
+    // What a press does, callable from a test.
+    void pressPad(int pad);
+    void pressDelete();
+    // A click at `point` (this component's coordinates): a pad, the DELETE key, or nothing.
+    void clickAt(juce::Point<float> point);
+
+    juce::Rectangle<int> padArea(int pad) const;
+    juce::Rectangle<int> deleteArea() const;
+    bool padSet(int pad) const { return pad >= 0 && pad < HotCues::pads && shown[(size_t)pad].set; }
+    juce::Colour padColour(int pad) const { return shown[(size_t)pad].colour; }
+    juce::String padText(int pad) const;
+    bool deleteLit() const { return deleteIsArmed; }
+    bool enabled() const { return usable; }
+
+    std::function<void(int pad)> onPad;
+    std::function<void()> onDelete;
+
+    void paint(juce::Graphics&) override;
+    void mouseDown(const juce::MouseEvent&) override;
+
+private:
+    struct Pad
+    {
+        bool set = false;
+        juce::Colour colour;
+        double seconds = 0.0;
+    };
+
+    const juce::String letter;
+    std::array<Pad, (size_t)HotCues::pads> shown;
+    bool deleteIsArmed = false;
+    bool usable = false;
+};

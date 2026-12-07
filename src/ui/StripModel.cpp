@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "StripModel.h"
 
+#include "HotCues.h"
+
 #include "A3tAdapter.h"
 
 #include <algorithm>
@@ -249,11 +251,21 @@ juce::String cueName(const a3t::Cue& cue)
 
 std::vector<StripFlag> stripFlags(const a3t::A3tData& data)
 {
+    return stripFlags(data.phrases, data.cues);
+}
+
+std::vector<StripFlag> stripFlags(const std::vector<a3t::Phrase>& phrases, const std::vector<a3t::Cue>& cues)
+{
     std::vector<StripFlag> flags;
-    for (const auto& phrase : data.phrases)
-        flags.push_back({StripFlag::Kind::section, phrase.start, phraseName(phrase)});
-    for (const auto& cue : data.cues)
-        flags.push_back({StripFlag::Kind::cue, cue.time, cueName(cue)});
+    for (const auto& phrase : phrases)
+        flags.push_back({StripFlag::Kind::section, phrase.start, phraseName(phrase), std::nullopt});
+    for (const auto& cue : cues)
+    {
+        std::optional<juce::Colour> colour;
+        if (cue.kind == a3t::Cue::Kind::hot)
+            colour = HotCues::parseColour(cue.colour).value_or(HotCues::defaultColour());
+        flags.push_back({StripFlag::Kind::cue, cue.time, cueName(cue), colour});
+    }
     std::stable_sort(flags.begin(), flags.end(), [](const StripFlag& a, const StripFlag& b) { return a.seconds < b.seconds; });
     return flags;
 }

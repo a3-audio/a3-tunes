@@ -8,6 +8,8 @@
 #include <a3t/Attachments.h>
 #include <a3t/Model.h>
 
+#include <juce_graphics/juce_graphics.h>
+
 #include <memory>
 #include <optional>
 #include <utility>
@@ -109,11 +111,14 @@ struct StripFlag
     enum class Kind { section, cue } kind = Kind::cue;
     double seconds = 0.0;
     juce::String text;
+    // A hot cue's own colour (the pad's); none: the kind's, the section green or the cue orange.
+    std::optional<juce::Colour> colour;
 };
 
 // The track's phrases and cues in time order, as flags: a phrase by its label, else its kind's name; a
 // cue by its name, else a hot cue by its pad's letter (A..) and a memory cue "CUE".
 std::vector<StripFlag> stripFlags(const a3t::A3tData&);
+std::vector<StripFlag> stripFlags(const std::vector<a3t::Phrase>&, const std::vector<a3t::Cue>&);
 
 // Min and max (sample x 127) of `track` over waveform columns [firstColumn, endColumn); columns
 // outside the track count as silence, so a range wholly outside gives {0, 0}.

@@ -10,6 +10,8 @@
 #include "EditorStyleFromPalette.h"
 #include "EventPanel.h"
 #include "EventPublisher.h"
+#include "HotCuePads.h"
+#include "HotCues.h"
 #include "LibraryIndex.h"
 #include "LibraryList.h"
 #include "OriginalOnlyBar.h"
@@ -44,6 +46,7 @@ constexpr float lineHeightPerFont = 1.7f;  // of the default font's height
 const char* const deckAnalysisCacheName = "deck-analysis-cache.xml"; // the decks' grids and sections
 constexpr float tabLines = 2.1f;           // the tab row, in line heights
 constexpr float deckHeaderLines = 2.0f;    // the decks' headers across the top of PLAY, in line heights
+constexpr float hotCuePadLines = 1.7f;     // the decks' hot cue pads under the headers, in line heights
 constexpr float pageGapLines = 0.3f;       // between the sphere, the strip and the panel
 constexpr float transportLines = 2.2f;     // in line heights
 constexpr float shotKeyLines = 1.8f;       // the shot keys' row, in line heights
@@ -94,6 +97,8 @@ public:
         problem.setJustificationType(juce::Justification::centredRight);
         for (auto* header : headers)
             addAndMakeVisible(header);
+        for (auto* row : padRows)
+            addAndMakeVisible(row);
         headers[0]->setSelected(true);
         addAndMakeVisible(transport);
         addAndMakeVisible(shots);
@@ -158,14 +163,17 @@ public:
     }
 
     bool hasUnsavedEdits() const { return liveUnsaved() || parkedUnsaved() >= 0; }
-    bool liveUnsaved() const { return document != nullptr && document->dirty(); }
+    bool liveUnsaved() const
+    {
+        return (document != nullptr && document->dirty()) || hotCues[(size_t)session.transport().selected()].dirty();
+    }
     // A deck not shown whose edits are not saved; -1: none.
     int parkedUnsaved() const
     {
         for (int deck = 0; deck < DeckEngine::decks; ++deck)
         {
             const auto& doc = parked[(size_t)deck].document;
-            if (deck != session.transport().selected() && doc != nullptr && doc->dirty())
+            if (deck != session.transport().selected() && ((doc != nullptr && doc->dirty()) || hotCues[(size_t)deck].dirty()))
                 return deck;
         }
         return -1;
@@ -203,11 +211,12 @@ public:
             refuseReadOnly();
             return false;
         }
-        if (document == nullptr || !document->dirty())
+        auto& hot = hotCues[(size_t)session.transport().selected()];
+        if (document == nullptr || !(document->dirty() || hot.dirty()))
             return false;
         if (rec != nullptr)
             rec->release();
-        const auto saved = saveEvents(saveBase, document->events());
+        const auto saved = saveEvents(saveBase, document->events(), hot.dirty() ? &hot : nullptr);
         if (!saved.ok())
         {
             showProblem(saved.error);
@@ -215,8 +224,9 @@ public:
         }
         saveBase.stamp = saved.stamp;
         document->markSaved();
+        hot.markSaved();
         showProblem({});
-        showStatus("Saved " + saveBase.file.getFileName() + ": events written, audio and attachments copied unchanged");
+        showStatus("Saved " + saveBase.file.getFileName() + ": events and hot cues written, audio and attachments copied unchanged");
         return true;
     }
 
@@ -238,7 +248,8 @@ public:
     {
         if (document == nullptr || saveBase.sidecar.state != RigSidecar::State::applied)
             return;
-        const auto folded = ::foldSidecar(saveBase, document->events());
+        auto& hot = hotCues[(size_t)session.transport().selected()];
+        const auto folded = ::foldSidecar(saveBase, document->events(), {}, hot.dirty() ? &hot : nullptr);
         if (!folded.ok())
             return showProblem(folded.error);
         // The file is the whole truth now: from here a save goes into it.
@@ -247,6 +258,7 @@ public:
         trackNote = {};
         transport.setFoldShown(false);
         document->markSaved();
+        hot.markSaved();
         showProblem({});
         showStatus("Folded the rig's sidecar into " + saveBase.file.getFileName() + "; the sidecar was set aside as "
                    + folded.setAside.getFileName() + " (nothing deleted)");
@@ -293,6 +305,7 @@ public:
     void showDeckViews(const std::shared_ptr<const LoadedTrack>& track)
     {
         strip.setTrack(track);
+        showHotCues(session.transport().selected());
         if (track == nullptr)
         {
             panel.setDocument(nullptr, false);
@@ -396,6 +409,66 @@ public:
         refreshTransport();
     }
 
+    // A hot cue pad of `deck`, shown or not: an empty pad sets a cue at the playhead (on the grid's
+    // nearest beat with QUANTIZE); a set one goes there and plays at once, also from a stop. Only
+    // that deck moves.
+    void pressHotCue(int deck, int pad)
+    {
+        const auto track = session.trackOf(deck);
+        if (track == nullptr)
+            return;
+        if (track->originalOnly())
+            return refuseReadOnly();
+        auto& player = session.decks().deck(deck).player();
+        const auto grid = player.getBeatGrid();
+        const auto at = hotcues::cueTime(player.getPosition(), {grid.bpm, grid.firstBeat}, shots.quantize());
+        const auto press = hotCues[(size_t)deck].press(pad, at, player.getLength());
+        if (press.action == HotCues::Action::jump)
+        {
+            DeckTransport::seekPlayerToSeconds(player, press.seconds);
+            player.play();
+        }
+        if (press.action == HotCues::Action::set)
+            showStatus("Hot cue " + HotCues::letter(pad) + " set at " + DeckHeader::clock(press.seconds));
+        if (press.action == HotCues::Action::deleted)
+            showStatus("Hot cue " + HotCues::letter(pad) + " deleted");
+        showHotCues(deck);
+        refreshTransport();
+    }
+
+    void toggleHotCueDelete(int deck)
+    {
+        if (session.trackOf(deck) == nullptr)
+            return;
+        hotCues[(size_t)deck].toggleDelete();
+        showHotCues(deck);
+    }
+
+    // Alt+1..8: the selected deck's pads A-H; Alt+Delete: its DELETE. (ShotKeys leaves Alt alone.)
+    bool hotCueKey(const juce::KeyPress& key)
+    {
+        if (dynamic_cast<juce::TextEditor*>(juce::Component::getCurrentlyFocusedComponent()) != nullptr)
+            return false;
+        const auto deck = session.transport().selected();
+        const auto code = key.getKeyCode();
+        if (code >= '1' && code < '1' + HotCues::pads)
+            pressHotCue(deck, code - '1');
+        else if (code == juce::KeyPress::deleteKey || code == juce::KeyPress::backspaceKey)
+            toggleHotCueDelete(deck);
+        else
+            return false;
+        return true;
+    }
+
+    // The deck's pads, and for the shown deck the strip's cue flags and lines.
+    void showHotCues(int deck)
+    {
+        const auto track = session.trackOf(deck);
+        padRows[(size_t)deck]->show(hotCues[(size_t)deck], track != nullptr && !track->originalOnly());
+        if (deck == session.transport().selected() && track != nullptr)
+            strip.setCues(hotCues[(size_t)deck].mergedInto(track->open.data.cues));
+    }
+
     void showHeaders()
     {
         for (int d = 0; d < DeckEngine::decks; ++d)
@@ -417,6 +490,7 @@ public:
             if (grid.isValid())
                 shown.bpm = grid.bpm * player.getSpeed();
             headers[(size_t)d]->show(shown);
+            padRows[(size_t)d]->show(hotCues[(size_t)d], track != nullptr && !track->originalOnly());
         }
     }
 
@@ -430,6 +504,7 @@ public:
         transport.setFoldShown(track.sidecar.state == RigSidecar::State::applied);
         showProblem({});
         document = std::make_unique<EventDocument>(track.events);
+        hotCues[(size_t)session.transport().selected()] = HotCues(track.open.data.cues); // the old track's are dropped with its edits
         // Every edit, undo and redo of the document reaches the deck's one-shot engine (a REC gesture
         // at the timer), as the track's events: none of the last track's shots fires on this one.
         publisher = publisherFor(session.transport().deck(), *document);
@@ -526,6 +601,8 @@ public:
         }
         if (key.getModifiers().isCommandDown())
             return commandKey(key);
+        if (key.getModifiers().isAltDown())
+            return hotCueKey(key);
         if (readOnly())
         {
             // The shot engine never sees them (the host gives it none); the keys only say why.
@@ -608,6 +685,8 @@ public:
             c->setVisible(play);
         for (auto* header : headers)
             header->setVisible(play);
+        for (auto* row : padRows)
+            row->setVisible(play);
         library.setVisible(!play);
         resized();
     }
@@ -628,6 +707,9 @@ public:
         const auto headWidth = heads.getWidth() / DeckEngine::decks;
         for (auto* header : headers)
             header->setBounds(heads.removeFromLeft(headWidth).reduced(juce::roundToInt((float)line * pageGapLines) / 2));
+        auto padArea = area.removeFromTop(juce::roundToInt((float)line * hotCuePadLines));
+        for (auto* row : padRows)
+            row->setBounds(padArea.removeFromLeft(headWidth).reduced(juce::roundToInt((float)line * pageGapLines) / 2));
         transport.setBounds(area.removeFromTop(juce::roundToInt((float)line * transportLines)));
         shots.setBounds(area.removeFromTop(juce::roundToInt((float)line * shotKeyLines)));
         const auto gap = juce::roundToInt((float)line * pageGapLines);
@@ -880,6 +962,9 @@ public:
     std::array<ParkedEditor, DeckEngine::decks> parked;
     DeckHeader deckA{"A"}, deckB{"B"};
     std::array<DeckHeader*, DeckEngine::decks> headers{&deckA, &deckB};
+    HotCuePads padsA{"A"}, padsB{"B"};
+    std::array<HotCuePads*, DeckEngine::decks> padRows{&padsA, &padsB};
+    std::array<HotCues, DeckEngine::decks> hotCues; // each deck's pads, whether its deck is shown or not
     std::optional<double> playheadBeat;
     const EditorStyle editorStyle = editorStyleFromPalette(); // before the widgets that read it
     EventPanel panel{editorStyle};
@@ -942,6 +1027,8 @@ private:
             headers[(size_t)d]->onSelect = [this, d] { selectDeck(d); };
             headers[(size_t)d]->onPlay = [this, d] { togglePlay(d); };
             headers[(size_t)d]->onCue = [this, d] { cue(d); };
+            padRows[(size_t)d]->onPad = [this, d](int pad) { pressHotCue(d, pad); };
+            padRows[(size_t)d]->onDelete = [this, d] { toggleHotCueDelete(d); };
         }
         originalOnly.onSeparate = [this] { separateShown(); };
         originalOnly.onCancel = [this] {
@@ -1392,6 +1479,16 @@ ShotKeys& MainWindow::shotKeys()
 EditorSession& MainWindow::session()
 {
     return content->session;
+}
+
+HotCuePads& MainWindow::hotCuePads(int deck)
+{
+    return *content->padRows[(size_t)deck];
+}
+
+const HotCues& MainWindow::hotCues(int deck) const
+{
+    return content->hotCues[(size_t)deck];
 }
 
 DeckHeader& MainWindow::deckHeader(int deck)

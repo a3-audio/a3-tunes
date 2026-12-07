@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Raphael Eismann
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "ui/HotCues.h"
 #include "ui/StripModel.h"
 
 #include <gtest/gtest.h>
@@ -355,4 +356,28 @@ TEST(StripModel, FlagsAreThePhrasesAndTheCuesInTimeOrder)
     EXPECT_EQ(flags[2].text, "C") << "a hot cue is its pad's letter";
     EXPECT_EQ(flags[3].text, "Build");
     EXPECT_TRUE(stripFlags(a3t::A3tData{}).empty());
+}
+
+TEST(StripModel, ACueFlagCarriesTheCuesOwnColourAndOtherFlagsNone)
+{
+    a3t::Phrase intro;
+    a3t::Cue hot;
+    hot.kind = a3t::Cue::Kind::hot;
+    hot.slot = 0;
+    hot.time = 1.0;
+    hot.colour = "#2040ff";
+    a3t::Cue green;
+    green.kind = a3t::Cue::Kind::hot;
+    green.slot = 1;
+    green.time = 2.0;
+    a3t::Cue memory;
+    memory.kind = a3t::Cue::Kind::memory;
+    memory.time = 3.0;
+    memory.colour = "#ff0000";
+    const auto flags = stripFlags({intro}, {hot, green, memory});
+    ASSERT_EQ(flags.size(), 4u);
+    EXPECT_FALSE(flags[0].colour.has_value()) << "a phrase: the section green";
+    EXPECT_EQ(flags[1].colour, juce::Colour(0xff2040ff));
+    EXPECT_EQ(flags[2].colour, HotCues::defaultColour()) << "a hot cue without a colour: the pad green";
+    EXPECT_FALSE(flags[3].colour.has_value()) << "a memory cue keeps the orange";
 }

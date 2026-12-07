@@ -1,0 +1,133 @@
+// SPDX-FileCopyrightText: 2026 Raphael Eismann
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "HotCuePads.h"
+
+#include "DeckHeader.h"
+#include "Palette.h"
+
+#include <cmath>
+
+namespace
+{
+// Shares of the row's own size.
+constexpr float deleteWidthShare = 1.7f; // of a pad's width
+constexpr float gapShare = 0.12f;        // of the height
+constexpr float cornerShare = 0.15f;     // of the height
+constexpr float outlineShare = 0.06f;    // of the height
+constexpr float letterShare = 0.5f;      // of the height
+constexpr float timeShare = 0.32f;       // of the height
+constexpr float dimAlpha = 0.4f;         // an empty deck's pads
+constexpr float fillAlpha = 0.85f;       // a set pad's fill
+} // namespace
+
+HotCuePads::HotCuePads(const juce::String& deckLetter) : letter(deckLetter)
+{
+    setTooltip("Deck " + letter + " hot cues A-H (Alt+1..8): an empty pad sets a cue at the playhead, a set pad jumps "
+               "there and plays. DELETE (Alt+Delete), then a pad, removes its cue");
+}
+
+void HotCuePads::show(const HotCues& hot, bool deckLoaded)
+{
+    for (int pad = 0; pad < HotCues::pads; ++pad)
+        shown[(size_t)pad] = {hot.isSet(pad), hot.colourOf(pad), hot.timeOf(pad)};
+    deleteIsArmed = hot.deleteArmed();
+    usable = deckLoaded;
+    repaint();
+}
+
+juce::String HotCuePads::padText(int pad) const
+{
+    if (pad < 0 || pad >= HotCues::pads)
+        return {};
+    const auto& p = shown[(size_t)pad];
+    return p.set ? HotCues::letter(pad) + " " + DeckHeader::clock(p.seconds).dropLastCharacters(2)
+                 : HotCues::letter(pad);
+}
+
+void HotCuePads::pressPad(int pad)
+{
+    if (usable && onPad && pad >= 0 && pad < HotCues::pads)
+        onPad(pad);
+}
+
+void HotCuePads::pressDelete()
+{
+    if (usable && onDelete)
+        onDelete();
+}
+
+void HotCuePads::clickAt(juce::Point<float> point)
+{
+    const auto at = point.roundToInt();
+    if (deleteArea().contains(at))
+        return pressDelete();
+    for (int pad = 0; pad < HotCues::pads; ++pad)
+        if (padArea(pad).contains(at))
+            return pressPad(pad);
+}
+
+void HotCuePads::mouseDown(const juce::MouseEvent& event)
+{
+    clickAt(event.position);
+}
+
+// DELETE first, then the pads, all of the row's width: the pad is `padWidth` and DELETE a share more.
+juce::Rectangle<int> HotCuePads::deleteArea() const
+{
+    const auto gap = (float)getHeight() * gapShare;
+    const auto unit = ((float)getWidth() - gap * (float)(HotCues::pads + 1)) / ((float)HotCues::pads + deleteWidthShare);
+    return {0, 0, juce::roundToInt(unit * deleteWidthShare), getHeight()};
+}
+
+juce::Rectangle<int> HotCuePads::padArea(int pad) const
+{
+    const auto gap = (float)getHeight() * gapShare;
+    const auto unit = ((float)getWidth() - gap * (float)(HotCues::pads + 1)) / ((float)HotCues::pads + deleteWidthShare);
+    const auto first = unit * deleteWidthShare + gap;
+    const auto x = first + (float)pad * (unit + gap);
+    return {juce::roundToInt(x), 0, juce::roundToInt(unit), getHeight()};
+}
+
+void HotCuePads::paint(juce::Graphics& g)
+{
+    const auto height = (float)getHeight();
+    const auto corner = height * cornerShare;
+    const auto outline = std::max(1.0f, height * outlineShare);
+    const auto alpha = usable ? 1.0f : dimAlpha;
+
+    const auto del = deleteArea().toFloat();
+    g.setColour((deleteIsArmed ? palette::rec : palette::panel).withMultipliedAlpha(alpha));
+    g.fillRoundedRectangle(del, corner);
+    g.setColour((deleteIsArmed ? palette::rec : palette::outline).withMultipliedAlpha(alpha));
+    g.drawRoundedRectangle(del.reduced(outline * 0.5f), corner, outline);
+    g.setColour((deleteIsArmed ? palette::background : palette::textDim).withMultipliedAlpha(alpha));
+    g.setFont(juce::FontOptions(height * letterShare, juce::Font::bold));
+    g.drawText("DELETE", del, juce::Justification::centred, false);
+
+    for (int pad = 0; pad < HotCues::pads; ++pad)
+    {
+        const auto area = padArea(pad).toFloat();
+        const auto& p = shown[(size_t)pad];
+        if (p.set)
+        {
+            g.setColour(p.colour.withAlpha(fillAlpha * alpha));
+            g.fillRoundedRectangle(area, corner);
+        }
+        else
+        {
+            g.setColour(palette::panel.withMultipliedAlpha(alpha));
+            g.fillRoundedRectangle(area, corner);
+            g.setColour(palette::outline.withMultipliedAlpha(alpha));
+            g.drawRoundedRectangle(area.reduced(outline * 0.5f), corner, outline);
+        }
+        g.setColour((p.set ? palette::background : palette::textDim).withMultipliedAlpha(alpha));
+        g.setFont(juce::FontOptions(height * letterShare, juce::Font::bold));
+        g.drawText(HotCues::letter(pad), area.withTrimmedLeft(height * 0.3f), juce::Justification::centredLeft, false);
+        if (p.set)
+        {
+            g.setFont(juce::FontOptions(height * timeShare));
+            g.drawText(padText(pad).fromFirstOccurrenceOf(" ", false, false), area.withTrimmedRight(height * 0.25f),
+                       juce::Justification::centredRight, false);
+        }
+    }
+}

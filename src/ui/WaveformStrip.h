@@ -28,6 +28,12 @@ public:
     void setTrack(std::shared_ptr<const LoadedTrack>);
     // Sorted as a3t sorts them; the selection stays if it is still in range.
     void setEvents(std::vector<a3t::Event>);
+    // The track's cues, in place of those it came with (the window's live hot cues with the file's
+    // other cues): a flag on the label strip, and a line through the lanes at the cue's time.
+    void setCues(std::vector<a3t::Cue>);
+    int flagCount() const { return (int)flags.size(); }
+    // The x of every cue's line that lies in the view.
+    std::vector<float> cueLinesShown() const;
     const std::vector<a3t::Event>& shownEvents() const { return events; }
     void setMode(StripMode);
     StripMode mode() const { return stripMode; }
@@ -89,6 +95,8 @@ private:
     void chooseStemAt(float y);
     void paintPeaks(juce::Graphics&, int row) const;
     void paintMarkers(juce::Graphics&) const;
+    void paintCueLines(juce::Graphics&) const;
+    void rebuildFlags();
 
     std::shared_ptr<const LoadedTrack> track;
     StripMode stripMode = StripMode::stems;
@@ -103,7 +111,9 @@ private:
     std::vector<a3t::Event> events;
     StripMarkerBuilder markers;         // per event; its buffers kept across setEvents
     std::vector<int> drawOrder;         // shown events, the longest run first: a shorter block lies over a longer
-    std::vector<StripFlag> flags;       // the track's phrases and cues
+    std::vector<a3t::Phrase> phrases;   // the track's, for the flags
+    std::vector<a3t::Cue> cues;
+    std::vector<StripFlag> flags;       // the phrases and the cues
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(WaveformStrip)
 };

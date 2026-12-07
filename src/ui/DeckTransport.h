@@ -27,6 +27,8 @@ public:
     void seekFrames(juce::int64);
     juce::int64 positionFrames() const;
     juce::int64 lengthFrames() const;
+    // The player to `seconds`, on its frame (not a frame short of it): what seekFrames does for a frame count.
+    static void seekPlayerToSeconds(StemDeckPlayer&, double seconds);
     std::uint32_t seekCount() const;
     // The files the deck plays from: its stems, or 1 for an original.
     int sourceCount() const;

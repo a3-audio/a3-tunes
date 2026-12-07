@@ -588,3 +588,61 @@ TEST_F(Strip, TheChosenStemsNameIsLit)
     EXPECT_GT(pixelsNear(image, name(2), palette::outline), name(2).getWidth() * name(2).getHeight() / 2);
     EXPECT_LT(pixelsNear(image, name(0), palette::outline), name(0).getWidth() * 2) << "only the chosen one";
 }
+
+// Hot cues: a flag in the cue's colour on the label strip and a line through the lanes at its time.
+TEST_F(Strip, HotCuesShowAsAColouredFlagAndALineAtTheirTime)
+{
+    strip.setTrack(five());
+    strip.setPlayheadSeconds(1.0);
+    strip.setSpanSeconds(4.0);
+    const auto cueColour = juce::Colour(0xff2040ff);
+    const auto plain = paint(strip);
+    EXPECT_EQ(pixelsNear(plain, strip.labelArea(), cueColour), 0);
+
+    a3t::Cue cue;
+    cue.kind = a3t::Cue::Kind::hot;
+    cue.slot = 0;
+    cue.time = 1.25;
+    cue.colour = "#2040ff";
+    strip.setCues({cue});
+    const auto image = paint(strip);
+    EXPECT_GT(pixelsNear(image, strip.labelArea(), cueColour), 30) << "the flag";
+    const auto x = juce::roundToInt(strip.xForSeconds(1.25));
+    const auto line = juce::Rectangle<int>(x - 2, strip.rowArea(0).getY(), 5, strip.rowArea(3).getBottom() - strip.rowArea(0).getY());
+    int bluish = 0;
+    for (int y = line.getY(); y < line.getBottom(); ++y)
+        for (int xx = line.getX(); xx < line.getRight(); ++xx)
+            if (const auto c = image.getPixelAt(xx, y); c.getBlue() > c.getRed() + 60 && c.getBlue() > c.getGreen() + 30)
+                ++bluish;
+    EXPECT_GT(bluish, line.getHeight() / 2) << "the line in the cue's colour";
+    ASSERT_EQ(strip.cueLinesShown().size(), 1u);
+    EXPECT_NEAR(strip.cueLinesShown().front(), strip.xForSeconds(1.25), 0.5f);
+}
+
+TEST_F(Strip, ACueOutsideTheViewDrawsNoLineButStaysInTheModel)
+{
+    strip.setTrack(five());
+    strip.setPlayheadSeconds(1.0);
+    strip.setSpanSeconds(4.0);
+    a3t::Cue cue;
+    cue.kind = a3t::Cue::Kind::hot;
+    cue.slot = 0;
+    cue.time = 50.0;
+    strip.setCues({cue});
+    paint(strip);
+    EXPECT_TRUE(strip.cueLinesShown().empty());
+    EXPECT_EQ(strip.flagCount(), 1);
+}
+
+TEST_F(Strip, SettingCuesReplacesTheTracksCues)
+{
+    tiny::Spec spec;
+    a3t::Cue old;
+    old.kind = a3t::Cue::Kind::memory;
+    old.time = 0.5;
+    spec.cues = {old};
+    strip.setTrack(load(tiny::write(temp.dir, "flags", spec)));
+    EXPECT_EQ(strip.flagCount(), 1);
+    strip.setCues({});
+    EXPECT_EQ(strip.flagCount(), 0);
+}

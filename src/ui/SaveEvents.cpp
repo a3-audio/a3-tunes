@@ -74,8 +74,10 @@ juce::String sidecarRefusal(const SaveBase& base)
 // `data` with `events` in place of its own and its revision one above `revision`, each event as
 // the file will hold it; why not, when the events break the format (checked as given, before the
 // reader's view could quietly mend anything).
-juce::String putEvents(a3t::A3tData& data, std::vector<a3t::Event> events, int revision)
+juce::String putEvents(a3t::A3tData& data, std::vector<a3t::Event> events, int revision, const HotCues* hotCues)
 {
+    if (hotCues != nullptr)
+        data.cues = hotCues->mergedInto(data.cues);
     a3t::sortEvents(events);
     data.events = std::move(events);
     data.revision = revision + 1;
@@ -140,7 +142,7 @@ bool putBack(const juce::File& backup, const juce::File& file)
 }
 } // namespace
 
-SaveResult saveEvents(const SaveBase& base, std::vector<a3t::Event> events)
+SaveResult saveEvents(const SaveBase& base, std::vector<a3t::Event> events, const HotCues* hotCues)
 {
     const auto refuse = [&base](const juce::String& why) {
         return SaveResult{"Not saved: " + base.file.getFileName() + " " + why, {}, {}};
@@ -155,7 +157,7 @@ SaveResult saveEvents(const SaveBase& base, std::vector<a3t::Event> events)
         return refuse(why);
 
     auto data = opened.data;
-    if (const auto problem = putEvents(data, std::move(events), opened.data.revision); problem.isNotEmpty())
+    if (const auto problem = putEvents(data, std::move(events), opened.data.revision, hotCues); problem.isNotEmpty())
         return refuse(problem);
 
     const auto written = a3t::rewriteMetadata(base.file, data);
@@ -163,8 +165,9 @@ SaveResult saveEvents(const SaveBase& base, std::vector<a3t::Event> events)
         return refuse("(the file is unchanged): " + written.error);
 
     const auto readBack = a3t::openTrack(base.file);
-    if (readBack.status != a3t::Status::ok || readBack.data.events != data.events)
-        return {"Saved " + base.file.getFileName() + ", but reading it back gives other events: check it", {}, {}};
+    if (readBack.status != a3t::Status::ok || readBack.data.events != data.events
+        || (hotCues != nullptr && !hotcues::same(readBack.data.cues, data.cues)))
+        return {"Saved " + base.file.getFileName() + ", but reading it back gives other events or cues: check it", {}, {}};
     return {{}, stampOf(base.file), {}};
 }
 
@@ -188,7 +191,8 @@ juce::String foldQuestion(const SaveBase& base)
              "sidecar stay as they were.\n\nDo this only while no deck has this track loaded.";
 }
 
-SaveResult foldSidecar(const SaveBase& base, std::vector<a3t::Event> events, const FoldSteps& steps)
+SaveResult foldSidecar(const SaveBase& base, std::vector<a3t::Event> events, const FoldSteps& steps,
+                       const HotCues* hotCues)
 {
     const auto refuse = [&base](const juce::String& why) {
         return SaveResult{"Not folded: " + base.file.getFileName() + " " + why
@@ -217,7 +221,7 @@ SaveResult foldSidecar(const SaveBase& base, std::vector<a3t::Event> events, con
                       + unknown.joinIntoString(", ") + ")");
 
     auto data = a3t::overlay(opened.data, loaded.sidecar);
-    if (const auto problem = putEvents(data, std::move(events), opened.data.revision); problem.isNotEmpty())
+    if (const auto problem = putEvents(data, std::move(events), opened.data.revision, hotCues); problem.isNotEmpty())
         return refuse(problem);
 
     const auto backup = keepAWayBack(base.file);
