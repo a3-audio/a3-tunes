@@ -3,6 +3,7 @@
 #include "ui/DeckEngine.h"
 #include "ui/DeckHeader.h"
 #include "ui/EditorSession.h"
+#include "ui/HotCuePads.h"
 #include "ui/LibraryList.h"
 #include "ui/MainWindow.h"
 #include "ui/MixerPanel.h"
@@ -310,6 +311,16 @@ TEST_F(TwoDecksFlow, PicturesWhenAsked)
     desk.stemSlider(1, 2).setValue(0.4, juce::sendNotificationSync);
     desk.muteKey(0, 3).triggerClick();
     desk.slider(MixerPanel::Control::volume, 1).setValue(0.8, juce::sendNotificationSync);
+    // The integration: deck A's pads A-D set around the playhead, so the events, the pads and the
+    // desk stand in one picture with their cue lines in the strip's view.
+    const auto padAt = player(0).getPosition();
+    for (int pad = 0; pad < 4; ++pad)
+    {
+        player(0).setPosition(padAt - 6.0 + 4.0 * pad);
+        window->hotCuePads(0).pressPad(pad);
+    }
+    player(0).pause();
+    player(0).setPosition(padAt);
     player(0).play();
     player(1).play();
     for (int tick = 0; tick < 10; ++tick)

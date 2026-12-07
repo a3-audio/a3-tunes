@@ -4,6 +4,7 @@
 #include "ui/EditorSession.h"
 #include "ui/MainWindow.h"
 #include "ui/DeckEngine.h"
+#include "ui/HotCuePads.h"
 #include "ui/MixerPanel.h"
 #include "ui/LibraryList.h"
 #include "ui/TabBar.h"
@@ -161,6 +162,41 @@ TEST(MainWindow, ThePlayPageHasTheMixerAtItsRight)
 
     window.tabBar().select(tabs::Tab::browse);
     EXPECT_FALSE(window.mixerPanel().isVisible()) << "the library page has no desk";
+}
+
+// Hot cues and the desk together: the pad row under the headers pushes everything below it down,
+// so the desk is shorter by that row. At both window sizes the pads stand above the desk, and every
+// control of the desk still lies inside it, none on top of another.
+TEST(MainWindow, TheHotCuePadsAndTheMixerShareThePlayPage)
+{
+    tiny::TempDir temp;
+    MainWindow window(temp.dir, indexIn(temp));
+    for (auto size : {juce::Point<int>{1440, 900}, juce::Point<int>{1366, 768}})
+    {
+        window.setSize(size.x, size.y);
+        window.showTrack(trackWith(temp, {}));
+        const auto desk = window.mixerPanel().getBounds();
+        ASSERT_FALSE(desk.isEmpty()) << size.x << "x" << size.y;
+        for (int deck = 0; deck < DeckEngine::decks; ++deck)
+        {
+            const auto pads = window.hotCuePads(deck).getBounds();
+            EXPECT_TRUE(window.hotCuePads(deck).isVisible());
+            ASSERT_FALSE(pads.isEmpty());
+            EXPECT_LE(pads.getBottom(), desk.getY()) << "deck " << deck << " at " << size.x << "x" << size.y;
+            EXPECT_LE(pads.getBottom(), window.strip().getY());
+        }
+        const auto& panel = window.mixerPanel();
+        for (auto* a : panel.getChildren())
+        {
+            if (!a->isVisible())
+                continue;
+            EXPECT_FALSE(a->getBounds().isEmpty()) << a->getName() << " at " << size.x << "x" << size.y;
+            EXPECT_TRUE(panel.getLocalBounds().contains(a->getBounds())) << a->getName();
+            for (auto* b : panel.getChildren())
+                if (a != b && b->isVisible())
+                    EXPECT_FALSE(a->getBounds().intersects(b->getBounds())) << a->getName() << " / " << b->getName();
+        }
+    }
 }
 
 // Tabs (CDJ page plan, Phase 1): BROWSE first, a shown track brings PLAY up, the library is a page
