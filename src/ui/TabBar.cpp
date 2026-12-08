@@ -156,9 +156,11 @@ void TabBar::resized()
     const auto gap = juce::roundToInt(height * paddingShare);
     // The preferred widths, made narrower together when the window is narrower than they need.
     const auto subs = tabModel.subTabsShown() ? tabs::subCount : 0;
-    const auto wanted = height * (keyWidthShare * tabs::tabCount + groupGapShare + arrowShare + subWidthShare * (float)subs)
-                        + (float)(gap * (tabs::tabCount + subs));
-    const auto fit = std::min(1.0f, (float)area.getWidth() / wanted);
+    // Only the keys narrow: the gaps between them stay, so they come off the width first (scaled
+    // with the keys, the last key ran past the bar's end and read "G...").
+    const auto wanted = height * (keyWidthShare * tabs::tabCount + groupGapShare + arrowShare + subWidthShare * (float)subs);
+    const auto gaps = (float)(gap * (tabs::tabCount + subs));
+    const auto fit = std::min(1.0f, std::max(0.0f, (float)area.getWidth() - gaps) / wanted);
     const auto width = [&](float share) { return juce::roundToInt(height * share * fit); };
 
     for (int i = 0; i < tabs::tabCount; ++i)

@@ -8,7 +8,8 @@ namespace
 {
 // Shares of the row's height, as the tab row's own keys (TabBar) take theirs.
 constexpr float paddingShare = 0.12f; // around the keys
-constexpr float keyWidthShare = 1.75f;
+constexpr float keyWidthShare = 1.3f;
+constexpr float letterShare = 0.32f;  // of a key's height
 
 const char* const tips[] = {
     "The decks alone: lanes, sphere and desk as before",
@@ -26,7 +27,17 @@ void styleKey(juce::TextButton& key)
 }
 } // namespace
 
-PlayLayoutSwitch::PlayLayoutSwitch()
+// The keys' letters: a share of the key, not JUCE's 16 px at most.
+class PlayLayoutSwitch::KeyLook : public juce::LookAndFeel_V4
+{
+public:
+    juce::Font getTextButtonFont(juce::TextButton&, int buttonHeight) override
+    {
+        return juce::FontOptions((float)buttonHeight * letterShare);
+    }
+};
+
+PlayLayoutSwitch::PlayLayoutSwitch() : look(std::make_unique<KeyLook>())
 {
     for (size_t i = 0; i < keys.size(); ++i)
     {
@@ -39,9 +50,16 @@ PlayLayoutSwitch::PlayLayoutSwitch()
                               | (i + 1 < keys.size() ? juce::Button::ConnectedOnRight : 0));
         key.onClick = [this, layout] { select(layout); };
         styleKey(key);
+        key.setLookAndFeel(look.get());
         addAndMakeVisible(key);
     }
     light();
+}
+
+PlayLayoutSwitch::~PlayLayoutSwitch()
+{
+    for (auto& key : keys)
+        key.setLookAndFeel(nullptr);
 }
 
 void PlayLayoutSwitch::select(PlayLayout layout)

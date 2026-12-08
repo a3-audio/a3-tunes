@@ -29,8 +29,8 @@ constexpr float deckHeaderLines = 2.0f, hotCuePadLines = 1.7f, pageGapLines = 0.
 constexpr float middleWidthShare = 0.30f, sphereSlotShare = 0.42f, overviewShare = 0.15f;
 // SPLIT: the band of the page the decks, the sphere and the desk keep (the library gets the rest);
 // at 1080p it leaves a stem lane about two font lines (the mockup's 52 px). BROWSE: a deck's overview,
-// of the page.
-constexpr float splitDeckShare = 0.41f, browseOverviewShare = 0.07f;
+// of the page. SPLIT's sphere sits left of the desk, this share of the middle wide at most.
+constexpr float splitDeckShare = 0.41f, browseOverviewShare = 0.07f, splitSphereWidthShare = 0.4f;
 
 struct Layout
 {
@@ -46,8 +46,8 @@ struct Layout
 };
 
 // `page` is what the bars leave; `lineHeight` is the font's line, the rows' unit. DECKS lays the page
-// out as above; SPLIT gives the decks, the sphere and the desk a band across the top and the library
-// the page under it; BROWSE keeps a deck's header, pads and overview (no lanes, no sphere, no desk:
+// out as above; SPLIT gives the decks, the sphere and the desk a band across the top (the sphere left
+// of the desk there) and the library the page under it; BROWSE keeps a deck's header, pads and overview (no lanes, no sphere, no desk:
 // those rects are empty) and gives the library the rest.
 Layout layoutFor(juce::Rectangle<int> page, int lineHeight, PlayLayout = PlayLayout::decks);
 

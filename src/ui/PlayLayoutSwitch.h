@@ -8,14 +8,17 @@
 
 #include <array>
 #include <functional>
+#include <memory>
 
 // DECKS | SPLIT | BROWSE: three keys side by side in the tab row, right of the tabs and left of
 // MAIN, BOOTH and PHONES, on the PLAY page only (mockup tunes-rekordbox-2026-12-08). The lit key is
-// the layout shown; a press of another tells the window (onChange). Sizes are shares of the row.
+// the layout shown; a press of another tells the window (onChange). Sizes are shares of the row; the
+// keys' letters are a little smaller than the tabs', so the row keeps every tab's word at 1366x768.
 class PlayLayoutSwitch : public juce::Component
 {
 public:
     PlayLayoutSwitch();
+    ~PlayLayoutSwitch() override;
 
     // A press: lights `layout` and tells onChange, unless it is lit already.
     void select(PlayLayout);
@@ -33,7 +36,10 @@ public:
 private:
     void light();
 
+    class KeyLook;
+
     PlayLayout shown = PlayLayout::decks;
+    std::unique_ptr<KeyLook> look; // before the keys that use it: it goes last
     std::array<juce::TextButton, playlayout::all.size()> keys;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PlayLayoutSwitch)

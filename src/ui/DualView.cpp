@@ -61,6 +61,12 @@ Layout layoutSplit(juce::Rectangle<int> page, int lineHeight)
     const auto gap = juce::roundToInt((float)lineHeight * pageGapLines);
     auto rest = page;
     auto l = layoutDecks(rest.removeFromTop(shareOf(page.getHeight(), splitDeckShare)), lineHeight);
+    // The band is too short for the sphere over the desk: the sphere at the middle's left, the desk
+    // beside it with the band's whole height.
+    auto middle = l.middle;
+    const auto side = std::min(middle.getHeight(), shareOf(middle.getWidth(), splitSphereWidthShare));
+    l.sphere = middle.removeFromLeft(side).withSizeKeepingCentre(side, side);
+    l.mixer = middle.withTrimmedLeft(gap);
     l.browser = rest.withTrimmedTop(gap).reduced(gap / 2, 0);
     return l;
 }

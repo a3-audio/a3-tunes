@@ -204,6 +204,12 @@ TEST(DualView, SplitPutsTheBrowserUnderTheDecksAndKeepsTheSphereAndTheDesk)
             EXPECT_LE(l.strip[d].getBottom(), l.overview[d].getY());
         }
         EXPECT_LE(l.mixer.getBottom(), l.browser.getY());
+        // The band is short: the sphere sits left of the desk, so the desk keeps the band's height
+        // (stacked, its captions overlapped at 1366x768).
+        EXPECT_LE(l.sphere.getRight(), l.mixer.getX()) << size.width;
+        EXPECT_GE(l.mixer.getHeight(), size.height * 35 / 100) << size.width;
+        EXPECT_GE(l.sphere.getWidth(), size.width / 10) << "big enough for eight blobs, " << size.width;
+        EXPECT_TRUE(l.middle.contains(l.sphere) && l.middle.contains(l.mixer));
         EXPECT_GE(l.browser.getWidth(), size.width * 95 / 100) << "across the page";
         EXPECT_GE(l.browser.getHeight(), size.height / 2) << "the library gets the larger part";
     }

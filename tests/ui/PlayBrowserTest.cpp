@@ -156,14 +156,26 @@ TEST_F(PlayBrowser, TheSwitchStandsInTheTabRowOnThePlayPageOnly)
         EXPECT_LE(row.getRight(), box.getX()) << "right of the tabs, " << where;
         EXPECT_LE(box.getRight(), levels.getX()) << "left of MAIN, BOOTH and PHONES, " << where;
         EXPECT_GE(box.getWidth(), PlayLayoutSwitch::widthFor(row.getHeight()) - 1) << where;
-        for (const auto layout : playlayout::all)
-        {
-            const auto& key = layouts.key(layout);
+        // Every key in the row keeps its word: the switch's, and the tabs left of it (GRID read "G..." with
+        // wider switch keys at 1366x768).
+        const auto fits = [&](const juce::TextButton& key) {
+            if (!key.isVisible())
+                return;
             auto& button = const_cast<juce::TextButton&>(key);
             const auto font = key.getLookAndFeel().getTextButtonFont(button, key.getHeight());
-            EXPECT_GE(key.getWidth(), juce::GlyphArrangement::getStringWidthInt(font, key.getButtonText()))
-                << "the key's word fits, " << where;
-        }
+            // LookAndFeel_V2::drawButtonText's indents either side of the text.
+            const auto fontHeight = juce::roundToInt(font.getHeight() * 0.6f);
+            const auto corner = std::min(key.getWidth(), key.getHeight()) / 2;
+            const auto indent = std::min(fontHeight, 2 + corner / 2);
+            EXPECT_GE(key.getWidth() - 2 * indent, juce::GlyphArrangement::getStringWidthInt(font, key.getButtonText()))
+                << key.getButtonText() << " " << where;
+        };
+        for (const auto layout : playlayout::all)
+            fits(layouts.key(layout));
+        for (int i = 0; i < tabs::tabCount; ++i)
+            fits(window->tabBar().key(tabs::tabAt(i)));
+        for (int i = 0; i < tabs::subCount; ++i)
+            fits(window->tabBar().key(tabs::subAt(i)));
         for (const auto tab : {tabs::Tab::browse, tabs::Tab::edit, tabs::Tab::source})
         {
             window->tabBar().select(tab);
