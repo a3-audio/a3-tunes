@@ -232,6 +232,15 @@ int readBlock(const juce::var& audio)
     return audioblock::offered((int)block) ? (int)block : audioblock::defaultFrames;
 }
 
+// The PLAY page's layout when it is one of the words; anything else (a hand edit, a newer Tunes') is DECKS.
+PlayLayout readPlayLayout(const juce::var& play)
+{
+    const auto& layout = play["layout"];
+    if (!layout.isString())
+        return PlayLayout::decks;
+    return playlayout::fromWord(layout.toString()).value_or(PlayLayout::decks);
+}
+
 LoadedSettings unreadable(const juce::File& file, const juce::String& why)
 {
     LoadedSettings loaded;
@@ -287,6 +296,7 @@ std::optional<Settings> settingsFrom(const juce::var& root, juce::String& why)
     readSeparation(root["separation"], settings);
     readOutput(root["output"], settings);
     settings.audioBlock = readBlock(root["audio"]);
+    settings.playLayout = readPlayLayout(root["play"]);
     return settings;
 }
 
@@ -310,6 +320,9 @@ juce::String jsonOf(const Settings& settings)
     auto audio = std::make_unique<juce::DynamicObject>();
     audio->setProperty("block", settings.audioBlock);
     root->setProperty("audio", audio.release());
+    auto play = std::make_unique<juce::DynamicObject>();
+    play->setProperty("layout", playlayout::word(settings.playLayout));
+    root->setProperty("play", play.release());
     return juce::JSON::toString(juce::var(root.release())) + "\n";
 }
 } // namespace
@@ -323,7 +336,7 @@ bool Settings::operator==(const Settings& other) const
            && checkedCostHint.gpuSecondsPerAudioSecondPerRun == other.checkedCostHint.gpuSecondsPerAudioSecondPerRun
            && checkedCostHint.measured == other.checkedCostHint.measured
            && separationNoticeSeen == other.separationNoticeSeen && output == other.output
-           && audioBlock == other.audioBlock;
+           && audioBlock == other.audioBlock && playLayout == other.playLayout;
 }
 
 juce::File settingsFolderIn(const juce::File& home)

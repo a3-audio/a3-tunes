@@ -160,3 +160,149 @@ TEST(LibraryList, AFolderShowsTheTracksBelowIt)
     list.showFolder(1);
     EXPECT_EQ(list.rowCount(), 3);
 }
+
+// ---- the PLAY page's browser: badges, the rows' A and B keys, taller rows, drags onto a deck ------
+
+namespace
+{
+std::vector<IndexedTrack> fourTracks()
+{
+    auto tracks = threeTracks();
+    tracks.push_back(track("/lib/d.a3mkv", "Ostrich", "Mara", 200.0, "ud"));
+    return tracks; // rows by path: Humanoid, Gone (missing), Damaio, Ostrich
+}
+
+int pixelsNear(const juce::Image& image, juce::Rectangle<int> area, juce::Colour colour)
+{
+    const juce::Image::BitmapData pixels(image, juce::Image::BitmapData::readOnly);
+    area = area.getIntersection(image.getBounds());
+    int count = 0;
+    for (int y = area.getY(); y < area.getBottom(); ++y)
+        for (int x = area.getX(); x < area.getRight(); ++x)
+        {
+            const auto c = pixels.getPixelColour(x, y);
+            count += std::abs(c.getRed() - colour.getRed()) + std::abs(c.getGreen() - colour.getGreen())
+                             + std::abs(c.getBlue() - colour.getBlue()) < 30;
+        }
+    return count;
+}
+
+// A press and release of the left button at `at` (in `root`'s coordinates) on whatever is there.
+void clickAt(juce::Component& root, juce::Point<int> at)
+{
+    auto* target = root.getComponentAt(at);
+    ASSERT_NE(target, nullptr);
+    const auto local = target->getLocalPoint(&root, at).toFloat();
+    auto source = juce::Desktop::getInstance().getMainMouseSource();
+    const auto now = juce::Time::getCurrentTime();
+    const juce::MouseEvent down(source, local, juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier),
+                                juce::MouseInputSource::defaultPressure, 0.0f, 0.0f, 0.0f, 0.0f, target, target, now, local,
+                                now, 1, false);
+    target->mouseDown(down);
+    const juce::MouseEvent up(source, local, juce::ModifierKeys(), juce::MouseInputSource::defaultPressure, 0.0f, 0.0f,
+                              0.0f, 0.0f, target, target, now, local, now, 1, false);
+    target->mouseUp(up);
+}
+} // namespace
+
+TEST(LibraryList, ATrackOnADeckCarriesItsBadgeAndIsDrawnDimmer)
+{
+    LibraryList list;
+    list.setSize(900, 400);
+    list.setTracks(fourTracks());
+    DeckLoads loads;
+    loads.set(0, juce::File("/lib/a.a3mkv"));
+    loads.set(1, juce::File("/lib/sub/c.a3mkv"));
+    list.setDeckLoads(loads);
+    EXPECT_EQ(list.badgeAt(0), "A");
+    EXPECT_EQ(list.badgeAt(2), "B");
+    EXPECT_EQ(list.badgeAt(3), "");
+    EXPECT_TRUE(list.rowIsOnADeck(0));
+    EXPECT_FALSE(list.rowIsOnADeck(3));
+    EXPECT_EQ(list.textAt(0, LibraryList::title), "Humanoid") << "the badge is not part of the title";
+
+    const auto image = list.createComponentSnapshot(list.getLocalBounds());
+    EXPECT_GT(pixelsNear(image, list.badgeArea(0), palette::selected), 10) << "A in orange";
+    EXPECT_GT(pixelsNear(image, list.badgeArea(2), palette::deckB), 10) << "B in light grey";
+    EXPECT_EQ(pixelsNear(image, list.badgeArea(3), palette::selected), 0);
+    EXPECT_TRUE(list.cellBounds(0, LibraryList::title).contains(list.badgeArea(0))) << "left in the title's cell";
+    EXPECT_LT(brightest(image, list.cellBounds(0, LibraryList::artist)), brightest(image, list.cellBounds(3, LibraryList::artist)))
+        << "the loaded row is dimmer than one that is not";
+
+    list.setDeckLoads({});
+    EXPECT_EQ(list.badgeAt(0), "");
+}
+
+TEST(LibraryList, ThePlayBrowserPutsAAndBKeysOnEachRow)
+{
+    LibraryList list;
+    list.setVisible(true); // a hidden component takes no clicks (getComponentAt)
+    list.setSize(900, 400);
+    list.setTracks(fourTracks());
+    std::vector<std::pair<int, juce::File>> loaded;
+    list.onLoad = [&loaded](int deck, const juce::File& file) { loaded.emplace_back(deck, file); };
+
+    EXPECT_TRUE(list.loadKey(0).isVisible()) << "the library page keeps LOAD A and LOAD B";
+    EXPECT_TRUE(list.rowLoadArea(0, 0).isEmpty()) << "and has no row keys";
+
+    list.setPlayBrowser(true);
+    EXPECT_FALSE(list.loadKey(0).isVisible());
+    EXPECT_FALSE(list.loadKey(1).isVisible());
+    for (int deck = 0; deck < 2; ++deck)
+    {
+        const auto key = list.rowLoadArea(3, deck);
+        ASSERT_FALSE(key.isEmpty()) << deck;
+        EXPECT_TRUE(list.rowBounds(3).contains(key)) << "on the row";
+        EXPECT_GE(key.getX(), list.cellBounds(3, LibraryList::status).getRight()) << "at its right";
+    }
+    EXPECT_LE(list.rowLoadArea(3, 0).getRight(), list.rowLoadArea(3, 1).getX()) << "A left of B";
+    const auto image = list.createComponentSnapshot(list.getLocalBounds());
+    EXPECT_GT(uitest::pixelsUnlike(image, list.rowLoadArea(3, 1), palette::background), 20) << "the key is drawn";
+
+    clickAt(list, list.rowLoadArea(3, 1).getCentre());
+    ASSERT_EQ(loaded.size(), 1u);
+    EXPECT_EQ(loaded[0].first, 1);
+    EXPECT_EQ(loaded[0].second, juce::File("/lib/d.a3mkv"));
+
+    list.pressRowLoad(0, 0);
+    ASSERT_EQ(loaded.size(), 2u);
+    EXPECT_EQ(loaded[1], std::make_pair(0, juce::File("/lib/a.a3mkv")));
+    list.pressRowLoad(1, 1);
+    EXPECT_EQ(loaded.size(), 2u) << "a missing track is not loaded";
+
+    clickAt(list, list.cellBounds(2, LibraryList::title).getCentre());
+    EXPECT_EQ(loaded.size(), 2u) << "a click on the title only selects";
+
+    list.setPlayBrowser(false);
+    EXPECT_TRUE(list.loadKey(1).isVisible());
+    EXPECT_TRUE(list.rowLoadArea(0, 1).isEmpty());
+}
+
+TEST(LibraryList, TheRowsGrowWithTheScaleAndTheirTextDoesNot)
+{
+    LibraryList list;
+    list.setSize(900, 600);
+    list.setTracks(fourTracks());
+    const auto usual = list.rowBounds(0).getHeight();
+    ASSERT_GT(usual, 0);
+    list.setRowScale(2.0f);
+    EXPECT_NEAR(list.rowBounds(0).getHeight(), 2 * usual, 1);
+    EXPECT_EQ(list.rowHeight(), list.rowBounds(0).getHeight());
+    list.setRowScale(1.0f);
+    EXPECT_EQ(list.rowBounds(0).getHeight(), usual);
+}
+
+TEST(LibraryList, ADragOfRowsNamesItsFirstTrack)
+{
+    LibraryList list;
+    list.setSize(900, 400);
+    list.setTracks(fourTracks());
+    juce::SparseSet<int> rows;
+    rows.addRange({2, 4});
+    EXPECT_EQ(list.fileOfDrag(list.dragDescription(rows)), juce::File("/lib/sub/c.a3mkv"));
+    juce::SparseSet<int> missing;
+    missing.addRange({1, 2});
+    EXPECT_EQ(list.fileOfDrag(list.dragDescription(missing)), juce::File()) << "a missing track loads nowhere";
+    EXPECT_EQ(list.fileOfDrag(juce::var("something else")), juce::File());
+    EXPECT_EQ(list.fileOfDrag(juce::var("a3tunes-tracks:99")), juce::File());
+}

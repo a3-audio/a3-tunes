@@ -448,3 +448,34 @@ TEST(Settings, NoSecretIsEverWrittenToTheFile)
     for (const auto* word : {"token", "secret", "Bearer", "password"})
         EXPECT_FALSE(text.containsIgnoreCase(word)) << word << " in " << text;
 }
+
+// The PLAY page's layout (DECKS | SPLIT | BROWSE): DECKS without a file or without the field (an older
+// file of version 4), each kept through a save, and anything else in the file DECKS while the rest is read.
+TEST(Settings, ThePlayLayoutIsDecksAtFirstKeptWhenSavedAndFallsBackToDecks)
+{
+    tiny::TempDir temp;
+    const auto file = settingsFileIn(temp.dir.getChildFile("config"));
+    EXPECT_EQ(loadSettings(file).settings.playLayout, PlayLayout::decks);
+    EXPECT_EQ(loadKept(file, "{\"version\": 4}").settings.playLayout, PlayLayout::decks);
+    for (const auto layout : {PlayLayout::split, PlayLayout::browse, PlayLayout::decks})
+    {
+        Settings settings;
+        settings.playLayout = layout;
+        juce::String problem;
+        ASSERT_TRUE(saveSettings(file, settings, problem)) << problem;
+        EXPECT_EQ(loadSettings(file).settings, settings) << playlayout::word(layout);
+        EXPECT_EQ(loadSettings(file).settings.playLayout, layout);
+    }
+    auto changed = Settings{};
+    changed.playLayout = PlayLayout::browse;
+    EXPECT_NE(changed, Settings{}) << "the layout takes part in ==";
+    for (const auto* value : {"\"sideways\"", "3", "{}", "\"SPLIT\""})
+    {
+        const auto loaded = loadKept(file, juce::String("{\"version\": 4, \"preview\": {\"on\": false}, \"play\": {\"layout\": ")
+                                               + value + "}}");
+        EXPECT_TRUE(loaded.problem.isEmpty()) << loaded.problem;
+        EXPECT_EQ(loaded.settings.playLayout, PlayLayout::decks) << value;
+        EXPECT_FALSE(loaded.settings.previewOn) << "the rest is read";
+    }
+    EXPECT_EQ(loadKept(file, "{\"version\": 4, \"play\": {\"layout\": \"split\"}}").settings.playLayout, PlayLayout::split);
+}

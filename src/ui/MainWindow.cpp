@@ -5,6 +5,7 @@
 #include "DropDecision.h"
 #include "DeckEngine.h"
 #include "DeckHeader.h"
+#include "DeckLoads.h"
 #include "EditorSession.h"
 #include "EventDocument.h"
 #include "EditorStyleFromPalette.h"
@@ -18,6 +19,7 @@
 #include "OutputLevels.h"
 #include "OriginalOnlyBar.h"
 #include "Palette.h"
+#include "PlayLayoutSwitch.h"
 #include "SaveEvents.h"
 #include "SeparationQueue.h"
 #include "SeparationSettings.h"
@@ -59,6 +61,7 @@ constexpr float shotKeyLines = 1.8f;       // the shot keys' row, in line height
 constexpr float originalOnlyLines = 1.4f;  // the original-only bar, in line heights
 constexpr float dropEdgeLines = 0.2f;      // the drop highlight's frame, in line heights
 constexpr float dropTintAlpha = 0.1f;      // the highlight's wash over the window
+constexpr float browseRowScale = 2.0f;     // BROWSE's library rows, of the usual row: for the finger
 
 const juce::String dropHintText = "Drop to open: WAV, AIFF, FLAC (original only) or .a3mkv";
 const juce::String noFolderText = "Add a library folder in Settings first: separated tracks go to the first one";
@@ -75,7 +78,10 @@ juce::Rectangle<int> initialBounds()
 }
 } // namespace
 
-class MainWindow::Content : public juce::Component, public juce::FileDragAndDropTarget, private juce::Timer
+class MainWindow::Content : public juce::Component,
+                            public juce::FileDragAndDropTarget,
+                            public juce::DragAndDropTarget,
+                            private juce::Timer
 {
 public:
     // The editor of a deck not shown, kept as it was (the shown deck's slot is empty).
@@ -120,9 +126,11 @@ public:
             addChildComponent(overview);
         addAndMakeVisible(mixer);
         addAndMakeVisible(library);
+        addChildComponent(layoutSwitch);
         addAndMakeVisible(status);
         addAndMakeVisible(problem);
         wire();
+        layoutSwitch.show(store.get().playLayout); // the PLAY tab opens as it was left
         showPage();
         if (session.decks().spatialProblem().isNotEmpty())
             showProblem("3D preview unavailable, the stems play as a plain sum: " + session.decks().spatialProblem(), true);
@@ -490,8 +498,11 @@ public:
 
     void showHeaders()
     {
+        DeckLoads loads;
         for (int d = 0; d < DeckEngine::decks; ++d)
         {
+            if (const auto loaded = session.trackOf(d))
+                loads.set(d, loaded->file);
             const auto& host = session.decks().deck(d);
             const auto& player = host.player();
             const auto track = session.trackOf(d);
@@ -511,6 +522,7 @@ public:
             headers[(size_t)d]->show(shown);
             padRows[(size_t)d]->show(hotCues[(size_t)d], track != nullptr && !track->originalOnly());
         }
+        library.setDeckLoads(loads);
     }
 
     // A new document for the track's events; the last one's edits are dropped (saving is plan 6b).
@@ -753,6 +765,11 @@ public:
     // Over the children: the drop highlight covers the whole window, as the whole window takes it.
     void paintOverChildren(juce::Graphics& g) override
     {
+        if (dragDeck >= 0)
+        {
+            g.setColour(palette::selected);
+            g.drawRect(dualLayout.deck[dragDeck], std::max(2, juce::roundToInt((float)lineHeight() * dropEdgeLines)));
+        }
         if (!dropHover)
             return;
         const auto line = (float)lineHeight();
@@ -794,6 +811,40 @@ public:
             offerToSeparate(decision.separable);
     }
 
+    // ---- rows of the library dropped on a deck (SPLIT, BROWSE): loaded there, no question -----------
+
+    bool isInterestedInDragSource(const SourceDetails& details) override
+    {
+        return LibraryList::isTrackDrag(details.description);
+    }
+
+    void itemDragMove(const SourceDetails& details) override { setDragDeck(deckUnder(details.localPosition)); }
+    void itemDragExit(const SourceDetails&) override { setDragDeck(-1); }
+
+    void itemDropped(const SourceDetails& details) override
+    {
+        setDragDeck(-1);
+        const auto deck = deckUnder(details.localPosition);
+        const auto file = library.fileOfDrag(details.description);
+        if (deck < 0 || file == juce::File())
+            return;
+        openFileInto(deck, file);
+    }
+
+    // The deck whose column is at `point` on the PLAY tab; -1 elsewhere.
+    int deckUnder(juce::Point<int> point) const
+    {
+        return dualPage() ? dualview::deckAt(dualLayout, point) : -1;
+    }
+
+    void setDragDeck(int deck)
+    {
+        if (dragDeck == deck)
+            return;
+        dragDeck = deck;
+        repaint();
+    }
+
     void setDropHover(bool hover)
     {
         if (dropHover == hover)
@@ -806,26 +857,37 @@ public:
 
     // The page the tabs ask for: the library, or PLAY with EDIT > 3D. The bars and the status line
     // belong to every page.
+    // The PLAY tab's layout (DECKS | SPLIT | BROWSE); DECKS on every other page.
+    PlayLayout shownLayout() const { return dualPage() ? layoutSwitch.layout() : PlayLayout::decks; }
+
     void showPage()
     {
         const auto play = tabBar.model().page() == tabs::Page::playEdit;
         const auto dual = play && dualPage();
         const auto edit = play && !dual;
-        for (auto* c : std::initializer_list<juce::Component*>{&transport, &shots, &sphere, &mixer})
-            c->setVisible(play);
+        const auto layout = shownLayout();
+        const auto lanes = layout != PlayLayout::browse; // BROWSE: no lanes, no sphere, no desk
+        const auto browser = dual && layout != PlayLayout::decks;
+        transport.setVisible(play);
+        shots.setVisible(play && layout == PlayLayout::decks); // the browser takes its row (the mockup)
+        for (auto* c : std::initializer_list<juce::Component*>{&sphere, &mixer})
+            c->setVisible(play && lanes);
         for (auto* c : std::initializer_list<juce::Component*>{&strip, &panel})
             c->setVisible(edit);
-        sphereBlobs.setVisible(dual);
+        sphereBlobs.setVisible(dual && lanes);
         for (int d = 0; d < DeckEngine::decks; ++d)
         {
-            dualStrips[(size_t)d].setVisible(dual);
+            dualStrips[(size_t)d].setVisible(dual && lanes);
             overviews[(size_t)d].setVisible(dual);
             headers[(size_t)d]->setVisible(play);
             padRows[(size_t)d]->setVisible(play);
         }
-        library.setVisible(!play);
+        layoutSwitch.setVisible(dual);
+        library.setVisible(!play || browser);
+        library.setPlayBrowser(browser);
+        library.setRowScale(dual && layout == PlayLayout::browse ? browseRowScale : 1.0f);
         for (auto* header : headers)
-            header->setStacked(dual); // under half the page wide in the dual view
+            header->setStacked(dual && lanes); // under half the page wide in the dual view; BROWSE gives it half
         if (play && dual != sphereIsDual)
             showSphereFor(dual);
         sphereIsDual = dual;
@@ -841,6 +903,8 @@ public:
         // The tab row: the tabs, and at its right end MAIN, BOOTH and PHONES (OutputLevels).
         auto tabRow = area.removeFromTop(juce::roundToInt((float)line * tabLines));
         outputLevels.setBounds(tabRow.removeFromRight(OutputLevels::widthFor(tabRow.getHeight())));
+        if (layoutSwitch.isVisible())
+            layoutSwitch.setBounds(tabRow.removeFromRight(PlayLayoutSwitch::widthFor(tabRow.getHeight())));
         tabBar.setBounds(tabRow);
         if (originalOnly.isVisible())
             originalOnly.setBounds(area.removeFromTop(juce::roundToInt((float)line * originalOnlyLines)));
@@ -879,12 +943,18 @@ public:
         panel.setBounds(area.withTrimmedTop(gap));
     }
 
-    // The PLAY tab's page: the transport and the shot keys across the top, under them dualview::layoutFor.
+    // The PLAY tab's page: the transport and (DECKS) the shot keys across the top, under them
+    // dualview::layoutFor in the chosen layout; SPLIT and BROWSE put the library under the decks.
     void layoutDualPage(juce::Rectangle<int> area, int line)
     {
         transport.setBounds(area.removeFromTop(juce::roundToInt((float)line * transportLines)));
-        shots.setBounds(area.removeFromTop(juce::roundToInt((float)line * shotKeyLines)));
-        const auto layout = dualview::layoutFor(area, line);
+        const auto playLayout = shownLayout();
+        if (playLayout == PlayLayout::decks)
+            shots.setBounds(area.removeFromTop(juce::roundToInt((float)line * shotKeyLines)));
+        const auto layout = dualview::layoutFor(area, line, playLayout);
+        dualLayout = layout;
+        if (playLayout != PlayLayout::decks)
+            library.setBounds(layout.browser);
         for (int d = 0; d < DeckEngine::decks; ++d)
         {
             headers[(size_t)d]->setBounds(layout.header[d]);
@@ -1166,6 +1236,7 @@ public:
     std::array<WaveformStrip, DeckEngine::decks> dualStrips; // the dual view's own, one a deck
     std::array<DeckOverview, DeckEngine::decks> overviews;
     LibraryList library;
+    PlayLayoutSwitch layoutSwitch;
     OriginalOnlyBar originalOnly;
     // After the bar: it goes first, so a job's last report never reaches a bar that is gone.
     SeparationQueue separation{
@@ -1178,6 +1249,8 @@ public:
     juce::String deviceProblem;
     juce::String trackNote; // the rig's sidecar of the shown track (RigSidecar::note)
     bool dropHover = false;  // files are being dragged over the window
+    int dragDeck = -1;       // the deck a dragged library row would load into; -1: none
+    dualview::Layout dualLayout; // the PLAY tab's rects as last laid out
 
 private:
     // What the shot keys work on: the preview's shot engine, the shown document, the editor's stem,
@@ -1236,6 +1309,10 @@ private:
         separation.onChange = [this] { refreshBar(); };
         separation.onFinished = [this](const SeparationSnapshot& job) { separationFinished(job); };
         library.onNewPlaylist = [this] { newPlaylist(); };
+        layoutSwitch.onChange = [this](PlayLayout layout) {
+            store.update([layout](Settings& s) { s.playLayout = layout; });
+            showPage();
+        };
         library.onAddToPlaylist = [this](int playlist, std::vector<int> tracks) { addToPlaylist(playlist, tracks); };
         transport.onPlayPause = [this] { togglePlay(); };
         transport.onMode = [this](StripMode mode) { switchMode(mode); };
@@ -1705,6 +1782,11 @@ EventDocument* MainWindow::document()
 LibraryList& MainWindow::library()
 {
     return content->library;
+}
+
+PlayLayoutSwitch& MainWindow::playLayoutSwitch()
+{
+    return content->layoutSwitch;
 }
 
 TransportBar& MainWindow::transport()

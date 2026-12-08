@@ -6,6 +6,8 @@
 // decks' events at their playheads. No window, no pixel literals.
 #pragma once
 
+#include "PlayLayout.h"
+
 #include <StemDirection.h>
 #include <a3t/Events.h>
 
@@ -25,6 +27,10 @@ constexpr float deckHeaderLines = 2.0f, hotCuePadLines = 1.7f, pageGapLines = 0.
 // top of the middle column (the desk takes the rest); and of a deck column what is left under its
 // header and pads, the overview's.
 constexpr float middleWidthShare = 0.30f, sphereSlotShare = 0.42f, overviewShare = 0.15f;
+// SPLIT: the band of the page the decks, the sphere and the desk keep (the library gets the rest);
+// at 1080p it leaves a stem lane about two font lines (the mockup's 52 px). BROWSE: a deck's overview,
+// of the page.
+constexpr float splitDeckShare = 0.41f, browseOverviewShare = 0.07f;
 
 struct Layout
 {
@@ -36,10 +42,18 @@ struct Layout
     juce::Rectangle<int> middle;          // the column between the decks
     juce::Rectangle<int> sphere;          // square, centred in the middle column
     juce::Rectangle<int> mixer;           // under the sphere
+    juce::Rectangle<int> browser;         // the library under the decks (SPLIT, BROWSE); empty for DECKS
 };
 
-// `page` is what the bars leave; `lineHeight` is the font's line, the rows' unit.
-Layout layoutFor(juce::Rectangle<int> page, int lineHeight);
+// `page` is what the bars leave; `lineHeight` is the font's line, the rows' unit. DECKS lays the page
+// out as above; SPLIT gives the decks, the sphere and the desk a band across the top and the library
+// the page under it; BROWSE keeps a deck's header, pads and overview (no lanes, no sphere, no desk:
+// those rects are empty) and gives the library the rest.
+Layout layoutFor(juce::Rectangle<int> page, int lineHeight, PlayLayout = PlayLayout::decks);
+
+// The deck whose column (header, pads, lanes, overview) holds `point`; -1 for the middle, the browser
+// and anything else.
+int deckAt(const Layout&, juce::Point<int> point);
 
 // One stem blob: stem `stem` of deck `deck` (0 = A) at `direction`, in degrees.
 struct Blob

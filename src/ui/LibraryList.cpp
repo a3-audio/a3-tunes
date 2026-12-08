@@ -15,8 +15,14 @@ const juce::String dragPrefix = "a3tunes-tracks:";
 constexpr float treeShare = 0.22f;          // of the width
 constexpr int loadKeyLines = 5;               // a LOAD key's width, in rows
 constexpr float rowHeightPerFont = 1.7f;    // of the default font's height
-constexpr float textShare = 0.6f;           // of a row's height
-constexpr float cellPaddingShare = 0.35f;   // of a row's height
+constexpr float textShare = 0.6f;           // of a line
+constexpr float cellPaddingShare = 0.35f;   // of a line
+constexpr float badgeShare = 0.62f;         // a badge's height, of a line
+constexpr float badgeWidthPerSide = 1.25f;  // its width, of its height (two letters share it for AB)
+constexpr float badgeCornerShare = 0.2f;    // of its height
+constexpr float badgeTextShare = 0.75f;     // of its height
+constexpr float loadKeyShare = 0.78f;       // a row's A or B key: its height, of a line
+constexpr float loadKeyWidthPerSide = 1.3f; // its width, of its height
 
 juce::String minutesSeconds(double seconds)
 {
@@ -117,6 +123,9 @@ LibraryList::LibraryList()
     header.addColumn("Artist", artist, 300, 40, -1, flags);
     header.addColumn("Length", length, 100, 40, -1, flags);
     header.addColumn("Status", status, 140, 40, -1, flags);
+    // The PLAY browser's A and B keys; hidden on the library page (setPlayBrowser).
+    header.addColumn("Load", load, 120, 40, -1, flags & ~juce::TableHeaderComponent::sortable);
+    header.setColumnVisible(load, false);
     header.setStretchToFitActive(true);
     addAndMakeVisible(table);
 
@@ -323,6 +332,11 @@ void LibraryList::selectRow(int row)
     table.selectRow(row);
 }
 
+int LibraryList::selectedRow() const
+{
+    return table.getSelectedRow();
+}
+
 void LibraryList::openSelected()
 {
     openRow(table.getSelectedRow());
@@ -366,22 +380,149 @@ bool LibraryList::isTrackDrag(const juce::var& description)
 
 void LibraryList::dropTracks(int playlist, const juce::var& description)
 {
-    if (!isTrackDrag(description) || playlist < 0 || playlist >= (int)playlists.size())
+    if (playlist < 0 || playlist >= (int)playlists.size())
         return;
+    auto indices = trackIndicesOf(description);
+    if (!indices.empty() && onAddToPlaylist)
+        onAddToPlaylist(playlist, std::move(indices));
+}
+
+int LibraryList::lineHeight() const
+{
+    return juce::roundToInt(juce::FontOptions().getHeight() * rowHeightPerFont);
+}
+
+int LibraryList::rowHeight() const
+{
+    return juce::roundToInt((float)lineHeight() * rowScale);
+}
+
+void LibraryList::setDeckLoads(const DeckLoads& newLoads)
+{
+    if (newLoads == loads)
+        return;
+    loads = newLoads;
+    table.repaint();
+}
+
+const IndexedTrack* LibraryList::trackOfRow(int row) const
+{
+    if (row < 0 || row >= (int)rows.size() || rows[(size_t)row].track < 0)
+        return nullptr;
+    return &tracks[(size_t)rows[(size_t)row].track];
+}
+
+juce::String LibraryList::badgeAt(int row) const
+{
+    const auto* track = trackOfRow(row);
+    return track != nullptr ? loads.badge(track->file) : juce::String();
+}
+
+bool LibraryList::rowIsOnADeck(int row) const
+{
+    return badgeAt(row).isNotEmpty();
+}
+
+juce::Rectangle<int> LibraryList::badgeArea(int row) const
+{
+    const auto cell = cellBounds(row, title);
+    if (cell.isEmpty())
+        return {};
+    const auto line = lineHeight();
+    return badgeSlot(cell.getHeight(), line).translated(cell.getX(), cell.getY());
+}
+
+// The badge's place in a title cell `height` tall: a square of the text's size, after the padding.
+juce::Rectangle<int> LibraryList::badgeSlot(int height, int line)
+{
+    const auto padding = juce::roundToInt((float)line * cellPaddingShare);
+    const auto side = juce::roundToInt((float)line * badgeShare);
+    return {padding, (height - side) / 2, juce::roundToInt((float)side * badgeWidthPerSide), side};
+}
+
+void LibraryList::setPlayBrowser(bool on)
+{
+    if (on == playBrowser)
+        return;
+    playBrowser = on;
+    for (auto& button : loadButtons)
+        button.setVisible(!on);
+    table.getHeader().setColumnVisible(load, on);
+    resized();
+}
+
+juce::Rectangle<int> LibraryList::rowLoadArea(int row, int deck) const
+{
+    if (!playBrowser || deck < 0 || deck >= DeckLoads::decks)
+        return {};
+    const auto cell = cellBounds(row, load);
+    if (cell.isEmpty())
+        return {};
+    const auto line = lineHeight();
+    const auto side = juce::roundToInt((float)line * loadKeyShare);
+    const auto width = juce::roundToInt((float)side * loadKeyWidthPerSide);
+    const auto gap = juce::roundToInt((float)line * cellPaddingShare);
+    // B at the cell's right end, A left of it.
+    const auto right = cell.getRight() - gap - (DeckLoads::decks - 1 - deck) * (width + gap);
+    return {right - width, cell.getCentreY() - side / 2, width, side};
+}
+
+void LibraryList::pressRowLoad(int row, int deck)
+{
+    const auto* track = trackOfRow(row);
+    if (track == nullptr || track->missing)
+        return;
+    table.selectRow(row);
+    if (onLoad)
+        onLoad(deck, track->file);
+}
+
+void LibraryList::setRowScale(float scale)
+{
+    if (scale == rowScale)
+        return;
+    rowScale = scale;
+    resized();
+}
+
+juce::Rectangle<int> LibraryList::cellBounds(int row, int column) const
+{
+    const auto index = table.getHeader().getIndexOfColumnId(column, true);
+    if (row < 0 || row >= (int)rows.size() || index < 0)
+        return {};
+    return table.getCellPosition(column, row, true).translated(table.getX(), table.getY());
+}
+
+std::vector<int> LibraryList::trackIndicesOf(const juce::var& description) const
+{
     std::vector<int> indices;
+    if (!isTrackDrag(description))
+        return indices;
     for (const auto& token : juce::StringArray::fromTokens(description.toString().substring(dragPrefix.length()), ",", ""))
     {
         const auto index = token.getIntValue();
         if (token.containsOnly("0123456789") && index >= 0 && index < (int)tracks.size())
             indices.push_back(index);
     }
-    if (!indices.empty() && onAddToPlaylist)
-        onAddToPlaylist(playlist, std::move(indices));
+    return indices;
 }
 
-int LibraryList::rowHeight() const
+juce::File LibraryList::fileOfDrag(const juce::var& description) const
 {
-    return juce::roundToInt(juce::FontOptions().getHeight() * rowHeightPerFont);
+    const auto indices = trackIndicesOf(description);
+    if (indices.empty() || tracks[(size_t)indices.front()].missing)
+        return {};
+    return tracks[(size_t)indices.front()].file;
+}
+
+void LibraryList::cellClicked(int row, int column, const juce::MouseEvent& event)
+{
+    if (!playBrowser || column != load)
+        return;
+    const auto at = event.getEventRelativeTo(this).getPosition();
+    for (int deck = 0; deck < DeckLoads::decks; ++deck)
+        if (rowLoadArea(row, deck).contains(at))
+            return pressRowLoad(row, deck);
 }
 
 void LibraryList::paint(juce::Graphics& g)
@@ -393,15 +534,16 @@ void LibraryList::resized()
 {
     auto area = getLocalBounds();
     auto left = area.removeFromLeft(juce::roundToInt((float)getWidth() * treeShare));
-    const auto lineHeight = rowHeight();
+    const auto lineHeight = this->lineHeight();
     newPlaylistButton.setBounds(left.removeFromBottom(lineHeight + lineHeight / 2).reduced(lineHeight / 6));
     tree.setBounds(left);
     tree.setIndentSize(lineHeight);
     auto searchRow = area.removeFromTop(lineHeight + lineHeight / 2);
     for (auto it = loadButtons.rbegin(); it != loadButtons.rend(); ++it)
-        it->setBounds(searchRow.removeFromRight(lineHeight * loadKeyLines).reduced(lineHeight / 6));
+        if (it->isVisible())
+            it->setBounds(searchRow.removeFromRight(lineHeight * loadKeyLines).reduced(lineHeight / 6));
     searchField.setBounds(searchRow.reduced(lineHeight / 6));
-    table.setRowHeight(lineHeight);
+    table.setRowHeight(rowHeight());
     table.getHeader().setSize(area.getWidth(), lineHeight);
     table.setHeaderHeight(lineHeight);
     table.setBounds(area);
@@ -424,14 +566,66 @@ void LibraryList::paintCell(juce::Graphics& g, int row, int column, int width, i
 {
     if (row < 0 || row >= (int)rows.size())
         return;
+    // Sizes follow the font's line, not the row: taller rows (BROWSE) keep the text as it is.
+    const auto line = lineHeight();
+    if (column == load)
+        return paintLoadKeys(g, row, width, height, line);
     const auto missing = rowIsMissing(rows[(size_t)row]);
     const auto text = textAt(row, column);
-    const auto dim = missing || (column == status && text != "ok");
+    const auto dim = missing || rowIsOnADeck(row) || (column == status && text != "ok");
+    auto left = juce::roundToInt((float)line * cellPaddingShare);
+    const auto right = left;
+    if (column == title)
+    {
+        const auto slot = badgeSlot(height, line);
+        paintBadge(g, slot, badgeAt(row));
+        left = slot.getRight() + right;
+    }
     g.setColour(dim ? palette::textDim : palette::text);
-    g.setFont(juce::FontOptions((float)height * textShare));
-    const auto padding = juce::roundToInt((float)height * cellPaddingShare);
-    g.drawFittedText(text, padding, 0, width - 2 * padding, height,
+    g.setFont(juce::FontOptions((float)line * textShare));
+    g.drawFittedText(text, left, 0, width - left - right, height,
                      column == length ? juce::Justification::centredRight : juce::Justification::centredLeft, 1);
+}
+
+// "A" in the selected deck's orange, "B" in light grey; "AB" as the two side by side.
+void LibraryList::paintBadge(juce::Graphics& g, juce::Rectangle<int> slot, const juce::String& badge)
+{
+    if (badge.isEmpty())
+        return;
+    const auto letters = badge.length();
+    auto area = slot.toFloat();
+    const auto each = area.getWidth() / (float)letters;
+    for (int i = 0; i < letters; ++i)
+    {
+        const auto letter = badge.substring(i, i + 1);
+        const auto box = area.removeFromLeft(each).reduced(letters > 1 ? 1.0f : 0.0f, 0.0f);
+        g.setColour(letter == "A" ? palette::selected : palette::deckB);
+        g.fillRoundedRectangle(box, box.getHeight() * badgeCornerShare);
+        g.setColour(palette::background);
+        g.setFont(juce::FontOptions(box.getHeight() * badgeTextShare, juce::Font::bold));
+        g.drawText(letter, box, juce::Justification::centred);
+    }
+}
+
+void LibraryList::paintLoadKeys(juce::Graphics& g, int row, int width, int height, int line)
+{
+    if (!playBrowser || rowIsMissing(rows[(size_t)row]))
+        return;
+    const auto cell = cellBounds(row, load);
+    for (int deck = 0; deck < DeckLoads::decks; ++deck)
+    {
+        // The key's place in the cell's own coordinates.
+        const auto key = rowLoadArea(row, deck).translated(-cell.getX(), -cell.getY()).toFloat();
+        if (key.isEmpty() || key.getRight() > (float)width || key.getBottom() > (float)height)
+            continue;
+        g.setColour(palette::panel);
+        g.fillRoundedRectangle(key, key.getHeight() * badgeCornerShare);
+        g.setColour(palette::outline);
+        g.drawRoundedRectangle(key, key.getHeight() * badgeCornerShare, 1.0f);
+        g.setColour(palette::text);
+        g.setFont(juce::FontOptions((float)line * textShare, juce::Font::bold));
+        g.drawText(juce::String::charToString((juce::juce_wchar)('A' + deck)), key, juce::Justification::centred);
+    }
 }
 
 void LibraryList::sortOrderChanged(int column, bool forwards)

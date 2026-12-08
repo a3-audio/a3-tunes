@@ -141,6 +141,149 @@ TEST(DualView, AnOffsetPageMovesEverythingWithIt)
     EXPECT_EQ(moved.strip[1], at0.strip[1].translated(10, 200));
 }
 
+// ---- the PLAY page's layouts: DECKS | SPLIT | BROWSE (the library under the decks) ---------------
+
+namespace
+{
+// The pages SPLIT and BROWSE get: the shot keys' row is not shown there, so a little taller.
+const Size browserSizes[] = {{1366, 630}, {1440, 762}, {1920, 942}};
+
+std::vector<Rect> shown(const dualview::Layout& l)
+{
+    std::vector<Rect> out;
+    for (const auto& r : all(l))
+        if (!r.isEmpty())
+            out.push_back(r);
+    if (!l.browser.isEmpty())
+        out.push_back(l.browser);
+    return out;
+}
+
+void expectInThePageWithoutOverlap(const dualview::Layout& l, Rect page, const char* what)
+{
+    const auto rects = shown(l);
+    for (size_t i = 0; i < rects.size(); ++i)
+    {
+        EXPECT_TRUE(page.contains(rects[i])) << what << " " << i << " at " << page.getWidth();
+        for (size_t j = i + 1; j < rects.size(); ++j)
+            EXPECT_FALSE(rects[i].intersects(rects[j])) << what << " " << i << "/" << j << " at " << page.getWidth();
+    }
+}
+} // namespace
+
+TEST(DualView, DecksIsThePageAsItWasWithoutABrowser)
+{
+    for (const auto size : sizes)
+    {
+        const Rect page(0, 0, size.width, size.height);
+        const auto before = dualview::layoutFor(page, line);
+        const auto decks = dualview::layoutFor(page, line, PlayLayout::decks);
+        EXPECT_TRUE(decks.browser.isEmpty());
+        EXPECT_EQ(all(before), all(decks)) << size.width;
+    }
+}
+
+TEST(DualView, SplitPutsTheBrowserUnderTheDecksAndKeepsTheSphereAndTheDesk)
+{
+    for (const auto size : browserSizes)
+    {
+        const Rect page(0, 0, size.width, size.height);
+        const auto l = dualview::layoutFor(page, line, PlayLayout::split);
+        expectInThePageWithoutOverlap(l, page, "split");
+        ASSERT_FALSE(l.browser.isEmpty());
+        EXPECT_FALSE(l.sphere.isEmpty()) << "the sphere stays";
+        EXPECT_EQ(l.sphere.getWidth(), l.sphere.getHeight());
+        EXPECT_FALSE(l.mixer.isEmpty()) << "the desk stays";
+        for (int d = 0; d < dualview::decks; ++d)
+        {
+            for (const auto& part : {l.header[d], l.pads[d], l.strip[d], l.overview[d]})
+            {
+                EXPECT_FALSE(part.isEmpty()) << d;
+                EXPECT_LE(part.getBottom(), l.browser.getY()) << "the decks above the browser";
+            }
+            EXPECT_LE(l.strip[d].getBottom(), l.overview[d].getY());
+        }
+        EXPECT_LE(l.mixer.getBottom(), l.browser.getY());
+        EXPECT_GE(l.browser.getWidth(), size.width * 95 / 100) << "across the page";
+        EXPECT_GE(l.browser.getHeight(), size.height / 2) << "the library gets the larger part";
+    }
+}
+
+// About 52 px a stem lane at 1080p (the mockup), the strip's bar row (9 %) above four lanes.
+TEST(DualView, SplitShrinksTheLanesToAboutTwoLinesAt1080p)
+{
+    const auto l = dualview::layoutFor({0, 0, 1920, 942}, 26, PlayLayout::split);
+    const auto decks = dualview::layoutFor({0, 0, 1920, 942}, 26, PlayLayout::decks);
+    const auto lane = (double)l.strip[0].getHeight() * 0.91 / 4.0;
+    EXPECT_NEAR(lane, 52.0, 8.0);
+    EXPECT_LT(l.strip[0].getHeight(), decks.strip[0].getHeight() / 2);
+    EXPECT_EQ(l.strip[0].getHeight(), l.strip[1].getHeight());
+}
+
+TEST(DualView, BrowseKeepsHeadersPadsAndOverviewsAndGivesTheBrowserTheRest)
+{
+    for (const auto size : browserSizes)
+    {
+        const Rect page(0, 0, size.width, size.height);
+        const auto l = dualview::layoutFor(page, line, PlayLayout::browse);
+        expectInThePageWithoutOverlap(l, page, "browse");
+        EXPECT_TRUE(l.sphere.isEmpty()) << "the sphere steps aside";
+        EXPECT_TRUE(l.mixer.isEmpty()) << "and the desk";
+        ASSERT_FALSE(l.browser.isEmpty());
+        for (int d = 0; d < dualview::decks; ++d)
+        {
+            EXPECT_TRUE(l.strip[d].isEmpty()) << "no lanes, " << d;
+            EXPECT_FALSE(l.header[d].isEmpty());
+            EXPECT_FALSE(l.pads[d].isEmpty());
+            EXPECT_FALSE(l.overview[d].isEmpty());
+            EXPECT_LE(l.header[d].getBottom(), l.pads[d].getY());
+            EXPECT_LE(l.pads[d].getBottom(), l.overview[d].getY());
+            EXPECT_LE(l.overview[d].getBottom(), l.browser.getY());
+            EXPECT_GE(l.header[d].getWidth(), size.width * 45 / 100) << "half the page each";
+        }
+        EXPECT_LE(l.header[0].getRight(), l.header[1].getX());
+        EXPECT_NEAR(l.header[0].getWidth(), l.header[1].getWidth(), 1);
+        EXPECT_GE(l.browser.getHeight(), size.height * 7 / 10) << size.width;
+        EXPECT_GE(l.browser.getWidth(), size.width * 95 / 100);
+    }
+}
+
+TEST(DualView, SplitAndBrowseAreSharesOfWhatTheyHangOn)
+{
+    for (const auto layout : {PlayLayout::split, PlayLayout::browse})
+    {
+        const auto small = dualview::layoutFor({0, 0, 1000, 600}, 20, layout);
+        const auto big = dualview::layoutFor({0, 0, 2000, 1200}, 40, layout);
+        const auto a = shown(small), b = shown(big);
+        ASSERT_EQ(a.size(), b.size());
+        for (size_t i = 0; i < a.size(); ++i)
+        {
+            EXPECT_NEAR(a[i].getX() * 2, b[i].getX(), 3) << i;
+            EXPECT_NEAR(a[i].getY() * 2, b[i].getY(), 3) << i;
+            EXPECT_NEAR(a[i].getWidth() * 2, b[i].getWidth(), 3) << i;
+            EXPECT_NEAR(a[i].getHeight() * 2, b[i].getHeight(), 3) << i;
+        }
+    }
+}
+
+// A track dropped on a deck: its header, pads, lanes or overview; the middle and the browser are no deck.
+TEST(DualView, ThePointsOfADecksColumnBelongToThatDeck)
+{
+    for (const auto layout : playlayout::all)
+    {
+        const auto l = dualview::layoutFor({0, 0, 1440, 762}, line, layout);
+        EXPECT_EQ(dualview::deckAt(l, l.header[0].getCentre()), 0);
+        EXPECT_EQ(dualview::deckAt(l, l.pads[1].getCentre()), 1);
+        EXPECT_EQ(dualview::deckAt(l, l.overview[1].getCentre()), 1);
+        if (!l.strip[0].isEmpty())
+            EXPECT_EQ(dualview::deckAt(l, l.strip[0].getCentre()), 0);
+        if (!l.sphere.isEmpty())
+            EXPECT_EQ(dualview::deckAt(l, l.sphere.getCentre()), -1);
+        if (!l.browser.isEmpty())
+            EXPECT_EQ(dualview::deckAt(l, l.browser.getCentre()), -1);
+    }
+}
+
 TEST(DualView, BlobsComeFromBothDecksEventsAtTheirOwnPlayheads)
 {
     // Deck A: four stems, stem 1 moves from the front to 90 degrees at beat 4 and stays.

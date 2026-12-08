@@ -28,9 +28,9 @@ void layDeck(Layout& l, int deck, int line, int gap)
     column.removeFromBottom(gap);
     l.strip[deck] = column;
 }
-} // namespace
 
-Layout layoutFor(juce::Rectangle<int> page, int lineHeight)
+// DECKS: the decks' columns, the sphere and the desk over the whole of `page`.
+Layout layoutDecks(juce::Rectangle<int> page, int lineHeight)
 {
     Layout l;
     const auto gap = juce::roundToInt((float)lineHeight * pageGapLines);
@@ -53,6 +53,59 @@ Layout layoutFor(juce::Rectangle<int> page, int lineHeight)
     l.sphere = slot.withSizeKeepingCentre(side, side);
     l.mixer = column.withTrimmedTop(gap);
     return l;
+}
+
+// SPLIT: the DECKS layout in a band across the top, the browser under it.
+Layout layoutSplit(juce::Rectangle<int> page, int lineHeight)
+{
+    const auto gap = juce::roundToInt((float)lineHeight * pageGapLines);
+    auto rest = page;
+    auto l = layoutDecks(rest.removeFromTop(shareOf(page.getHeight(), splitDeckShare)), lineHeight);
+    l.browser = rest.withTrimmedTop(gap).reduced(gap / 2, 0);
+    return l;
+}
+
+// BROWSE: half the page a deck, each its header, pads and overview; the browser under them.
+Layout layoutBrowse(juce::Rectangle<int> page, int lineHeight)
+{
+    Layout l;
+    const auto gap = juce::roundToInt((float)lineHeight * pageGapLines);
+    auto rest = page;
+    auto band = rest.removeFromTop(juce::roundToInt((float)lineHeight * (deckHeaderLines + hotCuePadLines)) + gap
+                                   + shareOf(page.getHeight(), browseOverviewShare));
+    const auto deckWidth = band.getWidth() / 2;
+    l.deck[0] = band.removeFromLeft(deckWidth).withTrimmedLeft(gap / 2).withTrimmedRight(gap / 2);
+    l.deck[1] = band.withTrimmedLeft(gap / 2).withTrimmedRight(gap / 2);
+    for (int d = 0; d < decks; ++d)
+    {
+        auto column = l.deck[d];
+        l.header[d] = column.removeFromTop(juce::roundToInt((float)lineHeight * deckHeaderLines));
+        l.pads[d] = column.removeFromTop(juce::roundToInt((float)lineHeight * hotCuePadLines));
+        column.removeFromTop(gap);
+        l.overview[d] = column;
+    }
+    l.browser = rest.withTrimmedTop(gap).reduced(gap / 2, 0);
+    return l;
+}
+} // namespace
+
+int deckAt(const Layout& l, juce::Point<int> point)
+{
+    for (int d = 0; d < decks; ++d)
+        if (l.deck[d].contains(point))
+            return d;
+    return -1;
+}
+
+Layout layoutFor(juce::Rectangle<int> page, int lineHeight, PlayLayout layout)
+{
+    switch (layout)
+    {
+        case PlayLayout::split: return layoutSplit(page, lineHeight);
+        case PlayLayout::browse: return layoutBrowse(page, lineHeight);
+        case PlayLayout::decks: break;
+    }
+    return layoutDecks(page, lineHeight);
 }
 
 std::vector<Blob> blobsFor(const std::array<DeckInput, decks>& inputs)
