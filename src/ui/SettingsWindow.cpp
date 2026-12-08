@@ -232,7 +232,8 @@ SettingsPanel::SettingsPanel(SettingsStore& store, TokenPlace place, SpeakerOutp
         styleCaption(*caption);
         addAndMakeVisible(caption);
     }
-    boothLayoutBox.setTooltip("The layout the Booth is decoded for, by a decoder of its own, as A3 Core's booth zone");
+    boothLayoutBox.setTooltip("The layout the Booth is decoded for, by a decoder of its own, as A3 Core's booth zone. "
+                              "Default: beside the speakers their layout's own booth, beside the phones Main's pair");
     boothLayoutBox.onChange = [this] { chooseBoothLayout(boothLayoutBox.getSelectedId() - 1); };
     boothChannelBox.setTooltip("The device channel (or playback port) the Booth's first output plays on");
     boothChannelBox.onChange = [this] { chooseBoothChannel(boothChannelBox.getSelectedId() - 1); };
@@ -622,7 +623,7 @@ void SettingsPanel::showOutput()
 
 namespace
 {
-const juce::String defaultBoothText = "Default: the speaker layout's booth (as A3 Core); with the phones Main's pair";
+const juce::String defaultBoothText = "Default, as A3 Core";
 const juce::String afterMainText = "Right after Main's outputs";
 constexpr int fewestBoothChannelChoices = 8;
 } // namespace
