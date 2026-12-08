@@ -353,8 +353,8 @@ TEST(SettingsWindow, TheFieldsKeepTheHeightOfTheButtonsAtAnyWindowSize)
                     << size.x << "x" << size.y;
             }
         // provider, address, server token, model set, cost mode, price; Modal token id and secret; speaker
-        // layout; block
-        EXPECT_EQ(fields, 10);
+        // layout; booth layout and booth channels; block
+        EXPECT_EQ(fields, 12);
     }
 }
 
@@ -1325,6 +1325,74 @@ TEST(SettingsWindow, OutputPicturesWhenAsked)
     }
 }
 
+// Not a check: with A3TUNES_TEST_PICTURES naming a folder, the Booth's choices in OUTPUT (beside the phones
+// with a booth layout, beside the speakers with the default, a refusal) and the header's BOOTH pot greyed
+// and live, each at 1366x768 and 1920x1080.
+TEST(SettingsWindow, BoothPicturesWhenAsked)
+{
+    const auto folder = juce::File(juce::SystemStats::getEnvironmentVariable("A3TUNES_TEST_PICTURES", {}));
+    if (folder == juce::File())
+        GTEST_SKIP() << "A3TUNES_TEST_PICTURES is not set";
+    const juce::Point<int> sizes[] = {{1366, 768}, {1920, 1080}};
+    const auto name = [](const juce::String& what, juce::Point<int> size) {
+        return what + "-" + juce::String(size.x) + "x" + juce::String(size.y) + ".png";
+    };
+    const auto settingsAt = [&](SettingsPanel& panel, const juce::String& what) {
+        writeOutputPicture(panel, folder.getChildFile(what + ".png"));
+        auto* scroller = panel.findParentComponentOfClass<juce::Viewport>();
+        ASSERT_NE(scroller, nullptr);
+        for (const auto size : sizes)
+        {
+            scroller->setSize(size.x, size.y);
+            scroller->setViewPosition(0, panel.getHeight());
+            writePicture(*scroller, folder.getChildFile(name("window-" + what, size)));
+        }
+    };
+    const auto headerAt = [&](MainWindow& window, const juce::String& what) {
+        for (const auto size : sizes)
+        {
+            window.setSize(size.x, size.y);
+            const auto& levels = window.outputLevels();
+            const auto row = juce::Rectangle<int>(0, 0, window.getWidth(), levels.getBottom());
+            auto image = window.createComponentSnapshot(row, true, 1.0f);
+            auto out = folder.getChildFile(name("header-" + what, size));
+            out.deleteFile();
+            juce::FileOutputStream stream(out);
+            ASSERT_TRUE(stream.openedOk());
+            EXPECT_TRUE(juce::PNGImageFormat().writeImageToStream(image, stream));
+            const auto zoom = window.createComponentSnapshot(levels.getBounds(), true, 3.0f);
+            auto zoomOut = folder.getChildFile(name("header-zoom-" + what, size));
+            zoomOut.deleteFile();
+            juce::FileOutputStream zoomStream(zoomOut);
+            ASSERT_TRUE(zoomStream.openedOk());
+            EXPECT_TRUE(juce::PNGImageFormat().writeImageToStream(zoom, zoomStream));
+        }
+    };
+    {
+        Home h;
+        h.installLayouts();
+        MainWindow window({}, h.index, h.place());
+        FakeCard card;
+        card.channels = 12;
+        window.attachOutputDevice(card.hooks());
+        headerAt(window, "booth-off");
+        window.openSettings();
+        auto& panel = *window.settingsPanel();
+        settingsAt(panel, "booth-off");
+        panel.chooseBoothLayout(1);
+        panel.chooseBooth(true);
+        settingsAt(panel, "booth-phones-layout");
+        headerAt(window, "booth-on");
+        panel.chooseOutput(OutputKind::speakers);
+        panel.chooseBoothLayout(0);
+        settingsAt(panel, "booth-speakers-default");
+        headerAt(window, "booth-speakers");
+        card.channels = 10; // 5 + 7 outputs do not fit
+        panel.chooseBoothLayout(2);
+        settingsAt(panel, "booth-speakers-refused");
+    }
+}
+
 namespace
 {
 // The application's device as BlockControl drives it (BlockDevice): what ran, what reopened, and the
@@ -1472,6 +1540,100 @@ TEST(SettingsWindow, TheHeaderPotsFollowWhatPlays)
     panel.chooseOutput(OutputKind::phones);
     EXPECT_TRUE(levels.pot(Mixer::Output::phones).isEnabled());
     EXPECT_TRUE(levels.pot(Mixer::Output::booth).isEnabled()) << "the Booth comes back with the phones";
+}
+
+// The Booth's own layout and its first channel: chosen in OUTPUT, played at once and saved when they play;
+// while the Booth is off a choice is only remembered.
+TEST(SettingsWindow, TheBoothsLayoutAndChannelAreChosenPlayedAndSaved)
+{
+    Home h;
+    h.installLayouts();
+    MainWindow window({}, h.index, h.place());
+    FakeCard card;
+    card.channels = 12;
+    window.attachOutputDevice(card.hooks());
+    window.openSettings();
+    auto& panel = *window.settingsPanel();
+    const auto layouts = panel.boothLayoutChoices();
+    ASSERT_EQ(layouts.size(), 3);
+    EXPECT_TRUE(layouts[0].startsWith("Default")) << layouts[0];
+    EXPECT_EQ(layouts[1], "Default 4.1 (5 outputs, A3 Core)");
+    EXPECT_EQ(layouts[2], "Booth 6.1 (7 outputs, A3 Tunes)");
+    const auto channels = panel.boothChannelChoices();
+    EXPECT_EQ(channels[0], "Right after Main's outputs");
+    EXPECT_EQ(channels[3], "From channel 3");
+    EXPECT_GE(channels.size(), 13) << "a first channel for each of the card's 12";
+
+    panel.chooseBoothLayout(1);
+    EXPECT_FALSE(window.output().boothOn()) << "the Booth is off: only remembered";
+    EXPECT_EQ(h.saved().output.boothLayout, h.layouts.coreInstalled);
+    EXPECT_EQ(panel.shownBoothLayout(), 1);
+
+    panel.chooseBooth(true);
+    EXPECT_TRUE(window.output().boothDecoded());
+    EXPECT_EQ(card.opened.back(), 7);
+    EXPECT_TRUE(panel.outputStatus().contains("Booth: Default 4.1, 5 outputs on channels 3-7")) << panel.outputStatus();
+
+    panel.chooseBoothChannel(5);
+    EXPECT_EQ(card.opened.back(), 9);
+    EXPECT_EQ(h.saved().output.boothChannel, 5);
+    EXPECT_EQ(panel.shownBoothChannel(), 5);
+
+    panel.chooseBoothLayout(0);
+    EXPECT_TRUE(window.output().boothOn());
+    EXPECT_FALSE(window.output().boothDecoded()) << "the default beside the phones: Main's sum as a pair";
+    EXPECT_TRUE(panel.outputStatus().contains("Booth on channels 5-6")) << panel.outputStatus();
+    EXPECT_EQ(h.saved().output.boothLayout, juce::File());
+}
+
+// Beside the speakers the Booth key is live; with no booth layout chosen the Booth plays the speaker
+// layout's own booth, as A3 Core. A choice the card cannot hold is said, not saved, and the Booth plays on.
+TEST(SettingsWindow, BesideTheSpeakersTheBoothHasItsOwnDecoder)
+{
+    Home h;
+    h.installLayouts();
+    MainWindow window({}, h.index, h.place());
+    FakeCard card;
+    card.channels = 10;
+    window.attachOutputDevice(card.hooks());
+    window.openSettings();
+    auto& panel = *window.settingsPanel();
+    panel.chooseOutput(OutputKind::speakers);
+    EXPECT_TRUE(panel.boothSelectable());
+    panel.chooseBooth(true);
+    EXPECT_TRUE(window.output().boothDecoded());
+    EXPECT_EQ(card.opened.back(), 10);
+    EXPECT_TRUE(panel.outputStatus().contains("Booth: Default 4.1, 5 outputs on channels 6-10")) << panel.outputStatus();
+    EXPECT_TRUE(h.saved().output.booth);
+    auto& levels = window.outputLevels();
+    EXPECT_TRUE(levels.pot(Mixer::Output::booth).isEnabled()) << "the Booth plays beside the speakers";
+    EXPECT_FALSE(levels.pot(Mixer::Output::phones).isEnabled());
+
+    panel.chooseBoothLayout(2); // the 6.1: 5 + 7 outputs, the card has 10
+    EXPECT_TRUE(panel.outputStatus().contains("Booth not used")) << panel.outputStatus();
+    EXPECT_EQ(h.saved().output.boothLayout, juce::File()) << "not saved";
+    EXPECT_EQ(panel.shownBoothLayout(), 0) << "the box shows what is chosen and plays";
+    EXPECT_TRUE(window.output().boothDecoded()) << "the Booth plays on as it was";
+}
+
+// Edit... beside the booth layout opens the layout editor on that layout; the default is no layout to edit.
+TEST(SettingsWindow, EditBesideTheBoothLayoutOpensTheEditorOnIt)
+{
+    Home h;
+    h.installLayouts();
+    MainWindow window({}, h.index, h.place());
+    FakeCard card;
+    window.attachOutputDevice(card.hooks());
+    window.openSettings();
+    auto& panel = *window.settingsPanel();
+    EXPECT_FALSE(panel.boothLayoutEditable()) << "the default names no layout";
+    panel.chooseBoothLayout(2);
+    ASSERT_TRUE(panel.boothLayoutEditable());
+    panel.pressEditBoothLayout();
+    ASSERT_NE(panel.layoutEditor(), nullptr);
+    EXPECT_EQ(panel.layoutEditor()->editor().target().source, h.layouts.tunes.getChildFile("booth"));
+    EXPECT_TRUE(panel.layoutEditor()->editor().target().sourceIsOwn);
+    panel.closeLayoutEditor();
 }
 
 // Pictures of the block row: in effect, applying, and a device that keeps another block.

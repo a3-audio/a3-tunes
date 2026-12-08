@@ -42,6 +42,12 @@ struct TokenPlace
 //               playback port it is linked to: by default output n on the graph's playback port n;
 //               a choice links at once and is saved (the default is not: it follows the card). A
 //               saved port that is not in the graph now stays chosen and is shown as missing.
+//               Booth: the mix before MAIN on outputs of its own (SpeakerOutput.h), beside the phones or
+//               the speakers; its layout (the default: the speaker layout's own booth as A3 Core, beside
+//               the phones Main's pair; or any layout, decoded by a second decoder) with Edit... (the layout
+//               editor on it), and its first channel (right after Main's, or a channel of its own).
+//               Played at once while the Booth is on and saved when they play; while it is off only
+//               remembered.
 //               New layout... / Edit layout... open IEM's AllRADecoder editor in a window of its own
 //               (LayoutEditor.h): a layout is designed there and saved among Tunes' own; A3 Core's
 //               are only ever a start, never written. Delete layout... removes one of Tunes' own
@@ -93,6 +99,19 @@ public:
     // The Booth beside the phones (OutputSettings::booth): played first, saved only when it plays.
     void chooseBooth(bool on);
     bool boothShown() const;
+    bool boothSelectable() const;
+    // The Booth's layout (OutputSettings::boothLayout): index 0 is the default, then boothLayouts() in order;
+    // its first channel: 0 right after Main's, else 1..n. Played at once while the Booth is on and saved
+    // when they play; while it is off only remembered.
+    void chooseBoothLayout(int index);
+    void chooseBoothChannel(int channel);
+    juce::StringArray boothLayoutChoices() const;
+    juce::StringArray boothChannelChoices() const;
+    int shownBoothLayout() const; // in boothLayoutChoices()
+    int shownBoothChannel() const; // 0: right after Main's
+    // Edit... beside the booth layout: the layout editor on it (never on the default).
+    void pressEditBoothLayout();
+    bool boothLayoutEditable() const;
     void chooseLayout(int index); // in layoutChoices()
     void choosePort(int row, const juce::String& peer); // in portRows(); empty: not linked
     // The audio block (AudioBlock.h): applied to the device at once, saved only when that worked; the
@@ -181,6 +200,9 @@ private:
     void showBlock();
     bool applyOutput(const OutputSettings&);
     const SpeakerLayout* shownLayout() const; // the one the layout box shows; null when none
+    const SpeakerLayout* shownBoothLayoutEntry() const; // the booth layout box's; null for the default
+    void showBooth();
+    bool applyBooth(const OutputSettings& next, const juce::String& what);
     void openLayoutEditor(const SpeakerLayout* start);
     void layoutSaved(const juce::File& saved, bool replaced);
     void deleteLayout(const SpeakerLayout&);
@@ -223,7 +245,11 @@ private:
     juce::Label outputHeading{{}, "OUTPUT"}, outputCaption{{}, "Heard on"}, layoutCaption{{}, "Speaker layout"},
         outputStatusLabel;
     juce::TextButton phonesButton{"Phones (binaural)"}, speakersButton{"Speakers"};
-    juce::ToggleButton boothToggle{"Booth on channels 3-4 (Main again, at BOOTH; with the phones)"};
+    juce::ToggleButton boothToggle{"Booth: the mix before MAIN, at BOOTH, on outputs of its own"};
+    juce::Label boothLayoutCaption{{}, "Booth layout"}, boothChannelCaption{{}, "Booth channels"};
+    juce::ComboBox boothLayoutBox, boothChannelBox;
+    juce::TextButton editBoothLayoutButton{"Edit..."};
+    std::vector<SpeakerLayout> shownBoothLayouts;
     juce::ComboBox layoutBox;
     juce::TextButton newLayoutButton{"New layout..."}, editLayoutButton{"Edit layout..."},
         deleteLayoutButton{"Delete layout..."};

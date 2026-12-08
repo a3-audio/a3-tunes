@@ -34,7 +34,7 @@ constexpr int privacyRows = 3;
 constexpr int checkRows = 2;
 constexpr int licenceRows = 4;
 constexpr int costRows = 2;
-constexpr int outputStatusRows = 3;
+constexpr int outputStatusRows = 4;
 constexpr int blockStatusRows = 2;
 constexpr int blockTicksHz = 2; // the block's line follows the device
 
@@ -227,6 +227,18 @@ SettingsPanel::SettingsPanel(SettingsStore& store, TokenPlace place, SpeakerOutp
     boothToggle.onClick = [this] { chooseBooth(boothToggle.getToggleState()); };
     addAndMakeVisible(boothToggle);
     speakersButton.onClick = [this] { chooseOutput(OutputKind::speakers); };
+    for (auto* caption : {&boothLayoutCaption, &boothChannelCaption})
+    {
+        styleCaption(*caption);
+        addAndMakeVisible(caption);
+    }
+    boothLayoutBox.setTooltip("The layout the Booth is decoded for, by a decoder of its own, as A3 Core's booth zone");
+    boothLayoutBox.onChange = [this] { chooseBoothLayout(boothLayoutBox.getSelectedId() - 1); };
+    boothChannelBox.setTooltip("The device channel (or playback port) the Booth's first output plays on");
+    boothChannelBox.onChange = [this] { chooseBoothChannel(boothChannelBox.getSelectedId() - 1); };
+    editBoothLayoutButton.onClick = [this] { pressEditBoothLayout(); };
+    for (auto* component : std::initializer_list<juce::Component*>{&boothLayoutBox, &boothChannelBox, &editBoothLayoutButton})
+        addAndMakeVisible(component);
     styleCaption(blockCaption);
     addAndMakeVisible(blockCaption);
     for (size_t i = 0; i < audioblock::choices().size(); ++i)
@@ -576,8 +588,7 @@ void SettingsPanel::showOutput()
     const bool speakers = output != nullptr && output->speakersOn();
     (speakers ? speakersButton : phonesButton).setToggleState(true, juce::dontSendNotification);
     speakersButton.setEnabled(!shownLayouts.empty());
-    boothToggle.setToggleState(output != nullptr && output->boothOn(), juce::dontSendNotification);
-    boothToggle.setEnabled(output != nullptr && !speakers);
+    showBooth();
 
     layoutBox.clear(juce::dontSendNotification);
     const auto wanted = speakers ? output->playingLayout().directory : store.get().output.layout;
@@ -598,7 +609,7 @@ void SettingsPanel::showOutput()
     if (output == nullptr)
         text = "The output cannot be chosen here: the phones play.";
     else if (shownLayouts.empty())
-        text = noLayoutsText + " New layout... designs one." + (output->boothOn() ? " Booth on channels 3-4." : "");
+        text = noLayoutsText + " New layout... designs one." + (output->boothOn() ? " Heard on: " + output->summary() + "." : "");
     else
         text = "Heard on: " + output->summary() + ".";
     const bool refused = output != nullptr && output->problem().isNotEmpty();
@@ -607,6 +618,45 @@ void SettingsPanel::showOutput()
     outputStatusLabel.setText(text, juce::dontSendNotification);
     outputStatusLabel.setColour(juce::Label::textColourId, refused ? palette::selected : palette::text);
     showPorts();
+}
+
+namespace
+{
+const juce::String defaultBoothText = "Default: the speaker layout's booth (as A3 Core); with the phones Main's pair";
+const juce::String afterMainText = "Right after Main's outputs";
+constexpr int fewestBoothChannelChoices = 8;
+} // namespace
+
+// The Booth's key shows what plays; its two boxes what is chosen (saved), so a refused choice goes back.
+void SettingsPanel::showBooth()
+{
+    const bool available = output != nullptr;
+    boothToggle.setToggleState(available && output->boothOn(), juce::dontSendNotification);
+    boothToggle.setEnabled(available);
+    const auto& chosen = store.get().output;
+
+    shownBoothLayouts = available ? output->boothLayouts() : std::vector<SpeakerLayout>{};
+    boothLayoutBox.clear(juce::dontSendNotification);
+    boothLayoutBox.addItem(defaultBoothText, 1);
+    int selected = 1;
+    for (size_t i = 0; i < shownBoothLayouts.size(); ++i)
+    {
+        boothLayoutBox.addItem(shownBoothLayouts[i].describe(), (int)i + 2);
+        if (shownBoothLayouts[i].directory == chosen.boothLayout)
+            selected = (int)i + 2;
+    }
+    boothLayoutBox.setSelectedId(selected, juce::dontSendNotification);
+    boothLayoutBox.setEnabled(available);
+    editBoothLayoutButton.setEnabled(boothLayoutEditable());
+
+    boothChannelBox.clear(juce::dontSendNotification);
+    boothChannelBox.addItem(afterMainText, 1);
+    const auto count = std::min(maxBoothChannel, std::max({fewestBoothChannelChoices, available ? output->deviceChannels() : 0,
+                                                           chosen.boothChannel}));
+    for (int channel = 1; channel <= count; ++channel)
+        boothChannelBox.addItem("From channel " + juce::String(channel), channel + 1);
+    boothChannelBox.setSelectedId(chosen.boothChannel + 1, juce::dontSendNotification);
+    boothChannelBox.setEnabled(available);
 }
 
 namespace
@@ -747,6 +797,8 @@ void SettingsPanel::pressDeleteLayout()
         return say("Only A3 Tunes' own layouts can be deleted; A3 Core's are never touched");
     if (output->speakersOn() && output->playingLayout().directory == layout->directory)
         return say(layout->name + " plays now: choose another layout or the phones first");
+    if (output->boothDecoded() && output->boothLayout().directory == layout->directory)
+        return say(layout->name + " plays now as the Booth's layout: choose another booth layout first");
     const auto chosen = *layout; // a copy: the list is walked anew while the question is open
     confirm("Delete the speaker layout " + chosen.name + "? Its folder " + chosen.directory.getFullPathName()
                 + " and everything in it is removed. This cannot be undone.",
@@ -773,6 +825,8 @@ void SettingsPanel::deleteLayout(const SpeakerLayout& layout)
             s.output.layout = juce::File();
             s.output.ports.clear();
         });
+    if (store.get().output.boothLayout == layout.directory)
+        store.update([](Settings& s) { s.output.boothLayout = juce::File(); });
     showOutput();
     say("Deleted the layout " + layout.name);
 }
@@ -862,13 +916,102 @@ void SettingsPanel::chooseBooth(bool on)
     next.booth = on;
     if (!applyOutput(next))
         return say("Booth not changed");
-    say(on ? "Booth on channels 3-4" : "Booth off");
+    say(on ? juce::String("Booth on") : juce::String("Booth off"));
 }
 
 bool SettingsPanel::boothShown() const
 {
     return boothToggle.getToggleState();
 }
+
+bool SettingsPanel::boothSelectable() const
+{
+    return boothToggle.isEnabled();
+}
+
+// While the Booth is off a choice is only remembered; while it is on it is played first, saved when it plays.
+bool SettingsPanel::applyBooth(const OutputSettings& next, const juce::String& what)
+{
+    if (output == nullptr || !next.booth)
+    {
+        store.update([&next](Settings& s) {
+            s.output.boothLayout = next.boothLayout;
+            s.output.boothChannel = next.boothChannel;
+        });
+        showOutput();
+        say(what + " (plays when the Booth is on)");
+        return true;
+    }
+    if (!applyOutput(next))
+    {
+        say(what + ": not changed");
+        return false;
+    }
+    say(what);
+    return true;
+}
+
+void SettingsPanel::chooseBoothLayout(int index)
+{
+    if (!juce::isPositiveAndNotGreaterThan(index, (int)shownBoothLayouts.size()))
+        return;
+    auto next = store.get().output;
+    next.boothLayout = index == 0 ? juce::File() : shownBoothLayouts[(size_t)index - 1].directory;
+    applyBooth(next, "Booth layout: " + (index == 0 ? juce::String("the default") : shownBoothLayouts[(size_t)index - 1].name));
+}
+
+void SettingsPanel::chooseBoothChannel(int channel)
+{
+    if (!juce::isPositiveAndNotGreaterThan(channel, maxBoothChannel))
+        return;
+    auto next = store.get().output;
+    next.boothChannel = channel;
+    applyBooth(next, channel == 0 ? "Booth right after Main's outputs" : "Booth from channel " + juce::String(channel));
+}
+
+juce::StringArray SettingsPanel::boothLayoutChoices() const
+{
+    juce::StringArray choices;
+    for (int i = 0; i < boothLayoutBox.getNumItems(); ++i)
+        choices.add(boothLayoutBox.getItemText(i));
+    return choices;
+}
+
+juce::StringArray SettingsPanel::boothChannelChoices() const
+{
+    juce::StringArray choices;
+    for (int i = 0; i < boothChannelBox.getNumItems(); ++i)
+        choices.add(boothChannelBox.getItemText(i));
+    return choices;
+}
+
+int SettingsPanel::shownBoothLayout() const
+{
+    return boothLayoutBox.getSelectedId() - 1;
+}
+
+int SettingsPanel::shownBoothChannel() const
+{
+    return boothChannelBox.getSelectedId() - 1;
+}
+
+const SpeakerLayout* SettingsPanel::shownBoothLayoutEntry() const
+{
+    const auto index = boothLayoutBox.getSelectedId() - 2;
+    return juce::isPositiveAndBelow(index, (int)shownBoothLayouts.size()) ? &shownBoothLayouts[(size_t)index] : nullptr;
+}
+
+bool SettingsPanel::boothLayoutEditable() const
+{
+    return output != nullptr && shownBoothLayoutEntry() != nullptr;
+}
+
+void SettingsPanel::pressEditBoothLayout()
+{
+    if (const auto* layout = shownBoothLayoutEntry(); layout != nullptr)
+        openLayoutEditor(layout);
+}
+
 
 void SettingsPanel::chooseLayout(int index)
 {
@@ -1145,11 +1288,15 @@ std::vector<SettingsPanel::Line> SettingsPanel::lines()
     all.push_back(one(outputHeading));
     const auto outputButtons = buttonsIn({&phonesButton, &speakersButton});
     all.push_back(captioned(outputCaption, outputButtons));
-    all.push_back(one(boothToggle));
     all.push_back(captioned(layoutCaption, field(layoutBox)));
     all.push_back({row, buttonsIn({&newLayoutButton, &editLayoutButton, &deleteLayoutButton})});
     for (auto& port : ports)
         all.push_back(captioned(*port.caption, field(*port.box)));
+    all.push_back(one(boothToggle));
+    all.push_back(captioned(boothLayoutCaption, fieldAndButton(boothLayoutBox, editBoothLayoutButton)));
+    all.push_back(captioned(boothChannelCaption, [this, fieldInset](juce::Rectangle<int> r) {
+        boothChannelBox.setBounds(r.removeFromLeft(r.getWidth() * 2 / 3).reduced(0, fieldInset));
+    }));
     all.push_back(rows(outputStatusLabel, outputStatusRows));
     all.push_back(captioned(blockCaption, [this, fieldInset](juce::Rectangle<int> r) {
         blockBox.setBounds(r.removeFromLeft(r.getWidth() * 2 / 3).reduced(0, fieldInset));

@@ -950,8 +950,8 @@ public:
         block.start(store.get().audioBlock);
     }
 
-    // The transport's indicator, and the header's pots for what plays: the Booth beside the phones, the
-    // phones while they are the output (MAIN always).
+    // The transport's indicator, and the header's pots for what plays: the Booth while it plays (beside
+    // the phones or the speakers), the phones while they are the output (MAIN always).
     void showOutput()
     {
         transport.setOutput(output->indicator(), output->summary());

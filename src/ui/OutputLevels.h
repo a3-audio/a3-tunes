@@ -17,8 +17,8 @@ class KnobLook;
 // The desk's outputs in the window's header row (the tab row's right end): one pot each for MAIN, BOOTH
 // and PHONES, its caption under it and its meter right beside it. The pots are 0..1 into the Mixer's
 // main, booth and phones, which turn them into Core's stage law (top 0 dB, bottom silence); they start
-// at unity, a double click returns them there. An output that does not play (the Booth without its
-// channels, the phones while the speakers play) keeps its place, greyed. The meters show the Mixer's
+// at unity, a double click returns them there. An output that does not play (the Booth while it is off
+// or refused, the phones while the speakers play) keeps its place, greyed. The meters show the Mixer's
 // output meters (a3::Meters: RMS as the bar, the peak as a line over it, red at 0 dBFS), taken by a
 // 30 Hz timer with a fall. Sizes are shares of the row's height.
 class OutputLevels : public juce::Component, private juce::Timer

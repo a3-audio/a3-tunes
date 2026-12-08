@@ -41,7 +41,7 @@ const char* tipOf(Mixer::Output output)
     switch (output)
     {
     case Mixer::Output::main: return "MAIN: the level of the mix (phones and speakers)";
-    case Mixer::Output::booth: return "BOOTH: the Booth on channels 3-4 (Settings, OUTPUT; with the phones)";
+    case Mixer::Output::booth: return "BOOTH: the Booth's level, the mix before MAIN on outputs of its own (Settings, OUTPUT)";
     case Mixer::Output::phones: return "PHONES: the headphones' level, after MAIN";
     }
     return "";
