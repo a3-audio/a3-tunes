@@ -24,6 +24,11 @@ public:
     // <directory>/main.decoder.json and main.parameters.json. Null with `error` set
     // ("<file>: <reason>") when the files or IEM refuse.
     static std::unique_ptr<SpeakerDecoder> load(const juce::File& directory, juce::String& error);
+    // The Booth's decoder for one layout, as a3-core decodes its booth zone: <directory>/booth.decoder.json
+    // and booth.parameters.json when the layout has them (a Core variant), else its main zone (Tunes'
+    // own layouts have only that one). Its ports are named booth_sub, booth_top_1 ... Null with `error`
+    // set as load's.
+    static std::unique_ptr<SpeakerDecoder> loadBooth(const juce::File& directory, juce::String& error);
     ~SpeakerDecoder();
 
     void prepare(double sampleRate, int blockSize);
@@ -34,6 +39,8 @@ public:
     // main_sub, main_top_1 ... as a3-core names its engine's ports (a3::zonePortNames), in the same order.
     juce::StringArray portNames() const { return ports; }
     const juce::File& directory() const { return where; }
+    // The zone of the layout's files it decodes: "main" or "booth".
+    const juce::String& zoneName() const { return zoneRead; }
 
     // The 16-channel 3rd-order SN3D bus the next decode reads; the caller fills it, or encodeFront does.
     juce::AudioBuffer<float>& bus() { return busBuffer; }
@@ -43,14 +50,21 @@ public:
     // out's other channels there are cleared. A port out has no channel for is not written.
     void decode(int count);
     void writeTo(juce::AudioBuffer<float>& out, int startSample, int count) const;
+    // The ports onto out's channels first..first+outputs()-1 from `startSample`; no other channel is
+    // touched (the Booth beside Main in one buffer). A port out has no channel for is not written.
+    void writePortsTo(juce::AudioBuffer<float>& out, int firstChannel, int startSample, int count) const;
 
 private:
     SpeakerDecoder() = default;
+    // `zoneFiles`' decoder files from `directory`, its ports named as `portZone`'s.
+    static std::unique_ptr<SpeakerDecoder> load(const juce::File& directory, const juce::String& zoneFiles,
+                                                const juce::String& portZone, juce::String& error);
 
     std::unique_ptr<a3::ZoneDecoder> zone;
     std::unique_ptr<a3::IemNode> front;
     juce::StringArray names, ports;
     juce::File where;
+    juce::String zoneRead;
     juce::AudioBuffer<float> busBuffer;
     int blockSize = 0;
 };

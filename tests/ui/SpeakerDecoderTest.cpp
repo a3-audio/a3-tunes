@@ -4,6 +4,7 @@
 // the same B-format in, the same samples out on the same channels.
 #include "ui/SpeakerDecoder.h"
 #include "SpeakerFixtures.h"
+#include "TinyA3mkv.h"
 
 #include <SpatialLaw.h>
 
@@ -48,12 +49,13 @@ template <typename Call> void inCalls(Call call)
 }
 
 // What a3-core's decoder makes of the bus: ZoneDecoder::process, then emit onto the ports in order.
-juce::AudioBuffer<float> coreDecodes(const juce::File& layout, const juce::AudioBuffer<float>& in, int channels)
+juce::AudioBuffer<float> coreDecodes(const juce::File& layout, const juce::AudioBuffer<float>& in, int channels,
+                                     const juce::String& zoneName = "main")
 {
     juce::String error;
-    const auto design = a3::loadZone(layout, "main", error);
+    const auto design = a3::loadZone(layout, zoneName, error);
     EXPECT_TRUE(design.has_value()) << error;
-    a3::ZoneDecoder zone(*design, "main");
+    a3::ZoneDecoder zone(*design, zoneName);
     zone.prepare(rate, block);
     juce::AudioBuffer<float> out(channels, frames), chunk(SpeakerDecoder::busChannels, block);
     out.clear();
@@ -66,11 +68,12 @@ juce::AudioBuffer<float> coreDecodes(const juce::File& layout, const juce::Audio
     return out;
 }
 
-// The same through Tunes' SpeakerDecoder, as the preview drives it.
-juce::AudioBuffer<float> tunesDecodes(const juce::File& layout, const juce::AudioBuffer<float>& in, int channels)
+// The same through Tunes' SpeakerDecoder, as the preview drives it (the Booth's: loadBooth).
+juce::AudioBuffer<float> tunesDecodes(const juce::File& layout, const juce::AudioBuffer<float>& in, int channels,
+                                      bool booth = false)
 {
     juce::String error;
-    auto speakers = SpeakerDecoder::load(layout, error);
+    auto speakers = booth ? SpeakerDecoder::loadBooth(layout, error) : SpeakerDecoder::load(layout, error);
     EXPECT_NE(speakers, nullptr) << error;
     speakers->prepare(rate, block);
     juce::AudioBuffer<float> out(channels, frames);
@@ -83,6 +86,18 @@ juce::AudioBuffer<float> tunesDecodes(const juce::File& layout, const juce::Audi
         speakers->writeTo(out, at, count);
     });
     return out;
+}
+
+// A Core variant with a booth zone of its own: Default 4.1 as main, the 6.1 as booth (sub on 1, six
+// tops on 2-6 and 9), as a3-core's REAPER booth variant has it.
+juce::File variantWithBooth(const juce::File& root)
+{
+    const auto variant = root.getChildFile("club");
+    speakerfix::copyLayout("default-4.1", variant);
+    const auto six = speakerfix::layoutFixture("booth-6.1");
+    EXPECT_TRUE(six.getChildFile("main.decoder.json").copyFileTo(variant.getChildFile("booth.decoder.json")));
+    EXPECT_TRUE(six.getChildFile("main.parameters.json").copyFileTo(variant.getChildFile("booth.parameters.json")));
+    return variant;
 }
 
 void expectSameSamples(const juce::AudioBuffer<float>& tunes, const juce::AudioBuffer<float>& core, int ports)
@@ -174,4 +189,64 @@ TEST(SpeakerDecoder, TheFrontEncoderIsAStemAtItsHomePose)
                 ASSERT_EQ(speakers->bus().getSample(c, i), io.getSample(c, i) * spatial::trim)
                     << "block " << b << ", channel " << c << ", frame " << i;
     }
+}
+
+// The Booth's decoder is the Core's: a variant's booth zone (booth.decoder.json and booth.parameters.json),
+// decoded by a3-library's ZoneDecoder as a3-core decodes its booth, sample for sample; ports named booth_*.
+TEST(SpeakerDecoder, TheBoothOfAVariantIsTheCoresBoothZoneSampleForSample)
+{
+    tiny::TempDir temp;
+    const auto variant = variantWithBooth(temp.dir);
+    const auto in = knownBformat();
+    expectSameSamples(tunesDecodes(variant, in, 9, true), coreDecodes(variant, in, 9, "booth"), 7);
+
+    juce::String error;
+    const auto booth = SpeakerDecoder::loadBooth(variant, error);
+    ASSERT_NE(booth, nullptr) << error;
+    EXPECT_EQ(booth->zoneName(), "booth");
+    EXPECT_EQ(booth->outputs(), 7);
+    EXPECT_EQ(booth->portNames()[0], "booth_sub");
+    EXPECT_EQ(booth->portNames()[6], "booth_top_6");
+}
+
+// A layout of Tunes' own has only a main zone (the layout editor writes that one): for the Booth it is
+// decoded by that zone, with the Booth's port names.
+TEST(SpeakerDecoder, ALayoutWithoutABoothZoneIsDecodedForTheBoothByItsMainZone)
+{
+    const auto layout = speakerfix::layoutFixture("default-4.1");
+    const auto in = knownBformat();
+    expectSameSamples(tunesDecodes(layout, in, 8, true), coreDecodes(layout, in, 8, "main"), 5);
+
+    juce::String error;
+    const auto booth = SpeakerDecoder::loadBooth(layout, error);
+    ASSERT_NE(booth, nullptr) << error;
+    EXPECT_EQ(booth->zoneName(), "main");
+    EXPECT_EQ(booth->portNames(),
+              juce::StringArray({"booth_sub", "booth_top_1", "booth_top_2", "booth_top_3", "booth_top_4"}));
+}
+
+// writePortsTo puts the ports on out's channels from `first` on and leaves every other channel as it was
+// (the Booth plays beside Main in one buffer); a port past out's last channel is not written.
+TEST(SpeakerDecoder, WritePortsToFillsItsChannelsAndLeavesTheRest)
+{
+    juce::String error;
+    auto speakers = SpeakerDecoder::loadBooth(speakerfix::layoutFixture("default-4.1"), error);
+    ASSERT_NE(speakers, nullptr) << error;
+    speakers->prepare(rate, block);
+    const auto in = knownBformat();
+    for (int c = 0; c < SpeakerDecoder::busChannels; ++c)
+        speakers->bus().copyFrom(c, 0, in, c, 3200, block);
+    speakers->decode(block);
+
+    juce::AudioBuffer<float> out(8, block);
+    for (int c = 0; c < 8; ++c)
+        juce::FloatVectorOperations::fill(out.getWritePointer(c), 9.0f, block);
+    speakers->writePortsTo(out, 5, 0, block);
+    for (int c = 0; c < 5; ++c)
+        EXPECT_EQ(out.getSample(c, 17), 9.0f) << "channel " << c + 1 << " is not the Booth's";
+    juce::AudioBuffer<float> reference(5, block);
+    speakers->writeTo(reference, 0, block);
+    for (int p = 0; p < 3; ++p)
+        for (int i = 0; i < block; ++i)
+            ASSERT_EQ(out.getSample(5 + p, i), reference.getSample(p, i)) << "port " << p + 1;
 }

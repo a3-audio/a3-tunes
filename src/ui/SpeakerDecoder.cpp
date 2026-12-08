@@ -2,26 +2,39 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "SpeakerDecoder.h"
 
+#include "SpeakerLayouts.h"
+
 #include <SpatialLaw.h>
 
 #include <stdexcept>
 
 namespace
 {
-const juce::String playedZone = "main";
+const juce::String mainZone = "main", boothZone = "booth";
 // Where a stem rests by default (spatial::Pose): the front, level, 60 degrees wide.
 const a3::StereoPose frontPose{0.0f, 0.0f, 0.0f, spatial::Pose{}.width};
 } // namespace
 
 std::unique_ptr<SpeakerDecoder> SpeakerDecoder::load(const juce::File& directory, juce::String& error)
 {
-    const auto design = a3::loadZone(directory, playedZone, error);
+    return load(directory, mainZone, mainZone, error);
+}
+
+std::unique_ptr<SpeakerDecoder> SpeakerDecoder::loadBooth(const juce::File& directory, juce::String& error)
+{
+    return load(directory, boothZoneIn(directory), boothZone, error);
+}
+
+std::unique_ptr<SpeakerDecoder> SpeakerDecoder::load(const juce::File& directory, const juce::String& zoneFiles,
+                                                     const juce::String& portZone, juce::String& error)
+{
+    const auto design = a3::loadZone(directory, zoneFiles, error);
     if (!design)
         return nullptr;
     std::unique_ptr<SpeakerDecoder> decoder(new SpeakerDecoder());
     try
     {
-        decoder->zone = std::make_unique<a3::ZoneDecoder>(*design, playedZone);
+        decoder->zone = std::make_unique<a3::ZoneDecoder>(*design, zoneFiles);
     }
     catch (const std::runtime_error& refused)
     {
@@ -36,9 +49,10 @@ std::unique_ptr<SpeakerDecoder> SpeakerDecoder::load(const juce::File& directory
     }
     for (const auto& channel : a3::zoneChannels(design->layout))
         decoder->names.add(channel.name);
-    for (const auto& port : a3::zonePortNames(playedZone.toStdString(), design->layout))
+    for (const auto& port : a3::zonePortNames(portZone.toStdString(), design->layout))
         decoder->ports.add(port);
     decoder->where = directory;
+    decoder->zoneRead = zoneFiles;
     return decoder;
 }
 
@@ -83,4 +97,13 @@ void SpeakerDecoder::writeTo(juce::AudioBuffer<float>& out, int startSample, int
     zone->emit(out.getArrayOfWritePointers(), ports, startSample, count);
     for (int c = ports; c < out.getNumChannels(); ++c)
         juce::FloatVectorOperations::clear(out.getWritePointer(c, startSample), count);
+}
+
+void SpeakerDecoder::writePortsTo(juce::AudioBuffer<float>& out, int firstChannel, int startSample, int count) const
+{
+    if (firstChannel < 0)
+        return;
+    const auto fitting = std::min(outputs(), out.getNumChannels() - firstChannel);
+    for (int port = 0; port < fitting; ++port)
+        zone->copyPort(port, out.getWritePointer(firstChannel + port), startSample, count);
 }
