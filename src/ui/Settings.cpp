@@ -177,17 +177,34 @@ juce::StringArray readPorts(const juce::var& value)
     return ports;
 }
 
+// A folder named by an absolute path; anything else is none.
+juce::File readFolder(const juce::var& value)
+{
+    if (value.isString() && juce::File::isAbsolutePath(value.toString()))
+        return juce::File(value.toString());
+    return {};
+}
+
+// A whole number 1..maxBoothChannel; anything else is 0, right after Main.
+int readBoothChannel(const juce::var& value)
+{
+    if (!value.isInt() && !value.isInt64())
+        return 0;
+    const auto channel = (int)value;
+    return channel >= 1 && channel <= maxBoothChannel ? channel : 0;
+}
+
 // An unknown kind is the phones (always there); a layout that is not an absolute path is none.
 void readOutput(const juce::var& output, Settings& settings)
 {
     if (output.getDynamicObject() == nullptr)
         return;
     settings.output.kind = output["kind"].toString() == "speakers" ? OutputKind::speakers : OutputKind::phones;
-    const auto& layout = output["layout"];
-    if (layout.isString() && juce::File::isAbsolutePath(layout.toString()))
-        settings.output.layout = juce::File(layout.toString());
+    settings.output.layout = readFolder(output["layout"]);
     settings.output.ports = readPorts(output["ports"]);
     settings.output.booth = (bool)output.getProperty("booth", false);
+    settings.output.boothLayout = readFolder(output["boothLayout"]);
+    settings.output.boothChannel = readBoothChannel(output["boothChannel"]);
 }
 
 juce::var outputJson(const OutputSettings& output)
@@ -196,6 +213,9 @@ juce::var outputJson(const OutputSettings& output)
     object->setProperty("kind", outputKindWord(output.kind));
     object->setProperty("layout", output.layout == juce::File() ? juce::String() : output.layout.getFullPathName());
     object->setProperty("booth", output.booth);
+    object->setProperty("boothLayout",
+                        output.boothLayout == juce::File() ? juce::String() : output.boothLayout.getFullPathName());
+    object->setProperty("boothChannel", output.boothChannel);
     juce::Array<juce::var> ports;
     for (const auto& port : output.ports)
         ports.add(port);

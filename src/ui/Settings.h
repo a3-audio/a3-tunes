@@ -12,8 +12,9 @@
 // (Plan 15.4c) the speakers' ports. An older file is read whole, its missing fields take their
 // defaults, and the next save writes version 4;
 // an older Tunes then refuses the file without writing over it (its version check), so neither
-// side loses anything. The output's "booth" and the "audio" block came later within version 4, as
-// fields with defaults: an older Tunes of version 4 reads past them (and drops them when it saves).
+// side loses anything. The output's "booth", "boothLayout" and "boothChannel" and the "audio" block came
+// later within version 4, as fields with defaults: an older Tunes of version 4 reads past them (and drops
+// them when it saves).
 #pragma once
 
 #include "AudioBlock.h"
@@ -62,8 +63,11 @@ enum class OutputKind
     speakers
 };
 
-// The most ports a saved routing holds: the engine's limit of a zone's outputs (a3::parseLayout).
-constexpr int maxSpeakerPorts = 31;
+// The most ports a saved routing holds: the engine's limit of a zone's outputs (a3::parseLayout), for
+// the speakers and their Booth together.
+constexpr int maxSpeakerPorts = 2 * 31;
+// The highest first channel the Booth may be given.
+constexpr int maxBoothChannel = 64;
 
 struct OutputSettings
 {
@@ -73,12 +77,20 @@ struct OutputSettings
     // tops: a3::zonePortNames); an empty entry leaves that output unlinked. None saved (or a list for
     // another layout's count): the default, outputs 1:1 onto the graph's first playback ports.
     juce::StringArray ports;
-    // The Booth (Main again at its own level) on the device's channels 3-4, beside the phones.
+    // The Booth (the mix before MAIN, at BOOTH) on channels of its own, beside the phones or the speakers.
     bool booth = false;
+    // The layout the Booth is decoded for (a second decoder, as a3-core's booth zone; SpeakerOutput.h).
+    // None: on the phones Main's sum as a pair (the Booth before it had a decoder); on the speakers the
+    // main layout's own booth, as a3-core defaults its booth to the main variant.
+    juce::File boothLayout;
+    // The Booth's first device channel, 1..maxBoothChannel; 0: right after what Main uses (3 beside the
+    // phones, the speakers' last + 1 beside them).
+    int boothChannel = 0;
 
     bool operator==(const OutputSettings& other) const
     {
-        return kind == other.kind && layout == other.layout && ports == other.ports && booth == other.booth;
+        return kind == other.kind && layout == other.layout && ports == other.ports && booth == other.booth
+               && boothLayout == other.boothLayout && boothChannel == other.boothChannel;
     }
     bool operator!=(const OutputSettings& other) const { return !(*this == other); }
 };

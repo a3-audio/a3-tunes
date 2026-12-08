@@ -49,6 +49,9 @@ TEST(Settings, AMissingFileIsTheDefaults)
     EXPECT_EQ(loaded.settings.output.kind, OutputKind::phones);
     EXPECT_EQ(loaded.settings.output.layout, juce::File());
     EXPECT_TRUE(loaded.settings.output.ports.isEmpty()) << "the speakers' default routing: 1:1 onto the playback ports";
+    EXPECT_FALSE(loaded.settings.output.booth);
+    EXPECT_EQ(loaded.settings.output.boothLayout, juce::File()) << "no booth layout: the Booth as before it had one";
+    EXPECT_EQ(loaded.settings.output.boothChannel, 0) << "the Booth's channels right after Main's";
     EXPECT_EQ(loaded.settings.audioBlock, 128) << "the block measured inside the budget with two decks";
 }
 
@@ -91,6 +94,8 @@ TEST(Settings, ARoundTripKeepsEveryField)
     settings.output = {OutputKind::speakers, juce::File("/home/u/.config/a3/engine/spatial/room"),
                        {"system:playback_3", "", "Scarlett 18i20:playback_AUX4"}};
     settings.output.booth = true;
+    settings.output.boothLayout = juce::File("/home/u/.config/a3-tunes/layouts/Booth pair");
+    settings.output.boothChannel = 7;
     settings.audioBlock = 256;
     juce::String problem;
     ASSERT_TRUE(saveSettings(file, settings, problem)) << problem;
@@ -110,6 +115,8 @@ TEST(Settings, ARoundTripKeepsEveryField)
         [](Settings& c) { c.output.layout = juce::File("/usr/share/a3-engine/spatial"); },
         [](Settings& c) { c.output.ports.set(1, "system:playback_2"); },
         [](Settings& c) { c.output.booth = false; },
+        [](Settings& c) { c.output.boothLayout = juce::File(); },
+        [](Settings& c) { c.output.boothChannel = 0; },
         [](Settings& c) { c.audioBlock = 512; },
     };
     for (size_t i = 0; i < changes.size(); ++i)
@@ -361,6 +368,33 @@ TEST(Settings, UnknownOutputValuesFallBackFieldByField)
         EXPECT_EQ(loaded.settings.output.kind, OutputKind::speakers) << layout;
         EXPECT_EQ(loaded.settings.output.layout, juce::File()) << layout;
     }
+}
+
+// The Booth's layout and first channel came within version 4 as fields with defaults (as "booth" did): a
+// file without them is the Booth as before (the sum, right after Main), and a value this version cannot
+// use is the default, field by field.
+TEST(Settings, TheBoothsLayoutAndChannelFallBackFieldByField)
+{
+    tiny::TempDir temp;
+    const auto file = settingsFileIn(temp.dir.getChildFile("config"));
+    const auto old = loadKept(file, "{\"version\": 4, \"output\": {\"kind\": \"phones\", \"booth\": true}}");
+    EXPECT_TRUE(old.problem.isEmpty()) << old.problem;
+    EXPECT_TRUE(old.settings.output.booth);
+    EXPECT_EQ(old.settings.output.boothLayout, juce::File());
+    EXPECT_EQ(old.settings.output.boothChannel, 0);
+    for (const juce::String bad : {"\"boothLayout\": \"relative\", \"boothChannel\": -2",
+                                   "\"boothLayout\": 4, \"boothChannel\": \"three\"",
+                                   "\"boothChannel\": 65"})
+    {
+        const auto loaded = loadKept(file, "{\"version\": 4, \"output\": {\"booth\": true, " + bad + "}}");
+        EXPECT_TRUE(loaded.writable) << bad;
+        EXPECT_TRUE(loaded.settings.output.booth) << bad;
+        EXPECT_EQ(loaded.settings.output.boothLayout, juce::File()) << bad;
+        EXPECT_EQ(loaded.settings.output.boothChannel, 0) << bad;
+    }
+    const auto good = loadKept(file, "{\"version\": 4, \"output\": {\"boothLayout\": \"/l/pair\", \"boothChannel\": 64}}");
+    EXPECT_EQ(good.settings.output.boothLayout, juce::File("/l/pair"));
+    EXPECT_EQ(good.settings.output.boothChannel, 64);
 }
 
 TEST(Settings, TheNoticeFlagPersistsAndNeverResetsItself)
