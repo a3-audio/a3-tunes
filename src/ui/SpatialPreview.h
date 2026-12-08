@@ -93,6 +93,9 @@ public:
     void setSpeakers(std::shared_ptr<SpeakerDecoder>) override;
     // The outputs the speakers play on now; 0 on the phones. Any thread.
     int speakerOutputs() const override;
+    // The old one-deck preview has no Booth: both are accepted and nothing is played for them.
+    void setBooth(std::shared_ptr<SpeakerDecoder>, int) override {}
+    int boothOutputs() const override { return 0; }
     // Message thread: frees the replaced decoders the audio thread no longer holds.
     void releaseRetired();
 

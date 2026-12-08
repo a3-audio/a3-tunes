@@ -4,6 +4,8 @@
 // when a choice cannot be played. The device is a fake with a given channel count.
 #include "ui/SpatialPreview.h"
 #include "ui/SpeakerOutput.h"
+#include "ui/SpeakerDecoder.h"
+#include "ui/SpeakerSink.h"
 #include "SpeakerFixtures.h"
 #include "TinyA3mkv.h"
 
@@ -153,10 +155,15 @@ TEST_F(Output, TheBoothOpensTheNextPairBesideThePhones)
     EXPECT_TRUE(output.boothOn());
     EXPECT_EQ(output.summary(), "Phones (binaural), Booth on channels 3-4");
 
+    // Beside the speakers the Booth has a decoder of its own (BoothOutput below): with no booth layout
+    // chosen, the speaker layout's own booth, 5 more outputs; 8 channels do not hold 10.
     auto speakers = this->speakers(places.coreInstalled);
     speakers.booth = true;
-    ASSERT_TRUE(output.apply(speakers)) << output.problem();
-    EXPECT_FALSE(output.boothOn()) << "phones or speakers: the Booth goes with the phones";
+    EXPECT_FALSE(output.apply(speakers));
+    EXPECT_EQ(output.problem(), "Booth not used: the audio device has 8 output channels, the speakers and the Booth "
+                                "need 10. Still playing on Default 4.1.");
+    EXPECT_TRUE(output.speakersOn());
+    EXPECT_FALSE(output.boothOn());
     ASSERT_TRUE(output.apply(phones)) << output.problem();
     EXPECT_EQ(device.opened, (std::vector<int>{4, 5, 4})) << "back to the phones and the Booth";
     EXPECT_TRUE(output.boothOn());
@@ -363,4 +370,265 @@ TEST_F(OwnPorts, WhenNeitherPathTakesANewLayoutThePhonesPlay)
     EXPECT_EQ(preview->speakerOutputs(), 0);
     EXPECT_TRUE(output.problem().endsWith("Still playing on the phones.")) << output.problem();
     EXPECT_TRUE(output.problem().contains("main_top_6")) << output.problem();
+}
+
+// ---- The Booth's own decoder (a second AllRAD decoder, as a3-core's booth zone) -----------------
+
+namespace
+{
+// The sink as SpeakerOutput drives it: what it was handed last, for the speakers and for the Booth.
+struct FakeSink : SpeakerSink
+{
+    std::shared_ptr<SpeakerDecoder> speakers, booth;
+    int boothFirst = -1;
+    int boothSets = 0;
+
+    void setSpeakers(std::shared_ptr<SpeakerDecoder> decoder) override { speakers = std::move(decoder); }
+    int speakerOutputs() const override { return speakers != nullptr ? speakers->outputs() : 0; }
+    void setBooth(std::shared_ptr<SpeakerDecoder> decoder, int firstChannel) override
+    {
+        booth = std::move(decoder);
+        boothFirst = firstChannel;
+        ++boothSets;
+    }
+    int boothOutputs() const override { return booth != nullptr ? booth->outputs() : 0; }
+};
+
+struct BoothOutput : ::testing::Test
+{
+    tiny::TempDir temp;
+    LayoutPlaces places = speakerfix::emptyPlaces(temp.dir);
+    FakeSink sink;
+    FakeDevice device{12};
+    juce::File six = places.tunes.getChildFile("six");
+
+    void SetUp() override
+    {
+        speakerfix::copyLayout("default-4.1", places.coreInstalled);
+        speakerfix::copyLayout("booth-6.1", six);
+    }
+
+    SpeakerOutput attached()
+    {
+        SpeakerOutput output(&sink, places);
+        output.attachDevice(device.hooks());
+        return output;
+    }
+
+    static OutputSettings with(OutputKind kind, const juce::File& layout, const juce::File& boothLayout, int channel = 0)
+    {
+        OutputSettings settings{kind, layout};
+        settings.booth = true;
+        settings.boothLayout = boothLayout;
+        settings.boothChannel = channel;
+        return settings;
+    }
+};
+} // namespace
+
+// The booth layouts are the speaker layouts, each read for the zone the Booth would decode: a Core
+// variant's booth zone where it has one, else its main zone.
+TEST_F(BoothOutput, TheBoothLayoutsAreTheLayoutsReadForTheBooth)
+{
+    const auto club = places.coreUser.getChildFile("club");
+    speakerfix::copyLayout("default-4.1", club);
+    ASSERT_TRUE(six.getChildFile("main.decoder.json").copyFileTo(club.getChildFile("booth.decoder.json")));
+    ASSERT_TRUE(six.getChildFile("main.parameters.json").copyFileTo(club.getChildFile("booth.parameters.json")));
+    auto output = attached();
+    const auto layouts = output.boothLayouts();
+    ASSERT_EQ(layouts.size(), 3u);
+    EXPECT_EQ(layouts[0].directory, places.coreInstalled);
+    EXPECT_EQ(layouts[0].outputs, 5);
+    EXPECT_EQ(layouts[1].directory, club);
+    EXPECT_EQ(layouts[1].outputs, 7) << "its booth zone";
+    EXPECT_EQ(layouts[1].zone, "booth");
+    EXPECT_EQ(output.layouts()[1].outputs, 5) << "as the speakers' layout: its main zone";
+    EXPECT_EQ(layouts[2].directory, six);
+    EXPECT_EQ(layouts[2].zone, "main");
+}
+
+// Beside the phones with a booth layout: its decoder on the channels right after the phones' pair.
+TEST_F(BoothOutput, BesideThePhonesABoothLayoutIsDecodedAfterThePair)
+{
+    auto output = attached();
+    ASSERT_TRUE(output.apply(with(OutputKind::phones, {}, places.coreInstalled))) << output.problem();
+    EXPECT_TRUE(output.boothOn());
+    EXPECT_TRUE(output.boothDecoded());
+    EXPECT_EQ(device.opened, std::vector<int>{7});
+    ASSERT_NE(sink.booth, nullptr);
+    EXPECT_EQ(sink.booth->outputs(), 5);
+    EXPECT_EQ(sink.booth->portNames()[0], "booth_sub");
+    EXPECT_EQ(sink.boothFirst, 2);
+    EXPECT_EQ(sink.speakers, nullptr);
+    EXPECT_EQ(output.boothFirstChannel(), 3);
+    EXPECT_EQ(output.boothWidth(), 5);
+    EXPECT_EQ(output.summary(), "Phones (binaural); Booth: Default 4.1, 5 outputs on channels 3-7");
+
+    // No booth layout: Main's sum as a pair, as the Booth was before it had a decoder.
+    ASSERT_TRUE(output.apply(with(OutputKind::phones, {}, {}))) << output.problem();
+    EXPECT_FALSE(output.boothDecoded());
+    EXPECT_TRUE(output.boothOn());
+    EXPECT_EQ(sink.booth, nullptr);
+    EXPECT_EQ(sink.boothFirst, 2);
+    EXPECT_EQ(device.opened, (std::vector<int>{7, 4}));
+    EXPECT_EQ(output.summary(), "Phones (binaural), Booth on channels 3-4");
+
+    auto off = with(OutputKind::phones, {}, places.coreInstalled);
+    off.booth = false;
+    ASSERT_TRUE(output.apply(off));
+    EXPECT_FALSE(output.boothOn());
+    EXPECT_EQ(sink.boothFirst, -1);
+    EXPECT_EQ(device.opened, (std::vector<int>{7, 4, 2}));
+}
+
+// Beside the speakers the Booth has its own layout's decoder on channels after the speakers' (the device
+// opens both); Main's decoder plays as before on 1..N.
+TEST_F(BoothOutput, BesideTheSpeakersBothDecodeOnChannelsThatDoNotOverlap)
+{
+    auto output = attached();
+    ASSERT_TRUE(output.apply(with(OutputKind::speakers, places.coreInstalled, six))) << output.problem();
+    EXPECT_TRUE(output.speakersOn());
+    EXPECT_TRUE(output.boothOn());
+    EXPECT_EQ(device.opened, std::vector<int>{12});
+    ASSERT_NE(sink.speakers, nullptr);
+    ASSERT_NE(sink.booth, nullptr);
+    EXPECT_EQ(sink.speakers->outputs(), 5);
+    EXPECT_EQ(sink.booth->outputs(), 7);
+    EXPECT_EQ(sink.boothFirst, 5);
+    EXPECT_EQ(output.summary(), "Speakers: Default 4.1, 5 outputs on channels 1-5 of the audio device; "
+                                "Booth: Booth 6.1, 7 outputs on channels 6-12");
+
+    // A first channel of its own: 9-15 on a device of 16.
+    device.channels = 16;
+    ASSERT_TRUE(output.apply(with(OutputKind::speakers, places.coreInstalled, six, 9))) << output.problem();
+    EXPECT_EQ(sink.boothFirst, 8);
+    EXPECT_EQ(device.opened, (std::vector<int>{12, 15}));
+    EXPECT_EQ(output.boothFirstChannel(), 9);
+
+    // The Booth off: the speakers alone again.
+    auto off = with(OutputKind::speakers, places.coreInstalled, six, 9);
+    off.booth = false;
+    ASSERT_TRUE(output.apply(off));
+    EXPECT_FALSE(output.boothOn());
+    EXPECT_EQ(sink.boothFirst, -1);
+    EXPECT_EQ(device.opened, (std::vector<int>{12, 15, 5}));
+    EXPECT_EQ(sink.speakers->outputs(), 5) << "the speakers' decoder plays on";
+}
+
+// No booth layout chosen beside the speakers: the speaker layout's own booth, as a3-core defaults its
+// booth to the main variant (its booth zone where it has one).
+TEST_F(BoothOutput, BesideTheSpeakersNoBoothLayoutIsTheSpeakerLayoutsBoothAsInCore)
+{
+    ASSERT_TRUE(six.getChildFile("main.decoder.json").copyFileTo(places.coreInstalled.getChildFile("booth.decoder.json")));
+    ASSERT_TRUE(six.getChildFile("main.parameters.json").copyFileTo(places.coreInstalled.getChildFile("booth.parameters.json")));
+    auto output = attached();
+    ASSERT_TRUE(output.apply(with(OutputKind::speakers, places.coreInstalled, {}))) << output.problem();
+    ASSERT_NE(sink.booth, nullptr);
+    EXPECT_EQ(sink.booth->zoneName(), "booth");
+    EXPECT_EQ(sink.booth->outputs(), 7);
+    EXPECT_EQ(sink.boothFirst, 5);
+    EXPECT_EQ(output.boothLayout().directory, places.coreInstalled);
+}
+
+// A Booth whose channels would overlap Main's, a device too small for both, or a booth layout that cannot
+// be read: said in plain words; what plays (the speakers or the phones) plays on, without the Booth.
+TEST_F(BoothOutput, ABoothThatCannotBePlacedIsSaidAndMainPlaysOn)
+{
+    auto output = attached();
+    EXPECT_FALSE(output.apply(with(OutputKind::speakers, places.coreInstalled, six, 3)));
+    EXPECT_EQ(output.problem(), "Booth not used: its channels 3-9 overlap the speakers' channels 1-5. "
+                                "Still playing on Default 4.1.");
+    EXPECT_TRUE(output.speakersOn());
+    EXPECT_FALSE(output.boothOn());
+    EXPECT_EQ(sink.booth, nullptr);
+    EXPECT_EQ(sink.boothFirst, -1);
+    EXPECT_EQ(device.opened, std::vector<int>{5});
+
+    EXPECT_FALSE(output.apply(with(OutputKind::phones, {}, six, 2)));
+    EXPECT_EQ(output.problem(), "Booth not used: its channels 2-8 overlap the phones' channels 1-2. "
+                                "Still playing on the phones.");
+    EXPECT_FALSE(output.boothOn());
+
+    device.channels = 6;
+    EXPECT_FALSE(output.apply(with(OutputKind::phones, {}, six)));
+    EXPECT_EQ(output.problem(), "Booth not used: the audio device has 6 output channels, the Booth needs 9. "
+                                "Still playing on the phones.");
+    EXPECT_FALSE(output.boothOn());
+
+    const auto broken = places.tunes.getChildFile("broken");
+    speakerfix::copyLayout("default-4.1", broken);
+    ASSERT_TRUE(broken.getChildFile("main.decoder.json").replaceWithText("{}"));
+    ASSERT_TRUE(broken.getChildFile("variant.json").deleteFile());
+    EXPECT_FALSE(output.apply(with(OutputKind::phones, {}, broken)));
+    EXPECT_TRUE(output.problem().startsWith("Booth not used: the booth layout broken cannot be read (main.decoder.json: "))
+        << output.problem();
+    EXPECT_FALSE(output.apply(with(OutputKind::phones, {}, temp.dir.getChildFile("gone"))));
+    EXPECT_TRUE(output.problem().contains("is not a speaker layout")) << output.problem();
+}
+
+// A refused Booth beside phones that play on leaves the Booth as it was.
+TEST_F(BoothOutput, ARefusedBoothChoiceKeepsTheBoothThatPlays)
+{
+    auto output = attached();
+    ASSERT_TRUE(output.apply(with(OutputKind::phones, {}, places.coreInstalled))) << output.problem();
+    device.channels = 8;
+    EXPECT_FALSE(output.apply(with(OutputKind::phones, {}, six)));
+    EXPECT_EQ(output.problem(), "Booth not used: the audio device has 8 output channels, the Booth needs 9. "
+                                "Still playing on the phones and the Booth as it was.");
+    EXPECT_TRUE(output.boothDecoded());
+    EXPECT_EQ(output.boothLayout().directory, places.coreInstalled);
+    EXPECT_EQ(sink.booth->outputs(), 5);
+    EXPECT_EQ(device.opened, std::vector<int>{7});
+}
+
+// The speakers' and the Booth's ports together on Tunes' own JACK client: the Booth's named as the Core
+// names its booth zone's, linked by default onto the playback ports from its first channel on; a routing
+// saved for the speakers alone stays theirs.
+TEST_F(BoothOutput, OnTheirOwnPortsTheBoothsPortsJoinTheSpeakers)
+{
+    speakerfix::FakePorts ports;
+    ports.playback = speakerfix::playbackPorts(1, 12);
+    auto output = attached();
+    output.attachPorts(ports.hooks());
+    const juce::StringArray saved{"system:playback_5", "system:playback_4", "system:playback_3", "system:playback_2",
+                                  "system:playback_1"};
+    auto settings = with(OutputKind::speakers, places.coreInstalled, places.coreInstalled);
+    settings.ports = saved;
+    ASSERT_TRUE(output.apply(settings)) << output.problem();
+    EXPECT_TRUE(output.ownPorts());
+    ASSERT_EQ(ports.opened.size(), 1u);
+    EXPECT_EQ(ports.opened[0], juce::StringArray({"main_sub", "main_top_1", "main_top_2", "main_top_3", "main_top_4",
+                                                  "booth_sub", "booth_top_1", "booth_top_2", "booth_top_3", "booth_top_4"}));
+    auto expected = saved;
+    expected.addArray(speakerfix::playbackPorts(6, 5));
+    EXPECT_EQ(ports.links.back(), expected);
+    EXPECT_EQ(sink.boothFirst, 5) << "the Booth's ports follow the speakers' in the client";
+    EXPECT_TRUE(device.opened.empty());
+    EXPECT_EQ(output.summary(), "Speakers: Default 4.1, 5 outputs on JACK ports main_sub to main_top_4, 10 linked; "
+                                "Booth: Default 4.1, 5 outputs on JACK ports booth_sub to booth_top_4");
+
+    // Every port chosen (the speakers' and the Booth's): saved and linked as chosen.
+    auto all = expected;
+    all.set(9, "system:playback_12");
+    EXPECT_TRUE(output.routePorts(all)) << output.problem();
+    EXPECT_EQ(ports.links.back(), all);
+    settings.ports = all;
+    settings.boothChannel = 8;
+    ASSERT_TRUE(output.apply(settings)) << output.problem();
+    EXPECT_EQ(ports.links.back(), all) << "a saved routing for all of them wins over the first channel";
+}
+
+// The layout editor saved over the booth layout: its decoder is built again from the new files.
+TEST_F(BoothOutput, ReloadingTheBoothLayoutRebuildsItsDecoder)
+{
+    auto output = attached();
+    const auto settings = with(OutputKind::phones, {}, six);
+    ASSERT_TRUE(output.apply(settings)) << output.problem();
+    const auto before = sink.booth;
+    speakerfix::copyLayout("default-4.1", six); // the editor replaced its files: now a 4.1
+    ASSERT_TRUE(output.reload(six, settings)) << output.problem();
+    ASSERT_NE(sink.booth, nullptr);
+    EXPECT_NE(sink.booth, before);
+    EXPECT_EQ(sink.booth->outputs(), 5);
+    EXPECT_EQ(device.opened, (std::vector<int>{9, 7}));
 }

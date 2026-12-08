@@ -133,6 +133,27 @@ Planes libraryDeckStrip(const a3::StripControls& controls, const Planes& in16)
     return out;
 }
 
+// The speakers' way with the Booth's own decode: Main's bus and pair (after MAIN) and the Booth's (before it).
+struct SpatialRun
+{
+    Planes bus = silence(Mixer::bformatChannels), plain = silence(2);
+    Planes boothBus = silence(Mixer::bformatChannels), boothPlain = silence(2);
+};
+
+SpatialRun mixSpatialWithBooth(Mixer& mixer, const Planes& a16, const Planes& b16, const Planes& a, const Planes& b)
+{
+    SpatialRun run;
+    for (int at0 = 0; at0 < frames; at0 += block)
+    {
+        const auto pa16 = at(a16, at0), pb16 = at(b16, at0), pa = at(a, at0), pb = at(b, at0);
+        auto bus = at(run.bus, at0), plain = at(run.plain, at0), boothBus = at(run.boothBus, at0),
+             boothPlain = at(run.boothPlain, at0);
+        const Mixer::BoothBus booth{boothBus.data(), boothPlain.data()};
+        mixer.mixSpatial({pa16.data(), pb16.data()}, {pa.data(), pb.data()}, bus.data(), plain.data(), block, &booth);
+    }
+    return run;
+}
+
 struct MixerTest : ::testing::Test
 {
     Mixer mixer;
@@ -377,6 +398,128 @@ TEST_F(MixerTest, OnTheSpeakersOnlyMainIsMetered)
     EXPECT_EQ(mixer.takeOutputLevel(Output::booth).peak, 0.0f);
 }
 
+// The Booth's own decode reads the decks' sum before MAIN (as Core's booth zone reads the bus, its
+// BOOTH stage behind the decoder): MAIN moves Main's bus and pair, never the Booth's.
+TEST_F(MixerTest, TheBoothsBusIsTheSumBeforeMain)
+{
+    setOffDefaults(mixer.channel(0));
+    const auto a16 = noise(Mixer::bformatChannels, 30), b16 = noise(Mixer::bformatChannels, 31);
+    const auto a = noise(2, 32), b = noise(2, 33);
+    const auto unity = mixSpatialWithBooth(mixer, a16, b16, a, b);
+    for (int ch = 0; ch < Mixer::bformatChannels; ++ch)
+        EXPECT_EQ(unity.boothBus[(size_t)ch], unity.bus[(size_t)ch]) << "MAIN at its top: the same bus, ACN " << ch;
+    for (int side = 0; side < 2; ++side)
+    {
+        EXPECT_GT(energy(unity.boothPlain[(size_t)side]), 1e-3);
+        EXPECT_EQ(unity.boothPlain[(size_t)side], unity.plain[(size_t)side]) << "side " << side;
+    }
+
+    Mixer lower;
+    lower.prepare(rate, block);
+    setOffDefaults(lower.channel(0));
+    lower.main.store(0.2f);
+    lower.booth.store(0.3f); // BOOTH acts behind the decoder (boothStage), not on its bus
+    const auto run = mixSpatialWithBooth(lower, a16, b16, a, b);
+    for (int ch = 0; ch < Mixer::bformatChannels; ++ch)
+        EXPECT_EQ(run.boothBus[(size_t)ch], unity.boothBus[(size_t)ch]) << "MAIN leaves the Booth alone, ACN " << ch;
+    for (int side = 0; side < 2; ++side)
+    {
+        EXPECT_EQ(run.boothPlain[(size_t)side], unity.boothPlain[(size_t)side]);
+        EXPECT_LT(energy(run.plain[(size_t)side], block * 8), 0.5 * energy(unity.plain[(size_t)side], block * 8))
+            << "MAIN acts on Main";
+    }
+}
+
+// On the phones the Booth's decode reads the same sum the speakers' way makes of the same decks: the
+// B-format through the deck strips, the plain pair through strips of the Booth's own (the phones' strips
+// carry the binaural pair). The phones' pair is what mixPairs makes of it.
+TEST_F(MixerTest, ThePhonesBoothBusIsTheSpeakersOne)
+{
+    for (auto* m : {&mixer})
+    {
+        setOffDefaults(m->channel(1));
+        m->channel(0).filterOn.store(1.0f);
+    }
+    Mixer speakers, phonesOnly;
+    for (auto* m : {&speakers, &phonesOnly})
+    {
+        m->prepare(rate, block);
+        setOffDefaults(m->channel(1));
+        m->channel(0).filterOn.store(1.0f);
+    }
+    const auto a16 = noise(Mixer::bformatChannels, 34), b16 = noise(Mixer::bformatChannels, 35);
+    const auto dryA = noise(2, 36), dryB = noise(2, 37), pairA = noise(2, 38), pairB = noise(2, 39);
+    const auto expected = mixSpatialWithBooth(speakers, a16, b16, dryA, dryB);
+    const auto phones = mixPairs(phonesOnly, pairA, pairB, false);
+
+    Planes mainOut = silence(2), boothBus = silence(Mixer::bformatChannels), boothPlain = silence(2);
+    for (int at0 = 0; at0 < frames; at0 += block)
+    {
+        const auto pa16 = at(a16, at0), pb16 = at(b16, at0), da = at(dryA, at0), db = at(dryB, at0),
+                   pa = at(pairA, at0), pb = at(pairB, at0);
+        auto m = at(mainOut, at0), bus = at(boothBus, at0), plain = at(boothPlain, at0);
+        mixer.mixPairsWithBooth({pa.data(), pb.data()}, m.data(), {pa16.data(), pb16.data()}, {da.data(), db.data()},
+                                {bus.data(), plain.data()}, block);
+    }
+    for (int ch = 0; ch < Mixer::bformatChannels; ++ch)
+        EXPECT_EQ(boothBus[(size_t)ch], expected.boothBus[(size_t)ch]) << "ACN " << ch;
+    for (int side = 0; side < 2; ++side)
+    {
+        EXPECT_EQ(boothPlain[(size_t)side], expected.boothPlain[(size_t)side]) << "side " << side;
+        EXPECT_GT(energy(mainOut[(size_t)side]), 1e-3);
+        EXPECT_EQ(mainOut[(size_t)side], phones.main[(size_t)side]) << "the phones as without the Booth";
+    }
+}
+
+// BOOTH is Core's stage law on the Booth decoder's outputs (behind the decoder, as Core's EngineZone
+// has it): exactly 1 at its top, stageGain in between after its 10 ms glide, exact silence at 0; its
+// meter reads those outputs (the loudest one), not a pair of its own.
+TEST_F(MixerTest, BoothIsTheStageLawOnTheDecodersOutputs)
+{
+    using Output = Mixer::Output;
+    const auto in = noise(5, 40);
+    for (const float control : {1.0f, 0.5f, 0.0f})
+    {
+        Mixer m;
+        m.booth.store(control); // before prepare: it starts there, no glide
+        m.prepare(rate, block);
+        auto ports = in;
+        for (int at0 = 0; at0 < frames; at0 += block)
+        {
+            auto p = at(ports, at0);
+            m.boothStage(p.data(), (int)p.size(), block);
+        }
+        const auto gain = (float)a3::laws::stageGain(control);
+        for (size_t c = 0; c < ports.size(); ++c)
+            for (int i = 0; i < frames; ++i)
+                ASSERT_EQ(ports[c][(size_t)i], in[c][(size_t)i] * gain) << "control " << control << ", port " << c;
+        const auto level = m.takeOutputLevel(Output::booth);
+        float loudest = 0.0f;
+        for (const auto& port : ports)
+            for (const auto x : port)
+                loudest = std::max(loudest, std::abs(x));
+        EXPECT_EQ(level.peak, loudest) << "control " << control;
+    }
+}
+
+// The Booth's path rests (no strips, no decode) only while BOOTH stands at 0: not while it glides there,
+// and no longer once it is raised.
+TEST_F(MixerTest, TheBoothIsSilentOnlyAtRestAtZero)
+{
+    EXPECT_FALSE(mixer.boothSilent()) << "BOOTH starts at its top";
+    mixer.booth.store(0.0f);
+    EXPECT_FALSE(mixer.boothSilent()) << "it glides down first";
+    Planes ports = noise(2, 41);
+    for (int at0 = 0; at0 < 8 * block; at0 += block)
+    {
+        auto p = at(ports, at0);
+        mixer.boothStage(p.data(), 2, block);
+    }
+    EXPECT_TRUE(mixer.boothSilent());
+    mixer.booth.store(0.4f);
+    EXPECT_FALSE(mixer.boothSilent()) << "raised: the path runs again, gliding up from silence";
+}
+
 TEST_F(MixerTest, NoAllocationWhileMixing)
 {
     const auto a = noise(2, 12), b = noise(2, 13);
@@ -384,6 +527,8 @@ TEST_F(MixerTest, NoAllocationWhileMixing)
     Planes mainOut = silence(2), boothOut = silence(2), bus = silence(Mixer::bformatChannels);
     const auto pa = at(a, 0), pb = at(b, 0), p16 = at(b16, 0);
     auto pm = at(mainOut, 0), pbo = at(boothOut, 0), pbus = at(bus, 0);
+    Planes boothBus = silence(Mixer::bformatChannels);
+    auto boothBus16 = at(boothBus, 0);
     mixer.channel(0).filterOn.store(1.0f);
     int allocated = 0;
     {
@@ -392,6 +537,11 @@ TEST_F(MixerTest, NoAllocationWhileMixing)
         {
             mixer.mixPairs({pa.data(), pb.data()}, pm.data(), pbo.data(), block);
             mixer.mixSpatial({p16.data(), p16.data()}, {pa.data(), pb.data()}, pbus.data(), pm.data(), block);
+            const Mixer::BoothBus booth{boothBus16.data(), pbo.data()};
+            mixer.mixSpatial({p16.data(), p16.data()}, {pa.data(), pb.data()}, pbus.data(), pm.data(), block, &booth);
+            mixer.mixPairsWithBooth({pa.data(), pb.data()}, pm.data(), {p16.data(), p16.data()}, {pa.data(), pb.data()},
+                                    booth, block);
+            mixer.boothStage(pbus.data(), 7, block);
         }
         allocated = alloccount::allocations.load();
     }

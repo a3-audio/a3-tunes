@@ -21,8 +21,12 @@ class SpeakerDecoder;
 // A3 Tunes' two fixed decks, A and B (a3-deck's DeckHost each), through the desk (Mixer: a channel
 // per deck, MAIN, BOOTH, the stem faders) and heard as the 3D preview was: on the phones each deck's
 // own binaural render of its main mix, on speakers the decks' B-format through one layout's main
-// zone (SpeakerDecoder) -- phones or speakers, not both. On the phones Main is out's first pair and
-// Booth its second, when out has one. A deck with 3D off, or one playing an original (no stems), is heard as its
+// zone (SpeakerDecoder) -- phones or speakers, not both. On the phones Main is out's first pair.
+// The Booth (setBooth) is the mix before MAIN on channels of its own, as a3-core has it: with a
+// decoder of its own (a booth layout) the same 16-channel B-format decoded a second time, beside the
+// phones or the speakers, BOOTH behind that decoder; without one, beside the phones, Main's sum as a
+// pair (from channel 2, the third, until told otherwise). While BOOTH stands at 0 its path rests.
+// A deck with 3D off, or one playing an original (no stems), is heard as its
 // plain stereo sum: on the phones as it is, on speakers encoded at the front (width 60); a switch
 // crossfades over 10 ms. FULL (setEnvelopeHeld) holds every stem fully 3D; DECK lets them rest in
 // the bed until a shot lifts them, as StemDeck plays.
@@ -63,6 +67,10 @@ public:
 
     void setSpeakers(std::shared_ptr<SpeakerDecoder>) override;
     int speakerOutputs() const override;
+    void setBooth(std::shared_ptr<SpeakerDecoder>, int firstChannel) override;
+    int boothOutputs() const override;
+    // Blocks the Booth's decoder ran since it was set (it rests while BOOTH stands at 0); for tests.
+    int boothDecodes() const { return boothDecodeCount.load(); }
     // Frees the decoders, and the decks' played-out sets, the audio thread no longer holds.
     void releaseRetired();
 
@@ -79,8 +87,17 @@ private:
     void applyStemControls();
     void sumPlain(int deck, const juce::AudioBuffer<float>& stemPairs, int count);
     void fillWeights(int deck, int count);
-    void mixPhones(juce::AudioBuffer<float>& out, int startSample, int count);
-    void mixSpeakers(SpeakerDecoder&, juce::AudioBuffer<float>& out, int startSample, int count);
+    struct BoothRoute
+    {
+        std::shared_ptr<SpeakerDecoder> decoder; // null: Main's sum as a pair, on the phones
+        int firstChannel = -1;                   // in out; < 0: no Booth
+    };
+    void mixPhones(const BoothRoute*, juce::AudioBuffer<float>& out, int startSample, int count);
+    void mixSpeakers(SpeakerDecoder&, const BoothRoute*, juce::AudioBuffer<float>& out, int startSample, int count);
+    void splitDry(int count);
+    void weighBformat(int count);
+    void decodeBooth(const BoothRoute&, juce::AudioBuffer<float>& out, int startSample, int count);
+    bool boothDecodes(const BoothRoute*) const;
 
     // In this order: the hosts' analysis jobs read the formats and report into the cache.
     juce::File ownCacheFolder; // none when the caller gave the cache's file
@@ -97,11 +114,15 @@ private:
 
     std::shared_ptr<SpeakerDecoder> speakers; // std::atomic_load / std::atomic_store only
     std::vector<std::shared_ptr<SpeakerDecoder>> retired;
+    // The Booth's sum from the third channel on until told otherwise: the Booth before it had a decoder.
+    std::shared_ptr<BoothRoute> booth = std::make_shared<BoothRoute>(BoothRoute{nullptr, 2}); // atomic_load/store only
+    std::vector<std::shared_ptr<BoothRoute>> retiredBooths;
+    std::atomic<int> boothDecodeCount{0};
 
     double sampleRate = 44100.0;
     int blockSize = 0;
-    std::array<juce::AudioBuffer<float>, decks> spatial, plain, weight;
-    juce::AudioBuffer<float> mix, mixBus, mainPair, boothPair;
+    std::array<juce::AudioBuffer<float>, decks> spatial, plain, dry, weight;
+    juce::AudioBuffer<float> mix, mixBus, mainPair, boothPair, boothBus, boothPlain;
     std::array<juce::LinearSmoothedValue<float>, decks> threeDWeight;
 
     JUCE_DECLARE_NON_COPYABLE(DeckEngine)

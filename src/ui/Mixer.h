@@ -21,21 +21,26 @@
 // - mixPairs (the phones): each deck's stereo pair (its plain sum and its binaural render,
 //   crossfaded by its 3D) through its channel's stereo strip; the sum at MAIN is the Main mix, and
 //   the Main mix at PHONES the headphone pair (the device's first pair): PHONES sits after MAIN, the
-//   level of what reaches the ears. The same sum at BOOTH (before MAIN, as in Core) is the Booth pair.
+//   level of what reaches the ears. Without a booth layout the same sum at BOOTH (before MAIN, as in
+//   Core) is the Booth pair.
 // - mixSpatial (the speakers): each deck's B-format through its channel's DeckStrip, so a plane wave
 //   keeps its direction, and its plain pair through the stereo strip; the sums at MAIN are the bus
-//   the layout decodes and the pair it encodes at the front. No Booth and no phones there (they would
-//   need a second decode; phones or speakers, plan decision 2).
+//   the layout decodes and the pair it encodes at the front. No phones there.
+// The Booth's own decoder (a booth layout, a second decode as Core's booth zone) reads the same sums
+// before MAIN (BoothBus): mixSpatial leaves them beside Main's, mixPairsWithBooth makes them beside the
+// phones' pair (the B-format through the deck strips, the dry pairs through strips of the Booth's own).
+// BOOTH then acts behind that decoder (boothStage), as Core's EngineZone has its stage.
 //
 // Output meters (a3::Meters, beat-analyzer's ballistics): MAIN after MAIN (on the speakers the larger
-// of the plain pair and the bus's W, sample by sample), PHONES the headphone pair, BOOTH the Booth pair;
-// an output that does not play is fed silence, so its RMS falls.
+// of the plain pair and the bus's W, sample by sample), PHONES the headphone pair, BOOTH the Booth pair
+// or the Booth decoder's outputs (the loudest, sample by sample); an output that does not play is fed
+// silence, so its RMS falls.
 //
 // Controls are 0..1 as on the A3 wire (StripControls, FilterControls), written from any thread and
 // read on the strips' 128-frame grid. The stem faders and mutes are values only: the deck's player applies
 // them before its spatial encoder (DeckEngine), so a stem's fader acts on that stem alone.
 //
-// Threads: prepare on the message thread (it allocates); mixPairs and mixSpatial on the audio thread,
+// Threads: prepare on the message thread (it allocates); the mixes and boothStage on the audio thread,
 // numSamples <= the prepared block, no allocation, no lock; the takes from one reader thread.
 class Mixer
 {
@@ -77,10 +82,32 @@ public:
     // written; boothOut: two or null.
     void mixPairs(const std::array<const float* const*, channels>& pairs, float* const* mainOut, float* const* boothOut,
                   int numSamples);
+    // The Booth's own decode reads this: the decks' sum before MAIN, as the bus (16 channels) and the
+    // plain pair the Booth's decoder encodes at the front; both written.
+    struct BoothBus
+    {
+        float* const* bus;
+        float* const* plain;
+    };
     // bformat[d]: deck d's 16 channels; plain[d]: its two. bus: 16 channels, plainOut: two; both written.
+    // `booth`: the same sums before MAIN into it too, and BOOTH's meter is left to boothStage; null: the
+    // Booth does not play here and its meter falls.
     void mixSpatial(const std::array<const float* const*, channels>& bformat,
                     const std::array<const float* const*, channels>& plain, float* const* bus, float* const* plainOut,
-                    int numSamples);
+                    int numSamples, const BoothBus* booth = nullptr);
+    // The phones with the Booth's own decode: the phones' pair as mixPairs makes it (no Booth pair), and
+    // the Booth's sums before MAIN as mixSpatial makes them of the decks' B-format and dry pairs, the dry
+    // pairs through strips of the Booth's own. BOOTH's meter is left to boothStage.
+    void mixPairsWithBooth(const std::array<const float* const*, channels>& pairs, float* const* mainOut,
+                           const std::array<const float* const*, channels>& bformat,
+                           const std::array<const float* const*, channels>& dry, BoothBus booth, int numSamples);
+    // BOOTH (Core's stage law, its 10 ms glide) on the Booth decoder's outputs in place, behind the decoder
+    // as Core's EngineZone has it; BOOTH's meter reads them (the loudest, sample by sample).
+    void boothStage(float* const* ports, int numPorts, int numSamples);
+    // BOOTH stands at 0 (not gliding): the Booth's path may rest, its outputs silent; its meter then
+    // takes silence (meterBoothSilence).
+    bool boothSilent() const;
+    void meterBoothSilence(int numSamples) { meterSilence(Output::booth, numSamples); }
 
     Level takeChannelLevel(int deck);
     // Peak since the last take of that output (one reader), RMS now.
@@ -88,6 +115,9 @@ public:
 
 private:
     void runStereoStrip(int deck, const float* const* pair, int numSamples);
+    void runStrip(a3::ChannelStrip&, int deck, const float* const* pair, juce::AudioBuffer<float>& into, int numSamples);
+    void sumDeckStrips(const std::array<const float* const*, channels>& bformat, float* const* bus, int numSamples);
+    void mixMainPairs(const std::array<const float* const*, channels>& pairs, float* const* mainOut, int numSamples);
     a3::Meters& meter(Output output) { return outputMeters[(size_t)output]; }
     void meterSilence(Output, int numSamples);
 
@@ -96,10 +126,12 @@ private:
     std::array<std::array<std::atomic<float>, stems>, channels> faders;
     std::array<std::array<std::atomic<bool>, stems>, channels> mutes{};
     std::array<a3::ChannelStrip, channels> stereoStrips;
+    std::array<a3::ChannelStrip, channels> boothStrips; // the dry pairs of the Booth's decode on the phones
+    std::array<bool, channels> boothStripRan{};
     std::array<a3::DeckStrip, channels> deckStrips;
     std::array<bool, channels> deckStripRan{};
     juce::LinearSmoothedValue<float> mainGain, boothGain, phonesGain;
-    juce::AudioBuffer<float> moving, steady, sum, strip16, gains;
+    juce::AudioBuffer<float> moving, steady, sum, boothSum, strip16, gains, loudest;
     std::array<a3::Meters, 3> outputMeters; // by Output
     int blockSize = 0;
 };
