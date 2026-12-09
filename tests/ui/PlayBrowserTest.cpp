@@ -9,6 +9,7 @@
 #include "ui/MainWindow.h"
 #include "ui/MixerPanel.h"
 #include "ui/OutputLevels.h"
+#include "ui/SettingsWindow.h"
 #include "ui/PlayLayoutSwitch.h"
 #include "ui/Settings.h"
 #include "ui/ShotKeys.h"
@@ -470,8 +471,45 @@ TEST_F(PlayBrowser, PicturesWhenAsked)
             window->refreshTransport();
             picture("play-" + playlayout::word(layout) + "-" + juce::String(size.x) + "x" + juce::String(size.y) + ".png");
         }
+    window->tabBar().select(tabs::Tab::edit);
+    for (const auto size : {juce::Point<int>{1366, 768}, juce::Point<int>{1920, 1080}})
+    {
+        window->setSize(size.x, size.y);
+        for (int tick = 0; tick < 5; ++tick)
+        {
+            blocks(44100 / blockSize / 10);
+            uitest::pumpFor(35);
+        }
+        window->refreshTransport();
+        picture("edit-" + juce::String(size.x) + "x" + juce::String(size.y) + ".png");
+    }
     window->tabBar().select(tabs::Tab::browse);
     picture("library-page-1920x1080.png");
     for (int d = 0; d < DeckEngine::decks; ++d)
         player(d).pause();
+
+    // The settings, a picture per category: the window at its opening width, as tall as the content or
+    // the screen, whichever is less.
+    window->openSettings();
+    auto& panel = *window->settingsPanel();
+    auto* scroller = panel.findParentComponentOfClass<juce::Viewport>();
+    ASSERT_NE(scroller, nullptr);
+    const auto openingWidth = scroller->getWidth();
+    const std::pair<SettingsPanel::Category, const char*> categories[] = {{SettingsPanel::Category::library, "library"},
+                                                                          {SettingsPanel::Category::output, "output"},
+                                                                          {SettingsPanel::Category::separation, "separation"},
+                                                                          {SettingsPanel::Category::playback, "playback"}};
+    for (const auto size : {juce::Point<int>{1366, 768}, juce::Point<int>{1920, 1080}})
+        for (const auto& [category, word] : categories)
+        {
+            panel.showCategory(category);
+            scroller->setSize(openingWidth, std::min(size.y - size.y / 10, panel.naturalHeight()));
+            const auto image = scroller->createComponentSnapshot(scroller->getLocalBounds());
+            const auto out = juce::File(folder).getChildFile(juce::String("settings-") + word + "-" + juce::String(size.x) + "x"
+                                                             + juce::String(size.y) + ".png");
+            out.deleteFile();
+            juce::FileOutputStream stream(out);
+            ASSERT_TRUE(stream.openedOk());
+            EXPECT_TRUE(juce::PNGImageFormat().writeImageToStream(image, stream));
+        }
 }
