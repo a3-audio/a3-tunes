@@ -9,6 +9,7 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include <array>
 #include <functional>
 #include <memory>
 #include <variant>
@@ -23,7 +24,9 @@ struct TokenPlace
     SeparationClientFactory makeClient; // empty: the real client over libcurl
 };
 
-// The Settings window's content, three sections:
+// The Settings window's content in four categories, a key each across the top (LIBRARY, OUTPUT,
+// SEPARATION, PLAYBACK); one is shown at a time, LIBRARY at first, the last one again when the window
+// opens again. What each holds:
 //   LIBRARY     the folders (settings.json owns them): Add folder (an async chooser), Remove, Rescan
 //   SEPARATION  a one-time notice (licences, privacy, cost; acknowledged once, saved); the provider
 //               (help texts and cost preset); the server address, saved to separation.endpoint
@@ -32,7 +35,8 @@ struct TokenPlace
 //               Check connection (the server's info, asked off the message thread); the model set
 //               with its licences; the cost estimate from the cost model; and, while prepare's old
 //               path (--separator-tool) exists, the Modal token for it.
-//   PREVIEW     3D on at start, FULL | DECK at start (the transport keys stay; these are defaults).
+//   PLAYBACK    PREVIEW: 3D on at start, FULL | DECK at start (the transport keys stay; these are
+//               defaults); and the Block (below, under OUTPUT's description).
 //   OUTPUT      where the preview is heard: Phones (binaural) | Speakers, and the speaker layout
 //               (a3-core's and Tunes' own, SpeakerLayouts.h). A choice is played at once
 //               (SpeakerOutput) and saved only when it plays; one that cannot be played is said in
@@ -69,6 +73,19 @@ public:
     // attached to a device: the block says no device is open and cannot be chosen.
     SettingsPanel(SettingsStore&, TokenPlace, SpeakerOutput* output = nullptr, BlockControl* block = nullptr);
     ~SettingsPanel() override;
+
+    enum class Category
+    {
+        library,
+        output,
+        separation,
+        playback
+    };
+    static constexpr int categoryCount = 4;
+    // The category shown (a key each across the top); the panel keeps it while the window is closed.
+    void showCategory(Category);
+    Category shownCategory() const { return shown; }
+    juce::Button& categoryKey(Category category) { return *categoryKeys[(size_t)category]; }
 
     std::function<void()> onRootsChanged;
     std::function<void()> onRescan;
@@ -171,7 +188,7 @@ public:
     juce::String chosenPort(int row) const; // empty: not linked
     bool portsSelectable() const;
     std::vector<juce::ComboBox*> portBoxes() const;
-    // The OUTPUT section, heading to the block's line (for its pictures).
+    // The OUTPUT category, heading to its status lines (for its pictures).
     juce::Rectangle<int> outputArea() const;
     // The height the content needs at the panel's width (rows, not the window, decide it).
     int naturalHeight();
@@ -187,7 +204,9 @@ private:
         int height = 0;
         std::function<void(juce::Rectangle<int>)> place;
     };
+    // The content shown: the category keys, the shown category's lines, the note line.
     std::vector<Line> lines();
+    std::vector<Line> linesOf(Category);
     void say(const juce::String&);
     void showStore();
     void showSeparation();
@@ -261,6 +280,9 @@ private:
         juce::StringArray peers; // the peer of the box's item id 2, 3, ...; id 1 is "(not linked)"
     };
     std::vector<PortRow> ports;
+    juce::TextButton libraryKey{"LIBRARY"}, outputKey{"OUTPUT"}, separationKey{"SEPARATION"}, playbackKey{"PLAYBACK"};
+    std::array<juce::TextButton*, categoryCount> categoryKeys{&libraryKey, &outputKey, &separationKey, &playbackKey};
+    Category shown = Category::library;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(SettingsPanel)
 };

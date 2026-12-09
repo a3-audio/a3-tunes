@@ -20,6 +20,7 @@ namespace
 {
 constexpr int modeGroup = 1;
 constexpr int outputGroup = 2;
+constexpr int categoryGroup = 3;
 // Shares of the panel's own size.
 constexpr float marginPerRow = 0.7f;      // of a row: the margins do not grow with the window
 constexpr float fieldInsetPerRow = 0.0625f; // of a row, above and below a field: it stays as tall as a button
@@ -266,6 +267,17 @@ SettingsPanel::SettingsPanel(SettingsStore& store, TokenPlace place, SpeakerOutp
                                          "Delete", "Cancel"),
                                      [answer](int button) { answer(button == 1); });
     };
+
+    for (size_t c = 0; c < categoryKeys.size(); ++c)
+    {
+        auto& key = *categoryKeys[c];
+        key.setClickingTogglesState(true);
+        key.setRadioGroupId(categoryGroup);
+        key.setColour(juce::TextButton::buttonOnColourId, palette::selected);
+        key.onClick = [this, c] { showCategory((Category)c); };
+        addAndMakeVisible(key);
+    }
+    libraryKey.setToggleState(true, juce::dontSendNotification);
 
     // The constructor's `place` was moved into the member; read the member.
     const auto& home = this->place.home;
@@ -1064,7 +1076,7 @@ juce::String SettingsPanel::outputStatus() const
 juce::Rectangle<int> SettingsPanel::outputArea() const
 {
     const auto margin = juce::roundToInt((float)rowHeight() * marginPerRow);
-    return outputHeading.getBounds().getUnion(blockStatusLabel.getBounds()).expanded(margin, margin / 2)
+    return outputHeading.getBounds().getUnion(outputStatusLabel.getBounds()).expanded(margin, margin / 2)
         .getIntersection(getLocalBounds());
 }
 
@@ -1190,9 +1202,9 @@ void SettingsPanel::paint(juce::Graphics& g)
     g.fillAll(palette::panel);
 }
 
-// The content top to bottom, one entry per line; resized() places them and naturalHeight() adds
-// them up, so the two never disagree.
-std::vector<SettingsPanel::Line> SettingsPanel::lines()
+// A category's content top to bottom, one entry per line; resized() places them and naturalHeight()
+// adds them up (through lines()), so the two never disagree.
+std::vector<SettingsPanel::Line> SettingsPanel::linesOf(Category category)
 {
     const auto row = rowHeight();
     const auto margin = juce::roundToInt((float)row * marginPerRow);
@@ -1239,74 +1251,113 @@ std::vector<SettingsPanel::Line> SettingsPanel::lines()
     };
 
     std::vector<Line> all;
+    if (category == Category::library)
+    {
+        all.push_back(one(libraryHeading));
+        all.push_back(rows(rootList, listRows));
+        all.push_back(gap(margin / 2));
+        all.push_back({row, buttonsIn({&addButton, &removeButton, &rescanButton})});
+    }
+
+    if (category == Category::separation)
+    {
+        all.push_back(one(separationHeading));
+        if (noticeShown())
+        {
+            all.push_back(rows(noticeLabel, noticeRows));
+            all.push_back({row, rightThird(noticeOkButton)});
+            all.push_back(gap(row / 2));
+        }
+        all.push_back(captioned(providerCaption, field(providerBox)));
+        all.push_back(captioned(endpointCaption, fieldAndButton(endpointField, saveEndpointButton)));
+        all.push_back(one(endpointStatusLabel));
+        all.push_back(rows(privacyLabel, privacyRows));
+        all.push_back(one(separationTokenLabel));
+        all.push_back(captioned(separationTokenCaption, fieldAndButton(separationTokenField, saveSeparationTokenButton)));
+        all.push_back({row, leftThird(checkButton)});
+        all.push_back(rows(checkLabel, checkRows));
+        all.push_back(captioned(modelsCaption, field(modelsBox)));
+        all.push_back(rows(licenceLabel, licenceRows));
+        all.push_back(captioned(costCaption, [this, fieldInset, margin](juce::Rectangle<int> r) {
+            priceField.setBounds(r.removeFromRight(r.getWidth() / 3).reduced(0, fieldInset));
+            r.removeFromRight(margin / 2);
+            costModeBox.setBounds(r.reduced(0, fieldInset));
+        }));
+        all.push_back(rows(costLabel, costRows));
+
+        all.push_back(gap(row / 2));
+        all.push_back(one(oldPathHeading));
+        all.push_back(one(tokenLabel));
+        all.push_back(captioned(idCaption, field(idField)));
+        all.push_back(captioned(secretCaption, field(secretField)));
+        all.push_back({row, rightThird(saveTokenButton)});
+    }
+
+    if (category == Category::playback)
+    {
+        all.push_back(one(previewHeading));
+        all.push_back(one(previewOnToggle));
+        const auto modeButtons = buttonsIn({&fullButton, &deckButton});
+        all.push_back(captioned(modeCaption, [modeButtons](juce::Rectangle<int> r) { modeButtons(r.removeFromLeft(r.getWidth() / 2)); }));
+        all.push_back(gap(row / 2));
+        all.push_back(captioned(blockCaption, [this, fieldInset](juce::Rectangle<int> r) {
+            blockBox.setBounds(r.removeFromLeft(r.getWidth() * 2 / 3).reduced(0, fieldInset));
+        }));
+        all.push_back(rows(blockStatusLabel, blockStatusRows));
+    }
+
+    if (category == Category::output)
+    {
+        all.push_back(one(outputHeading));
+        const auto outputButtons = buttonsIn({&phonesButton, &speakersButton});
+        all.push_back(captioned(outputCaption, outputButtons));
+        all.push_back(captioned(layoutCaption, field(layoutBox)));
+        all.push_back({row, buttonsIn({&newLayoutButton, &editLayoutButton, &deleteLayoutButton})});
+        for (auto& port : ports)
+            all.push_back(captioned(*port.caption, field(*port.box)));
+        all.push_back(one(boothToggle));
+        all.push_back(captioned(boothLayoutCaption, fieldAndButton(boothLayoutBox, editBoothLayoutButton)));
+        all.push_back(captioned(boothChannelCaption, [this, fieldInset](juce::Rectangle<int> r) {
+            boothChannelBox.setBounds(r.removeFromLeft(r.getWidth() * 2 / 3).reduced(0, fieldInset));
+        }));
+        all.push_back(rows(outputStatusLabel, outputStatusRows));
+    }
+    return all;
+}
+
+std::vector<SettingsPanel::Line> SettingsPanel::lines()
+{
+    const auto row = rowHeight();
+    const auto margin = juce::roundToInt((float)row * marginPerRow);
+    const auto gap = [](int height) { return Line{height, [](juce::Rectangle<int>) {}}; };
+    const auto one = [row](juce::Component& c) { return Line{row, [p = &c](juce::Rectangle<int> r) { p->setBounds(r); }}; };
+    std::vector<Line> all;
     all.push_back(gap(margin));
     if (store.problem().isNotEmpty())
         all.push_back(one(storeProblem));
-    all.push_back(one(libraryHeading));
-    all.push_back(rows(rootList, listRows));
-    all.push_back(gap(margin / 2));
-    all.push_back({row, buttonsIn({&addButton, &removeButton, &rescanButton})});
-
+    all.push_back({row, [this, margin](juce::Rectangle<int> r) {
+                       const auto width = (r.getWidth() - margin * (categoryCount - 1)) / categoryCount;
+                       for (auto* key : categoryKeys)
+                       {
+                           key->setBounds(r.removeFromLeft(width));
+                           r.removeFromLeft(margin);
+                       }
+                   }});
     all.push_back(gap(row / 2));
-    all.push_back(one(separationHeading));
-    if (noticeShown())
-    {
-        all.push_back(rows(noticeLabel, noticeRows));
-        all.push_back({row, rightThird(noticeOkButton)});
-        all.push_back(gap(row / 2));
-    }
-    all.push_back(captioned(providerCaption, field(providerBox)));
-    all.push_back(captioned(endpointCaption, fieldAndButton(endpointField, saveEndpointButton)));
-    all.push_back(one(endpointStatusLabel));
-    all.push_back(rows(privacyLabel, privacyRows));
-    all.push_back(one(separationTokenLabel));
-    all.push_back(captioned(separationTokenCaption, fieldAndButton(separationTokenField, saveSeparationTokenButton)));
-    all.push_back({row, leftThird(checkButton)});
-    all.push_back(rows(checkLabel, checkRows));
-    all.push_back(captioned(modelsCaption, field(modelsBox)));
-    all.push_back(rows(licenceLabel, licenceRows));
-    all.push_back(captioned(costCaption, [this, fieldInset, margin](juce::Rectangle<int> r) {
-        priceField.setBounds(r.removeFromRight(r.getWidth() / 3).reduced(0, fieldInset));
-        r.removeFromRight(margin / 2);
-        costModeBox.setBounds(r.reduced(0, fieldInset));
-    }));
-    all.push_back(rows(costLabel, costRows));
-
-    all.push_back(gap(row / 2));
-    all.push_back(one(oldPathHeading));
-    all.push_back(one(tokenLabel));
-    all.push_back(captioned(idCaption, field(idField)));
-    all.push_back(captioned(secretCaption, field(secretField)));
-    all.push_back({row, rightThird(saveTokenButton)});
-
-    all.push_back(gap(row / 2));
-    all.push_back(one(previewHeading));
-    all.push_back(one(previewOnToggle));
-    const auto modeButtons = buttonsIn({&fullButton, &deckButton});
-    all.push_back(captioned(modeCaption, [modeButtons](juce::Rectangle<int> r) { modeButtons(r.removeFromLeft(r.getWidth() / 2)); }));
-
-    all.push_back(gap(row / 2));
-    all.push_back(one(outputHeading));
-    const auto outputButtons = buttonsIn({&phonesButton, &speakersButton});
-    all.push_back(captioned(outputCaption, outputButtons));
-    all.push_back(captioned(layoutCaption, field(layoutBox)));
-    all.push_back({row, buttonsIn({&newLayoutButton, &editLayoutButton, &deleteLayoutButton})});
-    for (auto& port : ports)
-        all.push_back(captioned(*port.caption, field(*port.box)));
-    all.push_back(one(boothToggle));
-    all.push_back(captioned(boothLayoutCaption, fieldAndButton(boothLayoutBox, editBoothLayoutButton)));
-    all.push_back(captioned(boothChannelCaption, [this, fieldInset](juce::Rectangle<int> r) {
-        boothChannelBox.setBounds(r.removeFromLeft(r.getWidth() * 2 / 3).reduced(0, fieldInset));
-    }));
-    all.push_back(rows(outputStatusLabel, outputStatusRows));
-    all.push_back(captioned(blockCaption, [this, fieldInset](juce::Rectangle<int> r) {
-        blockBox.setBounds(r.removeFromLeft(r.getWidth() * 2 / 3).reduced(0, fieldInset));
-    }));
-    all.push_back(rows(blockStatusLabel, blockStatusRows));
+    for (auto& line : linesOf(shown))
+        all.push_back(std::move(line));
     all.push_back(gap(row / 2));
     all.push_back(one(noteLabel));
     all.push_back(gap(margin));
     return all;
+}
+
+void SettingsPanel::showCategory(Category category)
+{
+    shown = category;
+    for (size_t c = 0; c < categoryKeys.size(); ++c)
+        categoryKeys[c]->setToggleState(c == (size_t)category, juce::dontSendNotification);
+    naturalHeightChanged();
 }
 
 int SettingsPanel::naturalHeight()
@@ -1325,10 +1376,18 @@ void SettingsPanel::resized()
     rootList.setRowHeight(rowHeight());
     if (store.problem().isEmpty())
         storeProblem.setBounds({});
-    noticeLabel.setVisible(noticeShown());
-    noticeOkButton.setVisible(noticeShown());
     for (const auto& line : lines())
         line.place(area.removeFromTop(line.height));
+    // The other categories' lines are placed in no height: their controls get empty bounds, and a
+    // control is shown where it has room. One rule for every control, no list of them to keep apart.
+    for (const auto category : {Category::library, Category::output, Category::separation, Category::playback})
+        if (category != shown)
+            for (const auto& line : linesOf(category))
+                line.place(area.withHeight(0));
+    for (auto* child : getChildren())
+        child->setVisible(!child->getBounds().isEmpty());
+    noticeLabel.setVisible(noticeShown() && shown == Category::separation);
+    noticeOkButton.setVisible(noticeShown() && shown == Category::separation);
 }
 
 // The panel in a vertical scroller: as wide as the window (less the scroll bar when one is

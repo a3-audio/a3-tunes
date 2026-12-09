@@ -19,7 +19,9 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
+#include <map>
 #include <sys/stat.h>
 
 namespace
@@ -339,19 +341,27 @@ TEST(SettingsWindow, TheFieldsKeepTheHeightOfTheButtonsAtAnyWindowSize)
                             juce::Point<int>(480, 700)})
     {
         scroller->setSize(size.x, size.y);
-        int buttonHeight = 0, fields = 0;
-        for (auto* child : panel.getChildren())
-            if (dynamic_cast<juce::TextButton*>(child) != nullptr && child->isVisible())
-                buttonHeight = buttonHeight == 0 ? child->getHeight() : std::min(buttonHeight, child->getHeight());
-        ASSERT_GT(buttonHeight, 0);
-        for (auto* child : panel.getChildren())
-            if (dynamic_cast<juce::TextEditor*>(child) != nullptr || dynamic_cast<juce::ComboBox*>(child) != nullptr)
-            {
-                ++fields;
-                EXPECT_GE(child->getHeight(), buttonHeight - 2)
-                    << "a field is " << child->getHeight() << " px high, the buttons " << buttonHeight << ", at "
-                    << size.x << "x" << size.y;
-            }
+        int fields = 0;
+        // The settings' categories: the fields of each, shown one category at a time.
+        for (const auto category : {SettingsPanel::Category::library, SettingsPanel::Category::output,
+                                    SettingsPanel::Category::separation, SettingsPanel::Category::playback})
+        {
+            panel.showCategory(category);
+            int buttonHeight = 0;
+            for (auto* child : panel.getChildren())
+                if (dynamic_cast<juce::TextButton*>(child) != nullptr && child->isVisible())
+                    buttonHeight = buttonHeight == 0 ? child->getHeight() : std::min(buttonHeight, child->getHeight());
+            ASSERT_GT(buttonHeight, 0);
+            for (auto* child : panel.getChildren())
+                if ((dynamic_cast<juce::TextEditor*>(child) != nullptr || dynamic_cast<juce::ComboBox*>(child) != nullptr)
+                    && child->isVisible())
+                {
+                    ++fields;
+                    EXPECT_GE(child->getHeight(), buttonHeight - 2)
+                        << "a field is " << child->getHeight() << " px high, the buttons " << buttonHeight << ", at "
+                        << size.x << "x" << size.y;
+                }
+        }
         // provider, address, server token, model set, cost mode, price; Modal token id and secret; speaker
         // layout; booth layout and booth channels; block
         EXPECT_EQ(fields, 12);
@@ -432,6 +442,7 @@ TEST(SettingsWindow, TheNoticeIsShownOnceAndRemembered)
         MainWindow window({}, h.index, h.place());
         window.openSettings();
         auto& panel = *window.settingsPanel();
+        panel.showCategory(SettingsPanel::Category::separation); // the notice is SEPARATION's
         EXPECT_TRUE(panel.noticeShown());
         const auto text = allText(panel);
         for (const auto* part : {"A³ does not receive it", "non-commercial", "Estimate only", "OK, understood"})
@@ -966,6 +977,7 @@ TEST(SettingsWindow, ThePortRowsKeepTheRowsAtAnyWindowSize)
     window.openSettings();
     auto& panel = *window.settingsPanel();
     const auto openingWidth = panel.getWidth();
+    panel.showCategory(SettingsPanel::Category::output);
     panel.chooseOutput(OutputKind::speakers);
     panel.chooseLayout(1); // seven rows
     ASSERT_EQ(panel.portRows().size(), 7);
@@ -1158,6 +1170,7 @@ TEST(SettingsWindow, TheLayoutKeysKeepTheRowsAtAnyWindowSize)
     MainWindow window({}, h.index, h.place());
     window.openSettings();
     auto& panel = *window.settingsPanel();
+    panel.showCategory(SettingsPanel::Category::output);
     const auto openingWidth = panel.getWidth();
     auto* scroller = panel.findParentComponentOfClass<juce::Viewport>();
     ASSERT_NE(scroller, nullptr);
@@ -1192,10 +1205,13 @@ TEST(SettingsWindow, TheLayoutKeysKeepTheRowsAtAnyWindowSize)
 
 namespace
 {
+// The block is PLAYBACK's (the settings' categories): its pictures are that category's whole content.
 void writeOutputPicture(SettingsPanel& panel, const juce::File& out)
 {
+    const auto block = out.getFileName().startsWith("block");
+    panel.showCategory(block ? SettingsPanel::Category::playback : SettingsPanel::Category::output);
     panel.setSize(panel.getWidth(), panel.naturalHeight());
-    const auto image = panel.createComponentSnapshot(panel.outputArea(), true, 1.0f);
+    const auto image = panel.createComponentSnapshot(block ? panel.getLocalBounds() : panel.outputArea(), true, 1.0f);
     out.deleteFile();
     juce::FileOutputStream stream(out);
     ASSERT_TRUE(stream.openedOk());
@@ -1663,4 +1679,121 @@ TEST(SettingsWindow, BlockPicturesWhenAsked)
     device.exitCode = 1;
     panel.chooseBlock(256);
     writeOutputPicture(panel, folder.getChildFile("block-refused.png"));
+}
+
+// ---- Categories ---------------------------------------------------------------------------------
+
+namespace
+{
+using Category = SettingsPanel::Category;
+constexpr Category categories[] = {Category::library, Category::output, Category::separation, Category::playback};
+
+// The texts of the controls shown now.
+juce::String shownText(juce::Component& panel)
+{
+    juce::String text;
+    for (auto* child : panel.getChildren())
+        if (child->isVisible())
+            text << allText(*child);
+    return text;
+}
+
+bool isControl(juce::Component* c)
+{
+    return dynamic_cast<juce::Button*>(c) != nullptr || dynamic_cast<juce::TextEditor*>(c) != nullptr
+           || dynamic_cast<juce::ComboBox*>(c) != nullptr || dynamic_cast<juce::ListBox*>(c) != nullptr;
+}
+} // namespace
+
+// The settings in four categories, a key each across the top: LIBRARY (where it opens), OUTPUT,
+// SEPARATION, PLAYBACK. A key shows its category alone; the content is as tall as it, not as all.
+TEST(SettingsWindow, TheSettingsAreInFourCategories)
+{
+    Home h;
+    h.installLayouts();
+    MainWindow window({}, h.index, h.place());
+    window.openSettings();
+    auto& panel = *window.settingsPanel();
+    EXPECT_EQ(panel.shownCategory(), Category::library) << "it opens on LIBRARY";
+    EXPECT_EQ(panel.categoryKey(Category::library).getButtonText(), "LIBRARY");
+    EXPECT_EQ(panel.categoryKey(Category::output).getButtonText(), "OUTPUT");
+    EXPECT_EQ(panel.categoryKey(Category::separation).getButtonText(), "SEPARATION");
+    EXPECT_EQ(panel.categoryKey(Category::playback).getButtonText(), "PLAYBACK");
+    const struct
+    {
+        Category category;
+        const char* shown;
+        const char* notShown;
+    } expected[] = {{Category::library, "Add folder...", "Check connection"},
+                    {Category::output, "Phones (binaural)", "Add folder..."},
+                    {Category::separation, "Check connection", "3D preview on at start"},
+                    {Category::playback, "3D preview on at start", "Phones (binaural)"}};
+    std::vector<int> heights;
+    for (const auto& e : expected)
+    {
+        panel.categoryKey(e.category).triggerClick();
+        uitest::pumpFor(20);
+        EXPECT_EQ(panel.shownCategory(), e.category);
+        for (const auto c : categories)
+            EXPECT_EQ(panel.categoryKey(c).getToggleState(), c == e.category) << "the shown one is lit";
+        const auto text = shownText(panel);
+        EXPECT_TRUE(text.contains(e.shown)) << e.shown;
+        EXPECT_FALSE(text.contains(e.notShown)) << e.notShown;
+        heights.push_back(panel.naturalHeight());
+        std::vector<juce::Component*> shown;
+        for (auto* child : panel.getChildren())
+            if (child->isVisible() && !child->getBounds().isEmpty())
+                shown.push_back(child);
+        for (auto* a : shown)
+            for (auto* b : shown)
+                if (a != b)
+                    EXPECT_FALSE(a->getBounds().intersects(b->getBounds())) << a->getName() << "/" << b->getName();
+    }
+    EXPECT_NE(heights[0], heights[2]) << "LIBRARY is shorter than SEPARATION";
+    EXPECT_TRUE(shownText(panel).contains("Block")) << "the block is PLAYBACK's";
+}
+
+// Every control of the panel is in one category and only one (the category keys in all), so nothing
+// is out of reach.
+TEST(SettingsWindow, EveryControlIsInExactlyOneCategory)
+{
+    Home h;
+    h.installLayouts();
+    MainWindow window({}, h.index, h.place());
+    FakeCard card;
+    window.attachOutputDevice(card.hooks());
+    window.openSettings();
+    auto& panel = *window.settingsPanel();
+    ASSERT_TRUE(panel.noticeShown()) << "a first opening: the notice's key is there too";
+    std::map<juce::Component*, int> seen;
+    for (const auto c : categories)
+    {
+        panel.showCategory(c);
+        for (auto* child : panel.getChildren())
+            if (isControl(child) && child->isVisible() && !child->getBounds().isEmpty())
+                ++seen[child];
+    }
+    for (auto* child : panel.getChildren())
+    {
+        if (!isControl(child))
+            continue;
+        const auto isKey = std::any_of(std::begin(categories), std::end(categories),
+                                       [&](Category c) { return &panel.categoryKey(c) == child; });
+        EXPECT_EQ(seen[child], isKey ? 4 : 1) << allText(*child);
+    }
+}
+
+// The category last shown is the one the window opens on again (in this run).
+TEST(SettingsWindow, TheLastCategoryIsShownAgain)
+{
+    Home h;
+    MainWindow window({}, h.index, h.place());
+    window.openSettings();
+    window.settingsPanel()->categoryKey(Category::separation).triggerClick();
+    uitest::pumpFor(20);
+    auto* settings = dynamic_cast<SettingsWindow*>(window.settingsPanel()->getTopLevelComponent());
+    ASSERT_NE(settings, nullptr);
+    settings->closeButtonPressed();
+    window.openSettings();
+    EXPECT_EQ(window.settingsPanel()->shownCategory(), Category::separation);
 }
