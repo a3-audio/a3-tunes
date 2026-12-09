@@ -36,7 +36,7 @@ juce::String DeckSync::syncWhy(int deck) const
 
 std::optional<int> DeckSync::follows(int deck) const
 {
-    return follower.leaderOf(deck);
+    return follower.leaderOf(deck, masterState.master());
 }
 
 bool DeckSync::pressSync(int deck)
@@ -65,6 +65,7 @@ void DeckSync::trackLoaded(int deck)
 
 void DeckSync::tick(double now)
 {
+    masterState.update(playing()); // a master that stops hands over; the only deck playing leads
     for (int d = 0; d < DeckEngine::decks; ++d)
     {
         if (!follower.synced(d))
@@ -76,7 +77,7 @@ void DeckSync::tick(double now)
             continue;
         }
         auto& player = engine.deck(d).player();
-        if (!follower.leaderOf(d))
+        if (!follows(d))
         {
             player.setSyncNudge(1.0); // it leads (holds) now
             continue;
@@ -88,4 +89,19 @@ void DeckSync::tick(double now)
             player.setPosition(player.getPosition() + *action.jumpSeconds);
         player.setSyncNudge(action.nudge);
     }
+}
+
+master::Playing DeckSync::playing() const
+{
+    return {engine.deck(0).player().isPlaying(), engine.deck(1).player().isPlaying()};
+}
+
+void DeckSync::pressMaster(int deck)
+{
+    masterState.press(deck, playing());
+}
+
+int DeckSync::master() const
+{
+    return masterState.master();
 }

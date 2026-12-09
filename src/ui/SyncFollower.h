@@ -56,7 +56,10 @@ public:
 
     // The deck `deck` follows: the other one; none while not synced, or while both are synced and the
     // other was synced first (the newer follows, the older holds: two decks never chase each other).
-    std::optional<int> leaderOf(int deck) const;
+    std::optional<int> leaderOf(int deck) const { return leaderOf(deck, -1); }
+    // With a master (MasterState; -1 none): a synced deck follows the master, the master follows nobody
+    // (SYNC on it does nothing); without one, as above.
+    std::optional<int> leaderOf(int deck, int master) const;
 
     // One step of a synced deck against its leader; nothing for a deck that is not synced.
     syncfollow::Action step(int deck, const syncfollow::Deck& self, const syncfollow::Deck& leader);

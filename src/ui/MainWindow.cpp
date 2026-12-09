@@ -1063,7 +1063,7 @@ public:
         auto& row = *tempoRows[(size_t)deck];
         auto& player = session.decks().deck(deck).player();
         row.onTempo = [this, deck, &player](double ratio) {
-            if (!deckSync.synced(deck)) // synced, the leader sets the tempo (a new track's 0 % too)
+            if (!deckSync.follows(deck)) // following, the leader sets the tempo (a new track's 0 % too)
                 player.setSpeed(ratio);
         };
         row.onSync = [this, deck, &row, &player] {
@@ -1074,6 +1074,10 @@ public:
         row.onKeyLock = [this, &player](bool on) {
             player.setKeyLock(on);
             store.update([on](Settings& s) { s.keyLock = on; });
+        };
+        row.onMaster = [this, deck] {
+            deckSync.pressMaster(deck);
+            refreshTempoRows();
         };
         row.onRange = [this](tempo::Range range) { store.update([range](Settings& s) { s.tempoRange = range; }); };
     }
@@ -1098,7 +1102,7 @@ public:
             shown.syncWhy = shown.synced ? juce::String() : deckSync.syncWhy(d);
             shown.follows = deckSync.follows(d);
             shown.playedRatio = host.player().getSpeed();
-            shown.masterWhy = "MASTER: the next step, not built yet";
+            shown.master = deckSync.master() == d;
             row.showSync(shown);
         }
     }

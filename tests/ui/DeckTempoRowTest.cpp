@@ -207,3 +207,20 @@ TEST_F(TempoRow, MasterIsLitOnTheMaster)
     row.showSync({});
     EXPECT_FALSE(row.masterKey().getToggleState());
 }
+
+// Synced but leading (the master, whose SYNC does nothing): the fader is its own, live, at the tempo the deck
+// plays; a move is reported.
+TEST_F(TempoRow, ASyncedDeckThatLeadsKeepsItsFader)
+{
+    DeckTempoRow::SyncShown shown;
+    shown.synced = true;
+    shown.master = true;
+    shown.playedRatio = 1.04;
+    row.showSync(shown);
+    EXPECT_TRUE(row.fader().isEnabled());
+    EXPECT_DOUBLE_EQ(row.model().ratio(), 1.04) << "the fader takes the tempo played";
+    EXPECT_DOUBLE_EQ(row.fader().getValue(), 0.5);
+    row.fader().setValue(0.25, juce::sendNotificationSync);
+    ASSERT_FALSE(tempi.empty());
+    EXPECT_DOUBLE_EQ(tempi.back(), 1.02);
+}

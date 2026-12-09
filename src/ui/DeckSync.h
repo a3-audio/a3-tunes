@@ -3,6 +3,7 @@
 #pragma once
 
 #include "DeckEngine.h"
+#include "MasterState.h"
 #include "SyncFollower.h"
 
 #include <array>
@@ -26,6 +27,10 @@ public:
     // The deck `deck` follows now; none while not synced or holding.
     std::optional<int> follows(int deck) const;
 
+    // MASTER (step 3): which deck leads a synced one (-1: none); pressed, MasterState's rule.
+    void pressMaster(int deck);
+    int master() const;
+
     // A new track on `deck` (a load): SYNC stays on and follows on the new grid, or drops off without one.
     void trackLoaded(int deck);
 
@@ -37,8 +42,10 @@ public:
 
 private:
     syncfollow::Deck stateOf(int deck, double nowSeconds) const;
+    master::Playing playing() const;
     void releaseDeck(int deck);
 
     DeckEngine& engine;
     SyncFollower follower;
+    MasterState masterState;
 };

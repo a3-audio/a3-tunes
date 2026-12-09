@@ -167,3 +167,20 @@ TEST(SyncFollower, TheOtherDeckLeadsAndOfTwoSyncedTheNewerFollows)
     EXPECT_EQ(sync.leaderOf(0), 1);
     EXPECT_FALSE(sync.leaderOf(1).has_value());
 }
+
+// With a master (step 3): a synced deck follows the master; SYNC on the master itself does nothing (it leads),
+// whichever was synced first; without a master the newer follows the older, as before.
+TEST(SyncFollower, AMasterLeadsAndSyncOnTheMasterDoesNothing)
+{
+    SyncFollower sync;
+    ASSERT_TRUE(sync.engage(0, deckAt(120.0), deckAt(128.0)));
+    ASSERT_TRUE(sync.engage(1, deckAt(128.0), deckAt(120.0)));
+    EXPECT_FALSE(sync.leaderOf(0, 0).has_value()) << "the master leads";
+    EXPECT_EQ(sync.leaderOf(1, 0), 0);
+    EXPECT_EQ(sync.leaderOf(0, 1), 1) << "the older follows a master pressed on the newer";
+    EXPECT_FALSE(sync.leaderOf(1, 1).has_value());
+    EXPECT_EQ(sync.leaderOf(1, -1), 0) << "no master: the newer follows";
+    EXPECT_FALSE(sync.leaderOf(0, -1).has_value());
+    sync.release(1);
+    EXPECT_FALSE(sync.leaderOf(1, 0).has_value()) << "not synced: nobody";
+}

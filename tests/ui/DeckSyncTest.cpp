@@ -33,6 +33,7 @@ struct DeckSyncTest : ::testing::Test
         s.waveform = false;
         s.bpm = bpm;
         s.grid = grid;
+        s.silent = !grid; // nothing for the background analysis to find a grid in
         return s;
     }
 
@@ -160,4 +161,41 @@ TEST_F(DeckSyncTest, SyncNeedsBothGridsAndANewTrackKeepsItOnlyWithAGrid)
     load(1, noGrid);
     EXPECT_FALSE(deckSync.synced(1)) << "one without a grid drops it";
     EXPECT_DOUBLE_EQ(player(1).getEffectiveRate(), player(1).getSpeed());
+}
+
+// MASTER (step 3): the only playing deck becomes master; a synced deck follows the master, also the deck synced
+// first; SYNC on the master does nothing; pressed on the master, MASTER is off; a master that stops while the
+// other plays hands over.
+TEST_F(DeckSyncTest, ASyncedDeckFollowsTheMaster)
+{
+    load(0, song120);
+    load(1, song126);
+    player(0).play();
+    play(0.05);
+    EXPECT_EQ(deckSync.master(), 0) << "the only deck playing";
+    player(1).play();
+    ASSERT_TRUE(deckSync.pressSync(0));
+    ASSERT_TRUE(deckSync.pressSync(1));
+    play(0.2);
+    EXPECT_DOUBLE_EQ(player(0).getSpeed(), 1.0) << "SYNC on the master does nothing";
+    EXPECT_NEAR(player(1).getSpeed(), 120.0 / 126.0, 1e-9) << "B follows the master";
+    EXPECT_FALSE(deckSync.follows(0).has_value());
+    EXPECT_EQ(deckSync.follows(1), 0);
+
+    deckSync.pressMaster(1);
+    EXPECT_EQ(deckSync.master(), 1);
+    player(1).setSpeed(1.0);
+    play(0.2);
+    EXPECT_NEAR(player(0).getSpeed(), 126.0 / 120.0, 1e-9) << "A, synced first, follows B, the master now";
+    EXPECT_EQ(deckSync.follows(0), 1);
+
+    deckSync.pressMaster(1);
+    EXPECT_EQ(deckSync.master(), -1) << "pressed on the master: off";
+    play(0.1);
+    EXPECT_EQ(deckSync.master(), -1) << "and off it stays while both play";
+
+    deckSync.pressMaster(0);
+    player(0).pause();
+    play(0.05);
+    EXPECT_EQ(deckSync.master(), 1) << "the master stopped while B plays: B";
 }

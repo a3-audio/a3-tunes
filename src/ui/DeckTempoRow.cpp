@@ -160,8 +160,11 @@ void DeckTempoRow::showSync(const SyncShown& now)
     master.setEnabled(now.masterWhy.isEmpty());
     master.setTooltip(now.masterWhy.isEmpty() ? masterTip : now.masterWhy);
     master.setToggleState(now.master, juce::dontSendNotification);
-    tempoFader.setEnabled(!now.synced);
-    tempoFader.setAlpha(now.synced ? syncedFaderAlpha : 1.0f);
+    const auto following = now.synced && now.follows.has_value();
+    if (now.synced && !following && !tempoFader.isMouseButtonDown())
+        tempoModel.setRatio(now.playedRatio); // synced but leading (the master): the fader is its own again
+    tempoFader.setEnabled(!following);
+    tempoFader.setAlpha(following ? syncedFaderAlpha : 1.0f);
     showModel();
 }
 
@@ -184,7 +187,7 @@ void DeckTempoRow::showModel()
 
 void DeckTempoRow::faderMoved()
 {
-    if (shown.synced)
+    if (shown.synced && shown.follows)
         return;
     tempoModel.setPosition(tempoFader.getValue());
     repaint();

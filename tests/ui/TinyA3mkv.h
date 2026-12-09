@@ -32,6 +32,9 @@ struct Spec
     int columnsPerSecond = 50;
     bool grid = true; // at `bpm`, first beat at 0.5 s
     double bpm = 120.0;
+    // Every track silent: nothing for a deck's background tempo analysis to find a grid in (a set without a
+    // grid stays without one).
+    bool silent = false;
     std::vector<a3t::Event> events;
     std::vector<a3t::Cue> cues;
     juce::String title = "Tiny";
@@ -75,7 +78,9 @@ inline juce::File write(const juce::File& dir, const juce::String& name, const S
     {
         const auto file = sources.getChildFile("track" + juce::String(track) + ".flac");
         const bool written = testaudio::write(file, spec.seconds, format,
-                                              [track](int c, juce::int64 i) { return sample(track, c, i); });
+                                              [track, silent = spec.silent](int c, juce::int64 i) {
+                                                  return silent ? 0.0f : sample(track, c, i);
+                                              });
         EXPECT_TRUE(written) << file.getFullPathName();
         if (track == 0)
             request.original = file;

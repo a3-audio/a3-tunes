@@ -14,9 +14,10 @@
 // right: SYNC, MASTER, KEY (key lock), the range key (±8 / ±16 / ±50 %), the horizontal tempo fader (0 %
 // at the middle, right faster; a double click returns it to 0 %), RESET and the readout (the grid's BPM
 // times the tempo over the percentage). The row holds the fader's TempoModel; the window applies what it
-// reports to the deck's player. While the deck is synced the fader is greyed and the readout shows the
-// tempo it follows, with whom it follows. Keys and readout are as wide as their words; the fader takes the
-// rest; where the row is too narrow for the words at the keys' letters, the letters get smaller.
+// reports to the deck's player. While the deck follows (synced) the fader is greyed and the readout shows
+// the tempo it follows, with whom it follows; a synced deck that leads (the master) keeps its fader. Keys
+// and readout are as wide as their words; the fader takes the rest; where the row is too narrow for the
+// words at the keys' letters, the letters get smaller.
 class DeckTempoRow : public juce::Component
 {
 public:

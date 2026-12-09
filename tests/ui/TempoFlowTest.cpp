@@ -54,6 +54,7 @@ struct TempoFlow : ::testing::Test
         g.stems = 2;
         g.seconds = 6.0;
         g.grid = false;
+        g.silent = true;
         gridless = tiny::write(music, "gridless", g);
         open();
     }
@@ -183,15 +184,37 @@ TEST_F(TempoFlow, ANewTrackStartsAtZero)
     EXPECT_DOUBLE_EQ(row(0).fader().getValue(), 0.0);
 }
 
-// MASTER is there, dimmed, and says that it comes with the next step.
-TEST_F(TempoFlow, MasterWaitsForTheNextStep)
+// MASTER lit on the deck that leads: the one playing alone at first; pressed on the other it moves there,
+// pressed on the master it goes off. A synced B says whom it follows.
+TEST_F(TempoFlow, MasterIsLitOnTheLeadingDeckAndMovesWhenPressed)
 {
+    ASSERT_TRUE(loads(0, four));
+    ASSERT_TRUE(loads(1, fast));
     window->refreshTransport();
     for (int d = 0; d < DeckEngine::decks; ++d)
     {
-        EXPECT_FALSE(row(d).masterKey().isEnabled());
-        EXPECT_TRUE(row(d).masterKey().getTooltip().contains("next step")) << row(d).masterKey().getTooltip();
+        EXPECT_TRUE(row(d).masterKey().isEnabled()) << d;
+        EXPECT_FALSE(row(d).masterKey().getToggleState()) << "nobody plays: no master";
     }
+    player(0).play();
+    ASSERT_TRUE(uitest::pumpUntil([&] {
+        window->refreshTransport();
+        return row(0).masterKey().getToggleState();
+    })) << "A plays alone: A leads";
+    EXPECT_FALSE(row(1).masterKey().getToggleState());
+    player(1).play();
+    click(row(1).syncKey());
+    window->refreshTransport();
+    EXPECT_TRUE(row(1).percentReadout().endsWith("(follows A)"));
+    click(row(1).masterKey());
+    window->refreshTransport();
+    EXPECT_TRUE(row(1).masterKey().getToggleState());
+    EXPECT_FALSE(row(0).masterKey().getToggleState());
+    EXPECT_FALSE(row(1).percentReadout().contains("follows")) << "the master follows nobody";
+    click(row(1).masterKey());
+    window->refreshTransport();
+    EXPECT_FALSE(row(0).masterKey().getToggleState());
+    EXPECT_FALSE(row(1).masterKey().getToggleState()) << "pressed on the master: off";
 }
 
 // SYNC needs a beat grid on both decks: dimmed on both while one lacks it, the tip saying which.
@@ -201,6 +224,7 @@ TEST_F(TempoFlow, SyncIsDimmedWithoutAGridOnBothDecksAndSaysWhy)
     EXPECT_FALSE(row(0).syncKey().isEnabled()) << "no tracks";
     ASSERT_TRUE(loads(0, four));
     ASSERT_TRUE(loads(1, gridless));
+    uitest::pumpFor(3000); // the deck's background tempo analysis has had its time: still no grid
     window->refreshTransport();
     for (int d = 0; d < DeckEngine::decks; ++d)
     {
@@ -324,12 +348,29 @@ TEST_F(TempoFlow, PicturesWhenAsked)
     player(1).play();
     pictures("tempo-zero");
 
+    // A the master at +2.5 %, B synced to it (the mockup's state).
+    row(0).fader().setValue(2.5 / 8.0, juce::sendNotificationSync);
+    click(row(0).masterKey());
+    click(row(1).syncKey());
+    ASSERT_TRUE(uitest::pumpUntil([&] { return row(1).syncKey().getToggleState(); }));
+    pictures("a-master-b-synced");
+    click(row(1).syncKey());
+    click(row(0).masterKey());
+
+    // The ranges: A at ±16 and +6 %, B at ±50 and -20 %.
+    click(row(0).resetKey());
+    click(row(1).resetKey());
     click(row(0).rangeKey()); // ±16
     row(0).fader().setValue(6.0 / 16.0, juce::sendNotificationSync);
     click(row(1).rangeKey());
     click(row(1).rangeKey()); // ±50
     row(1).fader().setValue(-20.0 / 50.0, juce::sendNotificationSync);
     pictures("ranges-16-50");
+
+    // SYNC dimmed: B holds a track without a beat grid.
+    ASSERT_TRUE(loadInto(1, gridless));
+    player(1).play();
+    pictures("sync-dimmed-no-grid");
 
     for (int d = 0; d < DeckEngine::decks; ++d)
         player(d).pause();

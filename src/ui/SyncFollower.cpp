@@ -39,11 +39,13 @@ void SyncFollower::trackChanged(int deck)
     multiples[(size_t)(1 - deck)] = 0.0;
 }
 
-std::optional<int> SyncFollower::leaderOf(int deck) const
+std::optional<int> SyncFollower::leaderOf(int deck, int master) const
 {
     const auto other = 1 - deck;
-    if (!on[(size_t)deck])
-        return std::nullopt;
+    if (!on[(size_t)deck] || master == deck)
+        return std::nullopt; // not synced, or it leads: SYNC on the master does nothing
+    if (master == other)
+        return other;
     if (on[(size_t)other] && since[(size_t)other] > since[(size_t)deck])
         return std::nullopt; // the other was synced later: it follows this one, this one holds
     return other;
