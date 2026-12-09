@@ -24,6 +24,9 @@ inline const juce::Colour rec{0xffe0566b};
 inline const juce::Colour recIdle{0xff3a1c26};
 inline const juce::Colour recIdleText{0xffffd0d6};
 
+// The ground inside the PLAY page's frames (the decks', the library's), a shade above the background.
+inline const juce::Colour frameGround{0xff16171a};
+
 // The two decks wherever a deck is named (the headers' letters, the library's badges, each deck's
 // sphere rim and legend): A orange, the selection's own orange (decided 2026-12-09: one colour for A
 // everywhere), B near white.

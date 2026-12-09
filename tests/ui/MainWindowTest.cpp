@@ -186,7 +186,8 @@ TEST(MainWindow, TheOutputPotsStandInTheHeaderRow)
             EXPECT_TRUE(levels.isVisible()) << "every page";
             EXPECT_EQ(box.getY(), row.getY());
             EXPECT_EQ(box.getHeight(), row.getHeight()) << "in the tab row, not under it";
-            EXPECT_EQ(box.getRight(), levels.getParentWidth()) << "at its right end";
+            EXPECT_LE(box.getRight(), levels.getParentWidth()) << "at its right end";
+            EXPECT_GE(box.getRight(), levels.getParentWidth() - row.getHeight()) << "inside the window's gap";
             EXPECT_LE(row.getRight(), box.getX()) << "the tabs left of it";
             EXPECT_GE(box.getWidth(), OutputLevels::widthFor(row.getHeight()) - 1) << size.x << "x" << size.y;
             EXPECT_GE(window.tabBar().key(tabs::Tab::playlist).getWidth(), row.getHeight()) << "the tabs keep their room";
@@ -248,9 +249,10 @@ TEST(MainWindow, TheTabsSwitchThePages)
 
     window.showTrack(trackWith(temp, {}));
     EXPECT_EQ(bar.model().active(), tabs::Tab::play);
-    EXPECT_FALSE(window.library().isVisible());
+    EXPECT_TRUE(window.library().isVisible()) << "PLAY: the library under the decks";
+    EXPECT_FALSE(window.transport().isVisible()) << "the transport is EDIT's";
     for (const juce::Component* c : {(juce::Component*)&window.dualStrip(0), (juce::Component*)&window.dualStrip(1),
-                                     (juce::Component*)&window.deckSphere(0), (juce::Component*)&window.transport()})
+                                     (juce::Component*)&window.deckSphere(0), (juce::Component*)&window.hotCuePads(0)})
     {
         EXPECT_TRUE(c->isVisible());
         EXPECT_FALSE(c->getBounds().isEmpty());

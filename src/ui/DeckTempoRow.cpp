@@ -12,7 +12,7 @@ namespace
 // Shares of the row's own size (no pixel sizes).
 constexpr float gapShare = 0.07f;          // between the parts and around them, of the keys' line
 constexpr float keyIndentShare = 1.4f;     // a key's indents and air, of its letters' height (ShotKeys')
-constexpr float keyLineShare = dualview::deckTempoKeyLines / dualview::deckTempoLines; // the keys' line, of the row
+constexpr float keyLineShare = 2.0f / 3.5f; // the keys' line, of the row (the fader under it)
 constexpr float bpmLineShare = 0.46f;      // the readout's BPM letters, of the keys' line inside the gaps
 constexpr float percentLineShare = 0.34f;  // its percentage's
 constexpr float syncedFaderAlpha = 0.55f;  // the greyed fader while synced (the mockup's)

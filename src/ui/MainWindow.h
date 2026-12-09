@@ -38,7 +38,6 @@ class LibraryList;
 class MixerPanel;
 class OutputLevels;
 class OriginalOnlyBar;
-class PlayLayoutSwitch;
 class SeparationQueue;
 class ShotKeys;
 class StemLanes;
@@ -125,8 +124,6 @@ public:
     // MAIN, BOOTH and PHONES with their meters, at the tab row's right end on every page.
     OutputLevels& outputLevels();
     LibraryList& library();
-    // DECKS | SPLIT | BROWSE in the tab row, on the PLAY page: how much of it the library gets.
-    PlayLayoutSwitch& playLayoutSwitch();
     TransportBar& transport();
     // The selected deck's row of 3D event keys (the keyboard's); shotKeys(deck): that deck's own.
     ShotKeys& shotKeys();

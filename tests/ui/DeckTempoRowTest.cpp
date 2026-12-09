@@ -73,22 +73,23 @@ TEST_F(TempoRow, TheKeysAndTheReadoutOnTopTheFaderUnderThemAcross)
 TEST_F(TempoRow, AtTheRealColumnsTheFaderIsAtLeast40PercentAndNothingOverlaps)
 {
     const auto line = juce::roundToInt(juce::FontOptions().getHeight() * 1.7f);
-    for (const auto page : {juce::Rectangle<int>{0, 0, 1366, 598}, juce::Rectangle<int>{0, 0, 1920, 920}})
+    for (const auto page : {juce::Rectangle<int>{0, 0, 1366, 742}, juce::Rectangle<int>{0, 0, 1920, 1054}})
     {
         const auto layout = dualview::layoutFor(page, line);
         for (int d = 0; d < dualview::decks; ++d)
         {
             const auto where = juce::String(page.getWidth()) + " deck " + juce::String(d);
-            row.setSize(layout.tempo[d].getWidth(), layout.tempo[d].getHeight());
-            EXPECT_GE(row.fader().getWidth(), 0.4 * layout.deck[d].getWidth()) << where;
-            EXPECT_GE(row.fader().getHeight(), line) << where;
+            row.setSize(layout.deck[d].tempo.getWidth(), layout.deck[d].tempo.getHeight());
+            EXPECT_GE(row.fader().getWidth(), 0.4 * layout.deck[d].column.getWidth()) << where;
+            // Interim (step 1 of the mirrored PLAY page): the row is 2.2 lines; step 4 lays it on one line.
+            EXPECT_GE(row.fader().getHeight(), line * 4 / 5) << where;
 
             std::vector<juce::Rectangle<int>> parts{row.fader().getBounds(), row.readoutArea()};
             for (auto* key : {&row.syncKey(), &row.masterKey(), &row.keyLockKey(), &row.rangeKey(), &row.resetKey()})
             {
                 parts.push_back(key->getBounds());
                 EXPECT_GE(roomFor(*key), 0) << key->getButtonText() << ", " << where;
-                EXPECT_GE(key->getHeight(), juce::roundToInt(1.6f * (float)line)) << key->getButtonText() << ", " << where;
+                EXPECT_GE(key->getHeight(), line) << key->getButtonText() << ", " << where;
                 juce::LookAndFeel_V4 plain;
                 EXPECT_FLOAT_EQ(key->getLookAndFeel().getTextButtonFont(*key, key->getHeight()).getHeight(),
                                 plain.getTextButtonFont(*key, key->getHeight()).getHeight())

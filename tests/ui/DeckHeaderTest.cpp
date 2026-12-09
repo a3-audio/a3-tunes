@@ -82,10 +82,10 @@ TEST(DeckHeader, TheClockIsMinutesSecondsTenths)
 // windows and a 24 pixel line.
 TEST(DeckHeader, TheDualViewsHeadersCutNoText)
 {
-    for (const auto page : {juce::Rectangle<int>{0, 0, 1366, 598}, juce::Rectangle<int>{0, 0, 1440, 730},
-                            juce::Rectangle<int>{0, 0, 1920, 920}})
+    for (const auto page : {juce::Rectangle<int>{0, 0, 1366, 742}, juce::Rectangle<int>{0, 0, 1440, 874},
+                            juce::Rectangle<int>{0, 0, 1920, 1054}})
     {
-        const auto area = dualview::layoutFor(page, 24).header[0];
+        const auto area = dualview::layoutFor(page, 24).deck[0].title;
         DeckHeader header("A");
         header.setStacked(true);
         header.setSize(area.getWidth(), area.getHeight());
