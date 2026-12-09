@@ -28,6 +28,7 @@ struct SettingsPlace
 
 class DeckHeader;
 class DeckOverview;
+class DeckTempoRow;
 class EditorSession;
 class EventDocument;
 class EventPanel;
@@ -130,6 +131,8 @@ public:
     // The selected deck's row of 3D event keys (the keyboard's); shotKeys(deck): that deck's own.
     ShotKeys& shotKeys();
     ShotKeys& shotKeys(int deck);
+    // A deck's tempo row (SYNC, MASTER, KEY, range, fader, RESET, BPM) under its event keys on PLAY, DECKS.
+    DeckTempoRow& tempoRow(int deck);
     EditorSession& session();
     EventPanel& eventPanel();
     // The EDIT page's sphere (the editor's: its tabs, REC).

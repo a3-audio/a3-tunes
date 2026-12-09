@@ -24,6 +24,7 @@
 #include "SeparationQueue.h"
 #include "SeparationSettings.h"
 #include "ShotKeys.h"
+#include "DeckTempoRow.h"
 #include "SphereRec.h"
 #include "StemLanes.h"
 #include "SphereView.h"
@@ -118,6 +119,8 @@ public:
         addAndMakeVisible(transport);
         for (auto* row : deckShots)
             addChildComponent(row);
+        for (auto* row : tempoRows)
+            addChildComponent(row);
         addChildComponent(originalOnly);
         addAndMakeVisible(strip);
         addAndMakeVisible(panel);
@@ -144,6 +147,7 @@ public:
         wire();
         layoutSwitch.show(store.get().playLayout); // the PLAY tab opens as it was left
         outputLevels.setMix(store.get().phonesMix);
+        applyTempoDefaults();
         showPage();
         if (session.decks().spatialProblem().isNotEmpty())
             showProblem("3D preview unavailable, the stems play as a plain sum: " + session.decks().spatialProblem(), true);
@@ -745,6 +749,7 @@ public:
         transport.setPosition(seconds, length, track != nullptr ? barBeatText(track->open.data, seconds) : "-");
         transport.setPlaying(engine.playing());
         showHeaders();
+        refreshTempoRows();
         refreshStemLanes();
         session.decks().releaseRetired();
         if (separation.busy())
@@ -992,6 +997,7 @@ public:
             stemLanes[(size_t)d]->setBounds(layout.laneControls[d]);
             overviews[(size_t)d].setBounds(layout.overview[d]);
             deckShots[(size_t)d]->setBounds(layout.shots[d]);
+            tempoRows[(size_t)d]->setBounds(layout.tempo[d]);
             deckSpheres[(size_t)d]->setBounds(layout.sphere[d]);
             deckBlobs[(size_t)d]->setBounds(layout.sphere[d]);
         }
@@ -1014,6 +1020,7 @@ public:
             row.setDeckRow(dual);
             row.setActive(deckRows && d == selected);
             row.setVisible(deckRows || (play && !dual && d == selected));
+            tempoRows[(size_t)d]->setVisible(deckRows); // EDIT, SPLIT, BROWSE: none (the editor or the library)
         }
     }
 
@@ -1032,6 +1039,53 @@ public:
     }
 
     // The controls follow the desk (a value set elsewhere) and their strip's rows (a track loaded).
+    // The tempo rows as settings.json has them (range, KEY), KEY on both decks' players.
+    void applyTempoDefaults()
+    {
+        const auto& settings = store.get();
+        for (int d = 0; d < DeckEngine::decks; ++d)
+        {
+            tempoRows[(size_t)d]->setRange(settings.tempoRange);
+            tempoRows[(size_t)d]->setKeyLock(settings.keyLock);
+            session.decks().deck(d).player().setKeyLock(settings.keyLock);
+        }
+    }
+
+    // A deck's tempo row: what its fader and keys do to its player, and what settings.json keeps (the range
+    // and KEY last chosen, for both rows at the next start).
+    void wireTempoRow(int deck)
+    {
+        auto& row = *tempoRows[(size_t)deck];
+        auto& player = session.decks().deck(deck).player();
+        row.onTempo = [&player](double ratio) { player.setSpeed(ratio); };
+        row.onKeyLock = [this, &player](bool on) {
+            player.setKeyLock(on);
+            store.update([on](Settings& s) { s.keyLock = on; });
+        };
+        row.onRange = [this](tempo::Range range) { store.update([range](Settings& s) { s.tempoRange = range; }); };
+    }
+
+    // The readout's grid, a new track at 0 % (decided 2026-12-09), SYNC and MASTER as they stand.
+    void refreshTempoRows()
+    {
+        for (int d = 0; d < DeckEngine::decks; ++d)
+        {
+            auto& row = *tempoRows[(size_t)d];
+            const auto& host = session.decks().deck(d);
+            if (host.loadGeneration() != tempoLoads[(size_t)d])
+            {
+                tempoLoads[(size_t)d] = host.loadGeneration();
+                row.startTrack();
+            }
+            const auto grid = host.player().getBeatGrid();
+            row.setGridBpm(grid.isValid() ? std::optional<double>(grid.bpm) : std::nullopt);
+            DeckTempoRow::SyncShown shown;
+            shown.syncWhy = "SYNC: the next step, not built yet";
+            shown.masterWhy = "MASTER: the next step, not built yet";
+            row.showSync(shown);
+        }
+    }
+
     void refreshStemLanes()
     {
         const auto selected = session.transport().selected();
@@ -1327,6 +1381,9 @@ public:
     juce::File refusedFile; // the original it was refused for
     ShotKeys shotsA{shotHost(0)}, shotsB{shotHost(1)};
     std::array<ShotKeys*, DeckEngine::decks> deckShots{&shotsA, &shotsB};
+    DeckTempoRow tempoA{0}, tempoB{1};
+    std::array<DeckTempoRow*, DeckEngine::decks> tempoRows{&tempoA, &tempoB};
+    std::array<int, DeckEngine::decks> tempoLoads{}; // the decks' load generations the rows have seen
     juce::Label status;  // what happens now
     juce::Label problem; // the last thing that went wrong; a file's goes when the next track opens
     juce::String deviceProblem;
@@ -1395,6 +1452,7 @@ private:
             headers[(size_t)d]->onPlay = [this, d] { togglePlay(d); };
             headers[(size_t)d]->onCue = [this, d] { cue(d); };
             padRows[(size_t)d]->onPad = [this, d](int pad) { pressHotCue(d, pad); };
+            wireTempoRow(d);
             padRows[(size_t)d]->onDelete = [this, d] { toggleHotCueDelete(d); };
         }
         originalOnly.onSeparate = [this] { separateShown(); };
@@ -1906,6 +1964,11 @@ TransportBar& MainWindow::transport()
 ShotKeys& MainWindow::shotKeys()
 {
     return content->selectedShots();
+}
+
+DeckTempoRow& MainWindow::tempoRow(int deck)
+{
+    return *content->tempoRows[(size_t)deck];
 }
 
 ShotKeys& MainWindow::shotKeys(int deck)

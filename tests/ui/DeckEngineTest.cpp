@@ -696,3 +696,43 @@ TEST_F(DeckEngineTest, AnalysisCostWhenAsked)
                 cpu[0], wall[0], cpu[1], wall[1], cpu[0] - cpu[1]);
     RecordProperty("analysis_cpu_s", juce::String(cpu[0] - cpu[1], 1).toStdString());
 }
+
+// ---- the tempo row (plan tunes-tempo-sync-master): what a tempo other than 0 % does ----------------------
+
+// An original (one file, no stems) plays through the same player: under key lock at +25 % it is heard and
+// runs at its tempo (the stretchers' latency off what is heard).
+TEST_F(DeckEngineTest, AnOriginalUnderKeyLockPlaysAtItsTempo)
+{
+    auto engine = engineWith(true, false, false, false, true, StripMode::original);
+    auto& player = engine->deck(0).player();
+    player.setKeyLock(true);
+    player.setSpeed(1.25);
+    player.setPosition(1.0);
+    player.play();
+    const auto heard = render(*engine, 4 * halfSecond);
+    EXPECT_TRUE(player.isKeyLocked());
+    EXPECT_GT(energy(tail(heard[0])), 1e-4) << "the Original is heard";
+    const auto played = 4 * halfSecond * block / rate;
+    EXPECT_NEAR(player.getPosition() - 1.0, 1.25 * played, 0.15) << "track seconds at 1.25 per second";
+}
+
+// 3D REC at a tempo other than 0 %: a press now lands on the beat the deck plays (its grid at its playhead),
+// not on the beat the wall clock would give at 0 %.
+TEST_F(DeckEngineTest, ARecordedPressAtAnotherTempoLandsOnTheBeatPlayed)
+{
+    auto engine = engineWith(true, false, false, false);
+    auto& host = engine->deck(0);
+    auto& player = host.player();
+    player.setKeyLock(true);
+    player.setSpeed(1.25);
+    player.setPosition(1.0);
+    player.play();
+    host.setRecording(true);
+    ASSERT_TRUE(host.isRecording()) << "the tiny set has a grid";
+    render(*engine, 4 * halfSecond); // 2 s: the track at 3.5 s (beat 6), not 3.0 s (beat 5)
+    const auto beatPlayed = host.playheadBeat();
+    EXPECT_NEAR(beatPlayed, 6.0, 0.5);
+    ASSERT_EQ(host.recordPress(0, motionlite::Shape::orbit, true, 7), TrackEvents::Record::added);
+    ASSERT_TRUE(host.lastRecorded().has_value());
+    EXPECT_NEAR(host.lastRecorded()->beat, beatPlayed, 0.51) << "now, on the beat played (QUANTIZE may round it)";
+}

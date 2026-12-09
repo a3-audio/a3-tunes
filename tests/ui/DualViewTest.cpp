@@ -24,7 +24,7 @@ std::vector<Rect> all(const dualview::Layout& l)
     std::vector<Rect> out;
     for (int d = 0; d < dualview::decks; ++d)
         out.insert(out.end(), {l.header[d], l.pads[d], l.laneControls[d], l.strip[d], l.overview[d], l.shots[d],
-                               l.sphere[d]});
+                               l.tempo[d], l.sphere[d]});
     out.push_back(l.mixer); // the deck channels lie in it
     return out;
 }
@@ -387,6 +387,31 @@ TEST(DualView, EachDeckHasItsLaneControlsAndItsEventKeysUnderItsOverview)
     }
 }
 
+// DECKS (mockup play-tempo-row, 2026-12-09): per deck its tempo row (SYNC, MASTER, KEY, range, fader,
+// RESET, BPM) at the bottom of its column, right under its 3D event keys, across the column, lines tall. The
+// sizes are the pages under the bars of the 1366x768, 1440x900 and 1920x1080 windows.
+TEST(DualView, EachDeckHasItsTempoRowUnderItsEventKeys)
+{
+    for (const auto size : sizes)
+    {
+        const auto l = dualview::layoutFor({0, 0, size.width, size.height}, line);
+        const auto gap = juce::roundToInt((float)line * dualview::pageGapLines);
+        for (int d = 0; d < dualview::decks; ++d)
+        {
+            const auto where = juce::String(size.width) + "x" + juce::String(size.height) + " deck " + juce::String(d);
+            ASSERT_FALSE(l.tempo[d].isEmpty()) << where;
+            EXPECT_TRUE(l.deck[d].contains(l.tempo[d])) << where;
+            EXPECT_EQ(l.tempo[d].getX(), l.deck[d].getX()) << where;
+            EXPECT_EQ(l.tempo[d].getWidth(), l.deck[d].getWidth()) << "across the deck's column, " << where;
+            EXPECT_EQ(l.tempo[d].getBottom(), l.deck[d].getBottom()) << "at the column's foot, " << where;
+            EXPECT_EQ(l.tempo[d].getY(), l.shots[d].getBottom() + gap) << "right under the event keys, " << where;
+            EXPECT_NEAR(l.tempo[d].getHeight(), dualview::deckTempoLines * line, 1) << where;
+            EXPECT_FALSE(l.tempo[d].intersects(l.shots[d])) << where;
+        }
+        EXPECT_EQ(l.tempo[0].getY(), l.tempo[1].getY()) << "the two rows level";
+    }
+}
+
 // DECKS: one sphere per deck, square, A left of B, side by side at the top of the middle; under each its
 // channel of the desk, as wide as the sphere and right under it.
 TEST(DualView, TwoSpheresSideBySideEachWithItsChannelUnderIt)
@@ -424,6 +449,7 @@ TEST(DualView, SplitLinesTheControlsUpAndStacksTheSpheres)
         for (int d = 0; d < dualview::decks; ++d)
         {
             EXPECT_TRUE(l.shots[d].isEmpty()) << "no event keys in SPLIT";
+            EXPECT_TRUE(l.tempo[d].isEmpty()) << "no tempo row in SPLIT";
             ASSERT_FALSE(l.laneControls[d].isEmpty());
             EXPECT_EQ(l.laneControls[d].getRight(), l.strip[d].getX());
             EXPECT_NEAR(l.laneControls[d].getWidth(), dualview::splitLaneControlsShare * l.deck[d].getWidth(), 1);
@@ -441,7 +467,7 @@ TEST(DualView, BrowseHasNoLaneControlsEventKeysOrSpheres)
 {
     const auto l = dualview::layoutFor({0, 0, 1366, 630}, line, PlayLayout::browse);
     for (int d = 0; d < dualview::decks; ++d)
-        for (const auto& r : {l.laneControls[d], l.shots[d], l.sphere[d], l.deskChannel[d]})
+        for (const auto& r : {l.laneControls[d], l.shots[d], l.tempo[d], l.sphere[d], l.deskChannel[d]})
             EXPECT_TRUE(r.isEmpty());
 }
 

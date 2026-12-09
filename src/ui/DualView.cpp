@@ -17,8 +17,8 @@ int shareOf(int whole, float share)
     return juce::roundToInt((float)whole * share);
 }
 
-// One deck's column: header and pad rows across its top; at its bottom (DECKS) its row of 3D event keys,
-// the overview over it; the strip between them with the stems' controls at its left.
+// One deck's column: header and pad rows across its top; at its bottom (DECKS) its tempo row, its row of
+// 3D event keys over it and the overview over those; the strip between them with the stems' controls at its left.
 void layDeck(Layout& l, int deck, int line, int gap, bool withShots, float controlsShare)
 {
     auto column = l.deck[deck];
@@ -27,6 +27,8 @@ void layDeck(Layout& l, int deck, int line, int gap, bool withShots, float contr
     column.removeFromTop(gap);
     if (withShots)
     {
+        l.tempo[deck] = column.removeFromBottom(juce::roundToInt((float)line * deckTempoLines));
+        column.removeFromBottom(gap);
         l.shots[deck] = column.removeFromBottom(juce::roundToInt((float)line * deckShotLines));
         column.removeFromBottom(gap);
     }

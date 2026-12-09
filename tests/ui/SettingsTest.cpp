@@ -480,6 +480,51 @@ TEST(Settings, ThePhonesMixIsMasterAtFirstKeptWhenSavedAndFallsBackToMaster)
     EXPECT_FLOAT_EQ(loadKept(file, "{\"version\": 4, \"phones\": {\"mix\": 0.25}}").settings.phonesMix, 0.25f);
 }
 
+// The tempo row's range and KEY ("tempo": {"range", "keyLock"}): ±8 and KEY on without a file or the
+// fields (decided 2026-12-09), kept through a save; a range that is not 8, 16 or 50, or a KEY that is not
+// true or false, is the default while the rest is read.
+TEST(Settings, TheTempoRangeAndKeyAreEightAndOnAtFirstKeptWhenSavedAndFallBack)
+{
+    tiny::TempDir temp;
+    const auto file = settingsFileIn(temp.dir.getChildFile("config"));
+    EXPECT_EQ(loadSettings(file).settings.tempoRange, tempo::Range::narrow);
+    EXPECT_TRUE(loadSettings(file).settings.keyLock);
+    EXPECT_EQ(loadKept(file, "{\"version\": 4}").settings.tempoRange, tempo::Range::narrow);
+    EXPECT_TRUE(loadKept(file, "{\"version\": 4}").settings.keyLock);
+    for (const auto range : {tempo::Range::middle, tempo::Range::wide, tempo::Range::narrow})
+        for (const auto keyLock : {false, true})
+        {
+            Settings settings;
+            settings.tempoRange = range;
+            settings.keyLock = keyLock;
+            juce::String problem;
+            ASSERT_TRUE(saveSettings(file, settings, problem)) << problem;
+            EXPECT_EQ(loadSettings(file).settings, settings) << tempo::percent(range) << " " << keyLock;
+            EXPECT_EQ(loadSettings(file).settings.tempoRange, range);
+            EXPECT_EQ(loadSettings(file).settings.keyLock, keyLock);
+        }
+    EXPECT_TRUE(juce::JSON::parse(file.loadFileAsString())["tempo"].hasProperty("range")) << "saved as tempo.range";
+    EXPECT_TRUE(juce::JSON::parse(file.loadFileAsString())["tempo"].hasProperty("keyLock")) << "saved as tempo.keyLock";
+    auto changed = Settings{};
+    changed.tempoRange = tempo::Range::wide;
+    EXPECT_NE(changed, Settings{}) << "the range takes part in ==";
+    changed = Settings{};
+    changed.keyLock = false;
+    EXPECT_NE(changed, Settings{}) << "KEY takes part in ==";
+    for (const auto* value : {"{\"range\": 10, \"keyLock\": \"no\"}", "{\"range\": \"8\", \"keyLock\": 0}", "3"})
+    {
+        const auto loaded = loadKept(file, juce::String("{\"version\": 4, \"preview\": {\"on\": false}, \"tempo\": ")
+                                               + value + "}");
+        EXPECT_TRUE(loaded.problem.isEmpty()) << loaded.problem;
+        EXPECT_EQ(loaded.settings.tempoRange, tempo::Range::narrow) << value;
+        EXPECT_TRUE(loaded.settings.keyLock) << value;
+        EXPECT_FALSE(loaded.settings.previewOn) << "the rest is read";
+    }
+    const auto read = loadKept(file, "{\"version\": 4, \"tempo\": {\"range\": 50, \"keyLock\": false}}").settings;
+    EXPECT_EQ(read.tempoRange, tempo::Range::wide);
+    EXPECT_FALSE(read.keyLock);
+}
+
 // The PLAY page's layout (DECKS | SPLIT | BROWSE): DECKS without a file or without the field (an older
 // file of version 4), each kept through a save, and anything else in the file DECKS while the rest is read.
 TEST(Settings, ThePlayLayoutIsDecksAtFirstKeptWhenSavedAndFallsBackToDecks)

@@ -251,6 +251,17 @@ float readPhonesMix(const juce::var& phones)
     return value >= 0.0 && value <= 1.0 ? (float)value : 1.0f;
 }
 
+// The tempo rows' range when it is 8, 16 or 50, and KEY when it is true or false; anything else (a hand
+// edit, a newer Tunes') is the default (±8, on).
+void readTempo(const juce::var& tempoBlock, Settings& settings)
+{
+    const auto& range = tempoBlock["range"];
+    if (range.isInt() || range.isInt64())
+        settings.tempoRange = tempo::rangeOf((int)range).value_or(tempo::defaultRange);
+    if (const auto& keyLock = tempoBlock["keyLock"]; keyLock.isBool())
+        settings.keyLock = (bool)keyLock;
+}
+
 LoadedSettings unreadable(const juce::File& file, const juce::String& why)
 {
     LoadedSettings loaded;
@@ -308,6 +319,7 @@ std::optional<Settings> settingsFrom(const juce::var& root, juce::String& why)
     settings.audioBlock = readBlock(root["audio"]);
     settings.playLayout = readPlayLayout(root["play"]);
     settings.phonesMix = readPhonesMix(root["phones"]);
+    readTempo(root["tempo"], settings);
     return settings;
 }
 
@@ -337,6 +349,10 @@ juce::String jsonOf(const Settings& settings)
     auto phones = std::make_unique<juce::DynamicObject>();
     phones->setProperty("mix", settings.phonesMix);
     root->setProperty("phones", phones.release());
+    auto tempoBlock = std::make_unique<juce::DynamicObject>();
+    tempoBlock->setProperty("range", tempo::percent(settings.tempoRange));
+    tempoBlock->setProperty("keyLock", settings.keyLock);
+    root->setProperty("tempo", tempoBlock.release());
     return juce::JSON::toString(juce::var(root.release())) + "\n";
 }
 } // namespace
@@ -351,7 +367,7 @@ bool Settings::operator==(const Settings& other) const
            && checkedCostHint.measured == other.checkedCostHint.measured
            && separationNoticeSeen == other.separationNoticeSeen && output == other.output
            && audioBlock == other.audioBlock && playLayout == other.playLayout
-           && phonesMix == other.phonesMix;
+           && phonesMix == other.phonesMix && tempoRange == other.tempoRange && keyLock == other.keyLock;
 }
 
 juce::File settingsFolderIn(const juce::File& home)

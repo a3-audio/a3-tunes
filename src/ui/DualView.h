@@ -34,6 +34,9 @@ constexpr float splitDeckShare = 0.41f, browseOverviewShare = 0.07f, splitSphere
 // A deck's row of 3D event keys under its overview (DECKS), in font lines; the stems' pot, M and S at the
 // left of the lanes, a share of the deck's column (DECKS stacks them, SPLIT lines them up: wider).
 constexpr float deckShotLines = 1.8f, laneControlsShare = 0.1f, splitLaneControlsShare = 0.14f;
+// A deck's tempo row under its event keys (DECKS; mockup play-tempo-row), in font lines: two, for the
+// readout's BPM over its percentage.
+constexpr float deckTempoLines = 2.0f;
 
 struct Layout
 {
@@ -44,6 +47,7 @@ struct Layout
     juce::Rectangle<int> strip[decks];    // the zoomed strip
     juce::Rectangle<int> overview[decks]; // the whole track, under the strip
     juce::Rectangle<int> shots[decks];    // the deck's 3D event keys, under its overview (DECKS only)
+    juce::Rectangle<int> tempo[decks];    // the deck's tempo row, under its event keys (DECKS only)
     juce::Rectangle<int> middle;          // the column between the decks
     juce::Rectangle<int> sphere[decks];   // a deck's own sphere, square: A left of B in the middle (DECKS)
     juce::Rectangle<int> deskChannel[decks]; // a deck's channel of the desk, under its sphere and as wide

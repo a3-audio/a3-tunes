@@ -14,13 +14,14 @@
 // an older Tunes then refuses the file without writing over it (its version check), so neither
 // side loses anything. The output's "booth", "boothLayout" and "boothChannel" and the "audio" block came
 // later within version 4, as fields with defaults: an older Tunes of version 4 reads past them (and drops
-// them when it saves). The PLAY page's layout ("play": {"layout"}) and the phones' MIX ("phones": {"mix"})
-// came the same way.
+// them when it saves). The PLAY page's layout ("play": {"layout"}), the phones' MIX ("phones": {"mix"}) and the
+// tempo rows' range and KEY ("tempo": {"range", "keyLock"}) came the same way.
 #pragma once
 
 #include "AudioBlock.h"
 #include "PlayLayout.h"
 #include "PreviewMode.h"
+#include "TempoModel.h"
 
 #include <SeparationCost.h>
 
@@ -125,6 +126,10 @@ struct Settings
     PlayLayout playLayout = PlayLayout::decks;
     // The phones' MIX at start ("phones": {"mix"}): 0 the cue, 1 Main (MASTER, the phones as they were).
     float phonesMix = 1.0f;
+    // The decks' tempo rows at start ("tempo": {"range", "keyLock"}): the fader's range (±8 / ±16 / ±50 %)
+    // and KEY (key lock), as last chosen on either deck; ±8 and on at first (decided 2026-12-09).
+    tempo::Range tempoRange = tempo::defaultRange;
+    bool keyLock = true;
 
     bool operator==(const Settings&) const;
     bool operator!=(const Settings& other) const { return !(*this == other); }
