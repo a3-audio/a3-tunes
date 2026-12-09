@@ -449,6 +449,37 @@ TEST(Settings, NoSecretIsEverWrittenToTheFile)
         EXPECT_FALSE(text.containsIgnoreCase(word)) << word << " in " << text;
 }
 
+// The phones' MIX (the header's pot): MASTER (1) without a file or the field, kept through a save, and
+// anything that is not a number from 0 to 1 is MASTER while the rest is read.
+TEST(Settings, ThePhonesMixIsMasterAtFirstKeptWhenSavedAndFallsBackToMaster)
+{
+    tiny::TempDir temp;
+    const auto file = settingsFileIn(temp.dir.getChildFile("config"));
+    EXPECT_EQ(loadSettings(file).settings.phonesMix, 1.0f);
+    EXPECT_EQ(loadKept(file, "{\"version\": 4}").settings.phonesMix, 1.0f);
+    for (const auto mix : {0.0f, 0.35f, 1.0f})
+    {
+        Settings settings;
+        settings.phonesMix = mix;
+        juce::String problem;
+        ASSERT_TRUE(saveSettings(file, settings, problem)) << problem;
+        EXPECT_EQ(loadSettings(file).settings, settings) << mix;
+        EXPECT_FLOAT_EQ(loadSettings(file).settings.phonesMix, mix);
+    }
+    auto changed = Settings{};
+    changed.phonesMix = 0.5f;
+    EXPECT_NE(changed, Settings{}) << "MIX takes part in ==";
+    for (const auto* value : {"\"half\"", "-0.1", "1.5", "{}"})
+    {
+        const auto loaded = loadKept(file, juce::String("{\"version\": 4, \"preview\": {\"on\": false}, \"phones\": {\"mix\": ")
+                                               + value + "}}");
+        EXPECT_TRUE(loaded.problem.isEmpty()) << loaded.problem;
+        EXPECT_EQ(loaded.settings.phonesMix, 1.0f) << value;
+        EXPECT_FALSE(loaded.settings.previewOn) << "the rest is read";
+    }
+    EXPECT_FLOAT_EQ(loadKept(file, "{\"version\": 4, \"phones\": {\"mix\": 0.25}}").settings.phonesMix, 0.25f);
+}
+
 // The PLAY page's layout (DECKS | SPLIT | BROWSE): DECKS without a file or without the field (an older
 // file of version 4), each kept through a save, and anything else in the file DECKS while the rest is read.
 TEST(Settings, ThePlayLayoutIsDecksAtFirstKeptWhenSavedAndFallsBackToDecks)

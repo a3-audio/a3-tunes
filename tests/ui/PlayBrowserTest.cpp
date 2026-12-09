@@ -292,6 +292,18 @@ TEST_F(PlayBrowser, TheLayoutIsSavedAndComesBackAtStart)
     EXPECT_FALSE(window->sphere().isVisible());
 }
 
+// The phones' MIX is saved when chosen and set again at start (the Mixer and the pot).
+TEST_F(PlayBrowser, ThePhonesMixIsSavedAndComesBackAtStart)
+{
+    window->outputLevels().mixPot().setValue(0.3, juce::sendNotificationSync);
+    const auto saved = loadSettings(settingsFileIn(config));
+    EXPECT_FLOAT_EQ(saved.settings.phonesMix, 0.3f) << saved.problem;
+    close();
+    open();
+    EXPECT_FLOAT_EQ(session().decks().mixer().phonesMix.load(), 0.3f);
+    EXPECT_FLOAT_EQ((float)window->outputLevels().mixPot().getValue(), 0.3f);
+}
+
 // Enter (and a double click, the same openRow) loads the highlighted row into the selected deck, also
 // while that deck plays: no question; the other deck plays on.
 TEST_F(PlayBrowser, EnterLoadsIntoTheSelectedDeckWithoutAQuestion)

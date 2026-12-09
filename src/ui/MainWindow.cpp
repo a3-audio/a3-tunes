@@ -143,6 +143,7 @@ public:
         addAndMakeVisible(problem);
         wire();
         layoutSwitch.show(store.get().playLayout); // the PLAY tab opens as it was left
+        outputLevels.setMix(store.get().phonesMix);
         showPage();
         if (session.decks().spatialProblem().isNotEmpty())
             showProblem("3D preview unavailable, the stems play as a plain sum: " + session.decks().spatialProblem(), true);
@@ -1404,6 +1405,7 @@ private:
         separation.onChange = [this] { refreshBar(); };
         separation.onFinished = [this](const SeparationSnapshot& job) { separationFinished(job); };
         library.onNewPlaylist = [this] { newPlaylist(); };
+        outputLevels.onMixChosen = [this](float mix) { store.update([mix](Settings& s) { s.phonesMix = mix; }); };
         layoutSwitch.onChange = [this](PlayLayout layout) {
             store.update([layout](Settings& s) { s.playLayout = layout; });
             showPage();

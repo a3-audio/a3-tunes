@@ -1533,12 +1533,15 @@ TEST(SettingsWindow, TheHeaderPotsFollowWhatPlays)
     auto& panel = *window.settingsPanel();
     panel.chooseBooth(true);
     EXPECT_TRUE(levels.pot(Mixer::Output::booth).isEnabled());
+    EXPECT_TRUE(levels.mixPot().isEnabled()) << "MIX with PHONES";
     panel.chooseOutput(OutputKind::speakers);
     EXPECT_FALSE(levels.pot(Mixer::Output::booth).isEnabled());
     EXPECT_FALSE(levels.pot(Mixer::Output::phones).isEnabled());
+    EXPECT_FALSE(levels.mixPot().isEnabled());
     EXPECT_TRUE(levels.pot(Mixer::Output::main).isEnabled());
     panel.chooseOutput(OutputKind::phones);
     EXPECT_TRUE(levels.pot(Mixer::Output::phones).isEnabled());
+    EXPECT_TRUE(levels.mixPot().isEnabled());
     EXPECT_TRUE(levels.pot(Mixer::Output::booth).isEnabled()) << "the Booth comes back with the phones";
 }
 

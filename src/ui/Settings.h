@@ -14,7 +14,8 @@
 // an older Tunes then refuses the file without writing over it (its version check), so neither
 // side loses anything. The output's "booth", "boothLayout" and "boothChannel" and the "audio" block came
 // later within version 4, as fields with defaults: an older Tunes of version 4 reads past them (and drops
-// them when it saves). The PLAY page's layout ("play": {"layout"}) came the same way.
+// them when it saves). The PLAY page's layout ("play": {"layout"}) and the phones' MIX ("phones": {"mix"})
+// came the same way.
 #pragma once
 
 #include "AudioBlock.h"
@@ -122,6 +123,8 @@ struct Settings
     int audioBlock = audioblock::defaultFrames;
     // The PLAY page's layout at start (PlayLayout.h): DECKS, SPLIT or BROWSE.
     PlayLayout playLayout = PlayLayout::decks;
+    // The phones' MIX at start ("phones": {"mix"}): 0 the cue, 1 Main (MASTER, the phones as they were).
+    float phonesMix = 1.0f;
 
     bool operator==(const Settings&) const;
     bool operator!=(const Settings& other) const { return !(*this == other); }

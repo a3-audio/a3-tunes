@@ -6,6 +6,7 @@
 #include "Palette.h"
 
 #include <algorithm>
+#include <vector>
 
 namespace
 {
@@ -14,10 +15,15 @@ constexpr float paddingShare = 0.06f;     // above and below the groups
 constexpr float potShare = 0.6f;          // the pot's side
 constexpr float captionShare = 0.28f;     // the caption's line under the pot and its meter
 constexpr float captionFontShare = 0.25f; // the caption's letters
-constexpr float captionWidthShare = 1.0f; // a group's width at least: "PHONES" fits
+constexpr float captionWidthShare = 0.85f; // a group's width at least: "PHONES" fits (the label squeezes a little)
 constexpr float meterGapShare = 0.06f;    // between a pot and its meter
 constexpr float meterWidthShare = 0.2f;
-constexpr float groupGapShare = 0.3f;  // between the groups, and before the first
+constexpr float groupGapShare = 0.2f;  // between the groups, and before the first
+// MIX: a smaller pot (it is set once in a while), close to PHONES (it is the phones'). With it the row
+// is no wider than the three groups were: the tabs at 1366x768 keep their words.
+constexpr float mixPotShare = 0.5f;
+constexpr float mixGapShare = 0.08f;
+constexpr float mixCaptionWidthShare = 0.5f; // "MIX" fits
 constexpr float endGapShare = 0.15f;   // after the last: PHONES does not touch the window's edge
 constexpr float peakLineShare = 0.04f; // the peak's line, of the meter's height
 constexpr float fallPerTick = 0.85f;   // the bars' fall, per timer tick
@@ -74,6 +80,17 @@ int groupWidth(int rowHeight)
 {
     return std::max(scaled(rowHeight, captionWidthShare), potAndMeterWidth(rowHeight));
 }
+
+// MIX beside PHONES: its pot and caption, no meter, a smaller gap before it (it belongs to PHONES).
+int mixColumnWidth(int rowHeight)
+{
+    return std::max(scaled(rowHeight, mixPotShare), scaled(rowHeight, mixCaptionWidthShare));
+}
+
+int mixWidth(int rowHeight)
+{
+    return scaled(rowHeight, mixGapShare) + mixColumnWidth(rowHeight);
+}
 } // namespace
 
 struct OutputLevels::Group
@@ -85,23 +102,38 @@ struct OutputLevels::Group
 
 OutputLevels::OutputLevels(Mixer& desk) : mixer(desk), knobLook(std::make_unique<desk::KnobLook>())
 {
-    for (auto output : order)
-    {
-        auto& group = groups[(size_t)output];
-        group = std::make_unique<Group>();
+    const auto makeGroup = [this](std::atomic<float>& value, const char* name, const char* tip) {
+        auto group = std::make_unique<Group>();
         group->pot.setLookAndFeel(knobLook.get());
         group->pot.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
-        desk::bindToDesk(group->pot, valueOf(mixer, output), nameOf(output));
-        group->pot.setTooltip(tipOf(output));
+        desk::bindToDesk(group->pot, value, name);
+        group->pot.setTooltip(tip);
         addAndMakeVisible(group->pot);
-        group->caption.setName(juce::String(nameOf(output)) + " caption");
-        group->caption.setText(nameOf(output), juce::dontSendNotification);
+        group->caption.setName(juce::String(name) + " caption");
+        group->caption.setText(name, juce::dontSendNotification);
         group->caption.setJustificationType(juce::Justification::centred);
         group->caption.setColour(juce::Label::textColourId, palette::textDim);
         group->caption.setMinimumHorizontalScale(0.7f);
         group->caption.setBorderSize({});
         addAndMakeVisible(group->caption);
-    }
+        return group;
+    };
+    for (auto output : order)
+        groups[(size_t)output] = makeGroup(valueOf(mixer, output), nameOf(output), tipOf(output));
+    mixGroup = makeGroup(mixer.phonesMix, "MIX", "CUE <-> MASTER");
+    auto& mix = mixGroup->pot;
+    mix.setDoubleClickReturnValue(true, 1.0); // MASTER: the phones as they were, whatever was saved
+    const auto write = mix.onValueChange;
+    const auto chosen = [this] {
+        if (onMixChosen)
+            onMixChosen((float)mixGroup->pot.getValue());
+    };
+    mix.onValueChange = [this, write, chosen] {
+        write();
+        if (!mixGroup->pot.isMouseButtonDown())
+            chosen(); // a click, a double click, a key: it stands at once
+    };
+    mix.onDragEnd = chosen;
     startTimerHz(meterHz);
 }
 
@@ -109,11 +141,13 @@ OutputLevels::~OutputLevels()
 {
     for (auto& group : groups)
         group->pot.setLookAndFeel(nullptr);
+    mixGroup->pot.setLookAndFeel(nullptr);
 }
 
 int OutputLevels::widthFor(int rowHeight)
 {
-    return outputCount * (groupWidth(rowHeight) + scaled(rowHeight, groupGapShare)) + scaled(rowHeight, endGapShare);
+    return outputCount * (groupWidth(rowHeight) + scaled(rowHeight, groupGapShare)) + mixWidth(rowHeight)
+           + scaled(rowHeight, endGapShare);
 }
 
 juce::Slider& OutputLevels::pot(Output output) { return groups[(size_t)output]->pot; }
@@ -122,11 +156,25 @@ juce::Rectangle<int> OutputLevels::meterArea(Output output) const { return group
 
 void OutputLevels::setAvailable(Output output, bool plays)
 {
-    auto& group = *groups[(size_t)output];
-    group.pot.setEnabled(plays);
-    group.caption.setEnabled(plays);
-    group.caption.setColour(juce::Label::textColourId, plays ? palette::textDim : palette::textDim.withMultipliedAlpha(0.5f));
+    std::vector<Group*> touched{groups[(size_t)output].get()};
+    if (output == Output::phones)
+        touched.push_back(mixGroup.get()); // MIX is the phones'
+    for (auto* group : touched)
+    {
+        group->pot.setEnabled(plays);
+        group->caption.setEnabled(plays);
+        group->caption.setColour(juce::Label::textColourId, plays ? palette::textDim : palette::textDim.withMultipliedAlpha(0.5f));
+    }
     repaint();
+}
+
+juce::Slider& OutputLevels::mixPot() { return mixGroup->pot; }
+const juce::Label& OutputLevels::mixCaption() const { return mixGroup->caption; }
+
+void OutputLevels::setMix(float value)
+{
+    mixer.phonesMix.store(value);
+    mixGroup->pot.setValue(value, juce::dontSendNotification);
 }
 
 void OutputLevels::showLevels(const Levels& next)
@@ -197,4 +245,10 @@ void OutputLevels::resized()
         group.caption.setFont(juce::FontOptions((float)height * captionFontShare));
         group.caption.setBounds(column.removeFromTop(scaled(height, captionShare)));
     }
+    area.removeFromLeft(scaled(height, mixGapShare));
+    auto column = area.removeFromLeft(mixColumnWidth(height));
+    const auto mixSide = scaled(height, mixPotShare);
+    mixGroup->pot.setBounds(column.removeFromTop(potSide).withSizeKeepingCentre(mixSide, mixSide));
+    mixGroup->caption.setFont(juce::FontOptions((float)height * captionFontShare));
+    mixGroup->caption.setBounds(column.removeFromTop(scaled(height, captionShare)));
 }

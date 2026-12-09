@@ -241,6 +241,16 @@ PlayLayout readPlayLayout(const juce::var& play)
     return playlayout::fromWord(layout.toString()).value_or(PlayLayout::decks);
 }
 
+// MIX when it is a number from 0 to 1; anything else (a hand edit, a newer Tunes') is MASTER.
+float readPhonesMix(const juce::var& phones)
+{
+    const auto& mix = phones["mix"];
+    if (!mix.isDouble() && !mix.isInt() && !mix.isInt64())
+        return 1.0f;
+    const auto value = (double)mix;
+    return value >= 0.0 && value <= 1.0 ? (float)value : 1.0f;
+}
+
 LoadedSettings unreadable(const juce::File& file, const juce::String& why)
 {
     LoadedSettings loaded;
@@ -297,6 +307,7 @@ std::optional<Settings> settingsFrom(const juce::var& root, juce::String& why)
     readOutput(root["output"], settings);
     settings.audioBlock = readBlock(root["audio"]);
     settings.playLayout = readPlayLayout(root["play"]);
+    settings.phonesMix = readPhonesMix(root["phones"]);
     return settings;
 }
 
@@ -323,6 +334,9 @@ juce::String jsonOf(const Settings& settings)
     auto play = std::make_unique<juce::DynamicObject>();
     play->setProperty("layout", playlayout::word(settings.playLayout));
     root->setProperty("play", play.release());
+    auto phones = std::make_unique<juce::DynamicObject>();
+    phones->setProperty("mix", settings.phonesMix);
+    root->setProperty("phones", phones.release());
     return juce::JSON::toString(juce::var(root.release())) + "\n";
 }
 } // namespace
@@ -336,7 +350,8 @@ bool Settings::operator==(const Settings& other) const
            && checkedCostHint.gpuSecondsPerAudioSecondPerRun == other.checkedCostHint.gpuSecondsPerAudioSecondPerRun
            && checkedCostHint.measured == other.checkedCostHint.measured
            && separationNoticeSeen == other.separationNoticeSeen && output == other.output
-           && audioBlock == other.audioBlock && playLayout == other.playLayout;
+           && audioBlock == other.audioBlock && playLayout == other.playLayout
+           && phonesMix == other.phonesMix;
 }
 
 juce::File settingsFolderIn(const juce::File& home)

@@ -109,6 +109,43 @@ TEST(OutputLevels, ThreeGroupsFitTheTabRow)
     EXPECT_GT(OutputLevels::widthFor(64), OutputLevels::widthFor(44));
 }
 
+// MIX right of PHONES: the phones between the cue and the Main mix (Mixer::phonesMix), MASTER at its top
+// where it starts; greyed with PHONES; a chosen value is reported once it stands (the window saves it).
+TEST(OutputLevels, MixStandsRightOfPhonesAndBlendsCueAndMaster)
+{
+    Mixer mixer;
+    OutputLevels levels(mixer);
+    levels.setSize(OutputLevels::widthFor(54), 54);
+    auto& mix = levels.mixPot();
+    EXPECT_EQ(levels.mixCaption().getText(), "MIX");
+    EXPECT_EQ(mix.getTooltip(), "CUE <-> MASTER");
+    EXPECT_FLOAT_EQ((float)mix.getValue(), 1.0f);
+    EXPECT_DOUBLE_EQ(mix.getDoubleClickReturnValue(), 1.0) << "MASTER: the phones as they were";
+    EXPECT_GT(mix.getX(), levels.meterArea(Output::phones).getRight()) << "right of PHONES";
+    EXPECT_TRUE(levels.getLocalBounds().contains(mix.getBounds()));
+    EXPECT_TRUE(levels.getLocalBounds().contains(levels.mixCaption().getBounds()));
+
+    std::vector<float> chosen;
+    levels.onMixChosen = [&](float value) { chosen.push_back(value); };
+    mix.setValue(0.25, juce::sendNotificationSync);
+    EXPECT_FLOAT_EQ(mixer.phonesMix.load(), 0.25f);
+    ASSERT_EQ(chosen.size(), 1u);
+    EXPECT_FLOAT_EQ(chosen[0], 0.25f);
+
+    levels.setMix(0.6f);
+    EXPECT_FLOAT_EQ(mixer.phonesMix.load(), 0.6f) << "a saved value at start";
+    EXPECT_FLOAT_EQ((float)mix.getValue(), 0.6f);
+    EXPECT_EQ(chosen.size(), 1u) << "and not reported back";
+    EXPECT_DOUBLE_EQ(mix.getDoubleClickReturnValue(), 1.0);
+
+    levels.setAvailable(Output::phones, false);
+    EXPECT_FALSE(mix.isEnabled()) << "MIX with PHONES";
+    EXPECT_FALSE(levels.mixCaption().isEnabled());
+    levels.setAvailable(Output::booth, false);
+    levels.setAvailable(Output::phones, true);
+    EXPECT_TRUE(mix.isEnabled());
+}
+
 // The meters show what plays: a lit main meter, a dark booth meter (an empty well in the panel colour).
 TEST(OutputLevels, MetersPaintWhatPlays)
 {

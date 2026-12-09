@@ -79,13 +79,18 @@ void Mixer::prepare(double sampleRate, int maxBlock)
     boothStripRan.fill(false);
     moving.setSize(2, blockSize);
     steady.setSize(2, blockSize);
+    movingPre.setSize(2, blockSize);
+    steadyPre.setSize(2, blockSize);
     sum.setSize(2, blockSize);
+    cue.setSize(2, blockSize);
     boothSum.setSize(2, blockSize);
     loudest.setSize(1, blockSize);
     strip16.setSize(bformatChannels, blockSize);
-    gains.setSize(3, blockSize);
-    for (auto* stage : {&mainGain, &boothGain, &phonesGain})
+    gains.setSize(5, blockSize);
+    for (auto* stage : {&mainGain, &boothGain, &phonesGain, &mixWeight, &cueWeight})
         stage->reset(sampleRate, stageRampSeconds);
+    mixWeight.setCurrentAndTargetValue((float)a3::laws::mixWeight(phonesMix.load()));
+    cueWeight.setCurrentAndTargetValue((float)a3::laws::cueWeight(phonesMix.load()));
     mainGain.setCurrentAndTargetValue((float)a3::laws::stageGain(main.load()));
     boothGain.setCurrentAndTargetValue((float)a3::laws::stageGain(booth.load()));
     phonesGain.setCurrentAndTargetValue((float)a3::laws::stageGain(phones.load()));
@@ -97,7 +102,7 @@ void Mixer::prepare(double sampleRate, int maxBlock)
 // steady is the whole signal. Its own controls follow the channel's each block; its output is added
 // into `into`'s two channels.
 void Mixer::runStrip(a3::ChannelStrip& strip, int deck, const float* const* pair, juce::AudioBuffer<float>& into,
-                     int numSamples)
+                     int numSamples, juce::AudioBuffer<float>* cueInto)
 {
     const auto& from = controls[(size_t)deck];
     auto& to = strip.controls();
@@ -105,17 +110,48 @@ void Mixer::runStrip(a3::ChannelStrip& strip, int deck, const float* const* pair
                                   {&to.eqMid, &from.eqMid}, {&to.eqLow, &from.eqLow}, {&to.filterOn, &from.filterOn}})
         target->store(source->load(std::memory_order_relaxed), std::memory_order_relaxed);
     to.threeD.store(0.0f, std::memory_order_relaxed);
-    strip.process(pair, moving.getArrayOfWritePointers(), steady.getArrayOfWritePointers(), numSamples);
+    a3::StripBuffers out{{moving.getWritePointer(0), moving.getWritePointer(1)},
+                         {steady.getWritePointer(0), steady.getWritePointer(1)}};
+    if (cueInto != nullptr)
+        for (int side = 0; side < 2; ++side)
+        {
+            out.movingPreVolume[side] = movingPre.getWritePointer(side);
+            out.steadyPreVolume[side] = steadyPre.getWritePointer(side);
+        }
+    strip.process(pair, out, numSamples);
     for (int side = 0; side < 2; ++side)
     {
         addInto(into.getWritePointer(side), moving.getReadPointer(side), numSamples);
         addInto(into.getWritePointer(side), steady.getReadPointer(side), numSamples);
+        if (cueInto == nullptr)
+            continue;
+        addInto(cueInto->getWritePointer(side), movingPre.getReadPointer(side), numSamples);
+        addInto(cueInto->getWritePointer(side), steadyPre.getReadPointer(side), numSamples);
     }
 }
 
 void Mixer::runStereoStrip(int deck, const float* const* pair, int numSamples)
 {
     runStrip(stereoStrips[(size_t)deck], deck, pair, sum, numSamples);
+}
+
+// MIX on the phones' pair (Main after MAIN, in place): Main at its weight plus the cue at its, Core's
+// law, each gliding 10 ms. Standing at MASTER (weights exactly 1 and 0) the pair is left untouched.
+void Mixer::blendCue(float* const* phonesOut, int numSamples)
+{
+    const auto mix = phonesMix.load(std::memory_order_relaxed);
+    float* mixCurve = gains.getWritePointer(3);
+    float* cueCurve = gains.getWritePointer(4);
+    stage(mixWeight, (float)a3::laws::mixWeight(mix), mixCurve, numSamples);
+    stage(cueWeight, (float)a3::laws::cueWeight(mix), cueCurve, numSamples);
+    if (!mixWeight.isSmoothing() && !cueWeight.isSmoothing() && mixWeight.getTargetValue() == 1.0f
+        && cueWeight.getTargetValue() == 0.0f)
+        return;
+    for (int side = 0; side < 2; ++side)
+    {
+        juce::FloatVectorOperations::multiply(phonesOut[side], mixCurve, numSamples);
+        juce::FloatVectorOperations::addWithMultiply(phonesOut[side], cue.getReadPointer(side), cueCurve, numSamples);
+    }
 }
 
 // Each deck's B-format through its channel's DeckStrip, summed into bus (16 channels, written). A strip
@@ -144,8 +180,9 @@ void Mixer::sumDeckStrips(const std::array<const float* const*, channels>& bform
 void Mixer::mixMainPairs(const std::array<const float* const*, channels>& pairs, float* const* mainOut, int numSamples)
 {
     sum.clear(0, numSamples);
+    cue.clear(0, numSamples);
     for (int d = 0; d < channels; ++d)
-        runStereoStrip(d, pairs[(size_t)d], numSamples);
+        runStrip(stereoStrips[(size_t)d], d, pairs[(size_t)d], sum, numSamples, &cue); // the phones: their cue too
 
     float* mainCurve = gains.getWritePointer(0);
     float* boothCurve = gains.getWritePointer(1);
@@ -156,7 +193,8 @@ void Mixer::mixMainPairs(const std::array<const float* const*, channels>& pairs,
     for (int side = 0; side < 2; ++side)
         juce::FloatVectorOperations::multiply(mainOut[side], sum.getReadPointer(side), mainCurve, numSamples);
     meter(Output::main).push(mainOut, numSamples);
-    // PHONES after MAIN, in place: at its top (exactly 1) the pair is Main bit for bit.
+    blendCue(mainOut, numSamples);
+    // PHONES after MAIN and MIX, in place: at its top (exactly 1) the pair is that bit for bit.
     for (int side = 0; side < 2; ++side)
         juce::FloatVectorOperations::multiply(mainOut[side], phonesCurve, numSamples);
     meter(Output::phones).push(mainOut, numSamples);

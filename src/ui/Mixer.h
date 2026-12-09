@@ -70,6 +70,10 @@ public:
     float stemGain(int deck, int stem) const;
 
     std::atomic<float> main{1.0f}, booth{1.0f}, phones{1.0f}; // 0..1, Core's stage law
+    // MIX (the header's pot right of PHONES): the phones between the cue (0) and the Main mix (1) by
+    // Core's law (a3::laws::cueWeight / mixWeight), before PHONES. Tunes has no cue keys: the cue is
+    // both decks before VOLUME. At 1, where it starts, the phones are Main at PHONES, as they were.
+    std::atomic<float> phonesMix{1.0f};
 
     enum class Output
     {
@@ -120,7 +124,9 @@ public:
 
 private:
     void runStereoStrip(int deck, const float* const* pair, int numSamples);
-    void runStrip(a3::ChannelStrip&, int deck, const float* const* pair, juce::AudioBuffer<float>& into, int numSamples);
+    void runStrip(a3::ChannelStrip&, int deck, const float* const* pair, juce::AudioBuffer<float>& into, int numSamples,
+                  juce::AudioBuffer<float>* cueInto = nullptr);
+    void blendCue(float* const* phonesOut, int numSamples);
     void sumDeckStrips(const std::array<const float* const*, channels>& bformat, float* const* bus, int numSamples);
     void mixMainPairs(const std::array<const float* const*, channels>& pairs, float* const* mainOut, int numSamples);
     a3::Meters& meter(Output output) { return outputMeters[(size_t)output]; }
@@ -136,8 +142,8 @@ private:
     std::array<bool, channels> boothStripRan{};
     std::array<a3::DeckStrip, channels> deckStrips;
     std::array<bool, channels> deckStripRan{};
-    juce::LinearSmoothedValue<float> mainGain, boothGain, phonesGain;
-    juce::AudioBuffer<float> moving, steady, sum, boothSum, strip16, gains, loudest;
+    juce::LinearSmoothedValue<float> mainGain, boothGain, phonesGain, mixWeight, cueWeight;
+    juce::AudioBuffer<float> moving, steady, movingPre, steadyPre, sum, cue, boothSum, strip16, gains, loudest;
     std::array<a3::Meters, 3> outputMeters; // by Output
     int blockSize = 0;
 };

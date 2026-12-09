@@ -379,6 +379,48 @@ TEST_F(MixerTest, PhonesIsTheHeadphonePairsLevelAfterMain)
     }
 }
 
+// MIX (the header's pot right of PHONES) blends the phones between the cue (0) and the Main mix (1) by
+// Core's law (a3::laws::cueWeight / mixWeight). Tunes has no cue keys: the cue is both decks before
+// VOLUME. At 1, where it starts, the phones are Main at PHONES bit for bit, as they were.
+TEST_F(MixerTest, MixBlendsThePhonesBetweenTheCueAndMainByCoresLaw)
+{
+    EXPECT_EQ(mixer.phonesMix.load(), 1.0f) << "the phones as they were: Main";
+    const auto a = noise(2, 30), b = noise(2, 31);
+    Mixer plain;
+    plain.prepare(rate, block);
+    const auto asBefore = mixPairs(plain, a, b);
+    mixer.phonesMix.store(1.0f);
+    const auto atOne = mixPairs(mixer, a, b);
+    for (int side = 0; side < 2; ++side)
+        EXPECT_EQ(atOne.main[(size_t)side], asBefore.main[(size_t)side]);
+
+    // VOLUME down on both decks: Main is silent, the cue (before VOLUME) is not.
+    const auto cueOnly = [&](float mix) {
+        Mixer m;
+        m.prepare(rate, block);
+        m.channel(0).volume.store(0.0f);
+        m.channel(1).volume.store(0.0f);
+        m.phonesMix.store(mix);
+        return mixPairs(m, a, b);
+    };
+    Mixer reference; // the cue at full: the same decks with VOLUME at unity
+    reference.prepare(rate, block);
+    const auto full = mixPairs(reference, a, b);
+    const auto atZero = cueOnly(0.0f), half = cueOnly(0.5f), master = cueOnly(1.0f);
+    const auto settled = block * 8; // after the 10 ms glides
+    for (int side = 0; side < 2; ++side)
+    {
+        const auto ref = energy(full.main[(size_t)side], settled);
+        EXPECT_NEAR(10.0 * std::log10(energy(atZero.main[(size_t)side], settled) / ref),
+                    20.0 * std::log10(a3::laws::cueWeight(0.0)), 0.05) << "0: the cue alone, at full";
+        EXPECT_NEAR(10.0 * std::log10(energy(half.main[(size_t)side], settled) / ref),
+                    20.0 * std::log10(a3::laws::cueWeight(0.5)), 0.05) << "0.5: Core's equal-power point";
+        for (int i = settled; i < frames; ++i)
+            ASSERT_EQ(master.main[(size_t)side][(size_t)i], 0.0f) << "1: Main alone, and Main is silent";
+        EXPECT_EQ(atZero.booth[(size_t)side], master.booth[(size_t)side]) << "the Booth hears none of it";
+    }
+}
+
 // Each header meter reads its own path's output: MAIN after MAIN (before PHONES), PHONES the pair the
 // phones get, BOOTH the Booth pair; peak since the last take, RMS now (a3::Meters).
 TEST_F(MixerTest, OutputMetersReadTheirOwnPath)
