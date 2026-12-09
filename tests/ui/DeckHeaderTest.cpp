@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/DeckHeader.h"
 #include "ui/DualView.h"
+#include "ui/Palette.h"
+
+#include <cmath>
 
 #include <gtest/gtest.h>
 
@@ -116,4 +119,45 @@ TEST(DeckHeader, StackingIsOffByDefaultSoTheEditPageKeepsItsHeaders)
     EXPECT_NE(header.timeLabel().getBounds(), before);
     header.setStacked(false);
     EXPECT_EQ(header.timeLabel().getBounds(), before);
+}
+
+namespace
+{
+int pixelsNearColour(const juce::Image& image, juce::Rectangle<int> area, juce::Colour colour)
+{
+    const juce::Image::BitmapData pixels(image, juce::Image::BitmapData::readOnly);
+    area = area.getIntersection(image.getBounds());
+    int count = 0;
+    for (int y = area.getY(); y < area.getBottom(); ++y)
+        for (int x = area.getX(); x < area.getRight(); ++x)
+        {
+            const auto c = pixels.getPixelColour(x, y);
+            if (std::abs(c.getRed() - colour.getRed()) + std::abs(c.getGreen() - colour.getGreen())
+                    + std::abs(c.getBlue() - colour.getBlue()) < 40)
+                ++count;
+        }
+    return count;
+}
+} // namespace
+
+// Each deck wears its own colour everywhere (A orange, B near-white): the header's letter too, whether
+// the deck is selected or not; the outline marks the selection.
+TEST(DeckHeader, TheLetterIsInItsDecksColour)
+{
+    EXPECT_EQ(palette::deckA, palette::selected) << "A is orange, as its badge and its outline";
+    for (const auto selected : {false, true})
+    {
+        DeckHeader a("A"), b("B");
+        for (auto* header : {&a, &b})
+        {
+            header->setSize(600, 40);
+            header->setSelected(selected);
+        }
+        const auto letter = juce::Rectangle<int>(0, 0, 48, 40).reduced(6);
+        const auto imageA = a.createComponentSnapshot(a.getLocalBounds(), false, 1.0f);
+        const auto imageB = b.createComponentSnapshot(b.getLocalBounds(), false, 1.0f);
+        EXPECT_GT(pixelsNearColour(imageA, letter, palette::deckA), 0) << "A, selected " << selected;
+        EXPECT_GT(pixelsNearColour(imageB, letter, palette::deckB), 0) << "B, selected " << selected;
+        EXPECT_EQ(pixelsNearColour(imageB, letter, palette::deckA), 0) << "B is not orange, selected " << selected;
+    }
 }

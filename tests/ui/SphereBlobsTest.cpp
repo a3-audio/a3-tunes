@@ -100,10 +100,13 @@ TEST_F(Stage, ThePairShowsTheWidthAsALineThroughTheBlob)
     EXPECT_GT(wide, narrow) << "a wide pair draws its two ends and the line between them";
 }
 
+// Deck B's blobs: deck A's ring is the selection's orange since 2026-12-09, so on one shared sphere an A
+// blob's ring and the selection ring are alike. PLAY has a sphere a deck now, where blobs carry no ring
+// (OnADecksOwnSphereOnlyTheSelectedBlobIsRinged).
 TEST_F(Stage, TheSelectedStemIsRingedInTheSelectionColour)
 {
-    blobs.setBlobs({blob(0, 0, -90.0f, 0.0f), blob(0, 1, 90.0f, 0.0f)});
-    blobs.setSelected(0, 1);
+    blobs.setBlobs({blob(1, 0, -90.0f, 0.0f), blob(1, 1, 90.0f, 0.0f)});
+    blobs.setSelected(1, 1);
     EXPECT_EQ(blobs.selectedBlob(), 1);
     const auto image = picture();
     const auto at = blobs.blobPoint(1);
@@ -154,4 +157,28 @@ TEST(SphereBlobs, ADecksOwnSphereWearsItsColourAndLetter)
     const auto rim = juce::Rectangle<int>(7, 7).withCentre({(int)area.getRight() - 1, (int)area.getCentreY()});
     EXPECT_GT(Stage::near(image, rim, SphereBlobs::deckColour(1)), 0) << "B's colour round the sphere";
     EXPECT_EQ(Stage::near(image, rim, SphereBlobs::deckColour(0)), 0);
+}
+
+// On a deck's own sphere the rim says whose blobs they are: the blobs carry no deck ring, so the
+// selection's orange ring is the only one (deck A is orange too).
+TEST(SphereBlobs, OnADecksOwnSphereOnlyTheSelectedBlobIsRinged)
+{
+    EditorStyle style = editorStyleFromPalette();
+    SphereView sphere{style};
+    SphereBlobs blobs{sphere, 0};
+    juce::Component parent;
+    sphere.setTabsShown(false);
+    parent.setSize(400, 400);
+    parent.addAndMakeVisible(sphere);
+    parent.addAndMakeVisible(blobs);
+    sphere.setBounds(parent.getLocalBounds());
+    blobs.setBounds(parent.getLocalBounds());
+    blobs.setBlobs({{0, 2, {-90.0f, 50.0f, 0.0f}}, {0, 1, {90.0f, 50.0f, 0.0f}}}); // inside, away from the orange rim
+    blobs.setSelected(0, 1);
+    const auto image = parent.createComponentSnapshot(parent.getLocalBounds(), false, 1.0f);
+    const auto side = (int)(blobs.ringRadius() * 3.0f);
+    const auto at = blobs.blobPoint(1), other = blobs.blobPoint(0);
+    EXPECT_GT(Stage::near(image, juce::Rectangle<int>(side, side).withCentre({(int)at.x, (int)at.y}), palette::selected), 0);
+    EXPECT_EQ(Stage::near(image, juce::Rectangle<int>(side, side).withCentre({(int)other.x, (int)other.y}), palette::selected), 0)
+        << "no orange ring round a blob that is not selected";
 }

@@ -24,9 +24,10 @@ inline const juce::Colour rec{0xffe0566b};
 inline const juce::Colour recIdle{0xff3a1c26};
 inline const juce::Colour recIdleText{0xffffd0d6};
 
-// The two decks, in the dual view's sphere (a ring round each stem blob) and its legend: A blue as the
-// mockup's deck badge, B near white, apart from the four stem colours.
-inline const juce::Colour deckA{0xff4d9bff};
+// The two decks wherever a deck is named (the headers' letters, the library's badges, each deck's
+// sphere rim and legend): A orange, the selection's own orange (decided 2026-12-09: one colour for A
+// everywhere), B near white.
+inline const juce::Colour deckA = selected;
 inline const juce::Colour deckB{0xffe6e6ea};
 
 // StemDeck's stem colours, repeated for files with more than four stems.

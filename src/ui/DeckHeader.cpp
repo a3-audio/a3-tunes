@@ -116,7 +116,7 @@ void DeckHeader::paint(juce::Graphics& g)
         g.setColour(palette::selected);
         g.drawRect(bounds, std::max(1.0f, height * outlineShare));
     }
-    g.setColour(isSelected ? palette::selected : palette::textDim);
+    g.setColour(letter == "A" ? palette::deckA : palette::deckB); // the deck's colour; the outline marks the selection
     g.setFont(juce::FontOptions().withHeight(height * textShare * 1.3f));
     g.drawText(letter, bounds.withWidth(height * letterWidthShare), juce::Justification::centred);
 }

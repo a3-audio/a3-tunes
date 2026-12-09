@@ -11,7 +11,7 @@ class SphereView;
 // Laid over a SphereView in the dual view (one a deck): what the sphere cannot say about its blobs.
 // The sphere draws the dots (their stem colour, depth ordering); this draws on top of them, in the
 // sphere's own geometry (SphereView::pointOf), a ring in the deck's colour round each (A and B
-// apart), the stem's stereo pair as a line with its two ends (the panning), a ring in the selection
+// apart; only on a sphere both decks share, a deck's own sphere has its rim instead), the stem's stereo pair as a line with its two ends (the panning), a ring in the selection
 // colour round the stem the editor and the shot keys act on, and a legend of the two decks. It takes
 // no mouse: the sphere under it keeps it.
 class SphereBlobs : public juce::Component

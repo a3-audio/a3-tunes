@@ -103,6 +103,8 @@ void SphereBlobs::paint(juce::Graphics& g)
             g.fillEllipse(juce::Rectangle<float>(2.0f * end, 2.0f * end).withCentre(side));
         g.fillEllipse(juce::Rectangle<float>(2.0f * dot, 2.0f * dot).withCentre(at));
 
+        if (ownDeck >= 0)
+            continue; // a deck's own sphere: its rim says whose blobs they are, the selection ring stays the only orange one
         const auto ring = dot * deckRingShare;
         g.setColour(deckColour(blob.deck));
         g.drawEllipse(juce::Rectangle<float>(2.0f * ring, 2.0f * ring).withCentre(at), strokeOf(dot));

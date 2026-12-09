@@ -599,7 +599,7 @@ void LibraryList::paintBadge(juce::Graphics& g, juce::Rectangle<int> slot, const
     {
         const auto letter = badge.substring(i, i + 1);
         const auto box = area.removeFromLeft(each).reduced(letters > 1 ? 1.0f : 0.0f, 0.0f);
-        g.setColour(letter == "A" ? palette::selected : palette::deckB);
+        g.setColour(letter == "A" ? palette::deckA : palette::deckB);
         g.fillRoundedRectangle(box, box.getHeight() * badgeCornerShare);
         g.setColour(palette::background);
         g.setFont(juce::FontOptions(box.getHeight() * badgeTextShare, juce::Font::bold));
