@@ -1205,13 +1205,11 @@ TEST(SettingsWindow, TheLayoutKeysKeepTheRowsAtAnyWindowSize)
 
 namespace
 {
-// The block is PLAYBACK's (the settings' categories): its pictures are that category's whole content.
 void writeOutputPicture(SettingsPanel& panel, const juce::File& out)
 {
-    const auto block = out.getFileName().startsWith("block");
-    panel.showCategory(block ? SettingsPanel::Category::playback : SettingsPanel::Category::output);
+    panel.showCategory(SettingsPanel::Category::output);
     panel.setSize(panel.getWidth(), panel.naturalHeight());
-    const auto image = panel.createComponentSnapshot(block ? panel.getLocalBounds() : panel.outputArea(), true, 1.0f);
+    const auto image = panel.createComponentSnapshot(panel.outputArea(), true, 1.0f);
     out.deleteFile();
     juce::FileOutputStream stream(out);
     ASSERT_TRUE(stream.openedOk());
@@ -1750,7 +1748,9 @@ TEST(SettingsWindow, TheSettingsAreInFourCategories)
                     EXPECT_FALSE(a->getBounds().intersects(b->getBounds())) << a->getName() << "/" << b->getName();
     }
     EXPECT_NE(heights[0], heights[2]) << "LIBRARY is shorter than SEPARATION";
-    EXPECT_TRUE(shownText(panel).contains("Block")) << "the block is PLAYBACK's";
+    EXPECT_FALSE(shownText(panel).contains("Block")) << "the block is not PLAYBACK's";
+    panel.showCategory(Category::output);
+    EXPECT_TRUE(shownText(panel).contains("Block")) << "the block is OUTPUT's (the device's), the maintainer 2026-12-09";
 }
 
 // Every control of the panel is in one category and only one (the category keys in all), so nothing

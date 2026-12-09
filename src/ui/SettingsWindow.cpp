@@ -1076,7 +1076,7 @@ juce::String SettingsPanel::outputStatus() const
 juce::Rectangle<int> SettingsPanel::outputArea() const
 {
     const auto margin = juce::roundToInt((float)rowHeight() * marginPerRow);
-    return outputHeading.getBounds().getUnion(outputStatusLabel.getBounds()).expanded(margin, margin / 2)
+    return outputHeading.getBounds().getUnion(blockStatusLabel.getBounds()).expanded(margin, margin / 2)
         .getIntersection(getLocalBounds());
 }
 
@@ -1299,11 +1299,6 @@ std::vector<SettingsPanel::Line> SettingsPanel::linesOf(Category category)
         all.push_back(one(previewOnToggle));
         const auto modeButtons = buttonsIn({&fullButton, &deckButton});
         all.push_back(captioned(modeCaption, [modeButtons](juce::Rectangle<int> r) { modeButtons(r.removeFromLeft(r.getWidth() / 2)); }));
-        all.push_back(gap(row / 2));
-        all.push_back(captioned(blockCaption, [this, fieldInset](juce::Rectangle<int> r) {
-            blockBox.setBounds(r.removeFromLeft(r.getWidth() * 2 / 3).reduced(0, fieldInset));
-        }));
-        all.push_back(rows(blockStatusLabel, blockStatusRows));
     }
 
     if (category == Category::output)
@@ -1321,6 +1316,10 @@ std::vector<SettingsPanel::Line> SettingsPanel::linesOf(Category category)
             boothChannelBox.setBounds(r.removeFromLeft(r.getWidth() * 2 / 3).reduced(0, fieldInset));
         }));
         all.push_back(rows(outputStatusLabel, outputStatusRows));
+        all.push_back(captioned(blockCaption, [this, fieldInset](juce::Rectangle<int> r) {
+            blockBox.setBounds(r.removeFromLeft(r.getWidth() * 2 / 3).reduced(0, fieldInset));
+        }));
+        all.push_back(rows(blockStatusLabel, blockStatusRows));
     }
     return all;
 }

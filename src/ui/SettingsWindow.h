@@ -36,7 +36,7 @@ struct TokenPlace
 //               with its licences; the cost estimate from the cost model; and, while prepare's old
 //               path (--separator-tool) exists, the Modal token for it.
 //   PLAYBACK    PREVIEW: 3D on at start, FULL | DECK at start (the transport keys stay; these are
-//               defaults); and the Block (below, under OUTPUT's description).
+//               defaults).
 //   OUTPUT      where the preview is heard: Phones (binaural) | Speakers, and the speaker layout
 //               (a3-core's and Tunes' own, SpeakerLayouts.h). A choice is played at once
 //               (SpeakerOutput) and saved only when it plays; one that cannot be played is said in
@@ -188,7 +188,7 @@ public:
     juce::String chosenPort(int row) const; // empty: not linked
     bool portsSelectable() const;
     std::vector<juce::ComboBox*> portBoxes() const;
-    // The OUTPUT category, heading to its status lines (for its pictures).
+    // The OUTPUT category, heading to the block's line (for its pictures).
     juce::Rectangle<int> outputArea() const;
     // The height the content needs at the panel's width (rows, not the window, decide it).
     int naturalHeight();
