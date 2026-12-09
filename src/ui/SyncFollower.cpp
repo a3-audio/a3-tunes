@@ -1,0 +1,78 @@
+// SPDX-FileCopyrightText: 2026 Raphael Eismann
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "SyncFollower.h"
+
+#include <FollowLeader.h>
+
+namespace syncfollow
+{
+juce::String whyNot(const Deck& self, const Deck& other)
+{
+    if (!self.grid.isValid())
+        return "SYNC needs a beat grid: this deck's track has none";
+    if (!other.grid.isValid())
+        return "SYNC needs a beat grid on both decks: the other deck's track has none";
+    return {};
+}
+} // namespace syncfollow
+
+bool SyncFollower::engage(int deck, const syncfollow::Deck& self, const syncfollow::Deck& other)
+{
+    if (syncfollow::whyNot(self, other).isNotEmpty())
+        return false;
+    on[(size_t)deck] = true;
+    multiples[(size_t)deck] = 0.0;
+    since[(size_t)deck] = ++presses;
+    return true;
+}
+
+void SyncFollower::release(int deck)
+{
+    on[(size_t)deck] = false;
+    multiples[(size_t)deck] = 0.0;
+}
+
+void SyncFollower::trackChanged(int deck)
+{
+    // Its own multiple, and that of the deck following it: both are against this track's tempo.
+    multiples[(size_t)deck] = 0.0;
+    multiples[(size_t)(1 - deck)] = 0.0;
+}
+
+std::optional<int> SyncFollower::leaderOf(int deck) const
+{
+    const auto other = 1 - deck;
+    if (!on[(size_t)deck])
+        return std::nullopt;
+    if (on[(size_t)other] && since[(size_t)other] > since[(size_t)deck])
+        return std::nullopt; // the other was synced later: it follows this one, this one holds
+    return other;
+}
+
+syncfollow::Action SyncFollower::step(int deck, const syncfollow::Deck& self, const syncfollow::Deck& leader)
+{
+    syncfollow::Action action;
+    if (!on[(size_t)deck] || syncfollow::whyNot(self, leader).isNotEmpty())
+        return action;
+
+    FollowInput in;
+    in.leaderBpm = leader.grid.bpm * leader.speed;
+    in.leaderBeatPhase = leader.grid.beatsAt(leader.position);
+    in.leaderPlaying = leader.playing;
+    in.followerGridBpm = self.grid.bpm;
+    in.followerBeatPhase = self.grid.beatsAt(self.position);
+    in.followerSpeed = self.speed;
+    in.followerEffectiveRate = self.effectiveRate;
+    in.followerPlaying = self.playing;
+    in.anyScratching = self.scratching || leader.scratching;
+    in.multiple = multiples[(size_t)deck];
+    in.alignBars = false; // beat and tempo only (decided 2026-12-09)
+
+    const auto out = followLeader(in);
+    multiples[(size_t)deck] = out.multiple;
+    action.speed = out.tempo;
+    if (out.jumpBeats)
+        action.jumpSeconds = *out.jumpBeats * self.grid.beatLength();
+    action.nudge = out.nudge;
+    return action;
+}

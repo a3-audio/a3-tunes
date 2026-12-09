@@ -30,7 +30,8 @@ struct Spec
     double seconds = 2.0;
     bool waveform = true;
     int columnsPerSecond = 50;
-    bool grid = true; // 120 BPM, first beat at 0.5 s
+    bool grid = true; // at `bpm`, first beat at 0.5 s
+    double bpm = 120.0;
     std::vector<a3t::Event> events;
     std::vector<a3t::Cue> cues;
     juce::String title = "Tiny";
@@ -90,7 +91,7 @@ inline juce::File write(const juce::File& dir, const juce::String& name, const S
     if (spec.grid)
     {
         a3t::Grid grid;
-        grid.bpm = 120.0;
+        grid.bpm = spec.bpm;
         grid.firstBeat = 0.5;
         request.data.analysis.grid = grid;
     }

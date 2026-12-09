@@ -15,6 +15,8 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
+
 // The decks' tempo rows in the window (plan tunes-tempo-sync-master): where they stand, what they do to
 // their deck's player, and what settings.json keeps of them.
 namespace
@@ -26,7 +28,7 @@ struct TempoFlow : ::testing::Test
     tiny::TempDir temp;
     juce::File music = temp.dir.getChildFile("music");
     juce::File config = temp.dir.getChildFile("config");
-    juce::File four, two, gridless;
+    juce::File four, two, fast, gridless;
     std::unique_ptr<MainWindow> window;
 
     TempoFlow()
@@ -41,6 +43,18 @@ struct TempoFlow : ::testing::Test
         b.stems = 2;
         b.seconds = 6.0;
         two = tiny::write(music, "two", b);
+        tiny::Spec c;
+        c.title = "Fast";
+        c.stems = 2;
+        c.seconds = 6.0;
+        c.bpm = 126.0;
+        fast = tiny::write(music, "fast", c);
+        tiny::Spec g;
+        g.title = "Gridless";
+        g.stems = 2;
+        g.seconds = 6.0;
+        g.grid = false;
+        gridless = tiny::write(music, "gridless", g);
         open();
     }
 
@@ -169,16 +183,87 @@ TEST_F(TempoFlow, ANewTrackStartsAtZero)
     EXPECT_DOUBLE_EQ(row(0).fader().getValue(), 0.0);
 }
 
-// Step 1: SYNC and MASTER are there, dimmed, and say that they come with the next step.
-TEST_F(TempoFlow, SyncAndMasterWaitForTheNextStep)
+// MASTER is there, dimmed, and says that it comes with the next step.
+TEST_F(TempoFlow, MasterWaitsForTheNextStep)
 {
     window->refreshTransport();
     for (int d = 0; d < DeckEngine::decks; ++d)
-        for (auto* key : {&row(d).syncKey(), &row(d).masterKey()})
-        {
-            EXPECT_FALSE(key->isEnabled()) << key->getButtonText();
-            EXPECT_TRUE(key->getTooltip().contains("next step")) << key->getTooltip();
-        }
+    {
+        EXPECT_FALSE(row(d).masterKey().isEnabled());
+        EXPECT_TRUE(row(d).masterKey().getTooltip().contains("next step")) << row(d).masterKey().getTooltip();
+    }
+}
+
+// SYNC needs a beat grid on both decks: dimmed on both while one lacks it, the tip saying which.
+TEST_F(TempoFlow, SyncIsDimmedWithoutAGridOnBothDecksAndSaysWhy)
+{
+    window->refreshTransport();
+    EXPECT_FALSE(row(0).syncKey().isEnabled()) << "no tracks";
+    ASSERT_TRUE(loads(0, four));
+    ASSERT_TRUE(loads(1, gridless));
+    window->refreshTransport();
+    for (int d = 0; d < DeckEngine::decks; ++d)
+    {
+        EXPECT_FALSE(row(d).syncKey().isEnabled()) << d;
+        EXPECT_TRUE(row(d).syncKey().getTooltip().contains("grid")) << row(d).syncKey().getTooltip();
+    }
+    EXPECT_NE(row(0).syncKey().getTooltip(), row(1).syncKey().getTooltip()) << "each says whose grid is missing";
+    EXPECT_EQ(row(1).bpmReadout(), "-- BPM");
+    ASSERT_TRUE(loads(1, fast));
+    window->refreshTransport();
+    EXPECT_TRUE(row(0).syncKey().isEnabled());
+    EXPECT_TRUE(row(1).syncKey().isEnabled());
+}
+
+// B synced to A at +2.5 %: B plays A's tempo (123 BPM over its own 126), its fader greyed, its readout the
+// tempo followed and whom it follows. Pressed again, B keeps that tempo and the fader takes it.
+TEST_F(TempoFlow, SyncFollowsTheOtherDeckAndReleasedKeepsItsTempo)
+{
+    ASSERT_TRUE(loads(0, four));
+    ASSERT_TRUE(loads(1, fast));
+    row(0).fader().setValue(2.5 / 8.0, juce::sendNotificationSync);
+    click(row(1).syncKey());
+    const auto followed = 120.0 * 1.025 / 126.0;
+    ASSERT_TRUE(uitest::pumpUntil([&] { return std::abs(player(1).getSpeed() - followed) < 1e-9; }));
+    window->refreshTransport();
+    EXPECT_TRUE(row(1).syncKey().getToggleState());
+    EXPECT_FALSE(row(1).fader().isEnabled()) << "greyed while synced";
+    EXPECT_EQ(row(1).bpmReadout(), "123.0 BPM");
+    EXPECT_EQ(row(1).percentReadout(), tempo::percentText(followed) + " (follows A)");
+    EXPECT_EQ(row(0).bpmReadout(), "123.0 BPM");
+    EXPECT_FALSE(row(0).syncKey().getToggleState()) << "only B";
+
+    // A moves: B follows.
+    row(0).fader().setValue(0.0, juce::sendNotificationSync);
+    ASSERT_TRUE(uitest::pumpUntil([&] { return std::abs(player(1).getSpeed() - 120.0 / 126.0) < 1e-9; }));
+
+    click(row(1).syncKey());
+    window->refreshTransport();
+    EXPECT_FALSE(row(1).syncKey().getToggleState());
+    EXPECT_TRUE(row(1).fader().isEnabled());
+    EXPECT_NEAR(player(1).getSpeed(), 120.0 / 126.0, 1e-9) << "the deck keeps the tempo it has";
+    EXPECT_NEAR(row(1).model().ratio(), 120.0 / 126.0, 1e-9) << "the fader takes it";
+    EXPECT_DOUBLE_EQ(player(1).getEffectiveRate(), player(1).getSpeed()) << "no nudge left";
+    uitest::pumpFor(100);
+    EXPECT_NEAR(player(1).getSpeed(), 120.0 / 126.0, 1e-9) << "and nothing follows any more";
+}
+
+// A new track on a synced deck keeps SYNC and follows on its grid; one without a grid drops it.
+TEST_F(TempoFlow, ANewTrackKeepsSyncWithAGridAndDropsItWithout)
+{
+    ASSERT_TRUE(loads(0, four));
+    ASSERT_TRUE(loads(1, fast));
+    row(0).fader().setValue(2.5 / 8.0, juce::sendNotificationSync);
+    click(row(1).syncKey());
+    ASSERT_TRUE(uitest::pumpUntil([&] { return std::abs(player(1).getSpeed() - 123.0 / 126.0) < 1e-9; }));
+    ASSERT_TRUE(loads(1, two)); // 120 BPM: 123 is +2.5 %, not the new track's 0 %
+    ASSERT_TRUE(uitest::pumpUntil([&] { return std::abs(player(1).getSpeed() - 1.025) < 1e-9; }))
+        << "synced on the new grid";
+    EXPECT_TRUE(row(1).syncKey().getToggleState());
+    ASSERT_TRUE(loads(1, gridless));
+    ASSERT_TRUE(uitest::pumpUntil([&] { return !row(1).syncKey().getToggleState(); })) << "dropped without a grid";
+    window->refreshTransport();
+    EXPECT_TRUE(row(1).fader().isEnabled());
 }
 
 // Pictures of PLAY, DECKS with the tempo rows, at 1366x768 and 1920x1080, into A3TUNES_TEST_PICTURES; the

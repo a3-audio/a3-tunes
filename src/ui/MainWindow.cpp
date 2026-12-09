@@ -25,6 +25,7 @@
 #include "SeparationSettings.h"
 #include "ShotKeys.h"
 #include "DeckTempoRow.h"
+#include "DeckSync.h"
 #include "SphereRec.h"
 #include "StemLanes.h"
 #include "SphereView.h"
@@ -48,6 +49,7 @@ namespace
 {
 constexpr int minimumWidth = 900, minimumHeight = 560;
 constexpr int refreshHz = 30;
+constexpr int syncHz = 60;
 // Shares of the content's own size (the PLAY page, mockup tunes-play-edit3d).
 constexpr float laneHeightShare = 0.5f;    // of what the bars leave: the sphere and the strip; the panel below
 constexpr float mixerWidthShare = 0.24f;  // of the page under the bars: the desk at its right
@@ -173,11 +175,14 @@ public:
         showLibrary();
         startScan();
         startTimerHz(refreshHz);
+        syncTicker.tick = [this] { deckSync.tick(DeckSync::nowSeconds()); };
+        syncTicker.startTimerHz(syncHz);
     }
 
     ~Content() override
     {
         settingsWindow.reset();
+        syncTicker.stopTimer();
         stopTimer();
         scanCancel.store(true);
         if (scanThread.joinable())
@@ -1057,7 +1062,15 @@ public:
     {
         auto& row = *tempoRows[(size_t)deck];
         auto& player = session.decks().deck(deck).player();
-        row.onTempo = [&player](double ratio) { player.setSpeed(ratio); };
+        row.onTempo = [this, deck, &player](double ratio) {
+            if (!deckSync.synced(deck)) // synced, the leader sets the tempo (a new track's 0 % too)
+                player.setSpeed(ratio);
+        };
+        row.onSync = [this, deck, &row, &player] {
+            if (!deckSync.pressSync(deck))
+                row.takeRatio(player.getSpeed()); // released: it keeps the tempo it plays, the fader takes it
+            refreshTempoRows();
+        };
         row.onKeyLock = [this, &player](bool on) {
             player.setKeyLock(on);
             store.update([on](Settings& s) { s.keyLock = on; });
@@ -1076,11 +1089,15 @@ public:
             {
                 tempoLoads[(size_t)d] = host.loadGeneration();
                 row.startTrack();
+                deckSync.trackLoaded(d); // SYNC stays on with the new track's grid, drops without one
             }
             const auto grid = host.player().getBeatGrid();
             row.setGridBpm(grid.isValid() ? std::optional<double>(grid.bpm) : std::nullopt);
             DeckTempoRow::SyncShown shown;
-            shown.syncWhy = "SYNC: the next step, not built yet";
+            shown.synced = deckSync.synced(d);
+            shown.syncWhy = shown.synced ? juce::String() : deckSync.syncWhy(d);
+            shown.follows = deckSync.follows(d);
+            shown.playedRatio = host.player().getSpeed();
             shown.masterWhy = "MASTER: the next step, not built yet";
             row.showSync(shown);
         }
@@ -1384,6 +1401,13 @@ public:
     DeckTempoRow tempoA{0}, tempoB{1};
     std::array<DeckTempoRow*, DeckEngine::decks> tempoRows{&tempoA, &tempoB};
     std::array<int, DeckEngine::decks> tempoLoads{}; // the decks' load generations the rows have seen
+    DeckSync deckSync{session.decks()};             // SYNC between A and B, local only
+    // The follow step, on the message thread at StemDeck's rhythm (its updateSync runs at 60 Hz).
+    struct SyncTicker : juce::Timer
+    {
+        std::function<void()> tick;
+        void timerCallback() override { tick(); }
+    } syncTicker;
     juce::Label status;  // what happens now
     juce::Label problem; // the last thing that went wrong; a file's goes when the next track opens
     juce::String deviceProblem;
