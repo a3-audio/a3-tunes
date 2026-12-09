@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Raphael Eismann
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/DeckTempoRow.h"
+#include "ui/DualView.h"
 
 #include <gtest/gtest.h>
 
@@ -20,7 +21,7 @@ struct TempoRow : ::testing::Test
         row.onTempo = [this](double ratio) { tempi.push_back(ratio); };
         row.onKeyLock = [this](bool on) { keyLocks.push_back(on); };
         row.onRange = [this](tempo::Range r) { ranges.push_back(r); };
-        row.setSize(640, 44);
+        row.setSize(640, 88);
     }
 
     // LookAndFeel_V2::drawButtonText's indents either side of the text (as ShotKeysTest checks them).
@@ -33,28 +34,76 @@ struct TempoRow : ::testing::Test
 };
 } // namespace
 
-// The mockup's order left to right: SYNC, MASTER, KEY, the range, the fader, RESET, the readout; nothing
-// overlaps, everything in the row, every key keeps its word, at a deck column of 1366x768 (about 470 px)
-// and wider; the fader keeps a fair share of the row.
-TEST_F(TempoRow, TheRowHoldsItsPartsInTheMockupsOrderAndEveryWordFits)
+// Two lines (decided 2026-12-09, "the tempo fader must be wider"): on the top line left to right SYNC,
+// MASTER, KEY, the range, RESET and the readout at the right end; under them the fader on a line of its own,
+// across the row. Nothing overlaps, everything in the row, every key keeps its word, at a deck column of
+// 1366x768 (about 470 px) and wider.
+TEST_F(TempoRow, TheKeysAndTheReadoutOnTopTheFaderUnderThemAcross)
 {
     for (const auto width : {470, 640, 940})
     {
-        row.setSize(width, 44);
+        row.setSize(width, 88);
         const std::vector<juce::Component*> order{&row.syncKey(), &row.masterKey(), &row.keyLockKey(), &row.rangeKey(),
-                                                  &row.fader(), &row.resetKey()};
+                                                  &row.resetKey()};
         for (size_t i = 0; i < order.size(); ++i)
         {
             EXPECT_TRUE(order[i]->isVisible()) << i << " at " << width;
             EXPECT_TRUE(row.getLocalBounds().contains(order[i]->getBounds())) << i << " at " << width;
+            EXPECT_LE(order[i]->getBottom(), row.fader().getY()) << "the keys over the fader, " << i << " at " << width;
             if (i > 0)
                 EXPECT_LE(order[i - 1]->getRight(), order[i]->getX()) << i << " at " << width;
         }
         EXPECT_LE(row.resetKey().getRight(), row.readoutArea().getX()) << "the readout at the right end, " << width;
+        EXPECT_LE(row.readoutArea().getBottom(), row.fader().getY()) << "the readout over the fader, " << width;
         EXPECT_TRUE(row.getLocalBounds().contains(row.readoutArea())) << width;
+        EXPECT_TRUE(row.getLocalBounds().contains(row.fader().getBounds())) << width;
+        EXPECT_EQ(row.fader().getX(), row.syncKey().getX()) << "the fader across the row, " << width;
+        EXPECT_EQ(row.fader().getRight(), row.readoutArea().getRight()) << "the fader across the row, " << width;
         for (auto* key : {&row.syncKey(), &row.masterKey(), &row.keyLockKey(), &row.rangeKey(), &row.resetKey()})
             EXPECT_GE(roomFor(*key), 0) << key->getButtonText() << " at " << width;
-        EXPECT_GE(row.fader().getWidth(), width / 6) << "the fader keeps room to be moved, " << width;
+    }
+}
+
+// The fader at the real deck columns (dualview::layoutFor at the pages under the bars of the 1366x768 and
+// 1920x1080 windows, MainWindow's line: the default font's height times 1.7): at least 40 % of the column.
+// Why 40 %: at 1366 that is about 190 px for +-8 %, 0.08 % a pixel, against 0.2 % at the 80 px before; a
+// CDJ's 6 % range over its ~10 cm fader is about the same per millimetre. Nothing overlaps; the keys keep
+// their full letters (no row so narrow that they shrink) and at least the height they had on the single
+// line (its 2 lines less the gaps: about 1.7 lines); the fader at least a line tall, to be taken by a finger.
+TEST_F(TempoRow, AtTheRealColumnsTheFaderIsAtLeast40PercentAndNothingOverlaps)
+{
+    const auto line = juce::roundToInt(juce::FontOptions().getHeight() * 1.7f);
+    for (const auto page : {juce::Rectangle<int>{0, 0, 1366, 598}, juce::Rectangle<int>{0, 0, 1920, 920}})
+    {
+        const auto layout = dualview::layoutFor(page, line);
+        for (int d = 0; d < dualview::decks; ++d)
+        {
+            const auto where = juce::String(page.getWidth()) + " deck " + juce::String(d);
+            row.setSize(layout.tempo[d].getWidth(), layout.tempo[d].getHeight());
+            EXPECT_GE(row.fader().getWidth(), 0.4 * layout.deck[d].getWidth()) << where;
+            EXPECT_GE(row.fader().getHeight(), line) << where;
+
+            std::vector<juce::Rectangle<int>> parts{row.fader().getBounds(), row.readoutArea()};
+            for (auto* key : {&row.syncKey(), &row.masterKey(), &row.keyLockKey(), &row.rangeKey(), &row.resetKey()})
+            {
+                parts.push_back(key->getBounds());
+                EXPECT_GE(roomFor(*key), 0) << key->getButtonText() << ", " << where;
+                EXPECT_GE(key->getHeight(), juce::roundToInt(1.6f * (float)line)) << key->getButtonText() << ", " << where;
+                juce::LookAndFeel_V4 plain;
+                EXPECT_FLOAT_EQ(key->getLookAndFeel().getTextButtonFont(*key, key->getHeight()).getHeight(),
+                                plain.getTextButtonFont(*key, key->getHeight()).getHeight())
+                    << "full letters, " << key->getButtonText() << ", " << where;
+            }
+            for (size_t i = 0; i < parts.size(); ++i)
+            {
+                EXPECT_TRUE(row.getLocalBounds().contains(parts[i])) << i << ", " << where;
+                for (size_t j = i + 1; j < parts.size(); ++j)
+                    EXPECT_FALSE(parts[i].intersects(parts[j])) << i << " and " << j << ", " << where;
+            }
+            for (const auto* text : {"+50.0% (follows A)", "+50.0% (follows B)"})
+                EXPECT_GE(row.readoutArea().getWidth(), juce::GlyphArrangement::getStringWidthInt(row.readoutFont(false), text))
+                    << "one line, " << where;
+        }
     }
 }
 
@@ -180,7 +229,7 @@ TEST_F(TempoRow, SyncedTheFaderIsGreyedAndTheReadoutFollows)
     EXPECT_FALSE(row.fader().isEnabled());
     EXPECT_EQ(row.bpmReadout(), "131.2 BPM");
     EXPECT_EQ(row.percentReadout(), "+2.5% (follows B)");
-    row.setSize(470, 44);
+    row.setSize(470, 88);
     const auto font = row.readoutFont(false);
     EXPECT_GE(row.readoutArea().getWidth(), juce::GlyphArrangement::getStringWidthInt(font, "+50.0% (follows B)"));
     EXPECT_GE(row.readoutArea().getWidth(),

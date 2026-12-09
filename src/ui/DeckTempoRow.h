@@ -10,14 +10,14 @@
 #include <memory>
 #include <optional>
 
-// A deck's tempo row under its 3D event keys (PLAY, DECKS; mockup play-tempo-row, 2026-12-09), left to
-// right: SYNC, MASTER, KEY (key lock), the range key (±8 / ±16 / ±50 %), the horizontal tempo fader (0 %
-// at the middle, right faster; a double click returns it to 0 %), RESET and the readout (the grid's BPM
-// times the tempo over the percentage). The row holds the fader's TempoModel; the window applies what it
-// reports to the deck's player. While the deck follows (synced) the fader is greyed and the readout shows
-// the tempo it follows, with whom it follows; a synced deck that leads (the master) keeps its fader. Keys
-// and readout are as wide as their words; the fader takes the rest; where the row is too narrow for the
-// words at the keys' letters, the letters get smaller.
+// A deck's tempo row under its 3D event keys (PLAY, DECKS; mockup play-tempo-row, 2026-12-09). On its top
+// line, left to right: SYNC, MASTER, KEY (key lock), the range key (±8 / ±16 / ±50 %), RESET and the readout
+// at the right end (the grid's BPM times the tempo over the percentage). Under them, on a line of its own and
+// across the row, the horizontal tempo fader (0 % at the middle, right faster; a double click returns it to
+// 0 %). The row holds the fader's TempoModel; the window applies what it reports to the deck's player. While
+// the deck follows (synced) the fader is greyed and the readout shows the tempo it follows, with whom it
+// follows; a synced deck that leads (the master) keeps its fader. Keys and readout are as wide as their words;
+// where the top line is too narrow for the words at the keys' letters, the letters get smaller.
 class DeckTempoRow : public juce::Component
 {
 public:
@@ -80,6 +80,7 @@ private:
     void showModel();
     float keyWidth(const juce::TextButton&, const juce::String& word, const juce::Font&) const;
     float readoutWidth() const;
+    int keyLineHeight() const;
 
     int deck;
     TempoModel tempoModel;

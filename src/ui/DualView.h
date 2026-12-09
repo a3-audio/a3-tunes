@@ -34,9 +34,11 @@ constexpr float splitDeckShare = 0.41f, browseOverviewShare = 0.07f, splitSphere
 // A deck's row of 3D event keys under its overview (DECKS), in font lines; the stems' pot, M and S at the
 // left of the lanes, a share of the deck's column (DECKS stacks them, SPLIT lines them up: wider).
 constexpr float deckShotLines = 1.8f, laneControlsShare = 0.1f, splitLaneControlsShare = 0.14f;
-// A deck's tempo row under its event keys (DECKS; mockup play-tempo-row), in font lines: two, for the
-// readout's BPM over its percentage.
-constexpr float deckTempoLines = 2.0f;
+// A deck's tempo row under its event keys (DECKS; mockup play-tempo-row), in font lines: the keys and the
+// readout on two (the readout's BPM over its percentage), the fader under them on a line and a half of its
+// own, across the column (2026-12-09: on the keys' line it had ~80 px at 1366x768).
+constexpr float deckTempoKeyLines = 2.0f, deckTempoFaderLines = 1.5f;
+constexpr float deckTempoLines = deckTempoKeyLines + deckTempoFaderLines;
 
 struct Layout
 {

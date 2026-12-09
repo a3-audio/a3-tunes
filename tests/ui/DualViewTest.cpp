@@ -410,6 +410,10 @@ TEST(DualView, EachDeckHasItsTempoRowUnderItsEventKeys)
         }
         EXPECT_EQ(l.tempo[0].getY(), l.tempo[1].getY()) << "the two rows level";
     }
+    // Two lines of its own (2026-12-09): the keys and the readout at their single-line size, the fader under them.
+    EXPECT_FLOAT_EQ(dualview::deckTempoLines, dualview::deckTempoKeyLines + dualview::deckTempoFaderLines);
+    EXPECT_FLOAT_EQ(dualview::deckTempoKeyLines, 2.0f) << "the keys as tall as on the single line";
+    EXPECT_GE(dualview::deckTempoFaderLines, 1.0f) << "a finger's line for the fader";
 }
 
 // DECKS: one sphere per deck, square, A left of B, side by side at the top of the middle; under each its
