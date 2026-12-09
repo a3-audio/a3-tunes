@@ -131,3 +131,27 @@ TEST_F(Stage, ItNeverTakesAClick)
 {
     EXPECT_FALSE(blobs.hitTest(200, 200)) << "the sphere under it keeps the mouse";
 }
+
+// A deck's own sphere (one per deck in the dual view): its rim in the deck's colour, its own letter
+// only in the legend.
+TEST(SphereBlobs, ADecksOwnSphereWearsItsColourAndLetter)
+{
+    EditorStyle style = editorStyleFromPalette();
+    SphereView sphere{style};
+    SphereBlobs blobs{sphere, 1};
+    juce::Component parent;
+    sphere.setTabsShown(false);
+    parent.setSize(400, 400);
+    parent.addAndMakeVisible(sphere);
+    parent.addAndMakeVisible(blobs);
+    sphere.setBounds(parent.getLocalBounds());
+    blobs.setBounds(parent.getLocalBounds());
+    EXPECT_EQ(blobs.deck(), 1);
+    EXPECT_TRUE(blobs.legendArea(0).isEmpty()) << "no A on B's sphere";
+    EXPECT_FALSE(blobs.legendArea(1).isEmpty());
+    const auto image = parent.createComponentSnapshot(parent.getLocalBounds(), false, 1.0f);
+    const auto area = sphere.sphereArea();
+    const auto rim = juce::Rectangle<int>(7, 7).withCentre({(int)area.getRight() - 1, (int)area.getCentreY()});
+    EXPECT_GT(Stage::near(image, rim, SphereBlobs::deckColour(1)), 0) << "B's colour round the sphere";
+    EXPECT_EQ(Stage::near(image, rim, SphereBlobs::deckColour(0)), 0);
+}

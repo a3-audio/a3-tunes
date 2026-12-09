@@ -11,6 +11,9 @@
 #include "ui/LibraryList.h"
 #include "ui/MainWindow.h"
 #include "ui/MixerPanel.h"
+#include "ui/PlayLayoutSwitch.h"
+#include "ui/ShotKeys.h"
+#include "ui/StemLanes.h"
 #include "ui/TabBar.h"
 #include "ui/TransportBar.h"
 #include "ui/WaveformStrip.h"
@@ -18,6 +21,7 @@
 #include "MessagePump.h"
 #include "TinyA3mkv.h"
 
+#include <DeckMotion.h>
 #include <EventDocument.h>
 #include <SphereView.h>
 
@@ -313,8 +317,8 @@ TEST_F(TwoDecksFlow, PicturesWhenAsked)
     desk.slider(MixerPanel::Control::eqHigh, 0).setValue(0.7, juce::sendNotificationSync);
     desk.filterKey(0).triggerClick();
     desk.slider(MixerPanel::Control::filter, 0).setValue(0.3, juce::sendNotificationSync);
-    desk.stemSlider(1, 2).setValue(0.4, juce::sendNotificationSync);
-    desk.muteKey(0, 3).triggerClick();
+    window->stemLanes(1).pot(1).setValue(0.4, juce::sendNotificationSync); // the stem controls are in the lanes now
+    window->stemLanes(0).muteKey(3).triggerClick();
     desk.slider(MixerPanel::Control::volume, 1).setValue(0.8, juce::sendNotificationSync);
     // The integration: deck A's pads A-D set around the playhead, so the events, the pads and the
     // desk stand in one picture with their cue lines in the strip's view.
@@ -385,8 +389,8 @@ namespace
 const juce::Point<int> laptopSizes[] = {{1366, 768}, {1440, 900}, {1920, 1080}};
 } // namespace
 
-// PLAY: deck A left, deck B right, the sphere square in the middle with the desk under it; the
-// editor's strip and panel are the EDIT tab's.
+// PLAY: deck A left, deck B right, a sphere each in the middle (A's left of B's) with the desk under
+// them; the editor's strip, panel and sphere are the EDIT tab's.
 TEST_F(TwoDecksFlow, ThePlayPageIsTheDualView)
 {
     ASSERT_TRUE(loads(0, four));
@@ -401,10 +405,13 @@ TEST_F(TwoDecksFlow, ThePlayPageIsTheDualView)
 
         EXPECT_FALSE(window->strip().isVisible()) << "the EDIT tab's strip, " << where;
         EXPECT_FALSE(window->eventPanel().isVisible()) << where;
+        EXPECT_FALSE(window->sphere().isVisible()) << "the editor's sphere is EDIT's, " << where;
         std::vector<juce::Component*> shown{&window->deckHeader(0), &window->deckHeader(1), &window->hotCuePads(0),
                                             &window->hotCuePads(1), &window->dualStrip(0), &window->dualStrip(1),
-                                            &window->deckOverview(0), &window->deckOverview(1), &window->sphere(),
-                                            &window->sphereBlobs(), &window->mixerPanel()};
+                                            &window->deckOverview(0), &window->deckOverview(1), &window->deckSphere(0),
+                                            &window->deckSphere(1), &window->sphereBlobs(0), &window->sphereBlobs(1),
+                                            &window->mixerPanel()};
+        const auto overlay = [&](juce::Component* c) { return c == &window->sphereBlobs(0) || c == &window->sphereBlobs(1); };
         for (auto* c : shown)
         {
             EXPECT_TRUE(c->isVisible()) << where;
@@ -413,16 +420,20 @@ TEST_F(TwoDecksFlow, ThePlayPageIsTheDualView)
         }
         for (auto* a : shown)
             for (auto* b : shown)
-                if (a != b && b != &window->sphereBlobs() && a != &window->sphereBlobs())
+                if (a != b && !overlay(a) && !overlay(b))
                     EXPECT_FALSE(a->getBounds().intersects(b->getBounds())) << a->getName() << "/" << b->getName() << " " << where;
-        EXPECT_EQ(window->sphereBlobs().getBounds(), window->sphere().getBounds()) << "the overlay sits on the sphere";
+        for (int d = 0; d < DeckEngine::decks; ++d)
+        {
+            EXPECT_EQ(window->sphereBlobs(d).getBounds(), window->deckSphere(d).getBounds()) << "the overlay sits on its sphere";
+            EXPECT_EQ(window->deckSphere(d).getWidth(), window->deckSphere(d).getHeight()) << "square, " << where;
+        }
 
-        const auto sphere = window->sphere().getBounds();
-        EXPECT_EQ(sphere.getWidth(), sphere.getHeight()) << "square, " << where;
+        const auto sphere = window->deckSphere(0).getBounds().getUnion(window->deckSphere(1).getBounds());
+        EXPECT_LE(window->deckSphere(0).getRight(), window->deckSphere(1).getX()) << "A's left of B's, " << where;
         EXPECT_NEAR(sphere.getCentreX(), page.getCentreX(), 2) << "centred, " << where;
-        EXPECT_LE(window->dualStrip(0).getRight(), sphere.getX()) << "A is left of the sphere, " << where;
-        EXPECT_GE(window->dualStrip(1).getX(), sphere.getRight()) << "B is right of it, " << where;
-        EXPECT_GE(window->mixerPanel().getY(), sphere.getBottom()) << "the desk under the sphere, " << where;
+        EXPECT_LE(window->dualStrip(0).getRight(), sphere.getX()) << "A is left of the spheres, " << where;
+        EXPECT_GE(window->dualStrip(1).getX(), sphere.getRight()) << "B is right of them, " << where;
+        EXPECT_GE(window->mixerPanel().getY(), sphere.getBottom()) << "the desk under the spheres, " << where;
         EXPECT_NEAR(window->mixerPanel().getBounds().getCentreX(), sphere.getCentreX(), 2);
         EXPECT_LE(window->deckHeader(0).getRight(), sphere.getX());
         EXPECT_GE(window->deckHeader(1).getX(), sphere.getRight());
@@ -452,6 +463,76 @@ TEST_F(TwoDecksFlow, ThePlayPageIsTheDualView)
     }
 }
 
+// The stems' pot, M and S stand at the left of each deck's lanes, a row beside each stem's lane, and act on
+// that deck's stems; in BROWSE (no lanes) they are not shown.
+TEST_F(TwoDecksFlow, TheStemControlsStandInEachDecksLanes)
+{
+    ASSERT_TRUE(loads(0, four));
+    ASSERT_TRUE(loads(1, two));
+    window->tabBar().select(tabs::Tab::play);
+    for (const auto size : laptopSizes)
+    {
+        window->setSize(size.x, size.y);
+        window->refreshTransport();
+        const auto where = juce::String(size.x) + "x" + juce::String(size.y);
+        for (int d = 0; d < DeckEngine::decks; ++d)
+        {
+            auto& lanes = window->stemLanes(d);
+            const auto& strip = window->dualStrip(d);
+            ASSERT_TRUE(lanes.isVisible()) << where;
+            EXPECT_EQ(lanes.getRight(), strip.getX()) << "right beside the lanes, " << where;
+            EXPECT_EQ(lanes.getY(), strip.getY()) << where;
+            for (int s = 0; s < strip.rowCount(); ++s)
+            {
+                const auto lane = strip.rowArea(s).translated(0, strip.getY()).withX(lanes.getX()).withWidth(lanes.getWidth());
+                for (auto* part : std::initializer_list<juce::Component*>{&lanes.pot(s), &lanes.muteKey(s), &lanes.soloKey(s)})
+                {
+                    EXPECT_TRUE(part->isVisible()) << where;
+                    EXPECT_TRUE(lane.contains(part->getBounds().translated(lanes.getX(), lanes.getY())))
+                        << "deck " << d << " stem " << s << " " << where;
+                }
+            }
+            EXPECT_EQ(lanes.pot(2).isVisible(), d == 0) << "B has two stems: two rows, " << where;
+        }
+    }
+    window->stemLanes(1).pot(0).setValue(0.25, juce::sendNotificationSync);
+    EXPECT_FLOAT_EQ(session().decks().mixer().stemFader(1, 0).load(), 0.25f);
+    EXPECT_FLOAT_EQ(session().decks().mixer().stemFader(0, 0).load(), 1.0f);
+    window->stemLanes(0).soloKey(2).triggerClick();
+    uitest::pumpFor(20);
+    EXPECT_TRUE(session().decks().mixer().stemSolo(0, 2).load());
+    blocks(1);
+    EXPECT_TRUE(player(0).isStemMuted(0)) << "the solo reaches deck A's player";
+    EXPECT_FALSE(player(0).isStemMuted(2));
+    EXPECT_FALSE(player(1).isStemMuted(0)) << "deck B is not touched";
+
+    window->playLayoutSwitch().select(PlayLayout::browse);
+    EXPECT_FALSE(window->stemLanes(0).isVisible()) << "no lanes in BROWSE";
+    window->playLayoutSwitch().select(PlayLayout::split);
+    EXPECT_TRUE(window->stemLanes(1).isVisible());
+    EXPECT_EQ(window->stemLanes(1).getRight(), window->dualStrip(1).getX());
+    window->playLayoutSwitch().select(PlayLayout::decks);
+}
+
+// The EDIT page keeps its own layout: the selected deck's stem controls at the left of its strip (they
+// left the desk at the right), the other deck's hidden.
+TEST_F(TwoDecksFlow, TheEditPageHasTheSelectedDecksStemControls)
+{
+    ASSERT_TRUE(loads(0, four));
+    ASSERT_TRUE(loads(1, two));
+    window->setSize(1440, 900);
+    window->selectDeck(1);
+    window->tabBar().select(tabs::Tab::edit);
+    window->refreshTransport();
+    EXPECT_TRUE(window->stemLanes(1).isVisible());
+    EXPECT_FALSE(window->stemLanes(0).isVisible());
+    EXPECT_EQ(window->stemLanes(1).getRight(), window->strip().getX()) << "beside the editor's strip";
+    EXPECT_GE(window->stemLanes(1).getX(), window->sphere().getRight());
+    window->selectDeck(0);
+    EXPECT_TRUE(window->stemLanes(0).isVisible());
+    EXPECT_FALSE(window->stemLanes(1).isVisible());
+}
+
 TEST_F(TwoDecksFlow, TheEditTabIsThePageAsItWas)
 {
     ASSERT_TRUE(loads(0, four));
@@ -463,7 +544,8 @@ TEST_F(TwoDecksFlow, TheEditTabIsThePageAsItWas)
     EXPECT_FALSE(window->dualStrip(0).isVisible());
     EXPECT_FALSE(window->dualStrip(1).isVisible());
     EXPECT_FALSE(window->deckOverview(0).isVisible());
-    EXPECT_FALSE(window->sphereBlobs().isVisible());
+    EXPECT_FALSE(window->sphereBlobs(0).isVisible());
+    EXPECT_FALSE(window->deckSphere(1).isVisible());
     EXPECT_LE(window->sphere().getRight(), window->strip().getX()) << "the sphere left of the strip";
     EXPECT_GE(window->eventPanel().getY(), window->strip().getBottom());
     EXPECT_TRUE(window->mixerPanel().isVisible()) << "the desk stays at the right";
@@ -544,31 +626,131 @@ TEST_F(TwoDecksFlow, TheSphereShowsBothDecksStemsAtTheirOwnPlayheads)
     player(1).setPosition(1.0);
     blocks(2);
     window->refreshTransport();
-    const auto& blobs = window->sphereBlobs();
-    ASSERT_EQ(blobs.blobCount(), 8);
-    EXPECT_FLOAT_EQ(blobs.blob(0).direction.azimuth, 90.0f);
-    EXPECT_EQ(blobs.blob(4).deck, 1);
-    EXPECT_FLOAT_EQ(blobs.blob(5).direction.azimuth, 45.0f) << "B's stem 1";
-    EXPECT_FLOAT_EQ(blobs.blob(4).direction.azimuth, 0.0f);
+    // A sphere a deck, each with its own deck's four blobs.
+    const auto& blobsA = window->sphereBlobs(0);
+    const auto& blobsB = window->sphereBlobs(1);
+    ASSERT_EQ(blobsA.blobCount(), 4);
+    ASSERT_EQ(blobsB.blobCount(), 4);
+    EXPECT_FLOAT_EQ(blobsA.blob(0).direction.azimuth, 90.0f);
+    EXPECT_EQ(blobsB.blob(0).deck, 1);
+    EXPECT_FLOAT_EQ(blobsB.blob(1).direction.azimuth, 45.0f) << "B's stem 1";
+    EXPECT_FLOAT_EQ(blobsB.blob(0).direction.azimuth, 0.0f);
 
     player(0).setPosition(10.0); // past A's second event, B stays
     blocks(2);
     window->refreshTransport();
-    EXPECT_FLOAT_EQ(blobs.blob(0).direction.azimuth, -90.0f);
-    EXPECT_FLOAT_EQ(blobs.blob(5).direction.azimuth, 45.0f);
-    EXPECT_EQ(blobs.selectedBlob(), window->eventPanel().selectedStem() + 4 * session().transport().selected());
+    EXPECT_FLOAT_EQ(blobsA.blob(0).direction.azimuth, -90.0f);
+    EXPECT_FLOAT_EQ(blobsB.blob(1).direction.azimuth, 45.0f);
+    const auto selected = session().transport().selected();
+    EXPECT_EQ(window->sphereBlobs(selected).selectedBlob(), window->eventPanel().selectedStem());
 }
 
-TEST_F(TwoDecksFlow, TheSphereOfTheDualViewDoesNotRecord)
+TEST_F(TwoDecksFlow, TheSpheresOfTheDualViewDoNotRecord)
 {
     ASSERT_TRUE(loads(0, four));
     window->tabBar().select(tabs::Tab::edit);
     window->eventPanel().pressRec();
     EXPECT_TRUE(window->sphere().recArmed());
     window->tabBar().select(tabs::Tab::play);
-    EXPECT_FALSE(window->sphere().recArmed()) << "no stray press in the middle records a stem";
+    EXPECT_FALSE(window->sphere().isVisible()) << "the editor's sphere stays on EDIT";
+    for (int d = 0; d < DeckEngine::decks; ++d)
+    {
+        EXPECT_FALSE(window->deckSphere(d).recArmed()) << "no stray press in the middle records a stem";
+        EXPECT_EQ(window->deckSphere(d).view(), SphereView::View::top) << "seen from above, as the dual view had it";
+    }
     window->tabBar().select(tabs::Tab::edit);
     EXPECT_TRUE(window->sphere().recArmed()) << "and the EDIT tab is armed as it was left";
+}
+
+// Each deck's column has its own row of 3D event keys under its overview (PLAY, DECKS); the selected
+// deck's row is the lit one (the keyboard's). SPLIT and BROWSE have none; EDIT has the selected deck's
+// row across the top, as before.
+TEST_F(TwoDecksFlow, EachDeckHasItsOwnRowOfEventKeysUnderItsOverview)
+{
+    ASSERT_TRUE(loads(0, four));
+    ASSERT_TRUE(loads(1, two));
+    window->tabBar().select(tabs::Tab::play);
+    window->selectDeck(0);
+    for (const auto size : laptopSizes)
+    {
+        window->setSize(size.x, size.y);
+        const auto where = juce::String(size.x) + "x" + juce::String(size.y);
+        for (int d = 0; d < DeckEngine::decks; ++d)
+        {
+            const auto& row = window->shotKeys(d);
+            ASSERT_TRUE(row.isVisible()) << where;
+            EXPECT_GE(row.getY(), window->deckOverview(d).getBottom()) << "under its overview, " << where;
+            EXPECT_EQ(row.getX(), window->deckHeader(d).getX()) << where;
+            EXPECT_EQ(row.getRight(), window->deckHeader(d).getRight()) << "across its column, " << where;
+            EXPECT_TRUE(window->getContentComponent()->getLocalBounds().contains(row.getBounds())) << where;
+            EXPECT_EQ(row.active(), d == 0) << "the selected deck's row is lit, " << where;
+        }
+        EXPECT_LT(window->transport().getBottom(), window->deckHeader(0).getY() + 1) << "no row above the decks, " << where;
+    }
+    window->selectDeck(1);
+    EXPECT_FALSE(window->shotKeys(0).active());
+    EXPECT_TRUE(window->shotKeys(1).active());
+    EXPECT_EQ(&window->shotKeys(), &window->shotKeys(1)) << "the keyboard's row is the selected deck's";
+
+    for (const auto layout : {PlayLayout::split, PlayLayout::browse})
+    {
+        window->playLayoutSwitch().select(layout);
+        EXPECT_FALSE(window->shotKeys(0).isVisible());
+        EXPECT_FALSE(window->shotKeys(1).isVisible());
+    }
+    window->playLayoutSwitch().select(PlayLayout::decks);
+
+    window->tabBar().select(tabs::Tab::edit);
+    EXPECT_TRUE(window->shotKeys(1).isVisible());
+    EXPECT_FALSE(window->shotKeys(0).isVisible());
+    EXPECT_LE(window->shotKeys(1).getBottom(), window->strip().getY()) << "across the top, over the strip";
+    EXPECT_EQ(window->shotKeys(1).getWidth(), window->transport().getWidth()) << "the page's width, as before";
+}
+
+// A deck's on-screen keys act on that deck whichever was selected, and select it; the keyboard acts on
+// the selected deck.
+TEST_F(TwoDecksFlow, AnEventKeyActsOnItsOwnDeckAndSelectsIt)
+{
+    ASSERT_TRUE(loads(0, four));
+    ASSERT_TRUE(loads(1, four));
+    window->tabBar().select(tabs::Tab::play);
+    window->selectDeck(0);
+    const auto padOf = [&](int deck, motionlite::Shape shape) {
+        return session().decks().deck(deck).spatialPorts().motion().padState(0, shape);
+    };
+    player(0).play();
+    player(1).play();
+    blocks(2);
+    window->shotKeys(1).pad(motionlite::Shape::orbit).triggerClick();
+    ASSERT_TRUE(uitest::pumpUntil([&] { return session().transport().selected() == 1; }, 2000)) << "the press selects B";
+    blocks(2); // the audio thread takes the press
+    EXPECT_NE(padOf(1, motionlite::Shape::orbit), motionlite::PadState::idle) << "B's ORBIT took the press";
+    EXPECT_EQ(padOf(0, motionlite::Shape::orbit), motionlite::PadState::idle) << "A's did not";
+
+    window->selectDeck(0);
+    EXPECT_TRUE(window->keyPressedInContent(juce::KeyPress('c', juce::ModifierKeys(), 'c')));
+    blocks(2);
+    EXPECT_NE(padOf(0, motionlite::Shape::ping), motionlite::PadState::idle) << "the keyboard: the selected deck, A";
+    EXPECT_EQ(padOf(1, motionlite::Shape::ping), motionlite::PadState::idle);
+}
+
+// The editor's stem is each deck's own: choosing a stem on B leaves A's as it was, and each deck's lanes
+// mark its own.
+TEST_F(TwoDecksFlow, EachDeckKeepsItsOwnEditorStem)
+{
+    ASSERT_TRUE(loads(0, four));
+    ASSERT_TRUE(loads(1, four));
+    window->tabBar().select(tabs::Tab::play);
+    window->selectDeck(0);
+    window->eventPanel().chooseStem(2);
+    window->selectDeck(1);
+    EXPECT_EQ(window->eventPanel().selectedStem(), 0) << "B's own, untouched";
+    window->eventPanel().chooseStem(3);
+    window->refreshTransport();
+    EXPECT_EQ(window->dualStrip(0).selectedStem(), 2);
+    EXPECT_EQ(window->dualStrip(1).selectedStem(), 3);
+    window->selectDeck(0);
+    EXPECT_EQ(window->eventPanel().selectedStem(), 2) << "A's back";
 }
 
 // Pictures of the dual view at the laptop's sizes (and the EDIT tab for comparison) when

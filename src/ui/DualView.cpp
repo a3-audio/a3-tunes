@@ -17,20 +17,27 @@ int shareOf(int whole, float share)
     return juce::roundToInt((float)whole * share);
 }
 
-// One deck's column: header and pad rows across its top, the overview under the strip.
-void layDeck(Layout& l, int deck, int line, int gap)
+// One deck's column: header and pad rows across its top; at its bottom (DECKS) its row of 3D event keys,
+// the overview over it; the strip between them with the stems' controls at its left.
+void layDeck(Layout& l, int deck, int line, int gap, bool withShots, float controlsShare)
 {
     auto column = l.deck[deck];
     l.header[deck] = column.removeFromTop(juce::roundToInt((float)line * deckHeaderLines));
     l.pads[deck] = column.removeFromTop(juce::roundToInt((float)line * hotCuePadLines));
     column.removeFromTop(gap);
+    if (withShots)
+    {
+        l.shots[deck] = column.removeFromBottom(juce::roundToInt((float)line * deckShotLines));
+        column.removeFromBottom(gap);
+    }
     l.overview[deck] = column.removeFromBottom(shareOf(column.getHeight(), overviewShare));
     column.removeFromBottom(gap);
+    l.laneControls[deck] = column.removeFromLeft(shareOf(l.deck[deck].getWidth(), controlsShare));
     l.strip[deck] = column;
 }
 
-// DECKS: the decks' columns, the sphere and the desk over the whole of `page`.
-Layout layoutDecks(juce::Rectangle<int> page, int lineHeight)
+// The decks' columns and the middle between them; the decks laid out, the middle left to the caller.
+Layout layoutColumns(juce::Rectangle<int> page, int lineHeight, bool withShots, float controlsShare)
 {
     Layout l;
     const auto gap = juce::roundToInt((float)lineHeight * pageGapLines);
@@ -40,33 +47,60 @@ Layout layoutDecks(juce::Rectangle<int> page, int lineHeight)
     l.deck[0] = rest.removeFromLeft(deckWidth);
     l.deck[1] = rest.removeFromRight(deckWidth);
     l.middle = rest;
-    // A gap either side of the middle, so the strips never touch the sphere or the desk.
+    // A gap either side of the middle, so the strips never touch the spheres or the desk.
     // Half a gap at the page's edges, so a header does not sit on the window's frame.
     l.deck[0] = l.deck[0].withTrimmedLeft(gap / 2).withTrimmedRight(gap);
     l.deck[1] = l.deck[1].withTrimmedLeft(gap).withTrimmedRight(gap / 2);
     for (int d = 0; d < decks; ++d)
-        layDeck(l, d, lineHeight, gap);
-
-    auto column = l.middle;
-    auto slot = column.removeFromTop(shareOf(page.getHeight(), sphereSlotShare));
-    const auto side = std::min(slot.getWidth(), slot.getHeight());
-    l.sphere = slot.withSizeKeepingCentre(side, side);
-    l.mixer = column.withTrimmedTop(gap);
+        layDeck(l, d, lineHeight, gap, withShots, controlsShare);
     return l;
 }
 
-// SPLIT: the DECKS layout in a band across the top, the browser under it.
+// The desk's two channels side by side in `area`, the gap between them.
+void layDesk(Layout& l, juce::Rectangle<int> area, int gap)
+{
+    const auto width = (area.getWidth() - gap) / 2;
+    l.deskChannel[0] = area.withWidth(width);
+    l.deskChannel[1] = area.withLeft(area.getRight() - width);
+    l.mixer = l.deskChannel[0].getUnion(l.deskChannel[1]);
+}
+
+// DECKS: the decks' columns; in the middle the two spheres side by side at the top, each deck's channel
+// of the desk under its sphere and as wide.
+Layout layoutDecks(juce::Rectangle<int> page, int lineHeight)
+{
+    auto l = layoutColumns(page, lineHeight, true, laneControlsShare);
+    const auto gap = juce::roundToInt((float)lineHeight * pageGapLines);
+    auto column = l.middle;
+    const auto half = (column.getWidth() - gap) / 2;
+    const auto side = std::min(half, shareOf(page.getHeight(), sphereSlotShare));
+    auto slot = column.removeFromTop(side);
+    const auto pairLeft = slot.getX() + (slot.getWidth() - 2 * side - gap) / 2;
+    l.sphere[0] = {pairLeft, slot.getY(), side, side};
+    l.sphere[1] = {pairLeft + side + gap, slot.getY(), side, side};
+    column.removeFromTop(gap);
+    for (int d = 0; d < decks; ++d)
+        l.deskChannel[d] = column.withX(l.sphere[d].getX()).withWidth(side);
+    l.mixer = l.deskChannel[0].getUnion(l.deskChannel[1]);
+    return l;
+}
+
+// SPLIT: the decks in a band across the top, the browser under it. The band is too short for spheres
+// over the desk: the two spheres one over the other at the middle's left, the desk beside them with the
+// band's whole height.
 Layout layoutSplit(juce::Rectangle<int> page, int lineHeight)
 {
     const auto gap = juce::roundToInt((float)lineHeight * pageGapLines);
     auto rest = page;
-    auto l = layoutDecks(rest.removeFromTop(shareOf(page.getHeight(), splitDeckShare)), lineHeight);
-    // The band is too short for the sphere over the desk: the sphere at the middle's left, the desk
-    // beside it with the band's whole height.
+    auto l = layoutColumns(rest.removeFromTop(shareOf(page.getHeight(), splitDeckShare)), lineHeight, false,
+                           splitLaneControlsShare);
     auto middle = l.middle;
-    const auto side = std::min(middle.getHeight(), shareOf(middle.getWidth(), splitSphereWidthShare));
-    l.sphere = middle.removeFromLeft(side).withSizeKeepingCentre(side, side);
-    l.mixer = middle.withTrimmedLeft(gap);
+    const auto side = std::min((middle.getHeight() - gap) / 2, shareOf(middle.getWidth(), splitSphereWidthShare));
+    auto spheres = middle.removeFromLeft(side);
+    l.sphere[0] = spheres.removeFromTop(side);
+    spheres.removeFromTop(gap);
+    l.sphere[1] = spheres.removeFromTop(side);
+    layDesk(l, middle.withTrimmedLeft(gap), gap);
     l.browser = rest.withTrimmedTop(gap).reduced(gap / 2, 0);
     return l;
 }
@@ -114,21 +148,28 @@ Layout layoutFor(juce::Rectangle<int> page, int lineHeight, PlayLayout layout)
     return layoutDecks(page, lineHeight);
 }
 
+std::vector<Blob> blobsFor(const DeckInput& input, int deck)
+{
+    std::vector<Blob> blobs;
+    if (input.events == nullptr || input.stemCount <= 0)
+        return blobs;
+    const auto directions = input.played.empty()
+                                ? directionsAt(*input.events, input.stemCount,
+                                               input.beat.value_or(std::numeric_limits<double>::lowest()))
+                                : input.played;
+    const auto shown = std::min((size_t)input.stemCount, directions.size());
+    for (size_t stem = 0; stem < shown; ++stem)
+        blobs.push_back({deck, (int)stem, directions[stem]});
+    return blobs;
+}
+
 std::vector<Blob> blobsFor(const std::array<DeckInput, decks>& inputs)
 {
     std::vector<Blob> blobs;
     for (int deck = 0; deck < decks; ++deck)
     {
-        const auto& input = inputs[(size_t)deck];
-        if (input.events == nullptr || input.stemCount <= 0)
-            continue;
-        const auto directions = input.played.empty()
-                                    ? directionsAt(*input.events, input.stemCount,
-                                                   input.beat.value_or(std::numeric_limits<double>::lowest()))
-                                    : input.played;
-        const auto shown = std::min((size_t)input.stemCount, directions.size());
-        for (size_t stem = 0; stem < shown; ++stem)
-            blobs.push_back({deck, (int)stem, directions[stem]});
+        const auto own = blobsFor(inputs[(size_t)deck], deck);
+        blobs.insert(blobs.end(), own.begin(), own.end());
     }
     return blobs;
 }

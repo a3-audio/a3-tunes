@@ -25,6 +25,7 @@
 #include "SeparationSettings.h"
 #include "ShotKeys.h"
 #include "SphereRec.h"
+#include "StemLanes.h"
 #include "SphereView.h"
 #include "StemDirections.h"
 #include "TabBar.h"
@@ -58,6 +59,7 @@ using dualview::hotCuePadLines;  // the decks' hot cue pads under the headers, i
 using dualview::pageGapLines;    // between the sphere, the strip and the panel
 constexpr float transportLines = 2.2f;     // in line heights
 constexpr float shotKeyLines = 1.8f;       // the shot keys' row, in line heights
+constexpr float editLaneControlsShare = 0.07f; // EDIT: the selected deck's stem controls, of the strip's room
 constexpr float originalOnlyLines = 1.4f;  // the original-only bar, in line heights
 constexpr float dropEdgeLines = 0.2f;      // the drop highlight's frame, in line heights
 constexpr float dropTintAlpha = 0.1f;      // the highlight's wash over the window
@@ -114,17 +116,27 @@ public:
             addAndMakeVisible(row);
         headers[0]->setSelected(true);
         addAndMakeVisible(transport);
-        addAndMakeVisible(shots);
+        for (auto* row : deckShots)
+            addChildComponent(row);
         addChildComponent(originalOnly);
         addAndMakeVisible(strip);
         addAndMakeVisible(panel);
         addAndMakeVisible(sphere);
-        addChildComponent(sphereBlobs);
+        for (int d = 0; d < DeckEngine::decks; ++d)
+        {
+            auto& own = *deckSpheres[(size_t)d];
+            own.setTabsShown(false); // a deck's own: seen from above, no REC, nothing to drag
+            own.setView(SphereView::View::top);
+            addChildComponent(own);
+            addChildComponent(*deckBlobs[(size_t)d]);
+        }
         for (auto& dualStrip : dualStrips)
             addChildComponent(dualStrip);
         for (auto& overview : overviews)
             addChildComponent(overview);
         addAndMakeVisible(mixer);
+        for (auto* lanes : stemLanes)
+            addChildComponent(lanes);
         addAndMakeVisible(library);
         addChildComponent(layoutSwitch);
         addAndMakeVisible(status);
@@ -332,7 +344,7 @@ public:
             panel.setDocument(nullptr, false);
             transport.setEnabledForTrack(false);
             transport.setFoldShown(false);
-            shots.setEnabled(false);
+            enableShots();
             sphere.setDirections({});
             sphere.setTrails({});
             refreshBar();
@@ -344,7 +356,7 @@ public:
         transport.setStemsAvailable(track->hasStems());
         transport.setMode(session.mode());
         transport.setFoldShown(saveBase.sidecar.state == RigSidecar::State::applied);
-        shots.setEnabled(!track->originalOnly());
+        enableShots();
         const auto& data = track->open.data;
         panel.setDocument(document.get(), beatToSeconds(data, 0.0).has_value());
         panel.setBeatsPerBar(data.analysis.grid ? data.analysis.grid->beatsPerBar : 4);
@@ -369,12 +381,16 @@ public:
             return;
         if (rec != nullptr)
             rec->release();
+        deckStem[(size_t)now] = panel.selectedStem();
         park(parked[(size_t)now]);
         session.transport().select(deck);
         unpark(parked[(size_t)deck]);
+        panel.setSelectedStem(deckStem[(size_t)deck]);
         for (int d = 0; d < DeckEngine::decks; ++d)
             headers[(size_t)d]->setSelected(d == deck);
         showDeckViews(session.track());
+        showDeckParts();
+        resized();
     }
 
     void openFileInto(int deck, const juce::File& file)
@@ -442,7 +458,7 @@ public:
             return refuseReadOnly();
         auto& player = session.decks().deck(deck).player();
         const auto grid = player.getBeatGrid();
-        const auto at = hotcues::cueTime(player.getPosition(), {grid.bpm, grid.firstBeat}, shots.quantize());
+        const auto at = hotcues::cueTime(player.getPosition(), {grid.bpm, grid.firstBeat}, deckShots[(size_t)deck]->quantize());
         const auto press = hotCues[(size_t)deck].press(pad, at, player.getLength());
         if (press.action == HotCues::Action::jump)
         {
@@ -623,14 +639,34 @@ public:
             const auto wantedEvent = isSelected && document != nullptr ? document->selected() : -1;
             if (dualStrip.selectedEvent() != wantedEvent)
                 dualStrip.setSelectedEvent(wantedEvent);
-            dualStrip.setSelectedStem(isSelected ? panel.selectedStem() : -1);
+            dualStrip.setSelectedStem(stemOf(d));
             if (track == nullptr)
                 continue;
             inputs[(size_t)d] = {events, track->stemCount(), secondsToBeat(track->open.data, seconds), playedPoses(d)};
         }
-        sphereBlobs.setBlobs(dualview::blobsFor(inputs));
-        sphereBlobs.setSelected(selectedDeck, panel.selectedStem());
+        for (int d = 0; d < DeckEngine::decks; ++d)
+        {
+            deckBlobs[(size_t)d]->setBlobs(dualview::blobsFor(inputs[(size_t)d], d));
+            deckBlobs[(size_t)d]->setSelected(d, stemOf(d));
+        }
         showSelectedTrail();
+    }
+
+    // The stem a deck's editor works on: the panel's for the selected deck, the one it was left on for
+    // the other.
+    int stemOf(int deck) const
+    {
+        return deck == session.transport().selected() ? panel.selectedStem() : deckStem[(size_t)deck];
+    }
+
+    // Each deck's keys take presses while its track has stems to move.
+    void enableShots()
+    {
+        for (int d = 0; d < DeckEngine::decks; ++d)
+        {
+            const auto track = session.trackOf(d);
+            deckShots[(size_t)d]->setEnabled(track != nullptr && !track->originalOnly());
+        }
     }
 
     // Where deck `deck`'s spatial engine plays its stems now, as the audio thread last published it
@@ -651,36 +687,16 @@ public:
         return poses;
     }
 
-    // The selected event's path, whichever deck it is on, as the editor draws it.
+    // The selected event's path on the selected deck's sphere, as the editor draws it.
     void showSelectedTrail()
     {
         std::vector<SphereView::Direction> trail;
         if (document != nullptr && document->selected() >= 0)
             for (const auto& point : trailOf(document->events()[(size_t)document->selected()]))
                 trail.push_back({point.azimuth, point.elevation});
-        sphere.setTrail(std::move(trail));
-    }
-
-    // The tab's page changed: the sphere is the editor's (its tabs, REC) or the dual view's (top view
-    // only, no REC press), and what each page shows is brought up to date.
-    void showSphereFor(bool dual)
-    {
-        if (dual)
-        {
-            editorView = sphere.view();
-            sphere.setView(SphereView::View::top);
-            sphere.setDirections({});
-            sphere.setTrails({});
-            sphere.setSelectedStem(-1);
-            sphere.setRecArmed(false);
-        }
-        else
-        {
-            sphere.setTrail({});
-            sphere.setView(editorView);
-            sphere.setRecArmed(panel.recArmed());
-        }
-        sphere.setTabsShown(!dual);
+        const auto selected = session.transport().selected();
+        for (int d = 0; d < DeckEngine::decks; ++d)
+            deckSpheres[(size_t)d]->setTrail(d == selected ? trail : std::vector<SphereView::Direction>{});
     }
 
     // An empty text clears a file's problem; a device problem stays, as the device stays unusable,
@@ -722,11 +738,13 @@ public:
         if (publisher != nullptr)
             publisher->drain();
         transport.setPreviewEnabled(engine.previewApplies());
-        shots.refresh();
+        for (auto* row : deckShots)
+            row->refresh();
         refreshEditor();
         transport.setPosition(seconds, length, track != nullptr ? barBeatText(track->open.data, seconds) : "-");
         transport.setPlaying(engine.playing());
         showHeaders();
+        refreshStemLanes();
         session.decks().releaseRetired();
         if (separation.busy())
             refreshBar(); // the elapsed time
@@ -746,19 +764,23 @@ public:
         if (readOnly())
         {
             // The shot engine never sees them (the host gives it none); the keys only say why.
-            const auto taken = shots.takeKey(key);
+            const auto taken = selectedShots().takeKey(key);
             if (taken)
                 refuseReadOnly();
             return taken;
         }
-        return shots.takeKey(key);
+        return selectedShots().takeKey(key);
     }
 
     bool keyStateChanged(bool) override
     {
-        shots.keysReleased();
+        for (auto* row : deckShots)
+            row->keysReleased();
         return false;
     }
+
+    // The keyboard's row: the selected deck's.
+    ShotKeys& selectedShots() { return *deckShots[(size_t)session.transport().selected()]; }
 
     void paint(juce::Graphics& g) override { g.fillAll(palette::background); }
 
@@ -869,12 +891,15 @@ public:
         const auto lanes = layout != PlayLayout::browse; // BROWSE: no lanes, no sphere, no desk
         const auto browser = dual && layout != PlayLayout::decks;
         transport.setVisible(play);
-        shots.setVisible(play && layout == PlayLayout::decks); // the browser takes its row (the mockup)
-        for (auto* c : std::initializer_list<juce::Component*>{&sphere, &mixer})
-            c->setVisible(play && lanes);
-        for (auto* c : std::initializer_list<juce::Component*>{&strip, &panel})
-            c->setVisible(edit);
-        sphereBlobs.setVisible(dual && lanes);
+        mixer.setVisible(play && lanes);
+        for (auto* c : std::initializer_list<juce::Component*>{&strip, &panel, &sphere})
+            c->setVisible(edit); // the editor's sphere (tabs, REC) is EDIT's; PLAY has a sphere a deck
+        for (int d = 0; d < DeckEngine::decks; ++d)
+        {
+            deckSpheres[(size_t)d]->setVisible(dual && lanes);
+            deckBlobs[(size_t)d]->setVisible(dual && lanes);
+        }
+        showDeckParts();
         for (int d = 0; d < DeckEngine::decks; ++d)
         {
             dualStrips[(size_t)d].setVisible(dual && lanes);
@@ -888,9 +913,6 @@ public:
         library.setRowScale(dual && layout == PlayLayout::browse ? browseRowScale : 1.0f);
         for (auto* header : headers)
             header->setStacked(dual && lanes); // under half the page wide in the dual view; BROWSE gives it half
-        if (play && dual != sphereIsDual)
-            showSphereFor(dual);
-        sphereIsDual = dual;
         resized();
         if (play)
             refreshEditor();
@@ -917,6 +939,7 @@ public:
         if (dualPage())
             layoutDualPage(area, line);
         placeListenKeys();
+        refreshStemLanes();
     }
 
     // The EDIT tab's page: headers and pads across the top, the transport and the shot keys, the sphere
@@ -933,24 +956,29 @@ public:
         for (auto* row : padRows)
             row->setBounds(padArea.removeFromLeft(headWidth).reduced(juce::roundToInt((float)line * pageGapLines) / 2));
         transport.setBounds(area.removeFromTop(juce::roundToInt((float)line * transportLines)));
-        shots.setBounds(area.removeFromTop(juce::roundToInt((float)line * shotKeyLines)));
+        const auto shotRow = area.removeFromTop(juce::roundToInt((float)line * shotKeyLines));
+        for (auto* row : deckShots)
+            row->setBounds(shotRow); // the selected deck's is shown
         const auto gap = juce::roundToInt((float)line * pageGapLines);
         mixer.setBounds(area.removeFromRight(juce::roundToInt((float)area.getWidth() * mixerWidthShare)).withTrimmedLeft(gap));
         auto lanes = area.removeFromTop(juce::roundToInt((float)area.getHeight() * laneHeightShare));
         sphere.setBounds(lanes.removeFromLeft(
             std::min(lanes.getHeight(), juce::roundToInt((float)lanes.getWidth() * sphereWidthShare))));
-        strip.setBounds(lanes.withTrimmedLeft(gap));
+        auto stripArea = lanes.withTrimmedLeft(gap);
+        const auto controls = stripArea.removeFromLeft(juce::roundToInt((float)stripArea.getWidth() * editLaneControlsShare));
+        for (auto* stemControls : stemLanes)
+            stemControls->setBounds(controls);
+        strip.setBounds(stripArea);
         panel.setBounds(area.withTrimmedTop(gap));
     }
 
-    // The PLAY tab's page: the transport and (DECKS) the shot keys across the top, under them
-    // dualview::layoutFor in the chosen layout; SPLIT and BROWSE put the library under the decks.
+    // The PLAY tab's page: the transport across the top, under it dualview::layoutFor in the chosen
+    // layout (DECKS: each deck's event keys under its overview); SPLIT and BROWSE put the library under
+    // the decks.
     void layoutDualPage(juce::Rectangle<int> area, int line)
     {
         transport.setBounds(area.removeFromTop(juce::roundToInt((float)line * transportLines)));
         const auto playLayout = shownLayout();
-        if (playLayout == PlayLayout::decks)
-            shots.setBounds(area.removeFromTop(juce::roundToInt((float)line * shotKeyLines)));
         const auto layout = dualview::layoutFor(area, line, playLayout);
         dualLayout = layout;
         if (playLayout != PlayLayout::decks)
@@ -960,11 +988,60 @@ public:
             headers[(size_t)d]->setBounds(layout.header[d]);
             padRows[(size_t)d]->setBounds(layout.pads[d]);
             dualStrips[(size_t)d].setBounds(layout.strip[d]);
+            stemLanes[(size_t)d]->setBounds(layout.laneControls[d]);
             overviews[(size_t)d].setBounds(layout.overview[d]);
+            deckShots[(size_t)d]->setBounds(layout.shots[d]);
+            deckSpheres[(size_t)d]->setBounds(layout.sphere[d]);
+            deckBlobs[(size_t)d]->setBounds(layout.sphere[d]);
         }
-        sphere.setBounds(layout.sphere);
-        sphereBlobs.setBounds(layout.sphere);
         mixer.setBounds(layout.mixer);
+    }
+
+    // What each deck has of its own on the page: on PLAY (with lanes) both decks' stem controls; on EDIT
+    // the selected deck's beside the editor's strip.
+    void showDeckParts()
+    {
+        const auto play = tabBar.model().page() == tabs::Page::playEdit;
+        const auto dual = play && dualPage();
+        const auto lanes = dual && shownLayout() != PlayLayout::browse;
+        const auto selected = session.transport().selected();
+        const auto deckRows = dual && shownLayout() == PlayLayout::decks; // SPLIT, BROWSE: the browser takes them
+        for (int d = 0; d < DeckEngine::decks; ++d)
+        {
+            stemLanes[(size_t)d]->setVisible(lanes || (play && !dual && d == selected));
+            auto& row = *deckShots[(size_t)d];
+            row.setDeckRow(dual);
+            row.setActive(deckRows && d == selected);
+            row.setVisible(deckRows || (play && !dual && d == selected));
+        }
+    }
+
+    // The stem controls' rows beside the lanes of the strip they stand at: its stem rows (none for an
+    // original or no track: the controls split their height alike).
+    static void placeLaneRows(StemLanes& lanes, const WaveformStrip& lanesOf)
+    {
+        std::vector<juce::Rectangle<int>> rows;
+        if (lanesOf.mode() == StripMode::stems)
+            for (int r = 0; r < lanesOf.rowCount(); ++r)
+            {
+                const auto row = lanesOf.rowArea(r).translated(0, lanesOf.getY() - lanes.getY());
+                rows.push_back({0, row.getY(), lanes.getWidth(), row.getHeight()});
+            }
+        lanes.setLaneRows(std::move(rows));
+    }
+
+    // The controls follow the desk (a value set elsewhere) and their strip's rows (a track loaded).
+    void refreshStemLanes()
+    {
+        const auto selected = session.transport().selected();
+        for (int d = 0; d < DeckEngine::decks; ++d)
+        {
+            auto& lanes = *stemLanes[(size_t)d];
+            const auto track = session.trackOf(d);
+            lanes.setEnabled(track != nullptr && track->hasStems());
+            lanes.refresh();
+            placeLaneRows(lanes, dualPage() || d != selected ? dualStrips[(size_t)d] : strip);
+        }
     }
 
     // LISTEN: in the editor's tile when it lays out in tiles (the mockup), else in the transport.
@@ -1211,6 +1288,8 @@ public:
     std::unique_ptr<SpeakerOutput> output;
     TransportBar transport;
     MixerPanel mixer{session.decks().mixer()};
+    StemLanes lanesA{session.decks().mixer(), 0}, lanesB{session.decks().mixer(), 1};
+    std::array<StemLanes*, DeckEngine::decks> stemLanes{&lanesA, &lanesB};
     OutputLevels outputLevels{session.decks().mixer()};
     BlockControl block;
     WaveformStrip strip;
@@ -1221,8 +1300,7 @@ public:
     int stemCount = 0;
     std::array<ParkedEditor, DeckEngine::decks> parked;
     std::array<std::shared_ptr<const LoadedTrack>, DeckEngine::decks> shownTrack; // what the dual view's strips hold
-    bool sphereIsDual = false;                             // the sphere is set up as the dual view's
-    SphereView::View editorView = SphereView::View::top;   // the editor's view, kept while the dual view takes the sphere
+    std::array<int, DeckEngine::decks> deckStem{}; // the stem each deck's editor was left on
     DeckHeader deckA{"A"}, deckB{"B"};
     std::array<DeckHeader*, DeckEngine::decks> headers{&deckA, &deckB};
     HotCuePads padsA{"A"}, padsB{"B"};
@@ -1231,8 +1309,11 @@ public:
     std::optional<double> playheadBeat;
     const EditorStyle editorStyle = editorStyleFromPalette(); // before the widgets that read it
     EventPanel panel{editorStyle};
-    SphereView sphere{editorStyle};
-    SphereBlobs sphereBlobs{sphere};
+    SphereView sphere{editorStyle}; // the editor's (EDIT)
+    SphereView sphereA{editorStyle}, sphereB{editorStyle};
+    std::array<SphereView*, DeckEngine::decks> deckSpheres{&sphereA, &sphereB};
+    SphereBlobs blobsA{sphereA, 0}, blobsB{sphereB, 1};
+    std::array<SphereBlobs*, DeckEngine::decks> deckBlobs{&blobsA, &blobsB};
     std::array<WaveformStrip, DeckEngine::decks> dualStrips; // the dual view's own, one a deck
     std::array<DeckOverview, DeckEngine::decks> overviews;
     LibraryList library;
@@ -1243,7 +1324,8 @@ public:
         prepareRunner({tokenPlace.home, tokenPlace.environment, tokenPlace.makeClient, workRoot})};
     juce::String refusal;  // why the last Separate press was refused before any job
     juce::File refusedFile; // the original it was refused for
-    ShotKeys shots{shotHost()};
+    ShotKeys shotsA{shotHost(0)}, shotsB{shotHost(1)};
+    std::array<ShotKeys*, DeckEngine::decks> deckShots{&shotsA, &shotsB};
     juce::Label status;  // what happens now
     juce::Label problem; // the last thing that went wrong; a file's goes when the next track opens
     juce::String deviceProblem;
@@ -1253,29 +1335,42 @@ public:
     dualview::Layout dualLayout; // the PLAY tab's rects as last laid out
 
 private:
-    // What the shot keys work on: the preview's shot engine, the shown document, the editor's stem,
-    // the playhead now (not the timer's), 3D REC.
-    ShotKeys::Host shotHost()
+    // What deck `deck`'s shot keys work on: its preview's shot engine, its document (the shown one or
+    // the parked one), its editor's stem, its playhead now (not the timer's); 3D REC only while it is
+    // the selected deck. An on-screen press selects the deck first (onTouched), so a press always
+    // finds it selected.
+    ShotKeys::Host shotHost(int deck)
     {
         ShotKeys::Host host;
-        host.motion = [this]() -> DeckMotion* {
-            if (readOnly())
+        const auto isSelected = [this, deck] { return deck == session.transport().selected(); };
+        const auto deckReadOnly = [this, deck] {
+            const auto track = session.trackOf(deck);
+            return track != nullptr && track->originalOnly();
+        };
+        host.motion = [this, deck, deckReadOnly]() -> DeckMotion* {
+            if (deckReadOnly())
                 return nullptr;
             if (session.decks().spatialProblem().isNotEmpty())
                 return nullptr;
-            return &session.transport().deck().spatialPorts().motion();
+            return &session.decks().deck(deck).spatialPorts().motion();
         };
-        host.document = [this] { return readOnly() ? nullptr : document.get(); };
-        host.stem = [this] { return panel.selectedStem(); };
-        host.playing = [this] { return session.transport().playing(); };
-        host.beatNow = [this] {
-            const auto track = session.track();
-            const auto seconds = (double)session.transport().positionFrames() / editorSampleRate;
+        host.document = [this, deck, isSelected, deckReadOnly] {
+            if (deckReadOnly())
+                return (EventDocument*)nullptr;
+            return isSelected() ? document.get() : parked[(size_t)deck].document.get();
+        };
+        host.stem = [this, deck] { return stemOf(deck); };
+        host.playing = [this, deck] { return session.decks().deck(deck).player().isPlaying(); };
+        host.beatNow = [this, deck] {
+            const auto track = session.trackOf(deck);
+            const auto seconds = session.decks().deck(deck).player().getPosition();
             const auto beat = track != nullptr ? secondsToBeat(track->open.data, seconds) : std::nullopt;
             return beat.value_or(std::numeric_limits<double>::quiet_NaN());
         };
-        host.recArmed = [this] { return panel.recArmed(); };
-        host.editing = [this] { return tabBar.model().page() == tabs::Page::playEdit && !dualPage(); };
+        host.recArmed = [this, isSelected] { return isSelected() && panel.recArmed(); };
+        host.editing = [this, isSelected] {
+            return isSelected() && tabBar.model().page() == tabs::Page::playEdit && !dualPage();
+        };
         host.typing = [] {
             return dynamic_cast<juce::TextEditor*>(juce::Component::getCurrentlyFocusedComponent()) != nullptr;
         };
@@ -1329,13 +1424,20 @@ private:
                            ? "3D preview DECK: as StemDeck plays it, a stem rests in the bed and a shot lifts it"
                            : "3D preview FULL: every stem 3D where the events place it, shots move it");
         };
-        shots.onRecorded = [this] {
-            strip.setEvents(document->events());
-            strip.setSelectedEvent(document->selected());
-            panel.refresh();
-            refreshEditor();
-        };
-        shots.onStemKey = [this](int stem) { panel.chooseStem(stem); };
+        for (int d = 0; d < DeckEngine::decks; ++d)
+        {
+            auto& row = *deckShots[(size_t)d];
+            row.onRecorded = [this] {
+                if (document == nullptr)
+                    return;
+                strip.setEvents(document->events());
+                strip.setSelectedEvent(document->selected());
+                panel.refresh();
+                refreshEditor();
+            };
+            row.onStemKey = [this](int stem) { panel.chooseStem(stem); };
+            row.onTouched = [this, d] { selectDeck(d); };
+        }
         strip.onSelectStem = [this](int stem) { panel.chooseStem(stem); };
         strip.onSeek = [this](double seconds) {
             session.transport().seekFrames((juce::int64)(seconds * editorSampleRate));
@@ -1759,9 +1861,14 @@ SphereView& MainWindow::sphere()
     return content->sphere;
 }
 
-SphereBlobs& MainWindow::sphereBlobs()
+SphereBlobs& MainWindow::sphereBlobs(int deck)
 {
-    return content->sphereBlobs;
+    return *content->deckBlobs[(size_t)deck];
+}
+
+SphereView& MainWindow::deckSphere(int deck)
+{
+    return *content->deckSpheres[(size_t)deck];
 }
 
 WaveformStrip& MainWindow::dualStrip(int deck)
@@ -1796,7 +1903,12 @@ TransportBar& MainWindow::transport()
 
 ShotKeys& MainWindow::shotKeys()
 {
-    return content->shots;
+    return content->selectedShots();
+}
+
+ShotKeys& MainWindow::shotKeys(int deck)
+{
+    return *content->deckShots[(size_t)deck];
 }
 
 EditorSession& MainWindow::session()
@@ -1865,6 +1977,11 @@ SpeakerOutput& MainWindow::output()
 MixerPanel& MainWindow::mixerPanel()
 {
     return content->mixer;
+}
+
+StemLanes& MainWindow::stemLanes(int deck)
+{
+    return *content->stemLanes[(size_t)deck];
 }
 
 OutputLevels& MainWindow::outputLevels()

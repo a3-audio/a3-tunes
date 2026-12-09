@@ -224,12 +224,12 @@ TEST_F(EditorEvents, TheBlobsFollowTheEventsTheDecksPlay)
             session().decks().getNextAudioBlock(juce::AudioSourceChannelInfo(buffer));
         window->refreshTransport();
     };
-    const auto& blobs = window->sphereBlobs();
+    const auto& blobs = window->sphereBlobs(1); // deck B's own sphere
     const auto& motion = session().decks().deck(1).spatialPorts().motion();
-    const auto blobOfB = [&](int stem) { return blobs.blob(4 + stem).direction; };
+    const auto blobOfB = [&](int stem) { return blobs.blob(stem).direction; };
 
     render(0.25); // before the event: stem 1 at its home
-    ASSERT_EQ(blobs.blobCount(), 8);
+    ASSERT_EQ(blobs.blobCount(), 4);
     const auto home = blobOfB(1);
     std::vector<float> azimuths;
     for (int step = 0; step < 6; ++step)
@@ -248,7 +248,7 @@ TEST_F(EditorEvents, TheBlobsFollowTheEventsTheDecksPlay)
     EXPECT_GE(moved, 3) << "the orbit moves the blob";
     EXPECT_NE(azimuths.front(), azimuths.back()) << "and keeps moving";
     EXPECT_FLOAT_EQ(blobOfB(0).azimuth, motion.posePlayed(0).azimuth) << "a stem without an event stays at its home";
-    EXPECT_FLOAT_EQ(blobs.blob(1).direction.azimuth, session().decks().deck(0).spatialPorts().motion().posePlayed(1).azimuth)
+    EXPECT_FLOAT_EQ(window->sphereBlobs(0).blob(1).direction.azimuth, session().decks().deck(0).spatialPorts().motion().posePlayed(1).azimuth)
         << "deck A's blobs follow deck A";
 }
 
@@ -341,10 +341,10 @@ TEST_F(EditorEvents, PicturesWhenAsked)
         window->setSize(size.x, size.y);
         play(0.05);
         const auto where = juce::String(size.x) + "x" + juce::String(size.y);
-        const auto first = window->sphereBlobs().blob(1).direction;
+        const auto first = window->sphereBlobs(0).blob(1).direction;
         picture("dual-blobs-1-" + where + ".png");
         play(0.6);
-        const auto second = window->sphereBlobs().blob(1).direction;
+        const auto second = window->sphereBlobs(0).blob(1).direction;
         picture("dual-blobs-2-" + where + ".png");
         std::printf("[ blobs ] %s: deck A stem 2 azimuth %.1f -> %.1f, elevation %.1f -> %.1f (placed CROSS at beat %.2f)\n",
                     where.toRawUTF8(), first.azimuth, second.azimuth, first.elevation, second.elevation, placedAt);

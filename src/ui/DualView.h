@@ -31,24 +31,33 @@ constexpr float middleWidthShare = 0.30f, sphereSlotShare = 0.42f, overviewShare
 // at 1080p it leaves a stem lane about two font lines (the mockup's 52 px). BROWSE: a deck's overview,
 // of the page. SPLIT's sphere sits left of the desk, this share of the middle wide at most.
 constexpr float splitDeckShare = 0.41f, browseOverviewShare = 0.07f, splitSphereWidthShare = 0.4f;
+// A deck's row of 3D event keys under its overview (DECKS), in font lines; the stems' pot, M and S at the
+// left of the lanes, a share of the deck's column (DECKS stacks them, SPLIT lines them up: wider).
+constexpr float deckShotLines = 1.8f, laneControlsShare = 0.1f, splitLaneControlsShare = 0.14f;
 
 struct Layout
 {
     juce::Rectangle<int> deck[decks];     // the whole column of a deck
     juce::Rectangle<int> header[decks];
     juce::Rectangle<int> pads[decks];
+    juce::Rectangle<int> laneControls[decks]; // the stems' pot, M and S, left of the strip
     juce::Rectangle<int> strip[decks];    // the zoomed strip
     juce::Rectangle<int> overview[decks]; // the whole track, under the strip
+    juce::Rectangle<int> shots[decks];    // the deck's 3D event keys, under its overview (DECKS only)
     juce::Rectangle<int> middle;          // the column between the decks
-    juce::Rectangle<int> sphere;          // square, centred in the middle column
-    juce::Rectangle<int> mixer;           // under the sphere
+    juce::Rectangle<int> sphere[decks];   // a deck's own sphere, square: A left of B in the middle (DECKS)
+    juce::Rectangle<int> deskChannel[decks]; // a deck's channel of the desk, under its sphere and as wide
+    juce::Rectangle<int> mixer;           // the desk: both channels
     juce::Rectangle<int> browser;         // the library under the decks (SPLIT, BROWSE); empty for DECKS
 };
 
 // `page` is what the bars leave; `lineHeight` is the font's line, the rows' unit. DECKS lays the page
-// out as above; SPLIT gives the decks, the sphere and the desk a band across the top (the sphere left
-// of the desk there) and the library the page under it; BROWSE keeps a deck's header, pads and overview (no lanes, no sphere, no desk:
-// those rects are empty) and gives the library the rest.
+// out as the mockup play-deck-columns: per deck header, pads, its stem lanes (controls at their left),
+// overview and its row of 3D event keys; in the middle two spheres side by side with the desk's two
+// channels under them. SPLIT gives the decks, the spheres and the desk a band across the top (no event
+// keys; the spheres one over the other left of the desk there) and the library the page under it; BROWSE
+// keeps a deck's header, pads and overview (no lanes, no spheres, no desk: those rects are empty) and
+// gives the library the rest.
 Layout layoutFor(juce::Rectangle<int> page, int lineHeight, PlayLayout = PlayLayout::decks);
 
 // The deck whose column (header, pads, lanes, overview) holds `point`; -1 for the middle, the browser
@@ -79,6 +88,8 @@ struct DeckInput
 // Deck A's stems, then deck B's, each where its deck plays it (or its own events put it at its own
 // playhead).
 std::vector<Blob> blobsFor(const std::array<DeckInput, decks>&);
+// One deck's own: what its sphere shows (each deck has one in the dual view).
+std::vector<Blob> blobsFor(const DeckInput&, int deck);
 
 struct Point
 {

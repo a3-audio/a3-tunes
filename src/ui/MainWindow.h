@@ -40,6 +40,7 @@ class OriginalOnlyBar;
 class PlayLayoutSwitch;
 class SeparationQueue;
 class ShotKeys;
+class StemLanes;
 class SphereBlobs;
 class SphereView;
 class TabBar;
@@ -118,21 +119,27 @@ public:
     WaveformStrip& strip();
     // The desk on the PLAY page (the decks' Mixer, DeckEngine::mixer).
     MixerPanel& mixerPanel();
+    // A deck's stem controls (pot, M, S per stem) at the left of its lanes; on EDIT the selected deck's.
+    StemLanes& stemLanes(int deck);
     // MAIN, BOOTH and PHONES with their meters, at the tab row's right end on every page.
     OutputLevels& outputLevels();
     LibraryList& library();
     // DECKS | SPLIT | BROWSE in the tab row, on the PLAY page: how much of it the library gets.
     PlayLayoutSwitch& playLayoutSwitch();
     TransportBar& transport();
+    // The selected deck's row of 3D event keys (the keyboard's); shotKeys(deck): that deck's own.
     ShotKeys& shotKeys();
+    ShotKeys& shotKeys(int deck);
     EditorSession& session();
     EventPanel& eventPanel();
+    // The EDIT page's sphere (the editor's: its tabs, REC).
     SphereView& sphere();
-    // The dual view (the PLAY tab): the deck's own zoomed strip and whole-track overview, and what is
-    // laid over the sphere there (the eight blobs' deck rings and pairs).
+    // A deck's own sphere on the PLAY page, and what is laid over it (its blobs' rings and pairs).
+    SphereView& deckSphere(int deck);
+    SphereBlobs& sphereBlobs(int deck);
+    // The dual view (the PLAY tab): the deck's own zoomed strip and whole-track overview.
     WaveformStrip& dualStrip(int deck);
     DeckOverview& deckOverview(int deck);
-    SphereBlobs& sphereBlobs();
     // The shown track's events being edited; null without a track.
     EventDocument* document();
     DeckHeader& deckHeader(int deck);

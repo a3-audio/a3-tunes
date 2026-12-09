@@ -16,6 +16,8 @@ constexpr float deckRingShare = 1.5f, selectedRingShare = 2.0f, pairEndShare = 0
 constexpr float ringStrokeShare = 0.3f, pairLineAlpha = 0.5f;
 // Of this component's height.
 constexpr float legendShare = 0.09f;
+// A deck's own sphere: its rim in the deck's colour, of the dot's stroke.
+constexpr float rimStrokeScale = 1.5f;
 
 float strokeOf(float dot)
 {
@@ -23,7 +25,7 @@ float strokeOf(float dot)
 }
 } // namespace
 
-SphereBlobs::SphereBlobs(const SphereView& view) : sphere(view)
+SphereBlobs::SphereBlobs(const SphereView& view, int deck) : sphere(view), ownDeck(deck)
 {
     setInterceptsMouseClicks(false, false);
 }
@@ -72,6 +74,8 @@ float SphereBlobs::ringRadius() const
 
 juce::Rectangle<int> SphereBlobs::legendArea(int deck) const
 {
+    if (ownDeck >= 0 && deck != ownDeck)
+        return {};
     const auto side = juce::roundToInt((float)getHeight() * legendShare);
     const auto area = getLocalBounds().withHeight(side);
     return deck == 0 ? area.withWidth(side) : area.withLeft(area.getRight() - side);
@@ -109,9 +113,18 @@ void SphereBlobs::paint(juce::Graphics& g)
         g.setColour(palette::selected);
         g.drawEllipse(juce::Rectangle<float>(2.0f * ring, 2.0f * ring).withCentre(blobPoint(selected)), strokeOf(dot));
     }
+    if (ownDeck >= 0)
+    {
+        const auto rim = sphere.sphereArea() + (sphere.getPosition() - getPosition()).toFloat();
+        const auto stroke = strokeOf(dot) * rimStrokeScale;
+        g.setColour(deckColour(ownDeck));
+        g.drawEllipse(rim.reduced(stroke / 2.0f), stroke);
+    }
     for (int deck = 0; deck < dualview::decks; ++deck)
     {
         const auto area = legendArea(deck);
+        if (area.isEmpty())
+            continue;
         g.setColour(deckColour(deck));
         g.setFont(juce::FontOptions((float)area.getHeight() * 0.9f, juce::Font::bold));
         g.drawText(deck == 0 ? "A" : "B", area, juce::Justification::centred, false);

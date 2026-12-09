@@ -191,7 +191,7 @@ TEST_F(PlayBrowser, DecksIsThePageAsItWas)
     EXPECT_EQ(window->playLayoutSwitch().layout(), PlayLayout::decks) << "the default";
     EXPECT_FALSE(library().isVisible());
     EXPECT_TRUE(window->shotKeys().isVisible());
-    for (auto* c : std::initializer_list<juce::Component*>{&window->dualStrip(0), &window->sphere(), &window->mixerPanel()})
+    for (auto* c : std::initializer_list<juce::Component*>{&window->dualStrip(0), &window->deckSphere(0), &window->mixerPanel()})
         EXPECT_TRUE(c->isVisible());
 }
 
@@ -206,8 +206,8 @@ TEST_F(PlayBrowser, SplitShowsTheLibraryUnderTheDecksWithTheSphereAndTheDesk)
         EXPECT_TRUE(library().isPlayBrowser());
         std::vector<juce::Component*> parts{&window->deckHeader(0), &window->deckHeader(1), &window->hotCuePads(0),
                                             &window->hotCuePads(1), &window->dualStrip(0), &window->dualStrip(1),
-                                            &window->deckOverview(0), &window->deckOverview(1), &window->sphere(),
-                                            &window->mixerPanel(), &library(), &window->transport()};
+                                            &window->deckOverview(0), &window->deckOverview(1), &window->deckSphere(0),
+                                            &window->deckSphere(1), &window->mixerPanel(), &library(), &window->transport()};
         for (auto* c : parts)
         {
             EXPECT_TRUE(c->isVisible()) << where;
@@ -236,8 +236,9 @@ TEST_F(PlayBrowser, BrowseKeepsEachDecksHeaderPadsAndOverview)
     {
         window->setSize(size.x, size.y);
         const auto where = juce::String(size.x) + "x" + juce::String(size.y);
-        for (auto* hidden : std::initializer_list<juce::Component*>{&window->dualStrip(0), &window->dualStrip(1), &window->sphere(),
-                                                                    &window->sphereBlobs(), &window->mixerPanel(), &window->shotKeys()})
+        for (auto* hidden : std::initializer_list<juce::Component*>{&window->dualStrip(0), &window->dualStrip(1), &window->deckSphere(0),
+                                                                    &window->deckSphere(1), &window->sphereBlobs(0), &window->sphereBlobs(1),
+                                                                    &window->mixerPanel(), &window->shotKeys(0), &window->shotKeys(1)})
             EXPECT_FALSE(hidden->isVisible()) << where;
         const auto shown = visibleOf({&window->deckHeader(0), &window->deckHeader(1), &window->hotCuePads(0), &window->hotCuePads(1),
                                       &window->deckOverview(0), &window->deckOverview(1), &library(), &window->transport()});

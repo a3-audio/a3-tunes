@@ -250,7 +250,7 @@ TEST(MainWindow, TheTabsSwitchThePages)
     EXPECT_EQ(bar.model().active(), tabs::Tab::play);
     EXPECT_FALSE(window.library().isVisible());
     for (const juce::Component* c : {(juce::Component*)&window.dualStrip(0), (juce::Component*)&window.dualStrip(1),
-                                     (juce::Component*)&window.sphere(), (juce::Component*)&window.transport()})
+                                     (juce::Component*)&window.deckSphere(0), (juce::Component*)&window.transport()})
     {
         EXPECT_TRUE(c->isVisible());
         EXPECT_FALSE(c->getBounds().isEmpty());

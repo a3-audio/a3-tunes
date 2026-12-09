@@ -8,7 +8,7 @@
 
 class SphereView;
 
-// Laid over the shared SphereView in the dual view: what the sphere cannot say about eight blobs.
+// Laid over a SphereView in the dual view (one a deck): what the sphere cannot say about its blobs.
 // The sphere draws the dots (their stem colour, depth ordering); this draws on top of them, in the
 // sphere's own geometry (SphereView::pointOf), a ring in the deck's colour round each (A and B
 // apart), the stem's stereo pair as a line with its two ends (the panning), a ring in the selection
@@ -17,7 +17,10 @@ class SphereView;
 class SphereBlobs : public juce::Component
 {
 public:
-    explicit SphereBlobs(const SphereView&);
+    // `deck`: the one deck whose sphere this is (its rim in the deck's colour, its letter alone in the
+    // legend); -1: both decks on one sphere.
+    explicit SphereBlobs(const SphereView&, int deck = -1);
+    int deck() const { return ownDeck; }
 
     void setBlobs(std::vector<dualview::Blob>);
     int blobCount() const { return (int)blobs.size(); }
@@ -31,7 +34,7 @@ public:
     juce::Point<float> blobPoint(int index) const;
     // The deck ring's radius.
     float ringRadius() const;
-    // The legend's letter of a deck, in this component.
+    // The legend's letter of a deck, in this component; empty for the other deck on a deck's own sphere.
     juce::Rectangle<int> legendArea(int deck) const;
     static juce::Colour deckColour(int deck);
 
@@ -44,4 +47,5 @@ private:
     const SphereView& sphere;
     std::vector<dualview::Blob> blobs;
     int selected = -1;
+    const int ownDeck;
 };

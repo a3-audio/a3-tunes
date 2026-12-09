@@ -11,7 +11,8 @@
 #include <vector>
 
 // The desk on screen (Mixer.h): a channel per deck -- GAIN, HI / MID / LO, the DJ filter (its
-// frequency, ON and HP/LP), the four stem faders with a mute key each, VOLUME and a meter. MAIN, BOOTH
+// frequency, ON and HP/LP), VOLUME and a meter. The stems' faders and mutes are in the decks' lanes
+// (StemLanes). MAIN, BOOTH
 // and PHONES are not here: they are pots in the header row (OutputLevels). Laid out after StemDeck's
 // mixer (knobs over faders, meters beside the fader), in Tunes' palette. Every control is 0..1 as on
 // the wire and writes straight into the Mixer; a double click returns it to its start (EQ flat, the
@@ -43,8 +44,6 @@ public:
     ~MixerPanel() override;
 
     juce::Slider& slider(Control, int deck);
-    juce::Slider& stemSlider(int deck, int stem);
-    juce::Button& muteKey(int deck, int stem);
     juce::Button& filterKey(int deck);
     juce::Button& filterModeKey(int deck);
     // A knob's caption (GAIN, HI, MID, LOW, FILTER); null for VOLUME, which is a fader.

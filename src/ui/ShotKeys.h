@@ -77,6 +77,13 @@ public:
     void faster();
     void slower();
     bool quantize() const { return quantizeKey.getToggleState(); }
+    // The row the keyboard works on (the selected deck's): outlined in the selection's colour.
+    bool active() const { return isActive; }
+    void setActive(bool);
+    // A deck's own row under its overview (PLAY): "3D EVENTS" at its left and the keys spread over the
+    // narrower width; off, the EDIT page's row across the page.
+    void setDeckRow(bool);
+    bool deckRow() const { return captionLabel.isVisible(); }
     void setQuantize(bool);
 
     // The last refusal (SLOT TAKEN, LIST FULL, NO GRID); empty after a press that went through.
@@ -88,6 +95,8 @@ public:
     std::function<void()> onRecorded;
     // A stem key (0..3): the window selects the editor's stem.
     std::function<void(int stem)> onStemKey;
+    // An on-screen key of this row was pressed, before it acts: the window selects the row's deck.
+    std::function<void()> onTouched;
 
     juce::TextButton& pad(motionlite::Shape shape) { return pads[(size_t)shape]; }
 
@@ -97,6 +106,7 @@ public:
     static juce::String speedName(double speed); // "x¼", "x½", "x1", "x2", "x4"
 
     void paint(juce::Graphics&) override;
+    void paintOverChildren(juce::Graphics&) override;
     void resized() override;
 
 private:
@@ -105,11 +115,13 @@ private:
     bool shapeKey(const juce::KeyPress&);
     bool setKey(const juce::KeyPress&);
     int stemNow() const;
+    void touched();
 
     Host host;
     std::array<juce::TextButton, 4> pads;
     juce::TextButton shorterKey, longerKey, quantizeKey{"QUANTIZE"};
-    juce::Label lengthLabel, tempoLabel, noteLabel;
+    juce::Label lengthLabel, tempoLabel, noteLabel, captionLabel{{}, "3D EVENTS"};
+    bool isActive = false;
     std::set<int> held; // key codes pressed and not yet released
 
     JUCE_DECLARE_NON_COPYABLE(ShotKeys)

@@ -21,14 +21,11 @@ TEST(MixerPanel, ShowsTheDesksValues)
 {
     Mixer mixer;
     mixer.channel(1).eqLow.store(0.25f);
-    mixer.stemFader(0, 2).store(0.4f);
     MixerPanel panel(mixer);
     EXPECT_DOUBLE_EQ(panel.slider(Control::gain, 0).getValue(), 1.0);
     EXPECT_DOUBLE_EQ(panel.slider(Control::volume, 0).getValue(), 1.0);
     EXPECT_DOUBLE_EQ(panel.slider(Control::eqMid, 0).getValue(), 0.5);
     EXPECT_FLOAT_EQ((float)panel.slider(Control::eqLow, 1).getValue(), 0.25f);
-    EXPECT_FLOAT_EQ((float)panel.stemSlider(0, 2).getValue(), 0.4f);
-    EXPECT_FALSE(panel.muteKey(0, 0).getToggleState());
     EXPECT_FALSE(panel.filterKey(0).getToggleState());
 }
 
@@ -43,14 +40,12 @@ TEST(MixerPanel, ControlsWriteTheDesk)
     panel.slider(Control::eqLow, 0).setValue(0.0, juce::sendNotificationSync);
     panel.slider(Control::filter, 1).setValue(0.8, juce::sendNotificationSync);
     panel.slider(Control::volume, 0).setValue(0.3, juce::sendNotificationSync);
-    panel.stemSlider(1, 3).setValue(0.2, juce::sendNotificationSync);
     EXPECT_FLOAT_EQ(mixer.channel(1).gain.load(), 0.6f);
     EXPECT_FLOAT_EQ(mixer.channel(0).eqHigh.load(), 0.1f);
     EXPECT_FLOAT_EQ(mixer.channel(1).eqMid.load(), 0.9f);
     EXPECT_FLOAT_EQ(mixer.channel(0).eqLow.load(), 0.0f);
     EXPECT_FLOAT_EQ(mixer.filter(1).frequency.load(), 0.8f);
     EXPECT_FLOAT_EQ(mixer.channel(0).volume.load(), 0.3f);
-    EXPECT_FLOAT_EQ(mixer.stemFader(1, 3).load(), 0.2f);
 
     panel.filterKey(1).triggerClick(); // a click is posted: the message loop delivers it
     uitest::pumpFor(20);
@@ -59,10 +54,6 @@ TEST(MixerPanel, ControlsWriteTheDesk)
     panel.filterModeKey(1).triggerClick();
     uitest::pumpFor(20);
     EXPECT_EQ(mixer.filter(1).mode.load(), 0) << "high-pass by default, a press: low-pass";
-    panel.muteKey(0, 1).triggerClick();
-    uitest::pumpFor(20);
-    EXPECT_TRUE(mixer.stemMute(0, 1).load());
-    EXPECT_FALSE(mixer.stemMute(0, 0).load());
 }
 
 // A double click returns a control to its start value (EQ flat, the rest at unity).
@@ -102,10 +93,23 @@ TEST(MixerPanel, HoldsTheChannelsOnlyNoMasterColumn)
         EXPECT_FALSE(child->getName().startsWith("MAIN")) << child->getName();
         EXPECT_FALSE(child->getName().startsWith("BOOTH")) << child->getName();
     }
-    EXPECT_EQ(panel.getNumChildComponents(), 2 * (6 + 5 + 4 + 4 + 2 + 1));
+    EXPECT_EQ(panel.getNumChildComponents(), 2 * (6 + 5 + 2 + 1));
     const auto a = panel.slider(Control::volume, 0).getBounds(), b = panel.slider(Control::volume, 1).getBounds();
     EXPECT_GT(panel.meterArea(1).getRight(), panel.getWidth() * 9 / 10) << "deck B reaches the panel's right edge";
     EXPECT_NEAR(a.getWidth(), b.getWidth(), 1);
+}
+
+// The stem faders and their mute keys left the desk for the decks' lanes (StemLanes): a channel is GAIN,
+// HI / MID / LOW, FILTER with ON and HP/LP, VOLUME and its meter.
+TEST(MixerPanel, TheStemFadersAndMutesLeftForTheLanes)
+{
+    Mixer mixer;
+    MixerPanel panel(mixer);
+    for (auto* child : panel.getChildren())
+    {
+        EXPECT_FALSE(child->getName().contains("stem")) << child->getName();
+        EXPECT_FALSE(child->getName().contains("mute")) << child->getName();
+    }
 }
 
 // Laid out at the sizes it gets on the PLAY page: every part inside, none on top of another.
@@ -117,7 +121,7 @@ TEST(MixerPanel, LayoutHasNoOverlap)
     {
         panel.setSize(size.x, size.y);
         const auto children = panel.getChildren();
-        EXPECT_GE(children.size(), 2 * (6 + 4 + 4 + 2 + 1)) << "both channels";
+        EXPECT_GE(children.size(), 2 * (6 + 5 + 2 + 1)) << "both channels";
         for (auto* a : children)
         {
             if (!a->isVisible())

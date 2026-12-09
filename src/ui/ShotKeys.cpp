@@ -26,6 +26,10 @@ constexpr float smallShare = 0.035f;
 constexpr float labelShare = 0.065f;
 constexpr float quantizeShare = 0.09f;
 constexpr float armedAlpha = 0.45f;
+// A deck's own row (half the page or less): the caption's share, and the keys' shares grown by this.
+constexpr float captionShare = 0.09f;
+constexpr float deckRowScale = 1.2f;
+constexpr float outlineShare = 0.06f; // the active row's outline, of the height
 
 juce::String barsNumber(double bars)
 {
@@ -45,15 +49,25 @@ ShotKeys::ShotKeys(Host newHost) : host(std::move(newHost))
         pads[p].setTooltip(juce::String(padNames[p]) + " on the editor's stem: " + key + " (next bar), Shift+" + key
                            + " (now)");
         pads[p].setWantsKeyboardFocus(false);
-        pads[p].onClick = [this, shape] { press(shape, juce::ModifierKeys::currentModifiers.isShiftDown()); };
+        pads[p].onClick = [this, shape] {
+            touched();
+            press(shape, juce::ModifierKeys::currentModifiers.isShiftDown());
+        };
         addAndMakeVisible(pads[p]);
     }
     shorterKey.setButtonText(juce::String::fromUTF8("\xe2\x97\x82"));
     longerKey.setButtonText(juce::String::fromUTF8("\xe2\x96\xb8"));
     shorterKey.setTooltip("Shorter (-)");
     longerKey.setTooltip("Longer (+)");
-    shorterKey.onClick = [this] { shorter(); };
-    longerKey.onClick = [this] { longer(); };
+    shorterKey.onClick = [this] {
+        touched();
+        shorter();
+    };
+    longerKey.onClick = [this] {
+        touched();
+        longer();
+    };
+    quantizeKey.onClick = [this] { touched(); };
     quantizeKey.setClickingTogglesState(true);
     quantizeKey.setToggleState(true, juce::dontSendNotification); // the deck's default
     quantizeKey.setColour(juce::TextButton::buttonOnColourId, palette::selected);
@@ -71,6 +85,10 @@ ShotKeys::ShotKeys(Host newHost) : host(std::move(newHost))
         addAndMakeVisible(label);
     }
     noteLabel.setColour(juce::Label::textColourId, palette::selected);
+    captionLabel.setJustificationType(juce::Justification::centredLeft);
+    captionLabel.setColour(juce::Label::textColourId, palette::textDim);
+    captionLabel.setMinimumHorizontalScale(0.6f);
+    addChildComponent(captionLabel);
     refresh();
 }
 
@@ -302,9 +320,39 @@ void ShotKeys::refresh()
     tempoLabel.setText(speedName(motion->speed(stem)), juce::dontSendNotification);
 }
 
+void ShotKeys::touched()
+{
+    if (onTouched)
+        onTouched();
+}
+
+void ShotKeys::setActive(bool active)
+{
+    if (isActive == active)
+        return;
+    isActive = active;
+    repaint();
+}
+
+void ShotKeys::setDeckRow(bool deck)
+{
+    if (deckRow() == deck)
+        return;
+    captionLabel.setVisible(deck);
+    resized();
+}
+
 void ShotKeys::paint(juce::Graphics& g)
 {
     g.fillAll(palette::panel);
+}
+
+void ShotKeys::paintOverChildren(juce::Graphics& g)
+{
+    if (!isActive)
+        return;
+    g.setColour(palette::selected);
+    g.drawRect(getLocalBounds(), std::max(1, juce::roundToInt((float)getHeight() * outlineShare)));
 }
 
 void ShotKeys::resized()
@@ -312,7 +360,13 @@ void ShotKeys::resized()
     auto area = getLocalBounds();
     const auto gap = juce::roundToInt((float)getHeight() * gapShare);
     area.reduce(gap, gap);
-    const auto width = [this](float share) { return juce::roundToInt((float)getWidth() * share); };
+    const auto scale = deckRow() ? deckRowScale : 1.0f;
+    const auto width = [this, scale](float share) { return juce::roundToInt((float)getWidth() * share * scale); };
+    if (deckRow())
+    {
+        captionLabel.setBounds(area.removeFromLeft(juce::roundToInt((float)getWidth() * captionShare)));
+        area.removeFromLeft(gap);
+    }
     for (auto& key : pads)
     {
         key.setBounds(area.removeFromLeft(width(padShare)));
@@ -331,4 +385,5 @@ void ShotKeys::resized()
     const auto font = juce::FontOptions((float)area.getHeight() * 0.55f);
     for (auto* label : {&lengthLabel, &tempoLabel, &noteLabel})
         label->setFont(font);
+    captionLabel.setFont(juce::FontOptions((float)area.getHeight() * 0.45f));
 }
