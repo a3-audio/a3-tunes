@@ -232,8 +232,9 @@ void DeckEngine::decodeBooth(const BoothRoute& route, juce::AudioBuffer<float>& 
     boothDecodeCount.fetch_add(1, std::memory_order_relaxed);
 }
 
-// The desk's stem faders and mutes are the players' stem gain and mute: before the spatial encoder,
-// so each acts on its stem alone (and the mute after the encoder, ruling R5, as the deck has it).
+// The lanes' stem pots, mutes and solos are the players' stem gain and mute (a solo mutes the deck's
+// other stems, with the mute's own glide): before the spatial encoder, so each acts on its stem alone
+// (and the mute after the encoder, ruling R5, as the deck has it).
 void DeckEngine::applyStemControls()
 {
     for (int d = 0; d < decks; ++d)
@@ -241,7 +242,7 @@ void DeckEngine::applyStemControls()
         {
             auto& player = hosts[(size_t)d]->player();
             player.setStemGain(stem, desk.stemGain(d, stem));
-            player.setStemMuted(stem, desk.stemMute(d, stem).load(std::memory_order_relaxed));
+            player.setStemMuted(stem, desk.stemSilenced(d, stem));
         }
 }
 

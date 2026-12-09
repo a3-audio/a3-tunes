@@ -327,6 +327,52 @@ TEST_F(DeckEngineTest, AStemFaderAtZeroTakesOutThatStemAlone)
     pool.removeAllJobs(true, 5000);
 }
 
+// A solo reaches the players as the mute of the deck's other stems (their mute's own glide, no click):
+// deck A with stem 1 soloed sounds as a player with stems 0, 2 and 3 muted; deck B is not touched.
+TEST_F(DeckEngineTest, ASoloLeavesThatStemAloneOnItsDeck)
+{
+    auto engine = engineWith(true, true, false, false, false);
+    engine->mixer().stemSolo(0, 1).store(true);
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    juce::ThreadPool pool;
+    AnalysisCache cache{temp.dir.getChildFile("analysis.xml")};
+    DeckHost reference(formats, pool, cache, DeckEngine::tunesLayout());
+    ASSERT_TRUE(reference.prepare(rate, block));
+    ASSERT_EQ(reference.load(setOf(songA)), juce::String());
+    ASSERT_TRUE(uitest::pumpUntil([&] { return reference.player().isReady(); }));
+    for (const int stem : {0, 2, 3})
+        reference.player().setStemMuted(stem, true);
+    reference.player().play();
+
+    const auto heard = render(*engine, halfSecond);
+    for (int stem = 0; stem < StemSet::numStems; ++stem)
+    {
+        EXPECT_EQ(engine->deck(0).player().isStemMuted(stem), stem != 1) << "stem " << stem;
+        EXPECT_FALSE(engine->deck(1).player().isStemMuted(stem)) << "deck B, stem " << stem;
+    }
+    Channels expected(2);
+    juce::AudioBuffer<float> spatial(DeckEngine::tunesLayout().channels, block);
+    for (int b = 0; b < halfSecond; ++b)
+    {
+        const auto& pairs = reference.render(spatial, 0, block);
+        for (int side = 0; side < 2; ++side)
+            for (int i = 0; i < block; ++i)
+            {
+                float s = 0.0f;
+                for (int stem = 0; stem < StemSet::numStems; ++stem)
+                    s += pairs.getSample(2 * stem + side, i);
+                expected[(size_t)side].push_back(s);
+            }
+    }
+    for (int side = 0; side < 2; ++side)
+    {
+        EXPECT_GT(energy(heard[(size_t)side]), 1e-6);
+        EXPECT_LT(largestDifference(heard[(size_t)side], expected[(size_t)side]), 1e-4f);
+    }
+    pool.removeAllJobs(true, 5000);
+}
+
 // A channel's VOLUME at 0 leaves the other deck, alone, on the phones and on the speakers.
 TEST_F(DeckEngineTest, AChannelAtZeroLeavesTheOtherDeck)
 {

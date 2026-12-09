@@ -56,6 +56,16 @@ float Mixer::stemGain(int deck, int stem) const
     return (float)a3::laws::stageGain(faders[(size_t)deck][(size_t)stem].load(std::memory_order_relaxed));
 }
 
+bool Mixer::stemSilenced(int deck, int stem) const
+{
+    const auto& soloed = solos[(size_t)deck];
+    if (mutes[(size_t)deck][(size_t)stem].load(std::memory_order_relaxed))
+        return true;
+    const bool anySolo = std::any_of(soloed.begin(), soloed.end(),
+                                     [](const auto& solo) { return solo.load(std::memory_order_relaxed); });
+    return anySolo && !soloed[(size_t)stem].load(std::memory_order_relaxed);
+}
+
 void Mixer::prepare(double sampleRate, int maxBlock)
 {
     blockSize = std::max(1, maxBlock);

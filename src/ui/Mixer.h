@@ -61,6 +61,11 @@ public:
     a3::FilterControls& filter(int deck) { return filters[(size_t)deck]; }
     std::atomic<float>& stemFader(int deck, int stem) { return faders[(size_t)deck][(size_t)stem]; }
     std::atomic<bool>& stemMute(int deck, int stem) { return mutes[(size_t)deck][(size_t)stem]; }
+    // Solo (the lanes' S): while any stem of a deck is soloed, that deck's other stems are silent; the
+    // other deck is not touched. A soloed stem that is muted stays muted.
+    std::atomic<bool>& stemSolo(int deck, int stem) { return solos[(size_t)deck][(size_t)stem]; }
+    // What the player mutes: the stem's mute, or a solo on its deck that is not its own.
+    bool stemSilenced(int deck, int stem) const;
     // The fader as the player's linear stem gain: Core's stage law, 0 dB at the top, silence at 0.
     float stemGain(int deck, int stem) const;
 
@@ -125,6 +130,7 @@ private:
     std::array<a3::FilterControls, channels> filters;
     std::array<std::array<std::atomic<float>, stems>, channels> faders;
     std::array<std::array<std::atomic<bool>, stems>, channels> mutes{};
+    std::array<std::array<std::atomic<bool>, stems>, channels> solos{};
     std::array<a3::ChannelStrip, channels> stereoStrips;
     std::array<a3::ChannelStrip, channels> boothStrips; // the dry pairs of the Booth's decode on the phones
     std::array<bool, channels> boothStripRan{};

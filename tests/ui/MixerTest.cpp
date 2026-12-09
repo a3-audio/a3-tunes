@@ -307,6 +307,33 @@ TEST_F(MixerTest, StemFaderZeroIsSilenceAndItsTopUnity)
     EXPECT_EQ(mixer.stemGain(0, 1), 1.0f);
 }
 
+// Solo (the lanes' S): while any stem of a deck is soloed, that deck's other stems are silent; the
+// other deck is not touched; a soloed stem that is muted stays muted (the mute wins).
+TEST_F(MixerTest, ASoloSilencesTheOtherStemsOfItsDeckOnly)
+{
+    const auto silenced = [this](int deck) {
+        std::vector<bool> out;
+        for (int s = 0; s < Mixer::stems; ++s)
+            out.push_back(mixer.stemSilenced(deck, s));
+        return out;
+    };
+    using Flags = std::vector<bool>;
+    EXPECT_EQ(silenced(0), Flags({false, false, false, false})) << "nothing silent at start";
+    EXPECT_FALSE(mixer.stemSolo(1, 2).load());
+    mixer.stemSolo(0, 2).store(true);
+    EXPECT_EQ(silenced(0), Flags({true, true, false, true}));
+    EXPECT_EQ(silenced(1), Flags({false, false, false, false})) << "the other deck is not touched";
+    mixer.stemSolo(0, 3).store(true);
+    EXPECT_EQ(silenced(0), Flags({true, true, false, false})) << "two soloed: both heard";
+    mixer.stemMute(0, 2).store(true);
+    EXPECT_EQ(silenced(0), Flags({true, true, true, false})) << "a soloed stem that is muted stays muted";
+    mixer.stemMute(1, 0).store(true);
+    EXPECT_EQ(silenced(1), Flags({true, false, false, false})) << "a mute alone, as before";
+    mixer.stemSolo(0, 2).store(false);
+    mixer.stemSolo(0, 3).store(false);
+    EXPECT_EQ(silenced(0), Flags({false, false, true, false})) << "no solo left: only the mute";
+}
+
 TEST_F(MixerTest, MetersReadThePlayingChannelOnly)
 {
     mixPairs(mixer, noise(2, 11), silence(2));
