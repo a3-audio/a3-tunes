@@ -26,9 +26,12 @@ constexpr float smallShare = 0.035f;
 constexpr float labelShare = 0.065f;
 constexpr float quantizeShare = 0.09f;
 constexpr float armedAlpha = 0.45f;
-// A deck's own row (half the page or less): the caption's share, and the keys' shares grown by this.
+// A deck's own row (half the page or less): the caption's share of the width and its letters' of the
+// height; the keys by their words, the gaps narrower than the page's row.
 constexpr float captionShare = 0.09f;
-constexpr float deckRowScale = 1.2f;
+constexpr float captionFontShare = 0.3f;
+constexpr float deckGapShare = 0.07f;
+constexpr float keyIndentShare = 1.4f; // a key's indents and air, of its letters' height
 constexpr float outlineShare = 0.06f; // the active row's outline, of the height
 
 juce::String barsNumber(double bars)
@@ -39,7 +42,20 @@ juce::String barsNumber(double bars)
 }
 } // namespace
 
-ShotKeys::ShotKeys(Host newHost) : host(std::move(newHost))
+// The keys' letters: LookAndFeel_V4's, or (a deck row too narrow for them) a size that lets every word fit.
+class ShotKeys::KeyLook : public juce::LookAndFeel_V4
+{
+public:
+    float letterHeight = 0.0f; // 0: V4's own
+
+    juce::Font getTextButtonFont(juce::TextButton& key, int buttonHeight) override
+    {
+        const auto own = juce::LookAndFeel_V4::getTextButtonFont(key, buttonHeight);
+        return letterHeight > 0.0f ? own.withHeight(std::min(own.getHeight(), letterHeight)) : own;
+    }
+};
+
+ShotKeys::ShotKeys(Host newHost) : host(std::move(newHost)), keyLook(std::make_unique<KeyLook>())
 {
     for (size_t p = 0; p < pads.size(); ++p)
     {
@@ -89,6 +105,8 @@ ShotKeys::ShotKeys(Host newHost) : host(std::move(newHost))
     captionLabel.setColour(juce::Label::textColourId, palette::textDim);
     captionLabel.setMinimumHorizontalScale(0.6f);
     addChildComponent(captionLabel);
+    for (auto* key : keys())
+        key->setLookAndFeel(keyLook.get());
     refresh();
 }
 
@@ -146,7 +164,7 @@ ShotKeys::Outcome ShotKeys::press(motionlite::Shape shape, bool shift)
         // A track without a grid cannot be recorded into (its REC stays dark): the row says why, as
         // the deck's strip does.
         const bool noGrid = host.document && host.document() != nullptr && !std::isfinite(beat);
-        noteLabel.setText(noGrid ? "NO GRID" : juce::String(), juce::dontSendNotification);
+        setNote(noGrid ? "NO GRID" : juce::String());
         return Outcome::played;
     }
     return record(shotrecorder::eventForPress(stem, shape, shift, beat, lengthBars, reversed, seed, quantize(), speed),
@@ -167,7 +185,7 @@ ShotKeys::Outcome ShotKeys::record(const std::optional<stemevents::Event>& event
         return refuse(Outcome::ignored, juce::String(placed.error));
     if (done == Outcome::placed)
         document->select(placed.index);
-    noteLabel.setText({}, juce::dontSendNotification);
+    setNote({});
     if (onRecorded)
         onRecorded();
     return done;
@@ -175,7 +193,7 @@ ShotKeys::Outcome ShotKeys::record(const std::optional<stemevents::Event>& event
 
 ShotKeys::Outcome ShotKeys::refuse(Outcome outcome, const juce::String& note)
 {
-    noteLabel.setText(note, juce::dontSendNotification);
+    setNote(note);
     return outcome;
 }
 
@@ -320,6 +338,17 @@ void ShotKeys::refresh()
     tempoLabel.setText(speedName(motion->speed(stem)), juce::dontSendNotification);
 }
 
+ShotKeys::~ShotKeys()
+{
+    for (auto* key : keys())
+        key->setLookAndFeel(nullptr);
+}
+
+std::vector<juce::TextButton*> ShotKeys::keys()
+{
+    return {&pads[0], &pads[1], &pads[2], &pads[3], &shorterKey, &longerKey, &quantizeKey};
+}
+
 void ShotKeys::touched()
 {
     if (onTouched)
@@ -336,10 +365,26 @@ void ShotKeys::setActive(bool active)
 
 void ShotKeys::setDeckRow(bool deck)
 {
-    if (deckRow() == deck)
+    if (isDeckRow == deck)
         return;
-    captionLabel.setVisible(deck);
+    isDeckRow = deck;
+    quantizeKey.setButtonText(deck ? "QUANT" : "QUANTIZE"); // the mockup's word where the row is narrow
+    showCaption();
     resized();
+}
+
+// A deck row's note (NO GRID, SLOT TAKEN) stands where its caption is, while it stands.
+void ShotKeys::setNote(const juce::String& note)
+{
+    noteLabel.setText(note, juce::dontSendNotification);
+    showCaption();
+}
+
+void ShotKeys::showCaption()
+{
+    const auto noting = noteLabel.getText().isNotEmpty();
+    captionLabel.setVisible(isDeckRow && !noting);
+    noteLabel.setVisible(!isDeckRow || noting);
 }
 
 void ShotKeys::paint(juce::Graphics& g)
@@ -357,16 +402,12 @@ void ShotKeys::paintOverChildren(juce::Graphics& g)
 
 void ShotKeys::resized()
 {
+    if (isDeckRow)
+        return layoutDeckRow();
     auto area = getLocalBounds();
     const auto gap = juce::roundToInt((float)getHeight() * gapShare);
     area.reduce(gap, gap);
-    const auto scale = deckRow() ? deckRowScale : 1.0f;
-    const auto width = [this, scale](float share) { return juce::roundToInt((float)getWidth() * share * scale); };
-    if (deckRow())
-    {
-        captionLabel.setBounds(area.removeFromLeft(juce::roundToInt((float)getWidth() * captionShare)));
-        area.removeFromLeft(gap);
-    }
+    const auto width = [this](float share) { return juce::roundToInt((float)getWidth() * share); };
     for (auto& key : pads)
     {
         key.setBounds(area.removeFromLeft(width(padShare)));
@@ -385,5 +426,71 @@ void ShotKeys::resized()
     const auto font = juce::FontOptions((float)area.getHeight() * 0.55f);
     for (auto* label : {&lengthLabel, &tempoLabel, &noteLabel})
         label->setFont(font);
-    captionLabel.setFont(juce::FontOptions((float)area.getHeight() * 0.45f));
+}
+
+// A deck's own row: "3D EVENTS" (or the note) at the left, then every key and label as wide as its word
+// (the widest length and tempo words), the room left over shared out alike. Where the words are wider
+// than the row at V4's letters, the letters get smaller until they fit.
+void ShotKeys::layoutDeckRow()
+{
+    auto area = getLocalBounds();
+    const auto gap = std::max(1, juce::roundToInt((float)getHeight() * deckGapShare));
+    area.reduce(gap, gap);
+    const auto captionArea = area.removeFromLeft(juce::roundToInt((float)getWidth() * captionShare));
+    for (auto* label : {&captionLabel, &noteLabel})
+    {
+        label->setFont(juce::FontOptions((float)area.getHeight() * captionFontShare));
+        label->setBounds(captionArea);
+    }
+    area.removeFromLeft(gap);
+
+    const auto parts = deckRowParts();
+    const auto room = (float)(area.getWidth() - gap * ((int)parts.size() - 1));
+    keyLook->letterHeight = 0.0f;
+    const auto own = keyLook->getTextButtonFont(quantizeKey, area.getHeight());
+    const auto wide = deckRowWidth(parts, own);
+    if (wide > room) // width grows with the letters: this height fits
+        keyLook->letterHeight = own.getHeight() * room / wide;
+    const auto font = keyLook->getTextButtonFont(quantizeKey, area.getHeight());
+    for (auto* label : {&lengthLabel, &tempoLabel})
+        label->setFont(font);
+    const auto scale = room / std::max(1.0f, deckRowWidth(parts, font));
+    for (const auto& part : parts)
+    {
+        part.component->setBounds(area.removeFromLeft(juce::roundToInt(partWidth(part, font) * scale)));
+        area.removeFromLeft(gap);
+    }
+}
+
+// What a deck row holds left to right, each with the word it must show.
+std::vector<ShotKeys::RowPart> ShotKeys::deckRowParts()
+{
+    std::vector<RowPart> parts;
+    for (auto& key : pads)
+        parts.push_back({&key, key.getButtonText(), true});
+    parts.push_back({&shorterKey, shorterKey.getButtonText(), true});
+    parts.push_back({&lengthLabel, lengthName(16.0), false});
+    parts.push_back({&longerKey, longerKey.getButtonText(), true});
+    parts.push_back({&tempoLabel, speedName(0.5), false});
+    parts.push_back({&quantizeKey, quantizeKey.getButtonText(), true});
+    return parts;
+}
+
+// A part's width at these letters: its word, and a key's indents either side (LookAndFeel_V2's, with air)
+// or a label's border.
+float ShotKeys::partWidth(const RowPart& part, const juce::Font& font)
+{
+    const auto word = (float)juce::GlyphArrangement::getStringWidthInt(font, part.word);
+    if (part.isKey)
+        return word + font.getHeight() * keyIndentShare;
+    const auto* label = dynamic_cast<const juce::Label*>(part.component);
+    return word + (float)(label != nullptr ? label->getBorderSize().getLeftAndRight() : 0) + 1.0f;
+}
+
+float ShotKeys::deckRowWidth(const std::vector<RowPart>& parts, const juce::Font& font)
+{
+    float width = 0.0f;
+    for (const auto& part : parts)
+        width += partWidth(part, font);
+    return width;
 }

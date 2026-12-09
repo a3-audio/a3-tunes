@@ -21,6 +21,7 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <limits>
 #include <memory>
 
 namespace
@@ -61,6 +62,22 @@ struct KeysOnly : ::testing::Test
 
     int shots() const { return (int)document.events().size(); }
 };
+
+// The texts shown now, with room to show them: labels and keys.
+juce::String allTextOf(juce::Component& root)
+{
+    juce::String text;
+    for (auto* child : root.getChildren())
+    {
+        if (!child->isVisible() || child->getBounds().isEmpty())
+            continue;
+        if (auto* label = dynamic_cast<juce::Label*>(child))
+            text << label->getText() << "\n";
+        if (auto* button = dynamic_cast<juce::Button*>(child))
+            text << button->getButtonText() << "\n";
+    }
+    return text;
+}
 
 juce::KeyPress shifted(char character)
 {
@@ -410,4 +427,45 @@ TEST_F(WindowKeys, CtrlRArmsRecAndRFiresRise)
     block();
     EXPECT_EQ(motion().padState(0, motionlite::Shape::rise), motionlite::PadState::running);
     EXPECT_FALSE(window->eventPanel().recArmed()) << "R did not touch REC";
+}
+
+// A deck's own row (PLAY, DECKS) is half the page or less: every key keeps its whole word at 1366x768's
+// deck column (about 470 px) and wider, "3D EVENTS" at its left; a note (SLOT TAKEN) takes the caption's
+// place while it stands.
+TEST_F(KeysOnly, ADeckRowKeepsEveryKeysWord)
+{
+    keys.setDeckRow(true);
+    for (const auto width : {470, 640, 940})
+    {
+        keys.setSize(width, 46);
+        std::vector<juce::Rectangle<int>> taken;
+        for (auto* child : keys.getChildren())
+        {
+            if (!child->isVisible())
+                continue;
+            EXPECT_TRUE(keys.getLocalBounds().contains(child->getBounds())) << width;
+            for (const auto& other : taken)
+                EXPECT_FALSE(other.intersects(child->getBounds())) << width;
+            taken.push_back(child->getBounds());
+            if (auto* key = dynamic_cast<juce::TextButton*>(child))
+            {
+                const auto font = key->getLookAndFeel().getTextButtonFont(*key, key->getHeight());
+                // LookAndFeel_V2::drawButtonText's indents either side of the text.
+                const auto indent = std::min(juce::roundToInt(font.getHeight() * 0.6f), 2 + std::min(key->getWidth(), key->getHeight()) / 4);
+                EXPECT_GE(key->getWidth() - 2 * indent, juce::GlyphArrangement::getStringWidthInt(font, key->getButtonText()))
+                    << key->getButtonText() << " at " << width;
+            }
+            // A length or tempo word in a line of its own, inside the label's border (the caption may wrap).
+            if (auto* label = dynamic_cast<juce::Label*>(child); label != nullptr && label->getText().isNotEmpty()
+                                                                  && label->getText() != "3D EVENTS")
+                EXPECT_GE(label->getWidth() - label->getBorderSize().getLeftAndRight(),
+                          juce::GlyphArrangement::getStringWidthInt(label->getFont(), label->getText()))
+                    << label->getText() << " at " << width;
+        }
+        EXPECT_TRUE(allTextOf(keys).contains("3D EVENTS")) << width;
+    }
+    keys.setSize(470, 46);
+    beat = std::numeric_limits<double>::quiet_NaN(); // no grid: the press says NO GRID
+    keys.takeKey(plain('c'));
+    EXPECT_TRUE(allTextOf(keys).contains("NO GRID")) << "the note is shown in a deck row too";
 }

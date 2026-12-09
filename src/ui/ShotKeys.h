@@ -10,8 +10,10 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <set>
+#include <vector>
 
 class DeckMotion;
 class EventDocument;
@@ -52,6 +54,7 @@ public:
     };
 
     explicit ShotKeys(Host);
+    ~ShotKeys() override;
 
     enum class Outcome
     {
@@ -83,7 +86,7 @@ public:
     // A deck's own row under its overview (PLAY): "3D EVENTS" at its left and the keys spread over the
     // narrower width; off, the EDIT page's row across the page.
     void setDeckRow(bool);
-    bool deckRow() const { return captionLabel.isVisible(); }
+    bool deckRow() const { return isDeckRow; }
     void setQuantize(bool);
 
     // The last refusal (SLOT TAKEN, LIST FULL, NO GRID); empty after a press that went through.
@@ -116,12 +119,28 @@ private:
     bool setKey(const juce::KeyPress&);
     int stemNow() const;
     void touched();
+    void setNote(const juce::String&);
+    void showCaption();
+    void layoutDeckRow();
+    class KeyLook;
+    struct RowPart
+    {
+        juce::Component* component;
+        juce::String word;
+        bool isKey;
+    };
+    std::vector<RowPart> deckRowParts();
+    static float partWidth(const RowPart&, const juce::Font&);
+    static float deckRowWidth(const std::vector<RowPart>&, const juce::Font&);
+    std::vector<juce::TextButton*> keys();
 
     Host host;
+    std::unique_ptr<KeyLook> keyLook; // before the keys that use it: it goes last
     std::array<juce::TextButton, 4> pads;
     juce::TextButton shorterKey, longerKey, quantizeKey{"QUANTIZE"};
     juce::Label lengthLabel, tempoLabel, noteLabel, captionLabel{{}, "3D EVENTS"};
     bool isActive = false;
+    bool isDeckRow = false;
     std::set<int> held; // key codes pressed and not yet released
 
     JUCE_DECLARE_NON_COPYABLE(ShotKeys)
