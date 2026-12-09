@@ -149,7 +149,7 @@ if(A3TUNES_GUI)
         src/ui/StripModel.cpp src/ui/WaveformStrip.cpp src/ui/TrackAudio.cpp src/ui/PlaybackEngine.cpp
         src/ui/LibraryIndex.cpp src/ui/LibraryList.cpp src/ui/EditorSession.cpp src/ui/TransportBar.cpp
         src/ui/SaveEvents.cpp src/ui/SpatialPreview.cpp src/ui/ShotKeys.cpp src/ui/DroppedFile.cpp
-        src/ui/Settings.cpp src/ui/SettingsWindow.cpp src/ui/SeparationSettings.cpp src/ui/DropDecision.cpp
+        src/ui/Settings.cpp src/ui/HeadphoneEq.cpp src/ui/SettingsWindow.cpp src/ui/SeparationSettings.cpp src/ui/DropDecision.cpp
         src/ui/OriginalOnlyBar.cpp src/ui/LibraryPlacement.cpp src/ui/SeparationQueue.cpp
         src/ui/SpeakerLayouts.cpp src/ui/SpeakerDecoder.cpp src/ui/SpeakerOutput.cpp src/ui/JackSpeakers.cpp
         src/ui/LayoutEditor.cpp src/ui/TabBar.cpp src/ui/DeckSets.cpp src/ui/DeckEngine.cpp src/ui/DeckTransport.cpp src/ui/DeckHeader.cpp
@@ -183,7 +183,7 @@ if(A3TUNES_GUI)
         tests/ui/EditorStyleFromPaletteTest.cpp
         tests/ui/SphereRecTest.cpp tests/ui/SaveEventsTest.cpp tests/ui/SidecarFoldTest.cpp
         tests/ui/AllocationCounter.cpp tests/ui/SpatialPreviewTest.cpp tests/ui/ShotKeysTest.cpp
-        tests/ui/DroppedFileTest.cpp tests/ui/SettingsTest.cpp tests/ui/SettingsWindowTest.cpp
+        tests/ui/DroppedFileTest.cpp tests/ui/SettingsTest.cpp tests/ui/HeadphoneEqTest.cpp tests/ui/SettingsWindowTest.cpp
         tests/ui/DropDecisionTest.cpp tests/ui/DropTest.cpp tests/ui/SeparationSettingsTest.cpp
         tests/ui/LibraryPlacementTest.cpp tests/ui/SeparationQueueTest.cpp tests/ui/OriginalOnlyBarTest.cpp
         tests/ui/GuiSeparationTest.cpp tests/SimSeparationService.cpp tests/FakeSeparationServer.cpp

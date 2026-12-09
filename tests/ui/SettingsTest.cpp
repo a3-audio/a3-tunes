@@ -46,12 +46,14 @@ TEST(Settings, AMissingFileIsTheDefaults)
     EXPECT_EQ(loaded.settings.models, "space4");
     EXPECT_TRUE(loaded.settings.libraryRoots.isEmpty());
     EXPECT_FALSE(loaded.settings.rootsImported);
-    EXPECT_EQ(loaded.settings.output.kind, OutputKind::phones);
-    EXPECT_EQ(loaded.settings.output.layout, juce::File());
-    EXPECT_TRUE(loaded.settings.output.ports.isEmpty()) << "the speakers' default routing: 1:1 onto the playback ports";
-    EXPECT_FALSE(loaded.settings.output.booth);
-    EXPECT_EQ(loaded.settings.output.boothLayout, juce::File()) << "no booth layout: the Booth as before it had one";
-    EXPECT_EQ(loaded.settings.output.boothChannel, 0) << "the Booth's channels right after Main's";
+    EXPECT_EQ(loaded.settings.output.weight, DecoderWeight::inPhase) << "what the shipped layouts store";
+    for (const auto* zone : {&loaded.settings.output.main, &loaded.settings.output.booth})
+    {
+        EXPECT_EQ(zone->layout, juce::File()) << "none: the default layout";
+        EXPECT_TRUE(zone->sub) << "the layout's sub plays where it has one";
+        EXPECT_EQ(zone->crossoverHz, 0.0f) << "the layout's own crossover";
+    }
+    EXPECT_TRUE(loaded.settings.output.phonesEq.isEmpty()) << "no headphone curve";
     EXPECT_EQ(loaded.settings.audioBlock, 128) << "the block measured inside the budget with two decks";
 }
 
@@ -91,11 +93,10 @@ TEST(Settings, ARoundTripKeepsEveryField)
     settings.knownSets = {{"space4", 3, true, "scnet_xl_ihf: none stated"}, {"sw4", 1, false, "bs_roformer_sw: unclear"}};
     settings.checkedCostHint = {0.25, true};
     settings.separationNoticeSeen = true;
-    settings.output = {OutputKind::speakers, juce::File("/home/u/.config/a3/engine/spatial/room"),
-                       {"system:playback_3", "", "Scarlett 18i20:playback_AUX4"}};
-    settings.output.booth = true;
-    settings.output.boothLayout = juce::File("/home/u/.config/a3-tunes/layouts/Booth pair");
-    settings.output.boothChannel = 7;
+    settings.output.weight = DecoderWeight::maxRe;
+    settings.output.main = {juce::File("/home/u/.config/a3/engine/spatial/room"), false, 95.0f};
+    settings.output.booth = {juce::File("/home/u/.config/a3-tunes/layouts/Booth pair"), true, 120.0f};
+    settings.output.phonesEq = "Sennheiser-HD650";
     settings.audioBlock = 256;
     juce::String problem;
     ASSERT_TRUE(saveSettings(file, settings, problem)) << problem;
@@ -111,12 +112,14 @@ TEST(Settings, ARoundTripKeepsEveryField)
         [](Settings& c) { c.knownSets[0].licences = "other"; },
         [](Settings& c) { c.checkedCostHint.measured = false; },
         [](Settings& c) { c.separationNoticeSeen = false; },
-        [](Settings& c) { c.output.kind = OutputKind::phones; },
-        [](Settings& c) { c.output.layout = juce::File("/usr/share/a3-engine/spatial"); },
-        [](Settings& c) { c.output.ports.set(1, "system:playback_2"); },
-        [](Settings& c) { c.output.booth = false; },
-        [](Settings& c) { c.output.boothLayout = juce::File(); },
-        [](Settings& c) { c.output.boothChannel = 0; },
+        [](Settings& c) { c.output.weight = DecoderWeight::basic; },
+        [](Settings& c) { c.output.main.layout = juce::File("/usr/share/a3-engine/spatial"); },
+        [](Settings& c) { c.output.main.sub = true; },
+        [](Settings& c) { c.output.main.crossoverHz = 80.0f; },
+        [](Settings& c) { c.output.booth.layout = juce::File(); },
+        [](Settings& c) { c.output.booth.sub = false; },
+        [](Settings& c) { c.output.booth.crossoverHz = 0.0f; },
+        [](Settings& c) { c.output.phonesEq = {}; },
         [](Settings& c) { c.audioBlock = 512; },
     };
     for (size_t i = 0; i < changes.size(); ++i)
@@ -294,16 +297,17 @@ TEST(Settings, AVersionTwoFileIsTakenOverWithoutLosingAnything)
     EXPECT_EQ(loaded.settings.output, OutputSettings{});
 
     SettingsStore store(file);
-    ASSERT_TRUE(store.update([](Settings& s) { s.output.kind = OutputKind::speakers; })) << store.problem();
+    ASSERT_TRUE(store.update([](Settings& s) { s.output.main.sub = false; })) << store.problem();
     EXPECT_EQ((int)juce::JSON::parse(file.loadFileAsString())["version"], settingsVersion);
     auto again = loadSettings(file).settings;
-    EXPECT_EQ(again.output.kind, OutputKind::speakers);
+    EXPECT_FALSE(again.output.main.sub);
     again.output = {};
     EXPECT_EQ(again, expected) << "nothing of version 2 lost on the way to version " << settingsVersion;
 }
 
-// A version 3 file (Tunes 15.4b: phones or speakers, no port choice) is read whole: the output keeps
-// its kind and layout, the speakers take the default routing, and the next save writes version 4.
+// A version 3 file (Tunes 15.4b: phones or speakers) is read whole: its speaker layout becomes MAIN's,
+// the phones/speakers switch is gone (all three outputs play), and the next save writes version 4
+// without the old keys.
 TEST(Settings, AVersionThreeFileIsTakenOverWithoutLosingAnything)
 {
     tiny::TempDir temp;
@@ -314,87 +318,87 @@ TEST(Settings, AVersionThreeFileIsTakenOverWithoutLosingAnything)
     EXPECT_TRUE(loaded.problem.isEmpty()) << loaded.problem;
     Settings expected;
     expected.previewOn = false;
-    expected.output = {OutputKind::speakers, juce::File("/usr/share/a3-engine/spatial")};
+    expected.output.main.layout = juce::File("/usr/share/a3-engine/spatial");
     EXPECT_EQ(loaded.settings, expected);
 
     SettingsStore store(file);
-    ASSERT_TRUE(store.update([](Settings& s) { s.output.ports = {"system:playback_2"}; })) << store.problem();
+    ASSERT_TRUE(store.update([](Settings& s) { s.output.booth.sub = false; })) << store.problem();
     EXPECT_EQ((int)juce::JSON::parse(file.loadFileAsString())["version"], 4);
     auto again = loadSettings(file).settings;
-    EXPECT_EQ(again.output.ports, juce::StringArray({"system:playback_2"}));
-    again.output.ports.clear();
+    EXPECT_FALSE(again.output.booth.sub);
+    again.output.booth.sub = true;
     EXPECT_EQ(again, expected) << "nothing of version 3 lost on the way to version 4";
 }
 
-// Ports this version cannot use fall back to the default routing (none saved), the rest of the output
-// as it is: not a list, an entry that is not a text, more entries than a zone has outputs.
-TEST(Settings, UnusablePortsFallBackToTheDefaultRouting)
+// The output as it was before the OUTPUT rework (2026-12-09: kind, ports, booth, boothLayout,
+// boothChannel) is read once: its layout is MAIN's, its booth layout BOOTH's; the switch, the routing
+// and the Booth's channels are routing PipeWire does now. The next save writes only the new keys.
+TEST(Settings, TheOldOutputIsTakenOverOnceAndItsKeysDropped)
 {
     tiny::TempDir temp;
     const auto file = settingsFileIn(temp.dir.getChildFile("config"));
-    juce::String tooMany = "[";
-    for (int i = 0; i <= maxSpeakerPorts; ++i)
-        tooMany << (i > 0 ? ", " : "") << "\"system:playback_" << (i + 1) << "\"";
-    tooMany << "]";
-    for (const juce::String ports : {juce::String("\"system:playback_1\""), juce::String("[\"a:b\", 3]"), juce::String("{}"), tooMany})
-    {
-        const auto loaded = loadKept(file, "{\"version\": 4, \"output\": {\"kind\": \"speakers\", \"layout\": \"/l/a\", "
-                                           "\"ports\": " + ports + "}}");
-        EXPECT_TRUE(loaded.writable) << ports;
-        EXPECT_EQ(loaded.settings.output.kind, OutputKind::speakers) << ports;
-        EXPECT_EQ(loaded.settings.output.layout, juce::File("/l/a")) << ports;
-        EXPECT_TRUE(loaded.settings.output.ports.isEmpty()) << ports;
-    }
-    const auto kept = loadKept(file, "{\"version\": 4, \"output\": {\"kind\": \"speakers\", \"ports\": [\"\", \"a:b\"]}}");
-    EXPECT_EQ(kept.settings.output.ports, juce::StringArray({"", "a:b"})) << "an empty entry is an output left unlinked";
+    const auto loaded = loadKept(file, "{\"version\": 4, \"output\": {\"kind\": \"phones\", \"layout\": \"/l/room\", "
+                                       "\"ports\": [\"system:playback_1\"], \"booth\": true, \"boothLayout\": \"/l/pair\", "
+                                       "\"boothChannel\": 5}}");
+    EXPECT_TRUE(loaded.problem.isEmpty()) << loaded.problem;
+    EXPECT_EQ(loaded.settings.output.main.layout, juce::File("/l/room"));
+    EXPECT_EQ(loaded.settings.output.booth.layout, juce::File("/l/pair"));
+    EXPECT_TRUE(loaded.settings.output.main.sub);
+    EXPECT_EQ(loaded.settings.output.weight, DecoderWeight::inPhase);
+
+    SettingsStore store(file);
+    ASSERT_TRUE(store.update([](Settings& s) { s.output.weight = DecoderWeight::basic; })) << store.problem();
+    const auto output = juce::JSON::parse(file.loadFileAsString())["output"];
+    for (const auto* old : {"kind", "layout", "ports", "booth", "boothLayout", "boothChannel"})
+        EXPECT_FALSE(output.hasProperty(old) && !output[old].isObject()) << old << " is dropped";
+    const auto again = loadSettings(file).settings;
+    EXPECT_EQ(again.output.main.layout, juce::File("/l/room"));
+    EXPECT_EQ(again.output.booth.layout, juce::File("/l/pair"));
+    EXPECT_EQ(again.output.weight, DecoderWeight::basic);
 }
 
-// An output this version cannot use falls back by itself: an unknown kind is phones, a layout
-// that is not an absolute path is none; the rest of the file is read as it is.
+// A file with both (a hand edit) reads the new keys: the old ones are only a way in.
+TEST(Settings, TheNewOutputKeysWinOverTheOldOnes)
+{
+    tiny::TempDir temp;
+    const auto file = settingsFileIn(temp.dir.getChildFile("config"));
+    const auto loaded = loadKept(file, "{\"version\": 4, \"output\": {\"layout\": \"/l/old\", \"boothLayout\": \"/l/oldb\", "
+                                       "\"main\": {\"layout\": \"/l/new\"}, \"booth\": {\"layout\": \"/l/newb\"}}}");
+    EXPECT_EQ(loaded.settings.output.main.layout, juce::File("/l/new"));
+    EXPECT_EQ(loaded.settings.output.booth.layout, juce::File("/l/newb"));
+}
+
+// An output value this version cannot use falls back by itself, field by field; the rest of the file
+// is read as it is.
 TEST(Settings, UnknownOutputValuesFallBackFieldByField)
 {
     tiny::TempDir temp;
     const auto file = settingsFileIn(temp.dir.getChildFile("config"));
-    const auto unknownKind = loadKept(file, "{\"version\": 3, \"output\": {\"kind\": \"loud\", \"layout\": \"/l/a\"}, "
-                                            "\"preview\": {\"on\": false}}");
-    EXPECT_TRUE(unknownKind.writable) << unknownKind.problem;
-    EXPECT_EQ(unknownKind.settings.output.kind, OutputKind::phones);
-    EXPECT_EQ(unknownKind.settings.output.layout, juce::File("/l/a"));
-    EXPECT_FALSE(unknownKind.settings.previewOn);
-    for (const juce::String layout : {"\"relative/room\"", "3", "[\"/l/a\"]"})
-    {
-        const auto loaded = loadKept(file, "{\"version\": 3, \"output\": {\"kind\": \"speakers\", \"layout\": " + layout + "}}");
-        EXPECT_TRUE(loaded.writable) << layout;
-        EXPECT_EQ(loaded.settings.output.kind, OutputKind::speakers) << layout;
-        EXPECT_EQ(loaded.settings.output.layout, juce::File()) << layout;
-    }
-}
+    const auto loaded = loadKept(file, "{\"version\": 4, \"preview\": {\"on\": false}, \"output\": {\"weight\": \"loud\", "
+                                       "\"main\": {\"layout\": \"relative/room\", \"sub\": \"yes\", \"crossover\": 500}, "
+                                       "\"booth\": {\"layout\": 3, \"sub\": false, \"crossover\": 10}, "
+                                       "\"phonesEq\": \"Koss-PortaPro\"}}");
+    EXPECT_TRUE(loaded.writable) << loaded.problem;
+    EXPECT_FALSE(loaded.settings.previewOn);
+    EXPECT_EQ(loaded.settings.output.weight, DecoderWeight::inPhase);
+    EXPECT_EQ(loaded.settings.output.main.layout, juce::File());
+    EXPECT_TRUE(loaded.settings.output.main.sub);
+    EXPECT_EQ(loaded.settings.output.main.crossoverHz, 0.0f) << "IEM's crossover is 20 to 300 Hz";
+    EXPECT_EQ(loaded.settings.output.booth.layout, juce::File());
+    EXPECT_FALSE(loaded.settings.output.booth.sub) << "a good value beside bad ones is kept";
+    EXPECT_EQ(loaded.settings.output.booth.crossoverHz, 0.0f);
+    EXPECT_TRUE(loaded.settings.output.phonesEq.isEmpty()) << "a curve IEM does not have is none";
 
-// The Booth's layout and first channel came within version 4 as fields with defaults (as "booth" did): a
-// file without them is the Booth as before (the sum, right after Main), and a value this version cannot
-// use is the default, field by field.
-TEST(Settings, TheBoothsLayoutAndChannelFallBackFieldByField)
-{
-    tiny::TempDir temp;
-    const auto file = settingsFileIn(temp.dir.getChildFile("config"));
-    const auto old = loadKept(file, "{\"version\": 4, \"output\": {\"kind\": \"phones\", \"booth\": true}}");
-    EXPECT_TRUE(old.problem.isEmpty()) << old.problem;
-    EXPECT_TRUE(old.settings.output.booth);
-    EXPECT_EQ(old.settings.output.boothLayout, juce::File());
-    EXPECT_EQ(old.settings.output.boothChannel, 0);
-    for (const juce::String bad : {"\"boothLayout\": \"relative\", \"boothChannel\": -2",
-                                   "\"boothLayout\": 4, \"boothChannel\": \"three\"",
-                                   "\"boothChannel\": 65"})
-    {
-        const auto loaded = loadKept(file, "{\"version\": 4, \"output\": {\"booth\": true, " + bad + "}}");
-        EXPECT_TRUE(loaded.writable) << bad;
-        EXPECT_TRUE(loaded.settings.output.booth) << bad;
-        EXPECT_EQ(loaded.settings.output.boothLayout, juce::File()) << bad;
-        EXPECT_EQ(loaded.settings.output.boothChannel, 0) << bad;
-    }
-    const auto good = loadKept(file, "{\"version\": 4, \"output\": {\"boothLayout\": \"/l/pair\", \"boothChannel\": 64}}");
-    EXPECT_EQ(good.settings.output.boothLayout, juce::File("/l/pair"));
-    EXPECT_EQ(good.settings.output.boothChannel, 64);
+    for (const auto& [word, weight] : {std::pair{"basic", DecoderWeight::basic}, {"maxrE", DecoderWeight::maxRe},
+                                        {"inPhase", DecoderWeight::inPhase}})
+        EXPECT_EQ(loadKept(file, juce::String("{\"version\": 4, \"output\": {\"weight\": \"") + word + "\"}}").settings.output.weight,
+                  weight)
+            << word;
+    const auto good = loadKept(file, "{\"version\": 4, \"output\": {\"main\": {\"crossover\": 300}, \"booth\": {\"crossover\": 20}, "
+                                     "\"phonesEq\": \"AKG-K141MK2\"}}");
+    EXPECT_EQ(good.settings.output.main.crossoverHz, 300.0f);
+    EXPECT_EQ(good.settings.output.booth.crossoverHz, 20.0f);
+    EXPECT_EQ(good.settings.output.phonesEq, "AKG-K141MK2");
 }
 
 TEST(Settings, TheNoticeFlagPersistsAndNeverResetsItself)
