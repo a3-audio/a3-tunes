@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "DeskLook.h"
 #include "Settings.h"
 #include "SpeakerDecoder.h"
 #include "SpeakerLayouts.h"
@@ -26,6 +27,7 @@ public:
     static constexpr int rows = 4;
 
     ZoneChapter(const juce::String& heading, float captionShare = 0.28f);
+    ~ZoneChapter() override;
 
     struct Shown
     {
@@ -63,6 +65,7 @@ private:
     juce::ComboBox layoutBox;
     juce::ToggleButton subToggle{"Subwoofer"};
     juce::Slider crossover{juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::TextBoxRight};
+    desk::KnobLook knobLook; // JUCE's own knob is a dot at a row's height
     std::vector<SpeakerLayout> layouts;
     float layoutsOwnHz = 0.0f;
 };

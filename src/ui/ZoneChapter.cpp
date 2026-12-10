@@ -26,6 +26,7 @@ ZoneChapter::ZoneChapter(const juce::String& headingText, float captionShare) : 
     crossover.setTextValueSuffix(" Hz");
     crossover.setTooltip("Where the sub takes over from the tops (IEM's low and high pass); double click: the "
                          "layout's own");
+    crossover.setLookAndFeel(&knobLook);
     crossover.setColour(juce::Slider::rotarySliderFillColourId, palette::selected);
     crossover.setColour(juce::Slider::textBoxTextColourId, palette::text);
     crossover.setColour(juce::Slider::textBoxOutlineColourId, palette::outline);
@@ -40,6 +41,11 @@ ZoneChapter::ZoneChapter(const juce::String& headingText, float captionShare) : 
     for (auto* child : std::initializer_list<juce::Component*>{&heading, &layoutCaption, &layoutBox, &subToggle,
                                                                &crossoverCaption, &crossover, &crossoverNote})
         addAndMakeVisible(child);
+}
+
+ZoneChapter::~ZoneChapter()
+{
+    crossover.setLookAndFeel(nullptr);
 }
 
 void ZoneChapter::show(const Shown& shown)
