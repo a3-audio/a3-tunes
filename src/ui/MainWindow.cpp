@@ -39,6 +39,8 @@
 #include "SphereBlobs.h"
 
 #include <SeparationServer.h>
+#include <a3t/Events.h>
+#include <algorithm>
 
 #include <array>
 #include <atomic>
@@ -656,10 +658,22 @@ public:
         }
         for (int d = 0; d < DeckEngine::decks; ++d)
         {
-            deckBlobs[(size_t)d]->setBlobs(dualview::blobsFor(inputs[(size_t)d], d));
+            const auto blobs = dualview::blobsFor(inputs[(size_t)d], d);
+            deckBlobs[(size_t)d]->setBlobs(blobs);
             deckBlobs[(size_t)d]->setSelected(d, stemOf(d));
+            showDeckMixer(d, blobs);
         }
         showSelectedTrail();
+    }
+
+    // A deck's S|O switch and WIDTH pot on the mixer: the mode it plays, the width its selected stem has.
+    void showDeckMixer(int deck, const std::vector<dualview::Blob>& blobs)
+    {
+        const auto track = session.trackOf(deck);
+        mixer.showMode(deck, track != nullptr, track != nullptr && track->hasStems(), session.modeFor(deck));
+        const auto stem = stemOf(deck);
+        const auto blob = std::find_if(blobs.begin(), blobs.end(), [stem](const dualview::Blob& b) { return b.stem == stem; });
+        mixer.showWidth(deck, blob != blobs.end() ? (double)blob->direction.width : a3t::defaultWidthDegrees);
     }
 
     // The stem a deck's editor works on: the panel's for the selected deck, the one it was left on for
@@ -964,6 +978,8 @@ public:
         layoutEditPage(page, line);
         if (dualPage())
             layoutDualPage(layout);
+        else
+            mixer.clearTiles();
         placeListenKeys();
         refreshStemLanes();
     }
@@ -1014,10 +1030,16 @@ public:
             tempoRows[(size_t)d]->setBounds(deck.tempo);
             deckSpheres[(size_t)d]->setBounds(deck.sphere);
             deckBlobs[(size_t)d]->setBounds(deck.sphere);
-            for (const auto& tile : {deck.volume, deck.eq, deck.width, deck.filter})
+            for (const auto& tile : {deck.volume, deck.eq, deck.width, deck.modes, deck.filter})
                 desk = desk.isEmpty() ? tile : desk.getUnion(tile);
         }
         mixer.setBounds(desk);
+        const auto local = [&desk](juce::Rectangle<int> r) { return r - desk.getPosition(); };
+        for (int d = 0; d < DeckEngine::decks; ++d)
+        {
+            const auto& deck = layout.deck[d];
+            mixer.setTiles(d, {local(deck.volume), local(deck.eq), local(deck.width), local(deck.modes), local(deck.filter)});
+        }
     }
 
     // What each deck has of its own on the page: on PLAY (with lanes) both decks' stem controls; on EDIT
@@ -1605,6 +1627,21 @@ private:
             SphereRec::Value value;
             value.width = width;
             recGesture(SphereRec::Target::width, gesture, value);
+        };
+        // The mixer's WIDTH and S|O on PLAY work on their own deck: chosen first, as a header press does.
+        mixer.onWidth = [this](int deck, MixerPanel::Drag drag, double width) {
+            if (drag == MixerPanel::Drag::begin)
+                selectDeck(deck);
+            SphereRec::Value value;
+            value.width = width;
+            const auto step = drag == MixerPanel::Drag::begin  ? EventPanel::Gesture::begin
+                              : drag == MixerPanel::Drag::move ? EventPanel::Gesture::move
+                                                               : EventPanel::Gesture::end;
+            recGesture(SphereRec::Target::width, step, value);
+        };
+        mixer.onMode = [this](int deck, StripMode mode) {
+            selectDeck(deck);
+            switchMode(mode);
         };
     }
 

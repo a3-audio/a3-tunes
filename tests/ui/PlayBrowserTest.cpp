@@ -182,6 +182,35 @@ TEST_F(PlayBrowser, TheLibraryLiesUnderTheDecksOnThePlayPage)
     }
 }
 
+// On PLAY each channel stands in its deck's tiles (mockup play-mirrored): VOLUME innermost, the outer column
+// with WIDTH over the S|O switch over FILTER; on EDIT the columns again, without WIDTH and S|O.
+TEST_F(PlayBrowser, TheMixerStandsInEachDecksTiles)
+{
+    showPlay();
+    window->setSize(1920, 1080);
+    auto& mixer = window->mixerPanel();
+    for (int d = 0; d < DeckEngine::decks; ++d)
+    {
+        const auto volume = mixer.slider(MixerPanel::Control::volume, d).getBounds();
+        const auto width = mixer.widthPot(d).getBounds(), modes = mixer.modeSwitch(d).getBounds();
+        const auto filter = mixer.slider(MixerPanel::Control::filter, d).getBounds();
+        EXPECT_TRUE(mixer.widthPot(d).isVisible()) << d;
+        EXPECT_TRUE(mixer.modeSwitch(d).isVisible()) << d;
+        EXPECT_LT(width.getBottom(), modes.getY()) << d;
+        EXPECT_LT(modes.getBottom(), filter.getY()) << d;
+        if (d == 0)
+            EXPECT_LT(width.getRight(), volume.getX()) << "A: the outer column at the left";
+        else
+            EXPECT_GT(width.getX(), volume.getRight()) << "B: the outer column at the right";
+    }
+    window->tabBar().select(tabs::Tab::edit);
+    for (int d = 0; d < DeckEngine::decks; ++d)
+    {
+        EXPECT_FALSE(mixer.widthPot(d).isVisible()) << d;
+        EXPECT_FALSE(mixer.modeSwitch(d).isVisible()) << d;
+    }
+}
+
 TEST_F(PlayBrowser, SelectionSearchAndSortStayAcrossThePages)
 {
     window->setSize(1440, 900);

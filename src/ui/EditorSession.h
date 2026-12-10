@@ -40,6 +40,7 @@ public:
     // The mode the user chose, for the selected deck's track: a track without stems (an
     // original-only one) is always in original mode; the choice is kept for the next track.
     StripMode mode() const { return modeFor(transport().selected()); }
+    StripMode modeFor(int deck) const;
     StripMode playingMode() const { return slots[(size_t)transport().selected()].activeMode; }
     void setMode(StripMode, Done = {});
 
@@ -72,7 +73,6 @@ private:
     struct Job;
     using Post = std::function<void(std::function<void(EditorSession&)>)>;
 
-    StripMode modeFor(int deck) const;
     void start(std::function<void(const std::atomic<bool>& cancel, const Post& post)> work);
     void stopJob();
     juce::String loadDeck(int deck, const std::shared_ptr<const LoadedTrack>&, StripMode);
