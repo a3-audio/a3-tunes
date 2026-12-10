@@ -4,6 +4,8 @@
 
 #include "Settings.h"
 #include "SpeakerLayouts.h"
+#include "ZoneChapter.h"
+#include "ZoneLayout.h"
 
 #include <SeparationServer.h>
 
@@ -24,9 +26,9 @@ struct TokenPlace
     SeparationClientFactory makeClient; // empty: the real client over libcurl
 };
 
-// The Settings window's content in four categories, a key each across the top (LIBRARY, OUTPUT,
-// SEPARATION, PLAYBACK); one is shown at a time, LIBRARY at first, the last one again when the window
-// opens again. What each holds:
+// The Settings window's content in three categories, a key each across the top (LIBRARY, OUTPUT,
+// SEPARATION); one is shown at a time, LIBRARY at first, the last one again when the window opens again.
+// What each holds:
 //   LIBRARY     the folders (settings.json owns them): Add folder (an async chooser), Remove, Rescan
 //   SEPARATION  a one-time notice (licences, privacy, cost; acknowledged once, saved); the provider
 //               (help texts and cost preset); the server address, saved to separation.endpoint
@@ -35,35 +37,23 @@ struct TokenPlace
 //               Check connection (the server's info, asked off the message thread); the model set
 //               with its licences; the cost estimate from the cost model; and, while prepare's old
 //               path (--separator-tool) exists, the Modal token for it.
-//   PLAYBACK    PREVIEW: 3D on at start, FULL | DECK at start (the transport keys stay; these are
-//               defaults).
-//   OUTPUT      where the preview is heard: Phones (binaural) | Speakers, and the speaker layout
-//               (a3-core's and Tunes' own, SpeakerLayouts.h). A choice is played at once
-//               (SpeakerOutput) and saved only when it plays; one that cannot be played is said in
-//               plain words and nothing changes. Without layouts it says so and Speakers is greyed.
-//               The buttons show what plays, not what was asked for. While the speakers play on JACK
-//               ports of their own, one row per output (named as the Core names its ports) with the
-//               playback port it is linked to: by default output n on the graph's playback port n;
-//               a choice links at once and is saved (the default is not: it follows the card). A
-//               saved port that is not in the graph now stays chosen and is shown as missing.
-//               Booth: the mix before MAIN on outputs of its own (SpeakerOutput.h), beside the phones or
-//               the speakers; its layout (the default: the speaker layout's own booth as A3 Core, beside
-//               the phones Main's pair; or any layout, decoded by a second decoder) with Edit... (the layout
-//               editor on it), and its first channel (right after Main's, or a channel of its own).
-//               Played at once while the Booth is on and saved when they play; while it is off only
-//               remembered.
-//               New layout... / Edit layout... open IEM's AllRADecoder editor in a window of its own
-//               (LayoutEditor.h): a layout is designed there and saved among Tunes' own; A3 Core's
-//               are only ever a start, never written. Delete layout... removes one of Tunes' own
-//               after asking, naming its folder; A3 Core's and the one playing are never deleted.
-//               Block: the audio block, 64 / 128 / 256 / 512 frames (64 marked over budget with two
-//               decks), applied at once the way A3 Core's engine sets it on PipeWire (AudioBlock.h) and
-//               saved once applied; the line under it is what the device runs, read twice a second,
-//               or why the choice was refused.
+//   OUTPUT      five chapters (plan 2026-12-09); every choice is applied to the outputs at once
+//               (ZoneOutputs) and saved; what could not be played is said under them in plain words.
+//               Processing: the audio block, 64 / 128 / 256 / 512 frames, applied the way A3 Core's
+//                 engine sets it on PipeWire (AudioBlock.h), saved once applied, the line under it what
+//                 the graph runs; the decoder weight (basic / max-rE / in-phase, one for both zones);
+//                 At start: 3D on, FULL | DECK (the transport keys stay; these are defaults).
+//               Speaker layouts: one box and New... / Edit... / Delete...: IEM's AllRADecoder editor in a
+//                 window of its own (LayoutEditor.h), a layout saved among Tunes' own; A3 Core's are only
+//                 ever a start, never written, never deleted; a layout a zone plays is not deleted.
+//               MAIN and BOOTH: a ZoneChapter each (layout, Subwoofer, Crossover), each zone its own JACK
+//                 client with its ports (main_sub, main_top_N; booth_...).
+//               PHONES: the headphone curve (IEM BinauralDecoder's 23, or none) on the phones' own client.
+//               Routing is PipeWire's: no device, channel or port choice here.
 // Every change is saved at once through the store; a store that may not write says so at the top.
 // The owner hears about the folders (onRootsChanged, onRescan). The panel is taller than a window
 // may be: SettingsWindow scrolls it.
-class SpeakerOutput;
+class ZoneOutputs;
 class LayoutEditorWindow;
 
 class SettingsPanel : public juce::Component
@@ -71,17 +61,16 @@ class SettingsPanel : public juce::Component
 public:
     // `output` null: the OUTPUT section only says it is not available here. `block` null, or not
     // attached to a device: the block says no device is open and cannot be chosen.
-    SettingsPanel(SettingsStore&, TokenPlace, SpeakerOutput* output = nullptr, BlockControl* block = nullptr);
+    SettingsPanel(SettingsStore&, TokenPlace, ZoneOutputs* output = nullptr, BlockControl* block = nullptr);
     ~SettingsPanel() override;
 
     enum class Category
     {
         library,
         output,
-        separation,
-        playback
+        separation
     };
-    static constexpr int categoryCount = 4;
+    static constexpr int categoryCount = 3;
     // The category shown (a key each across the top); the panel keeps it while the window is closed.
     void showCategory(Category);
     Category shownCategory() const { return shown; }
@@ -112,25 +101,12 @@ public:
     void chooseCostMode(CostModel::Mode);
     void enterPrice(const juce::String&); // as typed, then committed (Return or focus lost)
     void pressNoticeOk();
-    void chooseOutput(OutputKind);
-    // The Booth beside the phones (OutputSettings::booth): played first, saved only when it plays.
-    void chooseBooth(bool on);
-    bool boothShown() const;
-    bool boothSelectable() const;
-    // The Booth's layout (OutputSettings::boothLayout): index 0 is the default, then boothLayouts() in order;
-    // its first channel: 0 right after Main's, else 1..n. Played at once while the Booth is on and saved
-    // when they play; while it is off only remembered.
-    void chooseBoothLayout(int index);
-    void chooseBoothChannel(int channel);
-    juce::StringArray boothLayoutChoices() const;
-    juce::StringArray boothChannelChoices() const;
-    int shownBoothLayout() const; // in boothLayoutChoices()
-    int shownBoothChannel() const; // 0: right after Main's
-    // Edit... beside the booth layout: the layout editor on it (never on the default).
-    void pressEditBoothLayout();
-    bool boothLayoutEditable() const;
-    void chooseLayout(int index); // in layoutChoices()
-    void choosePort(int row, const juce::String& peer); // in portRows(); empty: not linked
+    // OUTPUT: each applied to the outputs at once and saved.
+    void chooseWeight(DecoderWeight);
+    void choosePhonesEq(const juce::String& iemName); // empty: none
+    ZoneChapter& zoneChapter(OutputZone zone) { return zone == OutputZone::booth ? boothChapter : mainChapter; }
+    // Speaker layouts: which one Edit... and Delete... act on (in layoutChoices()); it plays nowhere by this.
+    void chooseLayout(int index);
     // The audio block (AudioBlock.h): applied to the device at once, saved only when that worked; the
     // box goes back to what was when it did not.
     void chooseBlock(int frames);
@@ -139,9 +115,9 @@ public:
     int shownBlock() const;
     // What the device runs now (BlockControl::status), or why the last choice was refused.
     juce::String blockStatus() const;
-    // The playback ports walked again (the window is shown again: a card may have come or gone).
+    // The layouts and what plays walked again (the window is shown again).
     void refreshOutput();
-    // The layout editor: a new layout, or the one shown under Speaker layout as its start.
+    // The layout editor: a new layout, or the one shown under Speaker layouts as its start.
     void pressNewLayout();
     void pressEditLayout();
     // Asks (confirm) before it deletes the layout shown, one of Tunes' own only.
@@ -177,18 +153,16 @@ public:
     juce::StringArray modelSetChoices() const;
     juce::String priceFieldText() const;
     bool priceFieldEnabled() const;
-    OutputKind shownOutput() const;
-    bool speakersSelectable() const;
     juce::StringArray layoutChoices() const;
     juce::String outputStatus() const;
-    // The speakers' ports, a row each; empty unless they play on ports of their own.
-    juce::StringArray portRows() const;
-    // A row's choices as shown: "(not linked)", the playback ports, a chosen one not there now.
-    juce::StringArray portChoices(int row) const;
-    juce::String chosenPort(int row) const; // empty: not linked
-    bool portsSelectable() const;
-    std::vector<juce::ComboBox*> portBoxes() const;
-    // The OUTPUT category, heading to the block's line (for its pictures).
+    juce::StringArray weightChoices() const;
+    DecoderWeight shownWeight() const;
+    juce::String weightText() const; // the one line on what the shown weight does
+    juce::StringArray phonesEqChoices() const;
+    juce::String shownPhonesEq() const; // IEM's name; empty: none
+    bool previewOnShown() const;
+    PreviewMode shownPreviewMode() const;
+    // The OUTPUT category, its first heading to the status line (for its pictures).
     juce::Rectangle<int> outputArea() const;
     // The height the content needs at the panel's width (rows, not the window, decide it).
     int naturalHeight();
@@ -215,13 +189,12 @@ private:
                        const std::variant<ServiceInfo, ServiceError>& answer);
     void naturalHeightChanged();
     void showOutput();
-    void showPorts();
+    void showZones();
     void showBlock();
-    bool applyOutput(const OutputSettings&);
+    void applyOutput(const OutputSettings&, const juce::String& what);
+    void editZone(OutputZone, const std::function<void(ZoneSettings&)>& edit, const juce::String& what);
     const SpeakerLayout* shownLayout() const; // the one the layout box shows; null when none
-    const SpeakerLayout* shownBoothLayoutEntry() const; // the booth layout box's; null for the default
-    void showBooth();
-    bool applyBooth(const OutputSettings& next, const juce::String& what);
+    bool layoutPlays(const juce::File& layout) const;
     void openLayoutEditor(const SpeakerLayout* start);
     void layoutSaved(const juce::File& saved, bool replaced);
     void deleteLayout(const SpeakerLayout&);
@@ -232,7 +205,7 @@ private:
     std::unique_ptr<juce::FileChooser> chooser;
 
     juce::Label storeProblem, noteLabel;
-    juce::Label libraryHeading{{}, "LIBRARY"}, separationHeading{{}, "SEPARATION"}, previewHeading{{}, "PREVIEW"};
+    juce::Label libraryHeading{{}, "LIBRARY"}, separationHeading{{}, "SEPARATION"};
     juce::ListBox rootList;
     juce::TextButton addButton{"Add folder..."}, removeButton{"Remove"}, rescanButton{"Rescan"};
     juce::Label noticeLabel;
@@ -252,36 +225,24 @@ private:
     juce::Label tokenLabel, idCaption{{}, "Token id"}, secretCaption{{}, "Token secret"};
     juce::TextEditor idField, secretField;
     juce::TextButton saveTokenButton{"Save token"};
-    juce::ToggleButton previewOnToggle{"3D preview on at start"};
-    juce::Label modeCaption{{}, "Preview mode at start"};
-    juce::TextButton fullButton{"FULL"}, deckButton{"DECK"};
-    SpeakerOutput* output = nullptr;
+    ZoneOutputs* output = nullptr;
     BlockControl* block = nullptr;
-    juce::Label blockCaption{{}, "Block"}, blockStatusLabel;
-    juce::ComboBox blockBox;
+    juce::Label processingHeading{{}, "PROCESSING"}, blockCaption{{}, "Block"}, blockStatusLabel,
+        weightCaption{{}, "Decoder weight"}, weightLabel, startCaption{{}, "At start"};
+    juce::ComboBox blockBox, weightBox;
     juce::TimedCallback blockTicker{[this] { showBlock(); }};
+    juce::ToggleButton previewOnToggle{"3D on"};
+    juce::TextButton fullButton{"FULL"}, deckButton{"DECK"};
+    juce::Label layoutsHeading{{}, "SPEAKER LAYOUTS"};
     std::vector<SpeakerLayout> shownLayouts;
-    juce::Label outputHeading{{}, "OUTPUT"}, outputCaption{{}, "Heard on"}, layoutCaption{{}, "Speaker layout"},
-        outputStatusLabel;
-    juce::TextButton phonesButton{"Phones (binaural)"}, speakersButton{"Speakers"};
-    juce::ToggleButton boothToggle{"Booth: the mix before MAIN, at BOOTH, on outputs of its own"};
-    juce::Label boothLayoutCaption{{}, "Booth layout"}, boothChannelCaption{{}, "Booth channels"};
-    juce::ComboBox boothLayoutBox, boothChannelBox;
-    juce::TextButton editBoothLayoutButton{"Edit..."};
-    std::vector<SpeakerLayout> shownBoothLayouts;
     juce::ComboBox layoutBox;
-    juce::TextButton newLayoutButton{"New layout..."}, editLayoutButton{"Edit layout..."},
-        deleteLayoutButton{"Delete layout..."};
+    juce::TextButton newLayoutButton{"New..."}, editLayoutButton{"Edit..."}, deleteLayoutButton{"Delete..."};
     std::unique_ptr<LayoutEditorWindow> layoutWindow;
-    struct PortRow
-    {
-        std::unique_ptr<juce::Label> caption;
-        std::unique_ptr<juce::ComboBox> box;
-        juce::StringArray peers; // the peer of the box's item id 2, 3, ...; id 1 is "(not linked)"
-    };
-    std::vector<PortRow> ports;
-    juce::TextButton libraryKey{"LIBRARY"}, outputKey{"OUTPUT"}, separationKey{"SEPARATION"}, playbackKey{"PLAYBACK"};
-    std::array<juce::TextButton*, categoryCount> categoryKeys{&libraryKey, &outputKey, &separationKey, &playbackKey};
+    ZoneChapter mainChapter{"MAIN"}, boothChapter{"BOOTH"};
+    juce::Label phonesHeading{{}, "PHONES"}, phonesEqCaption{{}, "Headphone curve"}, outputStatusLabel;
+    juce::ComboBox phonesEqBox;
+    juce::TextButton libraryKey{"LIBRARY"}, outputKey{"OUTPUT"}, separationKey{"SEPARATION"};
+    std::array<juce::TextButton*, categoryCount> categoryKeys{&libraryKey, &outputKey, &separationKey};
     Category shown = Category::library;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(SettingsPanel)
@@ -291,7 +252,7 @@ private:
 class SettingsWindow : public juce::DocumentWindow
 {
 public:
-    SettingsWindow(SettingsStore&, TokenPlace, SpeakerOutput* output = nullptr, BlockControl* block = nullptr);
+    SettingsWindow(SettingsStore&, TokenPlace, ZoneOutputs* output = nullptr, BlockControl* block = nullptr);
     SettingsPanel& panel() { return *content; }
     void closeButtonPressed() override;
 

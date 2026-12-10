@@ -497,8 +497,7 @@ TEST_F(PlayBrowser, PicturesWhenAsked)
     const auto openingWidth = scroller->getWidth();
     const std::pair<SettingsPanel::Category, const char*> categories[] = {{SettingsPanel::Category::library, "library"},
                                                                           {SettingsPanel::Category::output, "output"},
-                                                                          {SettingsPanel::Category::separation, "separation"},
-                                                                          {SettingsPanel::Category::playback, "playback"}};
+                                                                          {SettingsPanel::Category::separation, "separation"}};
     for (const auto size : {juce::Point<int>{1366, 768}, juce::Point<int>{1920, 1080}})
         for (const auto& [category, word] : categories)
         {
