@@ -28,11 +28,11 @@ inline const juce::Colour recIdleText{0xffffd0d6};
 inline const juce::Colour frameGround{0xff16171a};
 
 // The two decks wherever a deck is named (the headers' letters, the library's badges, each deck's
-// sphere rim and legend): A orange, the selection's own orange (decided 2026-12-09: one colour for A
-// everywhere), B near white.
+// sphere rim and legend, the frame, the channel): A orange, the selection's own orange (decided 2026-12-09:
+// one colour for A everywhere), B blue (mockup play-mirrored, everywhere too).
 inline const juce::Colour deckA = selected;
-inline const juce::Colour deckB{0xffe6e6ea};
-// A loop's overlay on the deck lanes (mockup play-mirrored): blue, drawn translucent.
+inline const juce::Colour deckB{0xff4da3ff};
+// A loop's overlay on the deck lanes (mockup play-mirrored): the same blue, drawn translucent.
 inline const juce::Colour loop{0xff4da3ff};
 
 // StemDeck's stem colours, repeated for files with more than four stems.

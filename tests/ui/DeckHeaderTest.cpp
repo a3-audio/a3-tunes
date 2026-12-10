@@ -140,11 +140,12 @@ int pixelsNearColour(const juce::Image& image, juce::Rectangle<int> area, juce::
 }
 } // namespace
 
-// Each deck wears its own colour everywhere (A orange, B near-white): the header's letter too, whether
-// the deck is selected or not; the outline marks the selection.
+// Each deck wears its own colour everywhere (A orange, B blue): the header's letter too, whether the deck
+// is selected or not; the outline marks the selection.
 TEST(DeckHeader, TheLetterIsInItsDecksColour)
 {
     EXPECT_EQ(palette::deckA, palette::selected) << "A is orange, as its badge and its outline";
+    EXPECT_EQ(palette::deckB, juce::Colour(0xff4da3ff)) << "B is the mockup's blue (play-mirrored)";
     for (const auto selected : {false, true})
     {
         DeckHeader a("A"), b("B");
