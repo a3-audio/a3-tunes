@@ -3,7 +3,9 @@
 #pragma once
 
 #include "Mixer.h"
-#include "SpeakerSink.h"
+#include "PhonesEq.h"
+#include "ZoneLayout.h"
+#include "ZoneSink.h"
 
 #include <DeckHost.h>
 #include <EventPublisher.h>
@@ -19,22 +21,21 @@
 class SpeakerDecoder;
 
 // A3 Tunes' two fixed decks, A and B (a3-deck's DeckHost each), through the desk (Mixer: a channel
-// per deck, MAIN, BOOTH, the stem faders) and heard as the 3D preview was: on the phones each deck's
-// own binaural render of its main mix, on speakers the decks' B-format through one layout's main
-// zone (SpeakerDecoder) -- phones or speakers, not both. On the phones Main is out's first pair.
-// The Booth (setBooth) is the mix before MAIN on channels of its own, as a3-core has it: with a
-// decoder of its own (a booth layout) the same 16-channel B-format decoded a second time, beside the
-// phones or the speakers, BOOTH behind that decoder; without one, beside the phones, Main's sum as a
-// pair (from channel 2, the third, until told otherwise). While BOOTH stands at 0 its path rests.
-// A deck with 3D off, or one playing an original (no stems), is heard as its
-// plain stereo sum: on the phones as it is, on speakers encoded at the front (width 60); a switch
-// crossfades over 10 ms. FULL (setEnvelopeHeld) holds every stem fully 3D; DECK lets them rest in
-// the bed until a shot lifts them, as StemDeck plays.
+// per deck, MAIN, BOOTH, PHONES, the stem faders) and heard on all three outputs at once, each where
+// zonelayout puts it in what this renders: MAIN and BOOTH a speaker layout each (SpeakerDecoder, as
+// a3-core decodes its main and booth zones: both read the same B-format bus, the mix before MAIN; the
+// level acts behind each decoder), the phones each deck's own binaural render of its main mix (with the
+// headphone curve, PhonesEq). A zone without a decoder is silent; while MAIN or BOOTH stands at 0 its
+// decoder rests.
+// A deck with 3D off, or one playing an original (no stems), is heard as its plain stereo sum: on the
+// phones as it is, on the speakers encoded at the front (width 60); a switch crossfades over 10 ms. FULL
+// (setEnvelopeHeld) holds every stem fully 3D; DECK lets them rest in the bed until a shot lifts them, as
+// StemDeck plays.
 //
-// Threads: construction, load, prepare, setSpeakers and releaseRetired on the message thread;
+// Threads: construction, load, prepare, setZone, setPhonesEq and releaseRetired on the message thread;
 // getNextAudioBlock on the audio thread, which neither allocates nor locks (the decks' players
 // take their own set lock for a pointer swap only, StemDeckPlayer.h).
-class DeckEngine : public juce::AudioSource, public SpeakerSink
+class DeckEngine : public juce::AudioSource, public ZoneSink
 {
 public:
     static constexpr int decks = 2;
@@ -65,12 +66,15 @@ public:
     Mixer& mixer() { return desk; }
     const Mixer& mixer() const { return desk; }
 
-    void setSpeakers(std::shared_ptr<SpeakerDecoder>) override;
-    int speakerOutputs() const override;
-    void setBooth(std::shared_ptr<SpeakerDecoder>, int firstChannel) override;
-    int boothOutputs() const override;
-    // Blocks the Booth's decoder ran since it was set (it rests while BOOTH stands at 0); for tests.
-    int boothDecodes() const { return boothDecodeCount.load(); }
+    // MAIN's or BOOTH's decoder (null: that zone is silent), prepared here and handed to the audio thread.
+    void setZone(OutputZone, std::shared_ptr<SpeakerDecoder>) override;
+    // How many outputs the zone's decoder plays on; 0 without one. Any thread.
+    int zoneOutputs(OutputZone) const;
+    // The phones' headphone curve (IEM's name; empty: none). False for a curve IEM has no data for.
+    bool setPhonesEq(const juce::String& iemName) override { return phonesEq.setCurve(iemName); }
+    const juce::String& phonesCurve() const { return phonesEq.curve(); }
+    // Blocks the zone's decoder ran since it was set (it rests while its level stands at 0); for tests.
+    int zoneDecodes(OutputZone zone) const { return decodeCounts[zone == OutputZone::booth ? 1 : 0].load(); }
     // Frees the decoders, and the decks' played-out sets, the audio thread no longer holds.
     void releaseRetired();
 
@@ -87,17 +91,13 @@ private:
     void applyStemControls();
     void sumPlain(int deck, const juce::AudioBuffer<float>& stemPairs, int count);
     void fillWeights(int deck, int count);
-    struct BoothRoute
-    {
-        std::shared_ptr<SpeakerDecoder> decoder; // null: Main's sum as a pair, on the phones
-        int firstChannel = -1;                   // in out; < 0: no Booth
-    };
-    void mixPhones(const BoothRoute*, juce::AudioBuffer<float>& out, int startSample, int count);
-    void mixSpeakers(SpeakerDecoder&, const BoothRoute*, juce::AudioBuffer<float>& out, int startSample, int count);
     void splitDry(int count);
     void weighBformat(int count);
-    void decodeBooth(const BoothRoute&, juce::AudioBuffer<float>& out, int startSample, int count);
-    bool boothDecodes(const BoothRoute*) const;
+    void crossfadeBinaural(int count);
+    void writePhones(juce::AudioBuffer<float>& out, int startSample, int count);
+    void decodeZone(OutputZone, juce::AudioBuffer<float>& out, int startSample, int count);
+    std::shared_ptr<SpeakerDecoder>& zoneSlot(OutputZone zone) { return zones[zone == OutputZone::booth ? 1 : 0]; }
+    const std::shared_ptr<SpeakerDecoder>& zoneSlot(OutputZone zone) const { return zones[zone == OutputZone::booth ? 1 : 0]; }
 
     // In this order: the hosts' analysis jobs read the formats and report into the cache.
     juce::File ownCacheFolder; // none when the caller gave the cache's file
@@ -112,17 +112,15 @@ private:
     std::array<std::atomic<bool>, decks> stemsLoaded{};
     bool held = true;
 
-    std::shared_ptr<SpeakerDecoder> speakers; // std::atomic_load / std::atomic_store only
+    std::array<std::shared_ptr<SpeakerDecoder>, 2> zones; // MAIN, BOOTH; std::atomic_load / std::atomic_store only
     std::vector<std::shared_ptr<SpeakerDecoder>> retired;
-    // The Booth's sum from the third channel on until told otherwise: the Booth before it had a decoder.
-    std::shared_ptr<BoothRoute> booth = std::make_shared<BoothRoute>(BoothRoute{nullptr, 2}); // atomic_load/store only
-    std::vector<std::shared_ptr<BoothRoute>> retiredBooths;
-    std::atomic<int> boothDecodeCount{0};
+    std::array<std::atomic<int>, 2> decodeCounts{};
+    PhonesEq phonesEq;
 
     double sampleRate = 44100.0;
     int blockSize = 0;
     std::array<juce::AudioBuffer<float>, decks> spatial, plain, dry, weight;
-    juce::AudioBuffer<float> mix, mixBus, mainPair, boothPair, boothBus, boothPlain;
+    juce::AudioBuffer<float> phonesPair, zoneBus, zonePlain;
     std::array<juce::LinearSmoothedValue<float>, decks> threeDWeight;
 
     JUCE_DECLARE_NON_COPYABLE(DeckEngine)

@@ -168,7 +168,16 @@ TEST(OutputLevels, ARefreshTakesTheMixersMeters)
     Mixer mixer;
     mixer.prepare(44100.0, 128);
     OutputLevels levels(mixer);
-    std::vector<float> left(128), right(128), silent(128, 0.0f), mainL(128), mainR(128);
+    std::vector<float> left(128), right(128), silent(128, 0.0f), mainL(128), mainR(128), plainL(128), plainR(128);
+    std::vector<std::vector<float>> bus((size_t)Mixer::bformatChannels, std::vector<float>(128)),
+        silent16((size_t)Mixer::bformatChannels, std::vector<float>(128, 0.0f));
+    std::vector<float*> busPointers;
+    std::vector<const float*> silentPointers;
+    for (size_t c = 0; c < bus.size(); ++c)
+    {
+        busPointers.push_back(bus[c].data());
+        silentPointers.push_back(silent16[c].data());
+    }
     juce::Random random(3);
     for (int block = 0; block < 100; ++block)
     {
@@ -180,7 +189,11 @@ TEST(OutputLevels, ARefreshTakesTheMixersMeters)
         const float* pa[] = {left.data(), right.data()};
         const float* pb[] = {silent.data(), silent.data()};
         float* out[] = {mainL.data(), mainR.data()};
-        mixer.mixPairs({pa, pb}, out, nullptr, 128);
+        float* plain[] = {plainL.data(), plainR.data()};
+        mixer.mixOutputs({pa, pb}, out, {silentPointers.data(), silentPointers.data()}, {pb, pb},
+                         {busPointers.data(), plain}, 128);
+        float* const ports[] = {left.data(), right.data()};
+        mixer.zoneStage(Output::main, ports, 2, 128); // MAIN's meter reads its decoder's outputs
     }
     levels.refreshLevels();
     EXPECT_GT(levels.shown()[(size_t)Output::main].peak, 0.1f);

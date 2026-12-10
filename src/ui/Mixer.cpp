@@ -46,7 +46,7 @@ Mixer::Mixer()
     for (size_t d = 0; d < controls.size(); ++d)
     {
         stereoStrips[d].setSharedFilter(&filters[d]);
-        boothStrips[d].setSharedFilter(&filters[d]);
+        zoneStrips[d].setSharedFilter(&filters[d]);
         deckStrips[d].setSharedFilter(&filters[d]);
     }
 }
@@ -73,17 +73,16 @@ void Mixer::prepare(double sampleRate, int maxBlock)
         strip.prepare(sampleRate, blockSize);
     for (auto& strip : deckStrips)
         strip.prepare(sampleRate, blockSize);
-    for (auto& strip : boothStrips)
+    for (auto& strip : zoneStrips)
         strip.prepare(sampleRate, blockSize);
     deckStripRan.fill(false);
-    boothStripRan.fill(false);
     moving.setSize(2, blockSize);
     steady.setSize(2, blockSize);
     movingPre.setSize(2, blockSize);
     steadyPre.setSize(2, blockSize);
     sum.setSize(2, blockSize);
     cue.setSize(2, blockSize);
-    boothSum.setSize(2, blockSize);
+    zoneSum.setSize(2, blockSize);
     loudest.setSize(1, blockSize);
     strip16.setSize(bformatChannels, blockSize);
     gains.setSize(5, blockSize);
@@ -130,11 +129,6 @@ void Mixer::runStrip(a3::ChannelStrip& strip, int deck, const float* const* pair
     }
 }
 
-void Mixer::runStereoStrip(int deck, const float* const* pair, int numSamples)
-{
-    runStrip(stereoStrips[(size_t)deck], deck, pair, sum, numSamples);
-}
-
 // MIX on the phones' pair (Main after MAIN, in place): Main at its weight plus the cue at its, Core's
 // law, each gliding 10 ms. Standing at MASTER (weights exactly 1 and 0) the pair is left untouched.
 void Mixer::blendCue(float* const* phonesOut, int numSamples)
@@ -175,9 +169,10 @@ void Mixer::sumDeckStrips(const std::array<const float* const*, channels>& bform
     }
 }
 
-// The phones' pair: each deck's pair through its stereo strip, the sum at MAIN, then PHONES. Leaves the
-// sum before MAIN in `sum` and BOOTH's curve in gains' second channel.
-void Mixer::mixMainPairs(const std::array<const float* const*, channels>& pairs, float* const* mainOut, int numSamples)
+// The phones' pair: each deck's pair through its stereo strip, the sum at MAIN, MIX, then PHONES. Stages
+// MAIN's and BOOTH's curves for the block (gains' first two channels), which zoneStage applies behind the
+// zones' decoders: each glide runs once per block.
+void Mixer::mixPhonesPair(const std::array<const float* const*, channels>& pairs, float* const* phonesOut, int numSamples)
 {
     sum.clear(0, numSamples);
     cue.clear(0, numSamples);
@@ -191,109 +186,49 @@ void Mixer::mixMainPairs(const std::array<const float* const*, channels>& pairs,
     stage(boothGain, (float)a3::laws::stageGain(booth.load(std::memory_order_relaxed)), boothCurve, numSamples);
     stage(phonesGain, (float)a3::laws::stageGain(phones.load(std::memory_order_relaxed)), phonesCurve, numSamples);
     for (int side = 0; side < 2; ++side)
-        juce::FloatVectorOperations::multiply(mainOut[side], sum.getReadPointer(side), mainCurve, numSamples);
-    meter(Output::main).push(mainOut, numSamples);
-    blendCue(mainOut, numSamples);
+        juce::FloatVectorOperations::multiply(phonesOut[side], sum.getReadPointer(side), mainCurve, numSamples);
+    blendCue(phonesOut, numSamples);
     // PHONES after MAIN and MIX, in place: at its top (exactly 1) the pair is that bit for bit.
     for (int side = 0; side < 2; ++side)
-        juce::FloatVectorOperations::multiply(mainOut[side], phonesCurve, numSamples);
-    meter(Output::phones).push(mainOut, numSamples);
+        juce::FloatVectorOperations::multiply(phonesOut[side], phonesCurve, numSamples);
+    meter(Output::phones).push(phonesOut, numSamples);
 }
 
-void Mixer::mixPairs(const std::array<const float* const*, channels>& pairs, float* const* mainOut, float* const* boothOut,
-                     int numSamples)
+void Mixer::mixOutputs(const std::array<const float* const*, channels>& pairs, float* const* phonesOut,
+                       const std::array<const float* const*, channels>& bformat,
+                       const std::array<const float* const*, channels>& dry, ZoneBus zoneBus, int numSamples)
 {
     juce::ScopedNoDenormals noDenormals;
-    deckStripRan.fill(false); // the B-format strips are off: they start clean when they return
-    boothStripRan.fill(false);
-    mixMainPairs(pairs, mainOut, numSamples);
-    if (boothOut == nullptr)
-        return meterSilence(Output::booth, numSamples);
-    for (int side = 0; side < 2; ++side)
-        juce::FloatVectorOperations::multiply(boothOut[side], sum.getReadPointer(side), gains.getReadPointer(1),
-                                              numSamples);
-    meter(Output::booth).push(boothOut, numSamples);
-}
-
-void Mixer::mixPairsWithBooth(const std::array<const float* const*, channels>& pairs, float* const* mainOut,
-                              const std::array<const float* const*, channels>& bformat,
-                              const std::array<const float* const*, channels>& dry, BoothBus boothBus, int numSamples)
-{
-    juce::ScopedNoDenormals noDenormals;
-    mixMainPairs(pairs, mainOut, numSamples);
-    sumDeckStrips(bformat, boothBus.bus, numSamples);
-    boothSum.clear(0, numSamples);
+    mixPhonesPair(pairs, phonesOut, numSamples);
+    sumDeckStrips(bformat, zoneBus.bus, numSamples);
+    zoneSum.clear(0, numSamples);
     for (int d = 0; d < channels; ++d)
-    {
-        auto& strip = boothStrips[(size_t)d];
-        if (!boothStripRan[(size_t)d])
-            strip.reset();
-        boothStripRan[(size_t)d] = true;
-        runStrip(strip, d, dry[(size_t)d], boothSum, numSamples);
-    }
+        runStrip(zoneStrips[(size_t)d], d, dry[(size_t)d], zoneSum, numSamples);
     for (int side = 0; side < 2; ++side)
-        juce::FloatVectorOperations::copy(boothBus.plain[side], boothSum.getReadPointer(side), numSamples);
+        juce::FloatVectorOperations::copy(zoneBus.plain[side], zoneSum.getReadPointer(side), numSamples);
 }
 
-void Mixer::mixSpatial(const std::array<const float* const*, channels>& bformat,
-                       const std::array<const float* const*, channels>& plain, float* const* bus, float* const* plainOut,
-                       int numSamples, const BoothBus* boothBus)
+void Mixer::zoneStage(Output zone, float* const* ports, int numPorts, int numSamples)
 {
-    juce::ScopedNoDenormals noDenormals;
-    boothStripRan.fill(false);
-    sum.clear(0, numSamples);
-    for (int d = 0; d < channels; ++d)
-        runStereoStrip(d, plain[(size_t)d], numSamples);
-    sumDeckStrips(bformat, bus, numSamples);
-    if (boothBus != nullptr)
-    {
-        // Before MAIN: the Booth's decode reads the mix as Core's booth zone does.
-        for (int ch = 0; ch < bformatChannels; ++ch)
-            juce::FloatVectorOperations::copy(boothBus->bus[ch], bus[ch], numSamples);
-        for (int side = 0; side < 2; ++side)
-            juce::FloatVectorOperations::copy(boothBus->plain[side], sum.getReadPointer(side), numSamples);
-    }
-
-    float* mainCurve = gains.getWritePointer(0);
-    stage(mainGain, (float)a3::laws::stageGain(main.load(std::memory_order_relaxed)), mainCurve, numSamples);
-    for (int ch = 0; ch < bformatChannels; ++ch)
-        juce::FloatVectorOperations::multiply(bus[ch], mainCurve, numSamples);
-    for (int side = 0; side < 2; ++side)
-        juce::FloatVectorOperations::multiply(plainOut[side], sum.getReadPointer(side), mainCurve, numSamples);
-    // W carries the level of a B-format bus (as Core's deck meters read it); MAIN's meter reads the larger
-    // of it and the plain pair, sample by sample (the strips are done with `moving`: it is free here).
-    for (int side = 0; side < 2; ++side)
-    {
-        auto* larger = moving.getWritePointer(side);
-        for (int i = 0; i < numSamples; ++i)
-            larger[i] = std::max(std::abs(plainOut[side][i]), std::abs(bus[0][i]));
-    }
-    meter(Output::main).push(moving.getArrayOfReadPointers(), numSamples);
-    if (boothBus == nullptr)
-        meterSilence(Output::booth, numSamples);
-    meterSilence(Output::phones, numSamples);
-}
-
-void Mixer::boothStage(float* const* ports, int numPorts, int numSamples)
-{
-    float* boothCurve = gains.getWritePointer(1);
-    stage(boothGain, (float)a3::laws::stageGain(booth.load(std::memory_order_relaxed)), boothCurve, numSamples);
+    const float* curve = gains.getReadPointer(zone == Output::booth ? 1 : 0);
     auto* level = loudest.getWritePointer(0);
     std::fill(level, level + numSamples, 0.0f);
     for (int p = 0; p < numPorts; ++p)
     {
-        juce::FloatVectorOperations::multiply(ports[p], boothCurve, numSamples);
+        juce::FloatVectorOperations::multiply(ports[p], curve, numSamples);
         for (int i = 0; i < numSamples; ++i)
             level[i] = std::max(level[i], std::abs(ports[p][i]));
     }
     const float* const both[] = {level, level};
-    meter(Output::booth).push(both, numSamples);
+    meter(zone).push(both, numSamples);
 }
 
-bool Mixer::boothSilent() const
+bool Mixer::zoneSilent(Output zone) const
 {
-    return a3::laws::stageGain(booth.load(std::memory_order_relaxed)) == 0.0 && !boothGain.isSmoothing()
-           && boothGain.getCurrentValue() == 0.0f;
+    const auto& level = zone == Output::booth ? booth : main;
+    const auto& gain = zone == Output::booth ? boothGain : mainGain;
+    return a3::laws::stageGain(level.load(std::memory_order_relaxed)) == 0.0 && !gain.isSmoothing()
+           && gain.getCurrentValue() == 0.0f;
 }
 
 // An output that does not play this block: its meter falls (`steady` is free once the strips ran).

@@ -6,7 +6,7 @@
 #pragma once
 
 #include "ui/SpeakerLayouts.h"
-#include "ui/SpeakerOutput.h"
+#include "ui/ZoneOutputs.h"
 
 #include <AllRadDesign.h>
 
@@ -39,46 +39,41 @@ inline void copyLayout(const juce::String& fixture, const juce::File& to)
     layoutFixture(fixture).copyDirectoryTo(to);
 }
 
-// Tunes' own JACK client as SpeakerOutput sees it: a graph with eight playback ports, every open,
-// close and link noted. `refusal` set: the client does not open (no JACK server, say).
-struct FakePorts
+// The three JACK clients as ZoneOutputs sees them: every open (zone and port names) and close noted.
+// `refusal` set: no client opens (no JACK server, say).
+struct FakeZonePorts
 {
-    juce::StringArray playback{"system:playback_1", "system:playback_2", "system:playback_3", "system:playback_4",
-                               "system:playback_5", "system:playback_6", "system:playback_7", "system:playback_8"};
     juce::String refusal;
-    std::vector<juce::StringArray> opened; // the port names of every open, in order
-    std::vector<juce::StringArray> links;  // the peers of every link, in order
-    int closed = 0;
-    bool isOpen = false;
+    std::vector<std::pair<OutputZone, juce::StringArray>> opened; // in order
+    std::vector<OutputZone> closed;
+    std::map<OutputZone, juce::StringArray> open;                 // what is open now
 
-    SpeakerPorts hooks()
+    ZonePorts hooks()
     {
-        return {[this](const juce::StringArray& names) {
+        return {[this](OutputZone zone, const juce::StringArray& names) {
                     if (refusal.isNotEmpty())
                     {
-                        isOpen = false;
+                        open.erase(zone);
                         return refusal;
                     }
-                    opened.push_back(names);
-                    isOpen = true;
+                    opened.emplace_back(zone, names);
+                    open[zone] = names;
                     return juce::String();
                 },
-                [this] {
-                    ++closed;
-                    isOpen = false;
-                },
-                [this] { return isOpen ? playback : juce::StringArray(); },
-                [this](const juce::StringArray& peers) { links.push_back(peers); }};
+                [this](OutputZone zone) {
+                    closed.push_back(zone);
+                    open.erase(zone);
+                }};
+    }
+    int opensOf(OutputZone zone) const
+    {
+        int count = 0;
+        for (const auto& [which, names] : opened)
+            count += which == zone ? 1 : 0;
+        return count;
     }
 };
 
-inline juce::StringArray playbackPorts(int first, int count)
-{
-    juce::StringArray ports;
-    for (int i = first; i < first + count; ++i)
-        ports.add("system:playback_" + juce::String(i));
-    return ports;
-}
 // A fixture's IEM table, as rows typed into the layout editor.
 inline std::vector<a3::Loudspeaker> loudspeakersOf(const juce::String& fixture)
 {

@@ -7,6 +7,16 @@
 #include <juce_audio_basics/juce_audio_basics.h>
 
 #include <memory>
+#include <optional>
+
+// How Settings tunes a zone's decoder (OUTPUT: the decoder weight, the zone's sub and crossover): edits of
+// the layout's SimpleDecoder parameters before IEM reads them. The default leaves the layout as it is.
+struct ZoneTuning
+{
+    std::optional<int> weights; // IEM's "weights": 0 basic, 1 maxrE, 2 inphase; none: the layout's own
+    bool sub = true;            // off: swMode 0, the layout read without its sub (no sub port)
+    float crossoverHz = 0.0f;   // the sub's low pass and the tops' high pass; 0: the layout's own
+};
 
 // One speaker layout's main zone, decoded the way a3-core decodes it: a3::ZoneDecoder (IEM's
 // SimpleDecoder with the layout's AllRAD matrix and sub crossover), its ports (sub, then tops) on
@@ -23,12 +33,23 @@ public:
 
     // <directory>/main.decoder.json and main.parameters.json. Null with `error` set
     // ("<file>: <reason>") when the files or IEM refuse.
-    static std::unique_ptr<SpeakerDecoder> load(const juce::File& directory, juce::String& error);
+    static std::unique_ptr<SpeakerDecoder> load(const juce::File& directory, juce::String& error,
+                                                const ZoneTuning& tuning = {});
     // The Booth's decoder for one layout, as a3-core decodes its booth zone: <directory>/booth.decoder.json
     // and booth.parameters.json when the layout has them (a Core variant), else its main zone (Tunes'
     // own layouts have only that one). Its ports are named booth_sub, booth_top_1 ... Null with `error`
     // set as load's.
-    static std::unique_ptr<SpeakerDecoder> loadBooth(const juce::File& directory, juce::String& error);
+    // A layout's zone as it is, without building a decoder: whether it has a sub and its own crossover
+    // (the sub's low pass). None when the zone cannot be read.
+    struct Facts
+    {
+        bool hasSub = false;
+        float crossoverHz = 0.0f;
+    };
+    static std::optional<Facts> readFacts(const juce::File& directory);
+    static std::optional<Facts> readBoothFacts(const juce::File& directory); // the zone loadBooth decodes
+    static std::unique_ptr<SpeakerDecoder> loadBooth(const juce::File& directory, juce::String& error,
+                                                     const ZoneTuning& tuning = {});
     ~SpeakerDecoder();
 
     void prepare(double sampleRate, int blockSize);
@@ -58,7 +79,7 @@ private:
     SpeakerDecoder() = default;
     // `zoneFiles`' decoder files from `directory`, its ports named as `portZone`'s.
     static std::unique_ptr<SpeakerDecoder> load(const juce::File& directory, const juce::String& zoneFiles,
-                                                const juce::String& portZone, juce::String& error);
+                                                const juce::String& portZone, const ZoneTuning&, juce::String& error);
 
     std::unique_ptr<a3::ZoneDecoder> zone;
     std::unique_ptr<a3::IemNode> front;

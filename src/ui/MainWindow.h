@@ -5,7 +5,7 @@
 #include "LibraryPlacement.h"
 #include "LoadedTrack.h"
 #include "SettingsWindow.h"
-#include "SpeakerOutput.h"
+#include "ZoneOutputs.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
@@ -83,11 +83,9 @@ class WaveformStrip;
 // once, `libraryRoot` (if any) is added to them. It loads the library index from `indexFile`,
 // rescans on a worker thread and writes the index back (never an .a3mkv). Settings... on the
 // transport and Ctrl+, open the Settings window (non-modal, one); the preview keys start as the
-// settings say. The audio device is the
-// application's: it plays session().decks(), and once it is open (attachOutputDevice) the saved
-// output is played: the phones, or the speakers of a layout (SpeakerOutput) on JACK ports of their
-// own (JackSpeakers) or, without them, on the device's first channels; one that cannot be
-// played leaves the phones on and the status line says why. The transport shows which. The window is not on the desktop until shown, so a
+// settings say. The outputs (ZoneOutputs) play session().decks() on three JACK clients of their own,
+// MAIN, BOOTH and PHONES, once they are attached (attachOutputs); a zone that cannot play says why on the
+// status line. The transport shows whether they run. The window is not on the desktop until shown, so a
 // test can build and paint it without an X window (a test runner has no JUCEApplication, hence no
 // forgiving X error handler, and a window destroyed right after mapping trips Xlib's).
 class MainWindow : public juce::DocumentWindow
@@ -190,12 +188,11 @@ public:
     // The window every control's tooltip goes through (a test shows a tip with it).
     juce::TooltipWindow& tooltipWindow();
 
-    // The application's audio device, once it is open, and the speakers' own JACK client (none: the
-    // speakers play on the device's first channels): the saved output is applied now.
-    void attachOutputDevice(OutputDevice, SpeakerPorts = {});
-    // Phones or speakers.
-    SpeakerOutput& output();
-    // The device's block (AudioBlock.h): the saved one is forced now, before the device opens; Settings
+    // The outputs' JACK clients (ZoneClients in the application): the saved output is applied now.
+    void attachOutputs(ZonePorts);
+    // MAIN, BOOTH and PHONES.
+    ZoneOutputs& output();
+    // The clients' block (AudioBlock.h): the saved one is forced now, before the clients open; Settings
     // chooses another.
     void attachBlockDevice(BlockDevice);
 
