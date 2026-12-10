@@ -6,6 +6,7 @@
 #include "ui/DeckTempoRow.h"
 #include "ui/EditorSession.h"
 #include "ui/HotCuePads.h"
+#include "ui/LibraryDivider.h"
 #include "ui/LibraryList.h"
 #include "ui/MainWindow.h"
 #include "ui/MixerPanel.h"
@@ -119,6 +120,34 @@ std::vector<juce::Component*> visibleOf(const std::vector<juce::Component*>& com
     return out;
 }
 } // namespace
+
+// The divider between the decks and the library (mockup play-mirrored): dragged, the library grows or
+// shrinks by as much; a double click puts it back; EDIT has none. (Kept for the session: Settings is
+// another branch's, so the share is not saved yet.)
+TEST_F(PlayBrowser, TheDividerSetsTheLibrarysHeight)
+{
+    showPlay();
+    window->setSize(1920, 1080);
+    auto& divider = window->libraryDivider();
+    ASSERT_TRUE(divider.isVisible());
+    EXPECT_GE(divider.getY(), window->shotKeys(0).getBottom()) << "under the decks";
+    EXPECT_LE(divider.getBottom(), library().getY()) << "over the library";
+    EXPECT_GT(divider.getWidth(), page().getWidth() * 9 / 10);
+    const auto libraryTop = library().getY();
+    const auto dividerTop = divider.getY();
+    ASSERT_TRUE(divider.onDrag != nullptr);
+    divider.onDrag(dividerTop - 100);
+    EXPECT_NEAR(divider.getY(), dividerTop - 100, 1);
+    EXPECT_NEAR(library().getY(), libraryTop - 100, 1) << "the library 100 taller";
+    window->setSize(1920, 1080);
+    EXPECT_NEAR(library().getY(), libraryTop - 100, 1) << "kept through a relayout";
+    divider.onReset();
+    EXPECT_EQ(library().getY(), libraryTop);
+    divider.onDrag(0);
+    EXPECT_GE(divider.getY(), window->shotKeys(0).getBottom()) << "the decks keep their rows";
+    window->tabBar().select(tabs::Tab::edit);
+    EXPECT_FALSE(divider.isVisible());
+}
 
 // The library is always the lower part of PLAY: under both decks' frames, across the page, beside nothing.
 TEST_F(PlayBrowser, TheLibraryLiesUnderTheDecksOnThePlayPage)

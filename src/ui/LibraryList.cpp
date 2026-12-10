@@ -12,7 +12,11 @@ namespace
 const juce::String dragPrefix = "a3tunes-tracks:";
 
 // Shares of the list's own size.
-constexpr float treeShare = 0.22f;          // of the width
+constexpr float treeShare = 0.13f;          // of the width (the mockup's 250 of 1904)
+constexpr float stripLines = 1.7f;          // the strip's height, in rows
+constexpr float viewKeyLines = 4.2f;        // a view key's width, in rows
+constexpr float searchLines = 14.0f;        // the search's width, in rows
+constexpr float stripGapShare = 0.3f;       // the gap between the strip's parts, of a row
 constexpr int loadKeyLines = 5;               // a LOAD key's width, in rows
 constexpr float rowHeightPerFont = 1.7f;    // of the default font's height
 constexpr float textShare = 0.6f;           // of a line
@@ -73,6 +77,7 @@ public:
     }
 
     Source sourceKind() const { return source; }
+    const juce::String& label() const { return text; }
     int sourceIndex() const { return index; }
 
 private:
@@ -113,6 +118,27 @@ LibraryList::LibraryList()
         button.onClick = [this, deck] { pressLoad(deck); };
         addAndMakeVisible(button);
     }
+
+    const std::array<const char*, 3> viewTips{"Every source: all tracks, the folders, the playlists",
+                                              "The playlists alone, the chosen one's tracks beside them",
+                                              "Tags: no page yet"};
+    for (size_t v = 0; v < viewKeys.size(); ++v)
+    {
+        auto& key = viewKeys[v];
+        key.setWantsKeyboardFocus(false);
+        key.setColour(juce::TextButton::buttonColourId, palette::panel);
+        key.setColour(juce::TextButton::buttonOnColourId, palette::outline);
+        key.setTooltip(viewTips[v]);
+        key.onClick = [this, v] { setView((View)v); };
+        addAndMakeVisible(key);
+    }
+    viewKeys[(size_t)View::tags].setEnabled(false);
+    viewKeys[(size_t)View::browse].setToggleState(true, juce::dontSendNotification);
+    hint.setText("double-click or drag a row onto a deck loads it", juce::dontSendNotification);
+    hint.setColour(juce::Label::textColourId, palette::textDim);
+    hint.setJustificationType(juce::Justification::centredRight);
+    hint.setInterceptsMouseClicks(false, false);
+    addAndMakeVisible(hint);
 
     table.setModel(this);
     table.setColour(juce::ListBox::backgroundColourId, palette::background);
@@ -161,9 +187,55 @@ void LibraryList::setPlaylists(const std::vector<Playlist>& newPlaylists)
     refreshRows();
 }
 
+juce::TextButton& LibraryList::viewKey(View v)
+{
+    return viewKeys[(size_t)v];
+}
+
+void LibraryList::setView(View v)
+{
+    if (v == shownView || !viewKey(v).isEnabled())
+        return;
+    shownView = v;
+    for (size_t k = 0; k < viewKeys.size(); ++k)
+        viewKeys[k].setToggleState((View)k == v, juce::dontSendNotification);
+    if (v == View::playlist)
+        show(playlists.empty() ? Source::all : Source::playlist, playlists.empty() ? -1 : 0);
+    else
+        show(Source::all, -1);
+    rebuildTree();
+}
+
+juce::StringArray LibraryList::sourcesShown() const
+{
+    juce::StringArray out;
+    std::function<void(juce::TreeViewItem*)> collect = [&](juce::TreeViewItem* item) {
+        if (item == nullptr)
+            return;
+        if (item->canBeSelected())
+            out.add(static_cast<SourceItem*>(item)->label());
+        for (int i = 0; i < item->getNumSubItems(); ++i)
+            collect(item->getSubItem(i));
+    };
+    collect(treeRoot.get());
+    return out;
+}
+
 void LibraryList::rebuildTree()
 {
     tree.setRootItem(nullptr);
+    if (shownView == View::playlist)
+    {
+        treeRoot = std::make_unique<SourceItem>(*this, Source::playlist, -1, "Playlists", true);
+        for (int i = 0; i < (int)playlists.size(); ++i)
+            treeRoot->addSubItem(new SourceItem(*this, Source::playlist, i, playlists[(size_t)i].name));
+        tree.setRootItem(treeRoot.get());
+        treeRoot->setOpen(true);
+        for (int i = 0; i < treeRoot->getNumSubItems(); ++i)
+            if (source == Source::playlist && i == sourceIndex)
+                treeRoot->getSubItem(i)->setSelected(true, true, juce::dontSendNotification);
+        return;
+    }
     treeRoot = std::make_unique<SourceItem>(*this, Source::all, -1, "Library", true);
     treeRoot->addSubItem(new SourceItem(*this, Source::all, -1, "All tracks"));
     auto* folders = new SourceItem(*this, Source::folder, -1, "Folders", true);
@@ -533,16 +605,30 @@ void LibraryList::paint(juce::Graphics& g)
 void LibraryList::resized()
 {
     auto area = getLocalBounds();
-    auto left = area.removeFromLeft(juce::roundToInt((float)getWidth() * treeShare));
     const auto lineHeight = this->lineHeight();
+    const auto gap = juce::roundToInt((float)lineHeight * stripGapShare);
+    strip = area.removeFromTop(juce::roundToInt((float)lineHeight * stripLines));
+    auto row = strip.reduced(gap / 2);
+    for (auto& key : viewKeys)
+    {
+        key.setBounds(row.removeFromLeft(juce::roundToInt((float)lineHeight * viewKeyLines)));
+        row.removeFromLeft(gap);
+    }
+    row.removeFromLeft(gap);
+    searchField.setBounds(row.removeFromLeft(std::min(row.getWidth(), juce::roundToInt((float)lineHeight * searchLines))));
+    row.removeFromLeft(gap);
+    for (auto it = loadButtons.rbegin(); it != loadButtons.rend(); ++it)
+        if (it->isVisible())
+            it->setBounds(row.removeFromRight(lineHeight * loadKeyLines).reduced(0, 0));
+    hint.setVisible(playBrowser);
+    hint.setFont(juce::FontOptions((float)lineHeight * textShare));
+    hint.setBounds(row);
+
+    sources = area.removeFromLeft(juce::roundToInt((float)getWidth() * treeShare));
+    auto left = sources;
     newPlaylistButton.setBounds(left.removeFromBottom(lineHeight + lineHeight / 2).reduced(lineHeight / 6));
     tree.setBounds(left);
     tree.setIndentSize(lineHeight);
-    auto searchRow = area.removeFromTop(lineHeight + lineHeight / 2);
-    for (auto it = loadButtons.rbegin(); it != loadButtons.rend(); ++it)
-        if (it->isVisible())
-            it->setBounds(searchRow.removeFromRight(lineHeight * loadKeyLines).reduced(lineHeight / 6));
-    searchField.setBounds(searchRow.reduced(lineHeight / 6));
     table.setRowHeight(rowHeight());
     table.getHeader().setSize(area.getWidth(), lineHeight);
     table.setHeaderHeight(lineHeight);

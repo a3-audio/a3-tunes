@@ -30,6 +30,7 @@
 #include "SphereView.h"
 #include "StemDirections.h"
 #include "GearKey.h"
+#include "LibraryDivider.h"
 #include "TabBar.h"
 #include "TransportBar.h"
 #include "WaveformStrip.h"
@@ -108,6 +109,7 @@ public:
         setWantsKeyboardFocus(true);
         addAndMakeVisible(tabBar);
         addAndMakeVisible(gear);
+        addChildComponent(divider);
         addAndMakeVisible(outputLevels);
         status.setColour(juce::Label::textColourId, palette::textDim);
         problem.setColour(juce::Label::textColourId, palette::selected);
@@ -925,6 +927,7 @@ public:
             padRows[(size_t)d]->setVisible(true);
         }
         library.setVisible(dual);
+        divider.setVisible(dual);
         library.setPlayBrowser(dual);
         for (auto* header : headers)
             header->setStacked(dual);
@@ -945,6 +948,8 @@ public:
         // The PLAY page's layout gives the key row on both pages: the tabs, then MAIN, BOOTH, PHONES and MIX.
         const auto layout = dualview::layoutFor(area, line, deckShare);
         dualLayout = layout;
+        dualArea = area;
+        divider.setBounds(layout.divider);
         auto keyRow = layout.header;
         gear.setBounds(layout.gear);
         keyRow.removeFromRight(layout.gear.getWidth() + layout.gap);
@@ -1354,6 +1359,8 @@ public:
     MainWindow& owner;
     TabBar tabBar;
     GearKey gear;
+    LibraryDivider divider;
+    juce::Rectangle<int> dualArea; // what the PLAY page's layout was given, for the divider's share
     juce::TooltipWindow tooltips; // on the desktop, so it also serves the Settings window; without one, no setTooltip in the GUI shows anything
     juce::File indexFile;
     SettingsStore store;
@@ -1474,6 +1481,15 @@ private:
                 showPage();
         };
         gear.onClick = [this] { openSettings(); };
+        // The divider's share is kept for the session; saving it waits for the Settings branch (OUTPUT plan).
+        divider.onDrag = [this](int top) {
+            deckShare = dualview::deckShareFor(dualArea, lineHeight(), top);
+            resized();
+        };
+        divider.onReset = [this] {
+            deckShare = dualview::defaultDeckShare;
+            resized();
+        };
         library.onOpen = [this](const juce::File& file) { openFile(file); };
         library.onLoad = [this](int deck, const juce::File& file) { openFileInto(deck, file); };
         for (int d = 0; d < DeckEngine::decks; ++d)
@@ -1935,6 +1951,11 @@ TabBar& MainWindow::tabBar()
 GearKey& MainWindow::gearKey()
 {
     return content->gear;
+}
+
+LibraryDivider& MainWindow::libraryDivider()
+{
+    return content->divider;
 }
 
 WaveformStrip& MainWindow::strip()

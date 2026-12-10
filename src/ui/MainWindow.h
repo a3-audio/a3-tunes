@@ -45,6 +45,7 @@ class SphereBlobs;
 class SphereView;
 class TabBar;
 class GearKey;
+class LibraryDivider;
 class TransportBar;
 class WaveformStrip;
 
@@ -119,6 +120,8 @@ public:
     TabBar& tabBar();
     // The key row's gear: it opens the Settings window.
     GearKey& gearKey();
+    // The PLAY page's divider between the decks and the library.
+    LibraryDivider& libraryDivider();
     WaveformStrip& strip();
     // The desk on the PLAY page (the decks' Mixer, DeckEngine::mixer).
     MixerPanel& mixerPanel();
