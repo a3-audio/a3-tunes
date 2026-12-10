@@ -117,6 +117,21 @@ TEST(HotCuePads, TheLetterAndTheTimeOfASetPadNeverShareARectAndFitTheirPad)
     }
 }
 
+// DELETE's label fits its key at every row size (it read "DELE" at 1366x768), and it is a key's label, smaller
+// than the pads' letters (mockup play-mirrored).
+TEST(HotCuePads, TheDeleteLabelFitsItsKey)
+{
+    for (const auto size : {juce::Point<int>{900, 40}, juce::Point<int>{652, 52}, juce::Point<int>{470, 41}})
+    {
+        HotCuePads pads("A");
+        pads.setSize(size.x, size.y);
+        const auto font = pads.deleteFont();
+        EXPECT_LE(juce::GlyphArrangement::getStringWidth(juce::Font(font), "DELETE"), (float)pads.deleteArea().getWidth() * 0.9f)
+            << size.x;
+        EXPECT_LT(font.getHeight(), (float)size.y * 0.5f) << "below the pad letters, " << size.x;
+    }
+}
+
 // Deck B mirrored (mockup play-mirrored): DELETE outermost, at the right end; the pads A to H still left to right.
 TEST(HotCuePads, MirroredDeleteIsAtTheRightAndThePadsStillRunAToH)
 {

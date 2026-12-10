@@ -16,6 +16,8 @@ constexpr float cornerShare = 0.15f;     // of the height
 constexpr float outlineShare = 0.06f;    // of the height
 constexpr float letterShare = 0.5f;      // of the height
 constexpr float timeShare = 0.32f;       // of the height
+constexpr float deleteLabelShare = 0.3f; // DELETE's label, of the height (a key's label, as the mockup's)
+constexpr float deleteFill = 0.85f;      // the most of DELETE's width its label takes
 constexpr float stackBelowShare = 2.0f;  // a pad narrower than this share of its height stacks letter over time
 constexpr float stackedLetterShare = 0.55f; // of the height, the letter's part of a stacked pad
 constexpr float letterInsetShare = 0.3f, letterWidthShare = 0.6f, timeInsetShare = 0.25f; // of the height, side by side
@@ -130,7 +132,7 @@ void HotCuePads::paint(juce::Graphics& g)
     g.setColour((deleteIsArmed ? palette::rec : palette::outline).withMultipliedAlpha(alpha));
     g.drawRoundedRectangle(del.reduced(outline * 0.5f), corner, outline);
     g.setColour((deleteIsArmed ? palette::background : palette::textDim).withMultipliedAlpha(alpha));
-    g.setFont(juce::FontOptions(height * letterShare, juce::Font::bold));
+    g.setFont(deleteFont());
     g.drawText("DELETE", del, juce::Justification::centred, false);
 
     for (int pad = 0; pad < HotCues::pads; ++pad)
@@ -168,4 +170,13 @@ void HotCuePads::setMirrored(bool shouldMirror)
         return;
     mirrored = shouldMirror;
     repaint();
+}
+
+juce::FontOptions HotCuePads::deleteFont() const
+{
+    const auto word = juce::String("DELETE");
+    const juce::FontOptions label((float)getHeight() * deleteLabelShare, juce::Font::bold);
+    const auto width = juce::GlyphArrangement::getStringWidth(juce::Font(label), word);
+    const auto room = (float)deleteArea().getWidth() * deleteFill;
+    return width <= room || width <= 0.0f ? label : label.withHeight(label.getHeight() * room / width);
 }
