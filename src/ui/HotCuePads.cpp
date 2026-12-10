@@ -84,14 +84,16 @@ juce::Rectangle<int> HotCuePads::deleteArea() const
 {
     const auto gap = (float)getHeight() * gapShare;
     const auto unit = ((float)getWidth() - gap * (float)(HotCues::pads + 1)) / ((float)HotCues::pads + deleteWidthShare);
-    return {0, 0, juce::roundToInt(unit * deleteWidthShare), getHeight()};
+    const auto width = juce::roundToInt(unit * deleteWidthShare);
+    return {mirrored ? getWidth() - width : 0, 0, width, getHeight()};
 }
 
 juce::Rectangle<int> HotCuePads::padArea(int pad) const
 {
     const auto gap = (float)getHeight() * gapShare;
     const auto unit = ((float)getWidth() - gap * (float)(HotCues::pads + 1)) / ((float)HotCues::pads + deleteWidthShare);
-    const auto first = unit * deleteWidthShare + gap;
+    // DELETE is outermost: at the left on deck A, at the right on B (mirrored); the pads run A to H either way.
+    const auto first = mirrored ? 0.0f : unit * deleteWidthShare + gap;
     const auto x = first + (float)pad * (unit + gap);
     return {juce::roundToInt(x), 0, juce::roundToInt(unit), getHeight()};
 }
@@ -158,4 +160,12 @@ void HotCuePads::paint(juce::Graphics& g)
                        narrow ? juce::Justification::centred : juce::Justification::centredRight, false);
         }
     }
+}
+
+void HotCuePads::setMirrored(bool shouldMirror)
+{
+    if (mirrored == shouldMirror)
+        return;
+    mirrored = shouldMirror;
+    repaint();
 }

@@ -779,3 +779,47 @@ TEST_F(Strip, SettingCuesReplacesTheTracksCues)
     strip.setCues({});
     EXPECT_EQ(strip.flagCount(), 0);
 }
+
+// The PLAY page's deck lanes (mockup play-mirrored): a 3D event fills its stem's lane (translucent, the
+// waves read through it), a loop is a blue overlay over every stem. The EDIT strip keeps its rows.
+TEST_F(Strip, OnTheDeckLanesAnEventFillsItsStemsLane)
+{
+    strip.setTrack(five());
+    strip.setPlayheadSeconds(1.0);
+    strip.setSpanSeconds(4.0);
+    strip.setEvents({event(a3t::EventType::setpos, 1, 1.0)});
+    strip.setDeckLanes(true);
+    paint(strip);
+    const auto block = strip.blockBounds(0);
+    const auto row = strip.rowArea(1).toFloat();
+    EXPECT_NEAR(block.getY(), row.getY(), 1.5f);
+    EXPECT_NEAR(block.getHeight(), row.getHeight(), 1.5f) << "the lane's whole height";
+    strip.setDeckLanes(false);
+    EXPECT_LE(strip.blockBounds(0).getHeight(), row.getHeight() * eventmarkers::blockHeightShare + 1.0f);
+}
+
+TEST_F(Strip, OnTheDeckLanesALoopIsABlueOverlayOverEveryStem)
+{
+    tiny::Spec spec;
+    a3t::Loop loop;
+    loop.slot = 0;
+    loop.in = 0.5;
+    loop.out = 1.5;
+    spec.loops = {loop};
+    strip.setTrack(load(tiny::write(temp.dir, "looped", spec)));
+    strip.setPlayheadSeconds(1.0);
+    strip.setSpanSeconds(4.0);
+    EXPECT_TRUE(strip.loopAreas().empty()) << "the EDIT strip: none";
+    strip.setDeckLanes(true);
+    const auto image = paint(strip);
+    const auto areas = strip.loopAreas();
+    ASSERT_EQ(areas.size(), 1u);
+    const auto area = areas[0];
+    EXPECT_NEAR(area.getX(), strip.xForSeconds(0.5), 1.0f);
+    EXPECT_NEAR(area.getRight(), strip.xForSeconds(1.5), 1.0f);
+    EXPECT_NEAR(area.getY(), (float)strip.rowArea(0).getY(), 1.0f);
+    EXPECT_NEAR(area.getBottom(), (float)strip.rowArea(strip.rowCount() - 1).getBottom(), 1.0f) << "over every stem";
+    const auto inside = image.getPixelAt(juce::roundToInt(area.getX() + 3.0f), strip.rowArea(0).getY() + 2);
+    const auto outside = image.getPixelAt(juce::roundToInt(area.getX() - 30.0f), strip.rowArea(0).getY() + 2);
+    EXPECT_GT(inside.getBlue(), outside.getBlue() + 10) << "blue over the lane";
+}

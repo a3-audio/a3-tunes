@@ -114,7 +114,8 @@ TEST_F(TwoDecksFlow, HeadersForAAndB)
     window->refreshTransport();
     EXPECT_TRUE(window->deckHeader(0).isVisible()) << "on the PLAY page";
     EXPECT_EQ(window->deckHeader(0).titleText(), "Four");
-    EXPECT_TRUE(window->deckHeader(0).timeText().endsWith("/ 0:06.0")) << window->deckHeader(0).timeText();
+    EXPECT_TRUE(window->deckHeader(0).timeText().contains("/ 0:06.0")) << window->deckHeader(0).timeText();
+    EXPECT_TRUE(window->deckHeader(0).timeText().endsWith("bar 1.1")) << "the title bar's bar, from the grid";
     EXPECT_EQ(window->deckHeader(0).tempoText(), "120.0 BPM") << "the file's grid";
     const auto deckA = window->deckHeader(0).getBounds(), deckB = window->deckHeader(1).getBounds();
     EXPECT_EQ(deckA.getY(), deckB.getY()) << "side by side across the top";

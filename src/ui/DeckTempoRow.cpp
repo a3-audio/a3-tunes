@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "DeckTempoRow.h"
 
+#include "DeskLook.h"
 #include "DualView.h"
 #include "Palette.h"
 
@@ -12,11 +13,9 @@ namespace
 // Shares of the row's own size (no pixel sizes).
 constexpr float gapShare = 0.07f;          // between the parts and around them, of the keys' line
 constexpr float keyIndentShare = 1.4f;     // a key's indents and air, of its letters' height (ShotKeys')
-constexpr float keyLineShare = 2.0f / 3.5f; // the keys' line, of the row (the fader under it)
 constexpr float bpmLineShare = 0.46f;      // the readout's BPM letters, of the keys' line inside the gaps
 constexpr float percentLineShare = 0.34f;  // its percentage's
 constexpr float syncedFaderAlpha = 0.55f;  // the greyed fader while synced (the mockup's)
-constexpr float centreMarkShare = 0.6f;    // the fader's 0 % mark, of the fader's height
 
 juce::String deckLetter(int deck)
 {
@@ -50,16 +49,30 @@ public:
     }
 };
 
-DeckTempoRow::DeckTempoRow(int deckIndex) : deck(deckIndex), keyLook(std::make_unique<KeyLook>())
+DeckTempoRow::DeckTempoRow(int deckIndex)
+    : deck(deckIndex), keyLook(std::make_unique<KeyLook>()), potLook(std::make_unique<desk::KnobLook>())
 {
     const auto letter = deckLetter(deck);
-    for (auto* key : {&sync, &master, &keyLock, &range, &reset})
+    for (auto* key : {&play, &cue, &sync, &master, &keyLock, &range, &reset})
     {
         key->setWantsKeyboardFocus(false);
         key->setLookAndFeel(keyLook.get());
         key->setColour(juce::TextButton::textColourOnId, palette::background);
         addAndMakeVisible(key);
     }
+    play.setName(letter + " PLAY");
+    cue.setName(letter + " CUE");
+    play.setTooltip("Play or pause deck " + letter);
+    cue.setTooltip("CUE: standing, sets the cue at the playhead; playing, back to the cue and stands");
+    play.onClick = [this] {
+        if (onPlay)
+            onPlay();
+    };
+    cue.onClick = [this] {
+        if (onCue)
+            onCue();
+    };
+    reset.setVisible(false);
     sync.setName(letter + " SYNC");
     master.setName(letter + " MASTER");
     sync.setColour(juce::TextButton::buttonOnColourId, deckColour(deck));
@@ -105,14 +118,15 @@ DeckTempoRow::DeckTempoRow(int deckIndex) : deck(deckIndex), keyLook(std::make_u
     };
 
     tempoFader.setName(letter + " tempo");
-    tempoFader.setSliderStyle(juce::Slider::LinearHorizontal);
+    tempoFader.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
+    tempoFader.setLookAndFeel(potLook.get());
     tempoFader.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
     tempoFader.setRange(-1.0, 1.0);
     tempoFader.setValue(0.0, juce::dontSendNotification);
     tempoFader.setDoubleClickReturnValue(true, 0.0);
-    tempoFader.setTooltip("Tempo of deck " + letter + ": right faster (double click: 0 %)");
-    tempoFader.setColour(juce::Slider::backgroundColourId, palette::outline);
-    tempoFader.setColour(juce::Slider::trackColourId, palette::outline);
+    tempoFader.setTooltip("Tempo of deck " + letter + ": clockwise faster (double click: 0 %)");
+    tempoFader.setColour(juce::Slider::rotarySliderOutlineColourId, palette::outline);
+    tempoFader.setColour(juce::Slider::rotarySliderFillColourId, deckColour(deck));
     tempoFader.setColour(juce::Slider::thumbColourId, palette::text);
     tempoFader.onValueChange = [this] { faderMoved(); };
     addAndMakeVisible(tempoFader);
@@ -121,8 +135,25 @@ DeckTempoRow::DeckTempoRow(int deckIndex) : deck(deckIndex), keyLook(std::make_u
 
 DeckTempoRow::~DeckTempoRow()
 {
-    for (auto* key : {&sync, &master, &keyLock, &range, &reset})
+    for (auto* key : {&play, &cue, &sync, &master, &keyLock, &range, &reset})
         key->setLookAndFeel(nullptr);
+    tempoFader.setLookAndFeel(nullptr);
+}
+
+void DeckTempoRow::setMirrored(bool shouldMirror)
+{
+    if (mirrored == shouldMirror)
+        return;
+    mirrored = shouldMirror;
+    resized();
+    repaint();
+}
+
+void DeckTempoRow::showTransport(bool loaded, bool playing)
+{
+    play.setButtonText(playing ? "PAUSE" : "PLAY");
+    play.setEnabled(loaded);
+    cue.setEnabled(loaded);
 }
 
 void DeckTempoRow::startTrack()
@@ -219,11 +250,6 @@ juce::Font DeckTempoRow::readoutFont(bool bpmLine) const
 void DeckTempoRow::paint(juce::Graphics& g)
 {
     g.fillAll(palette::panel);
-    const auto fader = tempoFader.getBounds();
-    g.setColour(palette::textDim);
-    const auto markHeight = (float)fader.getHeight() * centreMarkShare;
-    g.drawVerticalLine(fader.getCentreX(), (float)fader.getCentreY() - markHeight / 2.0f,
-                       (float)fader.getCentreY() + markHeight / 2.0f);
 
     auto area = readout;
     const auto bpmFont = readoutFont(true), percentFont = readoutFont(false);
@@ -255,43 +281,48 @@ float DeckTempoRow::readoutWidth() const
 
 int DeckTempoRow::keyLineHeight() const
 {
-    return juce::roundToInt((float)getHeight() * keyLineShare);
+    return getHeight();
 }
 
-// The keys and the readout on the top line; the fader on the line under them, as wide as the top line.
+// One line: the readout and the pot at the outer end, the keys from the inner end (the mixer's side) outwards.
 void DeckTempoRow::resized()
 {
-    auto area = getLocalBounds();
-    auto keyLine = area.removeFromTop(keyLineHeight());
-    const auto gap = std::max(1, juce::roundToInt((float)keyLine.getHeight() * gapShare));
-    keyLine.reduce(gap, gap);
-    tempoFader.setBounds(area.withLeft(keyLine.getX()).withRight(keyLine.getRight()).withTrimmedBottom(gap));
+    auto line = getLocalBounds();
+    const auto gap = std::max(1, juce::roundToInt((float)line.getHeight() * gapShare));
+    line.reduce(gap, gap);
+    const auto potSide = line.getHeight();
+    const auto takeOuter = [this, &line](int width) {
+        return mirrored ? line.removeFromRight(width) : line.removeFromLeft(width);
+    };
+    const auto takeInner = [this, &line](int width) {
+        return mirrored ? line.removeFromLeft(width) : line.removeFromRight(width);
+    };
 
-    const std::vector<std::pair<juce::TextButton*, juce::String>> leftKeys{
-        {&sync, sync.getButtonText()},
-        {&master, master.getButtonText()},
-        {&keyLock, keyLock.getButtonText()},
-        {&range, tempo::rangeWord(tempo::Range::wide)}};
+    // From the mixer outwards, each with the widest word it shows.
+    const std::vector<std::pair<juce::TextButton*, juce::String>> keys{
+        {&play, "PAUSE"}, {&cue, cue.getButtonText()}, {&sync, sync.getButtonText()}, {&master, master.getButtonText()},
+        {&keyLock, keyLock.getButtonText()}, {&range, tempo::rangeWord(tempo::Range::wide)}};
     const auto partsWidth = [&] {
-        const auto font = keyLook->getTextButtonFont(reset, keyLine.getHeight());
-        auto width = keyWidth(reset, reset.getButtonText(), font) + readoutWidth();
-        for (const auto& [key, word] : leftKeys)
+        const auto font = keyLook->getTextButtonFont(play, line.getHeight());
+        auto width = readoutWidth() + (float)potSide;
+        for (const auto& [key, word] : keys)
             width += keyWidth(*key, word, font);
         return width;
     };
     keyLook->letterScale = 1.0f;
-    const auto room = (float)keyLine.getWidth() - (float)(5 * gap);
+    const auto room = (float)line.getWidth() - (float)((int)keys.size() + 2) * (float)gap;
     const auto wide = partsWidth();
     if (wide > room) // the widths grow with the letters: this scale fits
         keyLook->letterScale = room / wide;
 
-    const auto font = keyLook->getTextButtonFont(reset, keyLine.getHeight());
-    for (const auto& [key, word] : leftKeys)
+    readout = takeOuter(juce::roundToInt(readoutWidth()));
+    takeOuter(gap);
+    tempoFader.setBounds(takeOuter(potSide));
+    takeOuter(gap);
+    const auto font = keyLook->getTextButtonFont(play, line.getHeight());
+    for (const auto& [key, word] : keys)
     {
-        key->setBounds(keyLine.removeFromLeft(juce::roundToInt(keyWidth(*key, word, font))));
-        keyLine.removeFromLeft(gap);
+        key->setBounds(takeInner(juce::roundToInt(keyWidth(*key, word, font))));
+        takeInner(gap);
     }
-    readout = keyLine.removeFromRight(juce::roundToInt(readoutWidth()));
-    keyLine.removeFromRight(gap);
-    reset.setBounds(keyLine.removeFromRight(juce::roundToInt(keyWidth(reset, reset.getButtonText(), font))));
 }

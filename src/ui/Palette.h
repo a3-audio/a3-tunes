@@ -32,6 +32,8 @@ inline const juce::Colour frameGround{0xff16171a};
 // everywhere), B near white.
 inline const juce::Colour deckA = selected;
 inline const juce::Colour deckB{0xffe6e6ea};
+// A loop's overlay on the deck lanes (mockup play-mirrored): blue, drawn translucent.
+inline const juce::Colour loop{0xff4da3ff};
 
 // StemDeck's stem colours, repeated for files with more than four stems.
 inline juce::Colour stem(int slot)

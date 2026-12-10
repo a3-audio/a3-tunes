@@ -542,7 +542,10 @@ public:
             const auto grid = player.getBeatGrid();
             if (grid.isValid())
                 shown.bpm = grid.bpm * player.getSpeed();
+            if (track != nullptr)
+                shown.beat = secondsToBeat(track->open.data, shown.seconds);
             headers[(size_t)d]->show(shown);
+            tempoRows[(size_t)d]->showTransport(shown.loaded, shown.playing);
             padRows[(size_t)d]->show(hotCues[(size_t)d], track != nullptr && !track->originalOnly());
         }
         library.setDeckLoads(loads);
@@ -930,7 +933,7 @@ public:
         divider.setVisible(dual);
         library.setPlayBrowser(dual);
         for (auto* header : headers)
-            header->setStacked(dual);
+            header->setTitleBar(dual);
         resized();
         repaint();
         refreshEditor();
@@ -1497,6 +1500,16 @@ private:
             headers[(size_t)d]->onSelect = [this, d] { selectDeck(d); };
             headers[(size_t)d]->onPlay = [this, d] { togglePlay(d); };
             headers[(size_t)d]->onCue = [this, d] { cue(d); };
+            // PLAY and CUE are the tempo row's on the PLAY page (mockup play-mirrored), innermost by the mixer.
+            tempoRows[(size_t)d]->onPlay = [this, d] { togglePlay(d); };
+            tempoRows[(size_t)d]->onCue = [this, d] { cue(d); };
+            // Deck B is deck A mirrored about the page's centre line.
+            const auto mirrored = d == 1;
+            headers[(size_t)d]->setMirrored(mirrored);
+            padRows[(size_t)d]->setMirrored(mirrored);
+            tempoRows[(size_t)d]->setMirrored(mirrored);
+            deckShots[(size_t)d]->setMirrored(mirrored);
+            dualStrips[(size_t)d].setDeckLanes(true); // events fill their lanes, loops lie over them
             padRows[(size_t)d]->onPad = [this, d](int pad) { pressHotCue(d, pad); };
             wireTempoRow(d);
             padRows[(size_t)d]->onDelete = [this, d] { toggleHotCueDelete(d); };

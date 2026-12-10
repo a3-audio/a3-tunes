@@ -21,6 +21,7 @@ public:
         double seconds = 0.0, lengthSeconds = 0.0;
         bool playing = false;
         std::optional<double> bpm; // none: no grid
+        std::optional<double> beat; // the playhead in beats; none: no grid (the title bar's bar)
     };
 
     explicit DeckHeader(const juce::String& letter);
@@ -31,6 +32,15 @@ public:
     // page wide (the dual view). Off: side by side across the header's width (the EDIT page).
     void setStacked(bool);
     bool isStacked() const { return stacked; }
+    // The PLAY page's title bar (mockup play-mirrored, 2026-12-09): the letter, the title, then time / length
+    // and the bar in a smaller, dim font; no keys and no tempo (the tempo row has them).
+    void setTitleBar(bool);
+    // Deck B: the letter at the right end, the texts right-aligned.
+    void setMirrored(bool);
+    bool keysShown() const { return playButton.isVisible(); }
+    juce::Rectangle<int> letterArea() const;
+    // "bar 43.4": the bar and the beat in it, counted from 1, four beats a bar.
+    static juce::String barText(double beat);
     bool selected() const { return isSelected; }
 
     juce::String letterText() const { return letter; }
@@ -66,4 +76,9 @@ private:
     juce::TextButton playButton{"PLAY"}, cueButton{"CUE"};
     bool isSelected = false;
     bool stacked = false;
+    bool titleBar = false;
+    bool mirrored = false;
+    Shown last;
+
+    void layTitleBar(juce::Rectangle<int> area, int height, int gap);
 };

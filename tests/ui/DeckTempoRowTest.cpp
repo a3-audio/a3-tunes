@@ -5,6 +5,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <vector>
 
 namespace
@@ -21,7 +22,7 @@ struct TempoRow : ::testing::Test
         row.onTempo = [this](double ratio) { tempi.push_back(ratio); };
         row.onKeyLock = [this](bool on) { keyLocks.push_back(on); };
         row.onRange = [this](tempo::Range r) { ranges.push_back(r); };
-        row.setSize(640, 88);
+        row.setSize(640, 57);
     }
 
     // LookAndFeel_V2::drawButtonText's indents either side of the text (as ShotKeysTest checks them).
@@ -34,43 +35,45 @@ struct TempoRow : ::testing::Test
 };
 } // namespace
 
-// Two lines (decided 2026-12-09, "the tempo fader must be wider"): on the top line left to right SYNC,
-// MASTER, KEY, the range, RESET and the readout at the right end; under them the fader on a line of its own,
-// across the row. Nothing overlaps, everything in the row, every key keeps its word, at a deck column of
-// 1366x768 (about 470 px) and wider.
-TEST_F(TempoRow, TheKeysAndTheReadoutOnTopTheFaderUnderThemAcross)
+// One line (mockup play-mirrored, 2026-12-09), from the mixer outwards: PLAY, CUE, SYNC, MASTER, KEY, the
+// range, the pitch pot and the readout. Deck A's mixer is at its right, so A reads right to left; deck B is
+// A mirrored. Nothing overlaps, everything in the row, every key keeps its word; RESET is gone (a double
+// click on the pot returns it to 0 %).
+TEST_F(TempoRow, OneLineFromTheMixerOutwards)
 {
     for (const auto width : {470, 640, 940})
     {
-        row.setSize(width, 88);
-        const std::vector<juce::Component*> order{&row.syncKey(), &row.masterKey(), &row.keyLockKey(), &row.rangeKey(),
-                                                  &row.resetKey()};
-        for (size_t i = 0; i < order.size(); ++i)
+        for (const auto mirrored : {false, true})
         {
-            EXPECT_TRUE(order[i]->isVisible()) << i << " at " << width;
-            EXPECT_TRUE(row.getLocalBounds().contains(order[i]->getBounds())) << i << " at " << width;
-            EXPECT_LE(order[i]->getBottom(), row.fader().getY()) << "the keys over the fader, " << i << " at " << width;
-            if (i > 0)
-                EXPECT_LE(order[i - 1]->getRight(), order[i]->getX()) << i << " at " << width;
+            row.setMirrored(mirrored);
+            row.setSize(width, 57);
+            const auto where = juce::String(width) + (mirrored ? " B" : " A");
+            std::vector<juce::Rectangle<int>> inward{row.readoutArea(),          row.fader().getBounds(),
+                                                     row.rangeKey().getBounds(),  row.keyLockKey().getBounds(),
+                                                     row.masterKey().getBounds(), row.syncKey().getBounds(),
+                                                     row.cueKey().getBounds(),    row.playKey().getBounds()};
+            if (mirrored)
+                std::reverse(inward.begin(), inward.end());
+            for (size_t i = 0; i < inward.size(); ++i)
+            {
+                EXPECT_FALSE(inward[i].isEmpty()) << i << ", " << where;
+                EXPECT_TRUE(row.getLocalBounds().contains(inward[i])) << i << ", " << where;
+                EXPECT_NEAR(inward[i].getCentreY(), row.getHeight() / 2, 1) << "one line, " << i << ", " << where;
+                if (i > 0)
+                    EXPECT_LE(inward[i - 1].getRight(), inward[i].getX()) << i << ", " << where;
+            }
+            EXPECT_EQ(row.fader().getWidth(), row.fader().getHeight()) << "a pot, " << where;
+            EXPECT_FALSE(row.resetKey().isVisible());
+            for (auto* key : {&row.playKey(), &row.cueKey(), &row.syncKey(), &row.masterKey(), &row.keyLockKey(),
+                              &row.rangeKey()})
+                EXPECT_GE(roomFor(*key), 0) << key->getButtonText() << ", " << where;
         }
-        EXPECT_LE(row.resetKey().getRight(), row.readoutArea().getX()) << "the readout at the right end, " << width;
-        EXPECT_LE(row.readoutArea().getBottom(), row.fader().getY()) << "the readout over the fader, " << width;
-        EXPECT_TRUE(row.getLocalBounds().contains(row.readoutArea())) << width;
-        EXPECT_TRUE(row.getLocalBounds().contains(row.fader().getBounds())) << width;
-        EXPECT_EQ(row.fader().getX(), row.syncKey().getX()) << "the fader across the row, " << width;
-        EXPECT_EQ(row.fader().getRight(), row.readoutArea().getRight()) << "the fader across the row, " << width;
-        for (auto* key : {&row.syncKey(), &row.masterKey(), &row.keyLockKey(), &row.rangeKey(), &row.resetKey()})
-            EXPECT_GE(roomFor(*key), 0) << key->getButtonText() << " at " << width;
     }
 }
 
-// The fader at the real deck columns (dualview::layoutFor at the pages under the bars of the 1366x768 and
-// 1920x1080 windows, MainWindow's line: the default font's height times 1.7): at least 40 % of the column.
-// Why 40 %: at 1366 that is about 190 px for +-8 %, 0.08 % a pixel, against 0.2 % at the 80 px before; a
-// CDJ's 6 % range over its ~10 cm fader is about the same per millimetre. Nothing overlaps; the keys keep
-// their full letters (no row so narrow that they shrink) and at least the height they had on the single
-// line (its 2 lines less the gaps: about 1.7 lines); the fader at least a line tall, to be taken by a finger.
-TEST_F(TempoRow, AtTheRealColumnsTheFaderIsAtLeast40PercentAndNothingOverlaps)
+// At the real deck columns (dualview::layoutFor at the 1366x768 and 1920x1080 pages, MainWindow's line):
+// the keys at least a line tall, the pot as tall as the keys, nothing overlapping.
+TEST_F(TempoRow, AtTheRealColumnsTheKeysKeepALine)
 {
     const auto line = juce::roundToInt(juce::FontOptions().getHeight() * 1.7f);
     for (const auto page : {juce::Rectangle<int>{0, 0, 1366, 742}, juce::Rectangle<int>{0, 0, 1920, 1054}})
@@ -79,33 +82,42 @@ TEST_F(TempoRow, AtTheRealColumnsTheFaderIsAtLeast40PercentAndNothingOverlaps)
         for (int d = 0; d < dualview::decks; ++d)
         {
             const auto where = juce::String(page.getWidth()) + " deck " + juce::String(d);
+            row.setMirrored(d == 1);
             row.setSize(layout.deck[d].tempo.getWidth(), layout.deck[d].tempo.getHeight());
-            EXPECT_GE(row.fader().getWidth(), 0.4 * layout.deck[d].column.getWidth()) << where;
-            // Interim (step 1 of the mirrored PLAY page): the row is 2.2 lines; step 4 lays it on one line.
-            EXPECT_GE(row.fader().getHeight(), line * 4 / 5) << where;
-
             std::vector<juce::Rectangle<int>> parts{row.fader().getBounds(), row.readoutArea()};
-            for (auto* key : {&row.syncKey(), &row.masterKey(), &row.keyLockKey(), &row.rangeKey(), &row.resetKey()})
+            for (auto* key : {&row.playKey(), &row.cueKey(), &row.syncKey(), &row.masterKey(), &row.keyLockKey(),
+                              &row.rangeKey()})
             {
                 parts.push_back(key->getBounds());
                 EXPECT_GE(roomFor(*key), 0) << key->getButtonText() << ", " << where;
                 EXPECT_GE(key->getHeight(), line) << key->getButtonText() << ", " << where;
-                juce::LookAndFeel_V4 plain;
-                EXPECT_FLOAT_EQ(key->getLookAndFeel().getTextButtonFont(*key, key->getHeight()).getHeight(),
-                                plain.getTextButtonFont(*key, key->getHeight()).getHeight())
-                    << "full letters, " << key->getButtonText() << ", " << where;
             }
+            EXPECT_GE(row.fader().getHeight(), line) << where;
             for (size_t i = 0; i < parts.size(); ++i)
-            {
-                EXPECT_TRUE(row.getLocalBounds().contains(parts[i])) << i << ", " << where;
                 for (size_t j = i + 1; j < parts.size(); ++j)
                     EXPECT_FALSE(parts[i].intersects(parts[j])) << i << " and " << j << ", " << where;
-            }
-            for (const auto* text : {"+50.0% (follows A)", "+50.0% (follows B)"})
-                EXPECT_GE(row.readoutArea().getWidth(), juce::GlyphArrangement::getStringWidthInt(row.readoutFont(false), text))
-                    << "one line, " << where;
         }
     }
+}
+
+// PLAY and CUE: what the deck does is the window's; the row shows PAUSE while it plays and dims both when
+// the deck is empty.
+TEST_F(TempoRow, PlayAndCueTellTheWindow)
+{
+    int plays = 0, cues = 0;
+    row.onPlay = [&plays] { ++plays; };
+    row.onCue = [&cues] { ++cues; };
+    row.showTransport(false, false);
+    EXPECT_FALSE(row.playKey().isEnabled());
+    EXPECT_FALSE(row.cueKey().isEnabled());
+    row.showTransport(true, false);
+    EXPECT_EQ(row.playKey().getButtonText(), "PLAY");
+    row.playKey().onClick();
+    row.cueKey().onClick();
+    EXPECT_EQ(plays, 1);
+    EXPECT_EQ(cues, 1);
+    row.showTransport(true, true);
+    EXPECT_EQ(row.playKey().getButtonText(), "PAUSE") << "as the header's key was";
 }
 
 // The widest range word (±50%) keeps its key's width: cycling never moves the fader's ends.

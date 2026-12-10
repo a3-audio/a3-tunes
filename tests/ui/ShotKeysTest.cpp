@@ -469,3 +469,15 @@ TEST_F(KeysOnly, ADeckRowKeepsEveryKeysWord)
     keys.takeKey(plain('c'));
     EXPECT_TRUE(allTextOf(keys).contains("NO GRID")) << "the note is shown in a deck row too";
 }
+
+// Deck B's row is A's mirrored (mockup play-mirrored): QUANT at the left, ORBIT at the right, its caption
+// at the right end.
+TEST_F(KeysOnly, ADeckRowMirrored)
+{
+    keys.setDeckRow(true);
+    keys.setMirrored(true);
+    keys.setSize(900, 52);
+    const auto orbit = keys.pad(motionlite::Shape::orbit).getBounds();
+    EXPECT_GT(orbit.getX(), keys.pad(motionlite::Shape::ping).getRight()) << "ORBIT right of CROSS (ping)";
+    EXPECT_GT(keys.pad(motionlite::Shape::ping).getX(), keys.quantizeKeyArea().getRight()) << "QUANT at the left";
+}

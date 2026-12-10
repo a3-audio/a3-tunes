@@ -33,6 +33,8 @@ public:
     juce::Rectangle<int> letterArea(int pad) const;
     juce::Rectangle<int> timeArea(int pad) const;
     juce::Rectangle<int> deleteArea() const;
+    // Deck B: DELETE at the right end (outermost), the pads still A to H left to right.
+    void setMirrored(bool);
     bool padSet(int pad) const { return pad >= 0 && pad < HotCues::pads && shown[(size_t)pad].set; }
     juce::Colour padColour(int pad) const { return shown[(size_t)pad].colour; }
     juce::String padText(int pad) const;
@@ -46,6 +48,7 @@ public:
     void mouseDown(const juce::MouseEvent&) override;
 
 private:
+    bool mirrored = false;
     struct Pad
     {
         bool set = false;

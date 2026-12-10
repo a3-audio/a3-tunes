@@ -116,3 +116,18 @@ TEST(HotCuePads, TheLetterAndTheTimeOfASetPadNeverShareARectAndFitTheirPad)
             << "the time fits its area at " << size.x;
     }
 }
+
+// Deck B mirrored (mockup play-mirrored): DELETE outermost, at the right end; the pads A to H still left to right.
+TEST(HotCuePads, MirroredDeleteIsAtTheRightAndThePadsStillRunAToH)
+{
+    HotCuePads a("A"), b("B");
+    b.setMirrored(true);
+    for (auto* pads : {&a, &b})
+        pads->setSize(900, 40);
+    EXPECT_LT(a.deleteArea().getRight(), a.padArea(0).getX()) << "A: DELETE at the left (outermost)";
+    EXPECT_GT(b.deleteArea().getX(), b.padArea(HotCues::pads - 1).getRight()) << "B: at the right";
+    for (int pad = 1; pad < HotCues::pads; ++pad)
+        EXPECT_GT(b.padArea(pad).getX(), b.padArea(pad - 1).getRight()) << "A to H left to right, " << pad;
+    EXPECT_EQ(b.deleteArea().getWidth(), a.deleteArea().getWidth());
+    EXPECT_EQ(b.deleteArea().getX(), 900 - a.deleteArea().getRight()) << "the mirror image";
+}

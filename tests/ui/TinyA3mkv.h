@@ -37,6 +37,7 @@ struct Spec
     bool silent = false;
     std::vector<a3t::Event> events;
     std::vector<a3t::Cue> cues;
+    std::vector<a3t::Loop> loops;
     juce::String title = "Tiny";
 };
 
@@ -102,6 +103,7 @@ inline juce::File write(const juce::File& dir, const juce::String& name, const S
     }
     request.data.events = spec.events;
     request.data.cues = spec.cues;
+    request.data.loops = spec.loops;
     if (spec.waveform)
         request.attachments.waveform = waveformFor(spec);
     request.output = dir.getChildFile(name + ".a3mkv");

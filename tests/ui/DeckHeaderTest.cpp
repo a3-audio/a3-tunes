@@ -161,3 +161,35 @@ TEST(DeckHeader, TheLetterIsInItsDecksColour)
         EXPECT_EQ(pixelsNearColour(imageB, letter, palette::deckA), 0) << "B is not orange, selected " << selected;
     }
 }
+
+// The PLAY page's title bar (mockup play-mirrored): the letter, the title, then time / length and the bar;
+// PLAY, CUE and the tempo live in the tempo row. Deck B mirrored: its letter at the right end.
+TEST(DeckHeader, TheTitleBarShowsTitleTimeAndBarAndNoKeys)
+{
+    DeckHeader a("A"), b("B");
+    b.setMirrored(true);
+    DeckHeader::Shown shown;
+    shown.loaded = true;
+    shown.title = "Cirez D - Glow";
+    shown.seconds = 64.4;
+    shown.lengthSeconds = 557.8;
+    shown.beat = 4.0 * 42 + 3.2; // bar 43, its fourth beat
+    for (auto* header : {&a, &b})
+    {
+        header->setTitleBar(true);
+        header->setSize(1300, 42);
+        header->show(shown);
+        EXPECT_FALSE(header->tempoLabel().isVisible()) << "the tempo is the tempo row's";
+        EXPECT_EQ(header->timeText(), juce::String(juce::CharPointer_UTF8("1:04.4 / 9:17.8 \xc2\xb7 bar 43.4")));
+        EXPECT_TRUE(header->getLocalBounds().contains(header->titleLabel().getBounds()));
+    }
+    EXPECT_FALSE(a.keysShown()) << "PLAY and CUE: the tempo row's";
+    EXPECT_LE(a.letterArea().getRight(), a.titleLabel().getX()) << "A: the letter first";
+    EXPECT_GE(b.letterArea().getX(), b.titleLabel().getRight()) << "B: the letter at the right end";
+    EXPECT_EQ(b.letterArea().getX(), 1300 - a.letterArea().getRight());
+    EXPECT_EQ(DeckHeader::barText(0.0), "bar 1.1");
+    EXPECT_EQ(DeckHeader::barText(7.9), "bar 2.4");
+    shown.beat.reset();
+    a.show(shown);
+    EXPECT_EQ(a.timeText(), "1:04.4 / 9:17.8") << "no grid: no bar";
+}

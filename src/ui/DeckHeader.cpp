@@ -18,6 +18,7 @@ constexpr float timeWidthShare = 0.22f;  // of the width left for the texts
 constexpr float tempoWidthShare = 0.16f; // of the width left for the texts
 constexpr float stackedColumnHeights = 2.9f; // the stacked column's width, in heights
 constexpr float stackedTextShare = 0.3f;     // of the height
+constexpr float titleBarTimeShare = 0.38f;   // the title bar's time and bar, of the width the letter leaves
 } // namespace
 
 DeckHeader::DeckHeader(const juce::String& deckLetter) : letter(deckLetter)
@@ -50,12 +51,50 @@ juce::String DeckHeader::clock(double seconds)
     return juce::String(minutes) + ":" + juce::String(rest / 10).paddedLeft('0', 2) + "." + juce::String(rest % 10);
 }
 
+juce::String DeckHeader::barText(double beat)
+{
+    const auto whole = (long long)std::floor(std::max(0.0, beat));
+    return "bar " + juce::String(whole / 4 + 1) + "." + juce::String(whole % 4 + 1);
+}
+
+juce::Rectangle<int> DeckHeader::letterArea() const
+{
+    const auto width = juce::roundToInt((float)getHeight() * letterWidthShare);
+    return {mirrored ? getWidth() - width : 0, 0, width, getHeight()};
+}
+
+void DeckHeader::setTitleBar(bool on)
+{
+    if (titleBar == on)
+        return;
+    titleBar = on;
+    for (auto* c : std::initializer_list<juce::Component*>{&playButton, &cueButton, &tempo})
+        c->setVisible(!on);
+    time.setColour(juce::Label::textColourId, on ? palette::textDim : palette::text);
+    show(last);
+    resized();
+}
+
+void DeckHeader::setMirrored(bool on)
+{
+    if (mirrored == on)
+        return;
+    mirrored = on;
+    title.setJustificationType(on ? juce::Justification::centredRight : juce::Justification::centredLeft);
+    time.setJustificationType(on ? juce::Justification::centredLeft : juce::Justification::centredRight);
+    resized();
+    repaint();
+}
+
 void DeckHeader::show(const Shown& shown)
 {
+    last = shown;
     title.setText(shown.loaded ? shown.title : juce::String("empty"), juce::dontSendNotification);
     title.setColour(juce::Label::textColourId, shown.loaded ? palette::text : palette::textDim);
-    time.setText(shown.loaded ? clock(shown.seconds) + " / " + clock(shown.lengthSeconds) : juce::String("-"),
-                 juce::dontSendNotification);
+    auto timeText = shown.loaded ? clock(shown.seconds) + " / " + clock(shown.lengthSeconds) : juce::String("-");
+    if (titleBar && shown.loaded && shown.beat)
+        timeText << " " << juce::String::charToString((juce::juce_wchar)0x00b7) << " " << barText(*shown.beat);
+    time.setText(timeText, juce::dontSendNotification);
     tempo.setText(shown.loaded && shown.bpm ? juce::String(*shown.bpm, 1) + " BPM" : juce::String("-"),
                   juce::dontSendNotification);
     playButton.setButtonText(shown.playing ? "PAUSE" : "PLAY");
@@ -118,7 +157,7 @@ void DeckHeader::paint(juce::Graphics& g)
     }
     g.setColour(letter == "A" ? palette::deckA : palette::deckB); // the deck's colour; the outline marks the selection
     g.setFont(juce::FontOptions().withHeight(height * textShare * 1.3f));
-    g.drawText(letter, bounds.withWidth(height * letterWidthShare), juce::Justification::centred);
+    g.drawText(letter, letterArea().toFloat(), juce::Justification::centred);
 }
 
 void DeckHeader::setStacked(bool shouldStack)
@@ -134,6 +173,8 @@ void DeckHeader::resized()
     auto area = getLocalBounds();
     const auto height = area.getHeight();
     const auto gap = juce::roundToInt((float)height * gapShare);
+    if (titleBar)
+        return layTitleBar(area, height, gap);
     area.reduce(gap, gap);
     area.removeFromLeft(juce::roundToInt((float)height * letterWidthShare) - gap);
     const auto keyWidth = juce::roundToInt((float)height * keyWidthShare);
@@ -158,4 +199,20 @@ void DeckHeader::resized()
     const auto small = juce::FontOptions().withHeight((float)height * (stacked ? stackedTextShare : textShare));
     for (auto* label : {&time, &tempo})
         label->setFont(small);
+}
+
+// The title bar: the letter at the outer end, the title from it, time / length and the bar towards the middle.
+void DeckHeader::layTitleBar(juce::Rectangle<int> area, int height, int gap)
+{
+    area.reduce(gap, gap);
+    const auto letterWidth = juce::roundToInt((float)height * letterWidthShare) - gap;
+    if (mirrored)
+        area.removeFromRight(letterWidth);
+    else
+        area.removeFromLeft(letterWidth);
+    const auto timeWidth = juce::roundToInt((float)area.getWidth() * titleBarTimeShare);
+    time.setBounds(mirrored ? area.removeFromLeft(timeWidth) : area.removeFromRight(timeWidth));
+    title.setBounds(area);
+    title.setFont(juce::FontOptions().withHeight((float)height * textShare).withStyle("Bold"));
+    time.setFont(juce::FontOptions().withHeight((float)height * stackedTextShare * 1.2f));
 }
