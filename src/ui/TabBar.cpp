@@ -8,28 +8,18 @@
 
 namespace
 {
-// Shares of the bar's height (the mockup's 1440 x 900: a 52 px row of 104 px keys).
-constexpr float paddingShare = 0.12f;  // around the keys
-constexpr float keyWidthShare = 2.1f;  // a page key
-constexpr float subWidthShare = 1.45f; // a sub-tab key
-constexpr float groupGapShare = 0.5f;  // between MENU and PLAY
+// Shares of the bar's height (the mockup play-mirrored: a 46 unit row of keys about 1.6 of it wide).
+constexpr float keyWidthShare = 1.6f;  // a page key
+constexpr float subWidthShare = 1.3f;  // a sub-tab key
 constexpr float arrowShare = 0.4f;     // the "›" between EDIT and its sub-tabs
-constexpr float underlineShare = 0.06f; // the "in view" line under a key
-constexpr float hintTextShare = 0.3f;
+constexpr float gapShare = 0.17f;      // between the keys
 constexpr float arrowTextShare = 0.5f; // of a key's height
-constexpr int firstPlayKey = (int)tabs::Tab::play;
 
 const juce::String arrow = juce::String::fromUTF8("\xe2\x80\xba");
 
 const char* const tabTips[tabs::tabCount] = {
-    "The library: its folders and playlists, beside the tracks",
-    "The library: every track, sortable; a double-click opens it",
-    "Not built yet: tags and tag filters",
-    "Not built yet: playlists as a page (today in the library's tree)",
-    "Not built yet: a search page (today the library's search field)",
-    "Settings: library folders, separation, preview, output (Ctrl+,)",
-    "The shown track: transport, waveforms, sphere and the 3D editor",
-    "Edit the shown track; 3D is the event editor",
+    "The decks over the library: play, mix and load",
+    "Edit the selected deck's track; 3D is the event editor",
 };
 const char* const subTips[tabs::subCount] = {
     "Not built yet: the file's stems and their metadata",
@@ -55,7 +45,6 @@ TabBar::TabBar()
         auto& key = keys[(size_t)i];
         key.setButtonText(tabs::TabModel::name(tab));
         key.setTooltip(tabTips[i]);
-        key.setEnabled(tabs::TabModel::enabled(tab));
         key.onClick = [this, tab] { select(tab); };
         styleKey(key);
         addAndMakeVisible(key);
@@ -71,9 +60,6 @@ TabBar::TabBar()
         styleKey(key);
         addChildComponent(key);
     }
-    hintLabel.setColour(juce::Label::textColourId, palette::textDim);
-    hintLabel.setJustificationType(juce::Justification::centredRight);
-    addAndMakeVisible(hintLabel);
     showState();
 }
 
@@ -115,9 +101,6 @@ void TabBar::showState()
         subKeys[(size_t)i].setToggleState(tabModel.lit(tabs::subAt(i)), juce::dontSendNotification);
         subKeys[(size_t)i].setVisible(tabModel.subTabsShown());
     }
-    hintLabel.setText(tabModel.page() == tabs::Page::library ? "SOURCE and BROWSE: columns of one page"
-                                                         : "PLAY + EDIT " + arrow + " 3D in one window",
-                 juce::dontSendNotification);
     resized();
     repaint();
 }
@@ -134,55 +117,30 @@ void TabBar::paint(juce::Graphics& g)
     g.drawText(arrow, edit.withLeft(edit.getRight()).withRight(firstSub.getX()), juce::Justification::centred);
 }
 
-// A key of the shown page that is not the lit one: a line under it.
-void TabBar::paintOverChildren(juce::Graphics& g)
-{
-    g.setColour(palette::text);
-    const auto line = std::max(2, juce::roundToInt((float)getHeight() * underlineShare));
-    for (int i = 0; i < tabs::tabCount; ++i)
-    {
-        if (!tabModel.inView(tabs::tabAt(i)))
-            continue;
-        const auto bounds = keys[(size_t)i].getBounds();
-        g.fillRect(bounds.withTop(bounds.getBottom() - line).reduced(line * 2, 0));
-    }
-}
-
+// The keys fill the bar's height, from its left; narrower together when the bar is narrower than they need
+// (only the keys narrow: the gaps stay).
 void TabBar::resized()
 {
     auto area = getLocalBounds();
     const auto height = (float)getHeight();
-    area.reduce(juce::roundToInt(height * paddingShare), juce::roundToInt(height * paddingShare));
-    const auto gap = juce::roundToInt(height * paddingShare);
-    // The preferred widths, made narrower together when the window is narrower than they need.
+    const auto gap = juce::roundToInt(height * gapShare);
     const auto subs = tabModel.subTabsShown() ? tabs::subCount : 0;
-    // Only the keys narrow: the gaps between them stay, so they come off the width first (scaled
-    // with the keys, the last key ran past the bar's end and read "G...").
-    const auto wanted = height * (keyWidthShare * tabs::tabCount + groupGapShare + arrowShare + subWidthShare * (float)subs);
+    const auto wanted = height * (keyWidthShare * tabs::tabCount + arrowShare + subWidthShare * (float)subs);
     const auto gaps = (float)(gap * (tabs::tabCount + subs));
     const auto fit = std::min(1.0f, std::max(0.0f, (float)area.getWidth() - gaps) / wanted);
     const auto width = [&](float share) { return juce::roundToInt(height * share * fit); };
 
-    for (int i = 0; i < tabs::tabCount; ++i)
+    for (auto& key : keys)
     {
-        if (i == firstPlayKey)
-            area.removeFromLeft(width(groupGapShare));
-        keys[(size_t)i].setBounds(area.removeFromLeft(width(keyWidthShare)));
+        key.setBounds(area.removeFromLeft(width(keyWidthShare)));
         area.removeFromLeft(gap);
     }
-    if (subs > 0)
+    if (subs == 0)
+        return;
+    area.removeFromLeft(width(arrowShare));
+    for (auto& key : subKeys)
     {
-        area.removeFromLeft(width(arrowShare));
-        for (auto& key : subKeys)
-        {
-            key.setBounds(area.removeFromLeft(width(subWidthShare)));
-            area.removeFromLeft(gap);
-        }
+        key.setBounds(area.removeFromLeft(width(subWidthShare)));
+        area.removeFromLeft(gap);
     }
-    hintLabel.setFont(juce::FontOptions(height * hintTextShare));
-    hintLabel.setBounds(area);
-    // Whole or not at all: cut short it read "PLAY + EDIT > 3..." over two lines.
-    const auto needed = juce::GlyphArrangement::getStringWidthInt(hintLabel.getFont(), hintLabel.getText())
-                        + hintLabel.getBorderSize().getLeftAndRight();
-    hintLabel.setVisible(area.getWidth() >= needed);
 }

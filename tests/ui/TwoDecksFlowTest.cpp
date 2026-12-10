@@ -307,8 +307,7 @@ TEST_F(TwoDecksFlow, PicturesWhenAsked)
     window->selectDeck(0);
     window->refreshTransport();
     picture("two-decks-a-selected.png");
-    window->tabBar().select(tabs::Tab::browse);
-    picture("library-load-keys.png");
+    picture("library-load-keys.png"); // the library under the decks
 
     // Slice 4: the desk while both decks play, its controls moved off their start.
     window->tabBar().select(tabs::Tab::play);
@@ -398,7 +397,7 @@ TEST_F(TwoDecksFlow, ThePlayPageIsTheDualView)
     for (const auto size : laptopSizes)
     {
         window->setSize(size.x, size.y);
-        window->tabBar().select(tabs::Tab::browse);
+        window->tabBar().select(tabs::Tab::edit);
         window->tabBar().select(tabs::Tab::play);
         const auto where = juce::String(size.x) + "x" + juce::String(size.y);
         const auto page = window->getContentComponent()->getLocalBounds();

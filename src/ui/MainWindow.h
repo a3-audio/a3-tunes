@@ -44,6 +44,7 @@ class StemLanes;
 class SphereBlobs;
 class SphereView;
 class TabBar;
+class GearKey;
 class TransportBar;
 class WaveformStrip;
 
@@ -116,6 +117,8 @@ public:
     bool scanning() const;
 
     TabBar& tabBar();
+    // The key row's gear: it opens the Settings window.
+    GearKey& gearKey();
     WaveformStrip& strip();
     // The desk on the PLAY page (the decks' Mixer, DeckEngine::mixer).
     MixerPanel& mixerPanel();

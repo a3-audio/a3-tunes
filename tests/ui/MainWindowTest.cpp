@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "EventPanel.h"
 #include "ui/EditorSession.h"
+#include "ui/GearKey.h"
 #include "ui/MainWindow.h"
 #include "ui/DeckEngine.h"
 #include "ui/HotCuePads.h"
@@ -164,8 +165,8 @@ TEST(MainWindow, ThePlayPageHasTheMixerAtItsRight)
     window.mixerPanel().slider(MixerPanel::Control::volume, 1).setValue(0.25, juce::sendNotificationSync);
     EXPECT_FLOAT_EQ(window.session().decks().mixer().channel(1).volume.load(), 0.25f);
 
-    window.tabBar().select(tabs::Tab::browse);
-    EXPECT_FALSE(window.mixerPanel().isVisible()) << "the library page has no desk";
+    window.tabBar().select(tabs::Tab::edit);
+    EXPECT_TRUE(window.mixerPanel().isVisible()) << "EDIT keeps the desk";
 }
 
 // The desk's outputs in the header row (the maintainer, 2026-12-07: no long MAIN fader): MAIN, BOOTH
@@ -178,7 +179,7 @@ TEST(MainWindow, TheOutputPotsStandInTheHeaderRow)
     for (auto size : {juce::Point<int>{1366, 768}, juce::Point<int>{1920, 1080}})
     {
         window.setSize(size.x, size.y);
-        for (auto tab : {tabs::Tab::browse, tabs::Tab::play, tabs::Tab::edit})
+        for (auto tab : {tabs::Tab::play, tabs::Tab::edit})
         {
             window.tabBar().select(tab);
             const auto& levels = window.outputLevels();
@@ -186,11 +187,14 @@ TEST(MainWindow, TheOutputPotsStandInTheHeaderRow)
             EXPECT_TRUE(levels.isVisible()) << "every page";
             EXPECT_EQ(box.getY(), row.getY());
             EXPECT_EQ(box.getHeight(), row.getHeight()) << "in the tab row, not under it";
-            EXPECT_LE(box.getRight(), levels.getParentWidth()) << "at its right end";
-            EXPECT_GE(box.getRight(), levels.getParentWidth() - row.getHeight()) << "inside the window's gap";
+            const auto gear = window.gearKey().getBounds();
+            EXPECT_EQ(gear.getY(), row.getY());
+            EXPECT_EQ(gear.getHeight(), row.getHeight());
+            EXPECT_LT(box.getRight(), gear.getX()) << "at the right end, left of the gear";
+            EXPECT_LE(gear.getX() - box.getRight(), gear.getY()) << "one gap (the window's) between them";
             EXPECT_LE(row.getRight(), box.getX()) << "the tabs left of it";
             EXPECT_GE(box.getWidth(), OutputLevels::widthFor(row.getHeight()) - 1) << size.x << "x" << size.y;
-            EXPECT_GE(window.tabBar().key(tabs::Tab::playlist).getWidth(), row.getHeight()) << "the tabs keep their room";
+            EXPECT_GE(window.tabBar().key(tabs::Tab::edit).getWidth(), row.getHeight()) << "the tabs keep their room";
         }
     }
     window.outputLevels().pot(Mixer::Output::main).setValue(0.3, juce::sendNotificationSync);
@@ -242,7 +246,7 @@ TEST(MainWindow, TheTabsSwitchThePages)
     tiny::TempDir temp;
     MainWindow window(temp.dir, indexIn(temp));
     auto& bar = window.tabBar();
-    EXPECT_EQ(bar.model().active(), tabs::Tab::browse);
+    EXPECT_EQ(bar.model().active(), tabs::Tab::play) << "PLAY: the decks over the library";
     EXPECT_TRUE(window.library().isVisible());
     EXPECT_FALSE(window.strip().isVisible());
     EXPECT_FALSE(window.eventPanel().isVisible());
@@ -267,19 +271,21 @@ TEST(MainWindow, TheTabsSwitchThePages)
     window.showTrack(trackWith(temp, {}));
     EXPECT_EQ(bar.model().active(), tabs::Tab::edit) << "a track shown on the page stays there";
 
-    bar.select(tabs::Tab::source);
+    bar.select(tabs::Tab::play);
     EXPECT_TRUE(window.library().isVisible());
     EXPECT_FALSE(window.library().getBounds().isEmpty());
     EXPECT_FALSE(window.strip().isVisible());
 
     EXPECT_EQ(window.settingsPanel(), nullptr);
-    bar.select(tabs::Tab::menu);
-    EXPECT_NE(window.settingsPanel(), nullptr) << "MENU opens the Settings window";
-    EXPECT_EQ(bar.model().active(), tabs::Tab::source);
+    EXPECT_TRUE(window.gearKey().isVisible());
+    EXPECT_EQ(window.gearKey().getRight(), window.outputLevels().getParentWidth() - (window.gearKey().getY()))
+        << "at the key row's right end, a gap from the window's edge";
+    window.gearKey().triggerClick();
+    juce::MessageManager::getInstance()->runDispatchLoopUntil(50);
+    EXPECT_NE(window.settingsPanel(), nullptr) << "the gear opens the Settings window";
+    EXPECT_EQ(bar.model().active(), tabs::Tab::play) << "and leaves the page";
     EXPECT_TRUE(window.library().isVisible());
-
-    bar.select(tabs::Tab::tags);
-    EXPECT_TRUE(window.library().isVisible()) << "a page that does not exist changes nothing";
+    EXPECT_LE(window.outputLevels().getRight(), window.gearKey().getX()) << "the pots left of the gear";
 }
 
 // A GUI test must paint: the PLAY page at the mockup's size draws the tabs, the strip, the sphere

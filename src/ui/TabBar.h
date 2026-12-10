@@ -9,11 +9,11 @@
 #include <array>
 #include <functional>
 
-// The row of page keys over the window (TabModel): SOURCE · BROWSE · TAGS · PLAYLIST · SEARCH · MENU,
-// then PLAY · EDIT and, with that page, EDIT's STEM · 3D · GRID. Drawn in the palette as the
-// mockup of 2026-12-06 draws it: the lit key raised, a key of the same page underlined ("in view"),
-// a key without a page dimmed and inert, never hidden. A key asks the model; the window hears what
-// to do (onEffect) and shows the page. A short line at the right end says what the page holds.
+// The page keys at the left of the window's key row (TabModel): PLAY · EDIT and, on the EDIT page, its
+// STEM · 3D · GRID after a "›". Drawn in the palette as the mockup play-mirrored draws them: the lit key
+// raised, a sub-tab without a page dimmed and inert, never hidden while EDIT shows. A key asks the model;
+// the window hears what to do (onEffect) and shows the page. The pots and the gear key beside it are the
+// window's.
 class TabBar : public juce::Component
 {
 public:
@@ -28,11 +28,8 @@ public:
     const tabs::TabModel& model() const { return tabModel; }
     const juce::TextButton& key(tabs::Tab) const;
     const juce::TextButton& key(tabs::Sub) const;
-    // The short line at the right end; hidden where it would not fit whole.
-    const juce::Label& hint() const { return hintLabel; }
 
     void paint(juce::Graphics&) override;
-    void paintOverChildren(juce::Graphics&) override;
     void resized() override;
 
 private:
@@ -42,7 +39,6 @@ private:
     tabs::TabModel tabModel;
     std::array<juce::TextButton, tabs::tabCount> keys;
     std::array<juce::TextButton, tabs::subCount> subKeys;
-    juce::Label hintLabel;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(TabBar)
 };

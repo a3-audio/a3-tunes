@@ -29,6 +29,7 @@
 #include "StemLanes.h"
 #include "SphereView.h"
 #include "StemDirections.h"
+#include "GearKey.h"
 #include "TabBar.h"
 #include "TransportBar.h"
 #include "WaveformStrip.h"
@@ -106,6 +107,7 @@ public:
         output->onChange = [this] { showOutput(); };
         setWantsKeyboardFocus(true);
         addAndMakeVisible(tabBar);
+        addAndMakeVisible(gear);
         addAndMakeVisible(outputLevels);
         status.setColour(juce::Label::textColourId, palette::textDim);
         problem.setColour(juce::Label::textColourId, palette::selected);
@@ -331,8 +333,6 @@ public:
 
     void showTrack(std::shared_ptr<const LoadedTrack> track)
     {
-        if (tabBar.model().page() != tabs::Page::playEdit)
-            tabBar.select(tabs::Tab::play);
         strip.setTrack(track);
         strip.setMode(session.mode());
         showEvents(*track);
@@ -905,11 +905,10 @@ public:
     // the status line belong to both.
     void showPage()
     {
-        const auto play = tabBar.model().page() == tabs::Page::playEdit;
-        const auto dual = play && dualPage();
-        const auto edit = play && !dual;
+        const auto dual = dualPage();
+        const auto edit = !dual;
         transport.setVisible(edit); // PLAY's keys are the decks' own (mockup play-mirrored)
-        mixer.setVisible(play);
+        mixer.setVisible(true);
         for (auto* c : std::initializer_list<juce::Component*>{&strip, &panel, &sphere})
             c->setVisible(edit); // the editor's sphere (tabs, REC) is EDIT's; PLAY has a sphere a deck
         for (int d = 0; d < DeckEngine::decks; ++d)
@@ -922,17 +921,16 @@ public:
         {
             dualStrips[(size_t)d].setVisible(dual);
             overviews[(size_t)d].setVisible(dual);
-            headers[(size_t)d]->setVisible(play);
-            padRows[(size_t)d]->setVisible(play);
+            headers[(size_t)d]->setVisible(true);
+            padRows[(size_t)d]->setVisible(true);
         }
-        library.setVisible(!play || dual);
+        library.setVisible(dual);
         library.setPlayBrowser(dual);
         for (auto* header : headers)
             header->setStacked(dual);
         resized();
         repaint();
-        if (play)
-            refreshEditor();
+        refreshEditor();
     }
 
     void resized() override
@@ -948,6 +946,8 @@ public:
         const auto layout = dualview::layoutFor(area, line, deckShare);
         dualLayout = layout;
         auto keyRow = layout.header;
+        gear.setBounds(layout.gear);
+        keyRow.removeFromRight(layout.gear.getWidth() + layout.gap);
         outputLevels.setBounds(keyRow.removeFromRight(OutputLevels::widthFor(keyRow.getHeight())));
         tabBar.setBounds(keyRow);
         const auto page = area.withTrimmedTop(layout.header.getBottom() - area.getY() + layout.gap);
@@ -1016,18 +1016,17 @@ public:
     // the selected deck's beside the editor's strip.
     void showDeckParts()
     {
-        const auto play = tabBar.model().page() == tabs::Page::playEdit;
-        const auto dual = play && dualPage();
+        const auto dual = dualPage();
         const auto lanes = dual;
         const auto selected = session.transport().selected();
         const auto deckRows = dual;
         for (int d = 0; d < DeckEngine::decks; ++d)
         {
-            stemLanes[(size_t)d]->setVisible(lanes || (play && !dual && d == selected));
+            stemLanes[(size_t)d]->setVisible(lanes || (!dual && d == selected));
             auto& row = *deckShots[(size_t)d];
             row.setDeckRow(dual);
             row.setActive(deckRows && d == selected);
-            row.setVisible(deckRows || (play && !dual && d == selected));
+            row.setVisible(deckRows || (!dual && d == selected));
             tempoRows[(size_t)d]->setVisible(deckRows); // EDIT: none (the editor)
         }
     }
@@ -1354,6 +1353,7 @@ public:
 
     MainWindow& owner;
     TabBar tabBar;
+    GearKey gear;
     juce::TooltipWindow tooltips; // on the desktop, so it also serves the Settings window; without one, no setTooltip in the GUI shows anything
     juce::File indexFile;
     SettingsStore store;
@@ -1459,7 +1459,7 @@ private:
         };
         host.recArmed = [this, isSelected] { return isSelected() && panel.recArmed(); };
         host.editing = [this, isSelected] {
-            return isSelected() && tabBar.model().page() == tabs::Page::playEdit && !dualPage();
+            return isSelected() && !dualPage();
         };
         host.typing = [] {
             return dynamic_cast<juce::TextEditor*>(juce::Component::getCurrentlyFocusedComponent()) != nullptr;
@@ -1470,12 +1470,10 @@ private:
     void wire()
     {
         tabBar.onEffect = [this](tabs::Effect effect) {
-            if (effect == tabs::Effect::openMenu)
-                return openSettings();
-            // PLAY and EDIT are one page to the tab model, two layouts to the window: the lit key moving is enough.
             if (effect == tabs::Effect::showPage || effect == tabs::Effect::mark)
                 showPage();
         };
+        gear.onClick = [this] { openSettings(); };
         library.onOpen = [this](const juce::File& file) { openFile(file); };
         library.onLoad = [this](int deck, const juce::File& file) { openFileInto(deck, file); };
         for (int d = 0; d < DeckEngine::decks; ++d)
@@ -1932,6 +1930,11 @@ bool MainWindow::idle() const
 TabBar& MainWindow::tabBar()
 {
     return content->tabBar;
+}
+
+GearKey& MainWindow::gearKey()
+{
+    return content->gear;
 }
 
 WaveformStrip& MainWindow::strip()

@@ -156,7 +156,7 @@ TEST_F(PlayBrowser, TheLibraryLiesUnderTheDecksOnThePlayPage)
 TEST_F(PlayBrowser, SelectionSearchAndSortStayAcrossThePages)
 {
     window->setSize(1440, 900);
-    window->tabBar().select(tabs::Tab::browse);
+    window->tabBar().select(tabs::Tab::edit);
     library().sortBy(LibraryList::title, false); // Two, Four
     library().setSearchText("o");
     library().selectRow(1);
@@ -164,7 +164,7 @@ TEST_F(PlayBrowser, SelectionSearchAndSortStayAcrossThePages)
     showPlay();
     EXPECT_EQ(library().textAt(0, LibraryList::title), "Two");
     EXPECT_EQ(library().selectedRow(), 1);
-    window->tabBar().select(tabs::Tab::browse);
+    window->tabBar().select(tabs::Tab::edit);
     EXPECT_EQ(library().selectedRow(), 1);
     EXPECT_EQ(library().textAt(1, LibraryList::title), "Four");
 }
@@ -280,7 +280,7 @@ TEST_F(PlayBrowser, PlaybackGoesOnWhileThePagesSwitch)
         blocks(2);
         EXPECT_TRUE(player(0).isPlaying());
     }
-    window->tabBar().select(tabs::Tab::browse);
+    window->tabBar().select(tabs::Tab::edit);
     EXPECT_TRUE(player(0).isPlaying());
     EXPECT_EQ(player(0).seeks(), seeks) << "never moved";
 }
@@ -357,8 +357,6 @@ TEST_F(PlayBrowser, PicturesWhenAsked)
         window->refreshTransport();
         picture("edit-" + juce::String(size.x) + "x" + juce::String(size.y) + ".png");
     }
-    window->tabBar().select(tabs::Tab::browse);
-    picture("library-page-1920x1080.png");
     for (int d = 0; d < DeckEngine::decks; ++d)
         player(d).pause();
 
