@@ -95,7 +95,7 @@ TEST(MixerPanel, HoldsTheChannelsOnlyNoMasterColumn)
         EXPECT_FALSE(child->getName().startsWith("MAIN")) << child->getName();
         EXPECT_FALSE(child->getName().startsWith("BOOTH")) << child->getName();
     }
-    EXPECT_EQ(panel.getNumChildComponents(), 2 * (6 + 5 + 2 + 1 + 3)) << "and per channel the WIDTH pot, its caption, the S|O switch";
+    EXPECT_EQ(panel.getNumChildComponents(), 2 * (6 + 5 + 2 + 1 + 3 + 1)) << "and per channel the WIDTH pot, its caption, the S|O switch, the LOAD key";
     const auto a = panel.slider(Control::volume, 0).getBounds(), b = panel.slider(Control::volume, 1).getBounds();
     EXPECT_GT(panel.meterArea(1).getRight(), panel.getWidth() * 9 / 10) << "deck B reaches the panel's right edge";
     EXPECT_NEAR(a.getWidth(), b.getWidth(), 1);
@@ -334,4 +334,28 @@ TEST(MixerPanel, TiledTheWidthPotIsAGesture)
     t.panel.showWidth(0, 45.0);
     EXPECT_DOUBLE_EQ(t.panel.widthPot(0).getValue(), 45.0);
     EXPECT_EQ(phases.size(), 3u) << "shown, not reported";
+}
+
+// Each deck's LOAD key sits at the foot of its volume tile, under the volume fader and clear of it; a click
+// asks for the highlighted track on that deck.
+TEST(MixerPanel, LoadKeyStandsUnderTheVolumeFader)
+{
+    Tiled t;
+    std::vector<int> asked;
+    t.panel.onLoad = [&](int deck) { asked.push_back(deck); };
+    for (int d = 0; d < dualview::decks; ++d)
+    {
+        const auto volume = t.tile(d, &dualview::Deck::volume);
+        const auto key = t.panel.loadKey(d).getBounds();
+        EXPECT_EQ(t.panel.loadKey(d).getButtonText(), "LOAD");
+        EXPECT_TRUE(volume.contains(key)) << d;
+        EXPECT_GE(key.getY(), t.panel.slider(Control::volume, d).getBottom()) << "under the fader, " << d;
+        EXPECT_GT(key.getWidth(), volume.getWidth() / 2) << "a key as wide as the tile allows, " << d;
+        EXPECT_GE(key.getHeight(), 8) << d;
+    }
+    t.panel.loadKey(1).triggerClick();
+    uitest::pumpFor(20);
+    t.panel.loadKey(0).triggerClick();
+    uitest::pumpFor(20);
+    EXPECT_EQ(asked, (std::vector<int>{1, 0}));
 }

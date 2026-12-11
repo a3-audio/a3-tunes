@@ -1629,6 +1629,7 @@ private:
             recGesture(SphereRec::Target::width, gesture, value);
         };
         // The mixer's WIDTH and S|O on PLAY work on their own deck: chosen first, as a header press does.
+        mixer.onLoad = [this](int deck) { library.pressLoad(deck); };
         mixer.onWidth = [this](int deck, MixerPanel::Drag drag, double width) {
             if (drag == MixerPanel::Drag::begin)
                 selectDeck(deck);

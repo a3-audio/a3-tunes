@@ -65,7 +65,7 @@ struct MixerPanel::Strip
 {
     std::array<juce::Slider, 6> controls; // by Control
     std::array<juce::Label, 5> captions;  // the knobs' (all but VOLUME), by Control
-    juce::TextButton filterOn{"FX"}, filterMode{"HP"};
+    juce::TextButton filterOn{"FX"}, filterMode{"HP"}, load{"LOAD"};
     juce::Label letter;
     juce::Rectangle<int> meter;
     juce::Rectangle<int> faderSlot; // the tiled volume's travel: its ticks and slot
@@ -138,6 +138,14 @@ MixerPanel::MixerPanel(Mixer& desk)
         strip->filterOn.onClick = [s = strip.get(), &channel] { channel.filterOn.store(s->filterOn.getToggleState() ? 1.0f : 0.0f); };
         addAndMakeVisible(strip->filterOn);
 
+        styleKey(strip->load, deckName + " load", palette::panel);
+        strip->load.setTooltip("Load the library's highlighted track into deck " + deckName);
+        strip->load.onClick = [this, deck = d] {
+            if (onLoad)
+                onLoad(deck);
+        };
+        addChildComponent(strip->load);
+
         styleKey(strip->filterMode, deckName + " filter mode", palette::panel);
         strip->filterMode.setColour(juce::TextButton::textColourOnId, palette::text);
         strip->filterMode.setTooltip("High-pass (HP) or low-pass (LP)");
@@ -204,6 +212,7 @@ MixerPanel::~MixerPanel()
 
 juce::Slider& MixerPanel::widthPot(int deck) { return strips[(size_t)deck]->width; }
 juce::Button& MixerPanel::modeSwitch(int deck) { return *strips[(size_t)deck]->mode; }
+juce::TextButton& MixerPanel::loadKey(int deck) { return strips[(size_t)deck]->load; }
 
 void MixerPanel::showWidth(int deck, double width)
 {
@@ -310,6 +319,7 @@ void MixerPanel::resized()
         strip.width.setVisible(tiled);
         strip.widthCaption.setVisible(tiled);
         strip.mode->setVisible(tiled);
+        strip.load.setVisible(tiled); // EDIT's columns have no LOAD: the library is not on that page
         strip.control(Control::volume).setLookAndFeel(tiled ? faderLook.get() : nullptr);
         strip.letter.setText(tiled ? "CH " + juce::String::charToString((juce::juce_wchar)('A' + (int)d))
                                    : juce::String::charToString((juce::juce_wchar)('A' + (int)d)),
@@ -378,7 +388,10 @@ void MixerPanel::layTiles(Strip& strip, const Tiles& t)
     const auto volumeHeight = (float)t.volume.getHeight();
     auto volume = t.volume;
     strip.letter.setBounds(volume.removeFromTop(juce::roundToInt(volumeHeight * volumeCaption)).reduced(0, 1));
-    volume.removeFromBottom(juce::roundToInt(volumeHeight * volumeFoot));
+    const auto foot = volume.removeFromBottom(juce::roundToInt(volumeHeight * volumeFoot));
+    const auto loadHeight = std::min(foot.getHeight(), std::max(8, juce::roundToInt((float)t.volume.getWidth() * keyOfWidth)));
+    strip.load.setBounds(foot.withSizeKeepingCentre(t.volume.getWidth() - 2 * juce::roundToInt((float)t.volume.getWidth() * tileInset),
+                                                    loadHeight));
     strip.faderSlot = volume;
     strip.control(Control::volume).setBounds(volume);
     const auto wellWidth = juce::roundToInt((float)t.volume.getWidth() * wellOfWidth);

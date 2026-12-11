@@ -442,3 +442,16 @@ TEST_F(PlayBrowser, PicturesWhenAsked)
             EXPECT_TRUE(juce::PNGImageFormat().writeImageToStream(image, stream));
         }
 }
+
+// The LOAD key under a deck's volume fader loads the highlighted row into that deck (the library's LOAD A and
+// B do the same), whichever deck is selected.
+TEST_F(PlayBrowser, TheMixersLoadKeyLoadsTheHighlightedRowIntoItsDeck)
+{
+    showPlay();
+    window->selectDeck(0);
+    library().selectRow(rowOf("Two"));
+    window->mixerPanel().loadKey(1).triggerClick();
+    uitest::pumpFor(20);
+    ASSERT_TRUE(loaded(1, two)) << window->status();
+    EXPECT_EQ(session().trackOf(0), nullptr) << "deck A stays empty";
+}

@@ -85,6 +85,11 @@ public:
 
     // S|O: STEMS (off) or ORIGINAL (on). A click asks for the other mode; showMode shows what the deck plays.
     juce::Button& modeSwitch(int deck);
+
+    // LOAD: at the foot of the deck's volume tile, under the fader. A click asks for the library's highlighted
+    // track on this deck (the window does what the library's LOAD A / B do).
+    juce::TextButton& loadKey(int deck);
+    std::function<void(int deck)> onLoad;
     void showMode(int deck, bool loaded, bool stemsAvailable, StripMode);
     std::function<void(int deck, StripMode)> onMode;
 
