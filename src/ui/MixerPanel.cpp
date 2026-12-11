@@ -139,6 +139,10 @@ MixerPanel::MixerPanel(Mixer& desk)
         addAndMakeVisible(strip->filterOn);
 
         styleKey(strip->load, deckName + " load", palette::panel);
+        strip->load.setClickingTogglesState(false); // a press, not a switch: grey only while the finger is down
+        strip->load.onStateChange = [s = strip.get()] {
+            s->load.setColour(juce::TextButton::buttonColourId, s->load.isDown() ? palette::outline : palette::panel);
+        };
         strip->load.setTooltip("Load the library's highlighted track into deck " + deckName);
         strip->load.onClick = [this, deck = d] {
             if (onLoad)

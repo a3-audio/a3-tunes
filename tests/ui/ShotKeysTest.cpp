@@ -481,3 +481,25 @@ TEST_F(KeysOnly, ADeckRowMirrored)
     EXPECT_GT(orbit.getX(), keys.pad(motionlite::Shape::ping).getRight()) << "ORBIT right of CROSS (ping)";
     EXPECT_GT(keys.pad(motionlite::Shape::ping).getX(), keys.quantizeKeyArea().getRight()) << "QUANT at the left";
 }
+
+namespace
+{
+juce::Image pictureOf(ShotKeys& keys)
+{
+    return keys.createComponentSnapshot(keys.getLocalBounds());
+}
+} // namespace
+
+// The active deck's row is not picked out: no coloured outline round it (the deck's own frame says which deck).
+TEST_F(KeysOnly, TheActiveRowHasNoOutline)
+{
+    keys.setDeckRow(true);
+    keys.setSize(640, 46);
+    keys.setActive(false);
+    const auto idle = pictureOf(keys);
+    keys.setActive(true);
+    const auto active = pictureOf(keys);
+    for (const auto& edge : {juce::Point<int>(0, 0), juce::Point<int>(639, 0), juce::Point<int>(0, 45), juce::Point<int>(639, 45),
+                             juce::Point<int>(320, 0), juce::Point<int>(320, 45)})
+        EXPECT_EQ(idle.getPixelAt(edge.x, edge.y), active.getPixelAt(edge.x, edge.y)) << edge.x << "," << edge.y;
+}

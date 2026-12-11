@@ -34,7 +34,6 @@ constexpr float captionShare = 0.09f;
 constexpr float captionFontShare = 0.3f;
 constexpr float deckGapShare = 0.07f;
 constexpr float keyIndentShare = 1.4f; // a key's indents and air, of its letters' height
-constexpr float outlineShare = 0.06f; // the active row's outline, of the height
 
 juce::String barsNumber(double bars)
 {
@@ -392,14 +391,6 @@ void ShotKeys::showCaption()
 void ShotKeys::paint(juce::Graphics& g)
 {
     g.fillAll(palette::panel);
-}
-
-void ShotKeys::paintOverChildren(juce::Graphics& g)
-{
-    if (!isActive)
-        return;
-    g.setColour(palette::selected);
-    g.drawRect(getLocalBounds(), std::max(1, juce::roundToInt((float)getHeight() * outlineShare)));
 }
 
 void ShotKeys::resized()
