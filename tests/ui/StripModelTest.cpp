@@ -297,6 +297,25 @@ TEST(StripModel, RunBarsCountsTheRunInBarsOfTheGrid)
     EXPECT_DOUBLE_EQ(runBars(a3t::A3tData{}, m), 0.0) << "without a grid";
 }
 
+// The label under the playhead counts the run's bars still to come, the bar the playhead is in included.
+TEST(StripModel, BarsLeftCountsDownTheRunsRemainingBars)
+{
+    auto data = withGrid(120.0, 0.0); // a bar is 2 s
+    StripMarker m;
+    m.shown = true;
+    m.seconds = 1.0;
+    m.runEndSeconds = 9.0; // 4 bars
+    EXPECT_EQ(barsLeft(data, m, 1.0), 4);
+    EXPECT_EQ(barsLeft(data, m, 2.9), 4);
+    EXPECT_EQ(barsLeft(data, m, 3.1), 3);
+    EXPECT_EQ(barsLeft(data, m, 8.9), 1) << "the last bar reads 1, never 0";
+    EXPECT_EQ(barsLeft(data, m, 0.5), 0) << "not started";
+    EXPECT_EQ(barsLeft(data, m, 9.0), 0) << "over";
+    EXPECT_EQ(barsLeft(a3t::A3tData{}, m, 3.0), 0) << "without a grid";
+    m.runEndSeconds = m.seconds;
+    EXPECT_EQ(barsLeft(data, m, 1.0), 0) << "a tick has no run";
+}
+
 TEST(StripModel, BarLabelsAreEveryNthBarFarEnoughApart)
 {
     const auto data = withGrid(120.0, 0.5); // a bar is 2 s, bar 1 at 0.5 s

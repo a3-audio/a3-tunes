@@ -197,6 +197,15 @@ double runBars(const a3t::A3tData& data, const StripMarker& marker)
     return (marker.runEndSeconds - marker.seconds) * grid->bpm / 60.0 / (double)beatsPerBarOf(data);
 }
 
+int barsLeft(const a3t::A3tData& data, const StripMarker& marker, double playheadSeconds)
+{
+    const auto bars = runBars(data, marker);
+    if (!(bars > 0.0) || !(playheadSeconds >= marker.seconds) || !(playheadSeconds < marker.runEndSeconds))
+        return 0;
+    const auto left = bars * (marker.runEndSeconds - playheadSeconds) / (marker.runEndSeconds - marker.seconds);
+    return std::max(1, (int)std::ceil(left - 1e-9));
+}
+
 std::vector<BarLabel> barLabels(const a3t::A3tData& data, double startSeconds, double endSeconds, double minSpacingSeconds)
 {
     const auto grid = a3tadapter::gridFrom(data.analysis);

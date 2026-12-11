@@ -74,8 +74,9 @@ public:
     void setDeckLanes(bool);
     // Where each of the track's loops is drawn (deck lanes only), clipped to the waves.
     std::vector<juce::Rectangle<float>> loopAreas() const;
-    // Whether event `index`'s block carries the NOW tag: it runs under the playhead and is wide enough.
-    bool nowTagShown(int index) const;
+    // The bars still to come that event `index`'s label shows at the playhead (the label stays with the playhead
+    // while the block runs under it); 0: no label there (not under the playhead, too short, or covered).
+    int countdownShown(int index) const;
     // Whether the blocks in view carry chips at all: not when too many are in view (StemDeck's rule).
     bool chipsShown() const;
     // Whether event `index`'s block draws a chip: the count rule allows it, it has room, and no block on top of

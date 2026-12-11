@@ -234,6 +234,20 @@ int chipPixels(const juce::Image& image, juce::Rectangle<int> area)
     return count;
 }
 
+int pixelsNearColour(const juce::Image& image, juce::Rectangle<int> area, juce::Colour colour)
+{
+    int count = 0;
+    const auto near = [](juce::uint8 a, juce::uint8 b) { return std::abs((int)a - (int)b) < 40; };
+    for (int y = area.getY(); y < area.getBottom(); ++y)
+        for (int x = area.getX(); x < area.getRight(); ++x)
+        {
+            const auto p = image.getPixelAt(x, y);
+            if (near(p.getRed(), colour.getRed()) && near(p.getGreen(), colour.getGreen()) && near(p.getBlue(), colour.getBlue()))
+                ++count;
+        }
+    return count;
+}
+
 float brightnessAt(const juce::Image& image, int x, int y)
 {
     return image.getPixelAt(x, y).getBrightness();
@@ -340,7 +354,7 @@ TEST_F(Strip, ThePartBeforeThePlayheadIsDim)
               brightnessAt(image, juce::roundToInt(strip.xForSeconds(1.6)), y));
 }
 
-TEST_F(Strip, TheBlockUnderThePlayheadCarriesNow)
+TEST_F(Strip, TheBlockUnderThePlayheadCountsItsBarsDown)
 {
     strip.setTrack(five());
     strip.setPlayheadSeconds(1.2);
@@ -348,12 +362,12 @@ TEST_F(Strip, TheBlockUnderThePlayheadCarriesNow)
     // Two pos events of one stem: 0.5 s to 1.8 s, then a short one from 1.8 s to the track's end.
     strip.setEvents({event(a3t::EventType::setpos, 1, 0.0), event(a3t::EventType::setpos, 1, 2.6)});
     paint(strip);
-    EXPECT_TRUE(strip.nowTagShown(0));
-    EXPECT_FALSE(strip.nowTagShown(1)) << "it starts after the playhead";
+    EXPECT_GT(strip.countdownShown(0), 0);
+    EXPECT_EQ(strip.countdownShown(1), 0) << "it starts after the playhead";
     strip.setPlayheadSeconds(1.8);
     paint(strip);
-    EXPECT_FALSE(strip.nowTagShown(0)) << "the playhead is past its end";
-    EXPECT_FALSE(strip.nowTagShown(1)) << "under the playhead, but too short for the tag beside its chip";
+    EXPECT_EQ(strip.countdownShown(0), 0) << "the playhead is past its end";
+    EXPECT_EQ(strip.countdownShown(1), 0) << "under the playhead, but too short for the tag beside its chip";
 }
 
 // A pos run on a block of one lane may be drawn over by a shorter one; the selected block is drawn last.
@@ -414,7 +428,7 @@ TEST_F(Strip, OverlappingBlocksOfARowShowOneChip)
     const auto topmost = second.getWidth() <= first.getWidth() ? 1 : 0;
     EXPECT_TRUE(strip.chipShown(topmost));
     EXPECT_FALSE(strip.chipShown(1 - topmost)) << "covered";
-    EXPECT_FALSE(strip.nowTagShown(1 - topmost)) << "a covered block has no NOW tag either";
+    EXPECT_EQ(strip.countdownShown(1 - topmost), 0) << "a covered block has no NOW tag either";
 }
 
 // Events outside the window have no block; they must not hide the chips of those in view.
@@ -494,8 +508,8 @@ TEST_F(Strip, ANowTagDropsWhereTheEndOfTheBlockBelowCutsIt)
     const auto tag = nowTagRect(top);
     ASSERT_GT(below.getRight(), tag.getX()) << "the lower block ends inside the tag...";
     ASSERT_LT(below.getRight(), top.getRight()) << "...and short of the upper block's end";
-    EXPECT_FALSE(strip.nowTagShown(1));
-    EXPECT_FALSE(strip.nowTagShown(0)) << "covered by the block on top";
+    EXPECT_EQ(strip.countdownShown(1), 0);
+    EXPECT_EQ(strip.countdownShown(0), 0) << "covered by the block on top";
 }
 
 // Two blocks of a row under the playhead: only the one on top speaks, even where the lower one's tag is clear.
@@ -510,24 +524,31 @@ TEST_F(Strip, OnlyTheTopBlockAtThePlayheadCarriesNow)
     paint(strip);
     ASSERT_FALSE(strip.blockBounds(0).isEmpty());
     ASSERT_LT(strip.blockBounds(1).getRight(), nowTagRect(strip.blockBounds(0)).getX()) << "the lower tag is clear of the upper block";
-    EXPECT_TRUE(strip.nowTagShown(1));
-    EXPECT_FALSE(strip.nowTagShown(0));
+    EXPECT_GT(strip.countdownShown(1), 0);
+    EXPECT_EQ(strip.countdownShown(0), 0);
 }
 
-// The NOW tag sits on a dark pill of its own, as the chip: over the lane's densest peaks its text stays readable.
-TEST_F(Strip, TheNowTagHasADarkBackingOverLoudPeaks)
+// The label stays with the playhead while the event runs under it: the glyph in the stem's colour and the bars
+// still to come, from the playhead on, on a dark pill of its own (over the lane's densest peaks it stays
+// readable); the chip at the block's start is not drawn then.
+TEST_F(Strip, TheLabelStaysAtThePlayheadWithTheBarsStillToCome)
 {
     strip.setTrack(five());
     strip.setPlayheadSeconds(1.0);
     strip.setSpanSeconds(4.0);
     strip.setEvents({tiny::shot(1, 0.5)});
     const auto image = paint(strip);
-    ASSERT_TRUE(strip.nowTagShown(0));
-    const auto tag = nowTagRect(strip.blockBounds(0));
-    const auto y = juce::roundToInt(tag.getCentreY());
-    const auto inside = brightnessAt(image, juce::roundToInt(tag.getX() + tag.getHeight() * 0.3f), y);
-    const auto outside = brightnessAt(image, juce::roundToInt(tag.getX() - tag.getHeight() * 0.5f), y);
-    EXPECT_LT(inside + 0.02f, outside);
+    ASSERT_GT(strip.countdownShown(0), 0);
+    const auto block = strip.blockBounds(0);
+    const auto playheadX = (float)strip.waveArea().getX() + (float)strip.waveArea().getWidth() * 0.5f;
+    ASSERT_LT(block.getX(), playheadX) << "the block began before the playhead";
+    const auto y = juce::roundToInt(block.getCentreY());
+    const auto inside = brightnessAt(image, juce::roundToInt(playheadX + block.getHeight() * 0.1f), y);
+    const auto outside = brightnessAt(image, juce::roundToInt(playheadX - block.getHeight() * 0.5f), y);
+    EXPECT_LT(inside + 0.02f, outside) << "the pill is dark where the label stands, not left of the playhead";
+    const auto glyphArea = juce::Rectangle<int>(juce::roundToInt(playheadX), juce::roundToInt(block.getY()),
+                                                juce::roundToInt(block.getHeight() * 3.0f), juce::roundToInt(block.getHeight()));
+    EXPECT_GT(pixelsNearColour(image, glyphArea, palette::stem(1)), 0) << "the glyph in the stem's colour, at the playhead";
 }
 
 TEST_F(Strip, AClickOnAPosOrWidthMarkerSelectsIt)
