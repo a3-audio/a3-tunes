@@ -6,7 +6,8 @@
 
 class SpeakerDecoder;
 
-// What the speaker output (SpeakerOutput) hands its decoders to: the player whose audio it decodes.
+// The legacy single-deck preview's speaker hooks (SpatialPreview; DeckEngine has ZoneSink instead): the
+// player whose audio a decoder decodes.
 // setSpeakers prepares the decoder there and hands it to the audio thread (null: back to the
 // phones); speakerOutputs is how many outputs it plays on now, 0 on the phones. setBooth does the
 // same for the Booth: its own decoder (a booth layout) from `firstChannel` (0-based) of the output on,

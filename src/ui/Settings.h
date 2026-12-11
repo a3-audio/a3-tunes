@@ -12,9 +12,11 @@
 // (Plan 15.4c) the speakers' ports. An older file is read whole, its missing fields take their
 // defaults, and the next save writes version 4;
 // an older Tunes then refuses the file without writing over it (its version check), so neither
-// side loses anything. The output's "booth", "boothLayout" and "boothChannel" and the "audio" block came
-// later within version 4, as fields with defaults: an older Tunes of version 4 reads past them (and drops
-// them when it saves). The PLAY page's layout ("play": {"layout"}), the phones' MIX ("phones": {"mix"}) and the
+// side loses anything. The "audio" block came later within version 4, as fields with defaults: an older
+// Tunes of version 4 reads past them (and drops them when it saves). The output was reworked within version
+// 4 (2026-12-09): "weight", "main" and "booth" ({"layout", "sub", "crossover"}) and "phonesEq"; the keys
+// before it ("kind", "layout", "ports", "booth" as a flag, "boothLayout", "boothChannel") are read once,
+// the layouts taken over, and not written again. The PLAY page's layout ("play": {"layout"}), the phones' MIX ("phones": {"mix"}) and the
 // tempo rows' range and KEY ("tempo": {"range", "keyLock"}) came the same way.
 #pragma once
 
@@ -59,41 +61,44 @@ struct KnownModelSet
 };
 constexpr int maxKnownModelSets = 64;
 
-// Where the preview is heard (SpeakerOutput.h): the phones, binaural, or the speakers of one layout.
-enum class OutputKind
+// IEM SimpleDecoder's weighting (its "weights" parameter: 0 basic, 1 maxrE, 2 inphase), one for MAIN and
+// BOOTH together. The shipped layouts store in-phase.
+enum class DecoderWeight
 {
-    phones,
-    speakers
+    basic,   // no weighting: the sharpest image, the strongest side lobes
+    maxRe,   // max-rE: the energy tighter toward the source, smoother in a room
+    inPhase  // no negative lobes: the widest image, the least precise
 };
 
-// The most ports a saved routing holds: the engine's limit of a zone's outputs (a3::parseLayout), for
-// the speakers and their Booth together.
-constexpr int maxSpeakerPorts = 2 * 31;
-// The highest first channel the Booth may be given.
-constexpr int maxBoothChannel = 64;
+// One loudspeaker zone (MAIN or BOOTH): which layout it decodes, its sub and its crossover. Both zones
+// are built the same way and play at once, each on a JACK client of its own (ZoneClients.h).
+struct ZoneSettings
+{
+    juce::File layout;        // the layout's folder (SpeakerLayouts.h); none: the default (ZoneOutputs.h)
+    bool sub = true;          // the layout's sub plays where it has one; off: no sub port, the tops full range
+    float crossoverHz = 0.0f; // the sub's low pass and the tops' high pass, 20..300 Hz; 0: the layout's own
 
+    bool operator==(const ZoneSettings& other) const
+    {
+        return layout == other.layout && sub == other.sub && crossoverHz == other.crossoverHz;
+    }
+    bool operator!=(const ZoneSettings& other) const { return !(*this == other); }
+};
+
+// IEM's crossover range (SimpleDecoder's lowPassFrequency and highPassFrequency).
+constexpr float lowestCrossoverHz = 20.0f, highestCrossoverHz = 300.0f;
+
+// The outputs: MAIN, BOOTH and the phones all play at once. The routing of their ports is PipeWire's
+// (the 2026-12-09 rework took the old switch, port mapping and Booth channels out).
 struct OutputSettings
 {
-    OutputKind kind = OutputKind::phones;
-    juce::File layout; // the layout's folder (SpeakerLayouts.h); none: the first one found, when speakers are chosen
-    // The playback port each of the layout's outputs is linked to, in its ports' order (sub, then the
-    // tops: a3::zonePortNames); an empty entry leaves that output unlinked. None saved (or a list for
-    // another layout's count): the default, outputs 1:1 onto the graph's first playback ports.
-    juce::StringArray ports;
-    // The Booth (the mix before MAIN, at BOOTH) on channels of its own, beside the phones or the speakers.
-    bool booth = false;
-    // The layout the Booth is decoded for (a second decoder, as a3-core's booth zone; SpeakerOutput.h).
-    // None: on the phones Main's sum as a pair (the Booth before it had a decoder); on the speakers the
-    // main layout's own booth, as a3-core defaults its booth to the main variant.
-    juce::File boothLayout;
-    // The Booth's first device channel, 1..maxBoothChannel; 0: right after what Main uses (3 beside the
-    // phones, the speakers' last + 1 beside them).
-    int boothChannel = 0;
+    DecoderWeight weight = DecoderWeight::inPhase;
+    ZoneSettings main, booth;
+    juce::String phonesEq; // IEM's name of the headphone curve (HeadphoneEq.h); empty: none
 
     bool operator==(const OutputSettings& other) const
     {
-        return kind == other.kind && layout == other.layout && ports == other.ports && booth == other.booth
-               && boothLayout == other.boothLayout && boothChannel == other.boothChannel;
+        return weight == other.weight && main == other.main && booth == other.booth && phonesEq == other.phonesEq;
     }
     bool operator!=(const OutputSettings& other) const { return !(*this == other); }
 };

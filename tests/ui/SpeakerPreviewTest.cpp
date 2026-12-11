@@ -4,10 +4,10 @@
 // (SpeakerDecoder) onto the output's first channels; the original and 3D off as the stereo sum
 // encoded at the front through the same decoder. Offline: the test calls the engine's block itself,
 // as the JACK callback would, on an 8-channel output.
-#include "ui/JackSpeakers.h"
 #include "ui/PlaybackEngine.h"
 #include "ui/SpatialPreview.h"
 #include "ui/SpeakerDecoder.h"
+#include "ui/ZoneFanout.h"
 #include "AllocationCounter.h"
 #include "SpeakerFixtures.h"
 
@@ -291,9 +291,9 @@ TEST_F(SpeakerPreview, NoAllocationOnTheSpeakerPath)
     EXPECT_EQ(preview->speakerOutputs(), 7);
 }
 
-// The speakers' own JACK client plays the engine through a3-library's PortRenderer (its process
-// step) and the message-thread-only prepare: no allocation there either, also for a block larger
-// than the engine was prepared for (the server's block grew; the engine plays it in pieces).
+// A zone's JACK client plays the engine through a3-library's PortRenderer (its process step) and a
+// ZoneFanout's tap: no allocation there either, also for a block larger than the engine was prepared for
+// (the server's block grew; the engine plays it in pieces).
 TEST_F(SpeakerPreview, NoAllocationOnTheSpeakersOwnPorts)
 {
     const juce::int64 frames = 10 * rate;
@@ -305,7 +305,9 @@ TEST_F(SpeakerPreview, NoAllocationOnTheSpeakersOwnPorts)
     play(stems, SourceKind::stems);
 
     constexpr int ports = 5, jackBlock = 4 * blockSize;
-    PreparedOnMessageThread source(engine);
+    ZoneFanout fanout(engine);
+    fanout.prepare(blockSize, rate);
+    auto& source = fanout.tap(OutputZone::main);
     a3::links::PortRenderer renderer;
     renderer.prepare(ports, jackBlock);
     Channels out((size_t)ports, std::vector<float>((size_t)jackBlock));

@@ -71,22 +71,50 @@ void setOffDefaults(a3::StripControls& c)
     c.volume.store(0.9f);
 }
 
-// The phones' way: each deck's pair through its channel, Main and Booth out.
-struct PairRun
+// One run of every output: the phones' pair and the zones' bus (before MAIN) from the same decks. Decks
+// not given are silent.
+struct Run
 {
-    Planes main = silence(2), booth = silence(2);
+    Planes phones = silence(2), bus = silence(Mixer::bformatChannels), plain = silence(2);
 };
 
-PairRun mixPairs(Mixer& mixer, const Planes& a, const Planes& b, bool withBooth = true)
+Run mixAll(Mixer& mixer, const Planes& a, const Planes& b, const Planes& a16 = silence(Mixer::bformatChannels),
+           const Planes& b16 = silence(Mixer::bformatChannels), const Planes& dryA = silence(2),
+           const Planes& dryB = silence(2))
 {
-    PairRun run;
+    Run run;
     for (int at0 = 0; at0 < frames; at0 += block)
     {
-        const auto pa = at(a, at0), pb = at(b, at0);
-        auto mainOut = at(run.main, at0), boothOut = at(run.booth, at0);
-        mixer.mixPairs({pa.data(), pb.data()}, mainOut.data(), withBooth ? boothOut.data() : nullptr, block);
+        const auto pa = at(a, at0), pb = at(b, at0), pa16 = at(a16, at0), pb16 = at(b16, at0), da = at(dryA, at0),
+                   db = at(dryB, at0);
+        auto phones = at(run.phones, at0), bus = at(run.bus, at0), plain = at(run.plain, at0);
+        mixer.mixOutputs({pa.data(), pb.data()}, phones.data(), {pa16.data(), pb16.data()}, {da.data(), db.data()},
+                         {bus.data(), plain.data()}, block);
     }
     return run;
+}
+
+// The pairs only (the phones' way), as before the zones: the bus is silent.
+Run mixPairs(Mixer& mixer, const Planes& a, const Planes& b)
+{
+    return mixAll(mixer, a, b);
+}
+
+// A zone's decoder outputs through its stage, block by block after each block's mix (the stage reads the
+// curve that block's mixOutputs staged).
+Planes stagedZone(Mixer& mixer, Mixer::Output zone, const Planes& a, const Planes& b, const Planes& ports)
+{
+    Planes out = ports, phones = silence(2), bus = silence(Mixer::bformatChannels), plain = silence(2);
+    const auto none16 = silence(Mixer::bformatChannels), none2 = silence(2);
+    for (int at0 = 0; at0 < frames; at0 += block)
+    {
+        const auto pa = at(a, at0), pb = at(b, at0), n16 = at(none16, at0), n2 = at(none2, at0);
+        auto ph = at(phones, at0), bu = at(bus, at0), pl = at(plain, at0), po = at(out, at0);
+        mixer.mixOutputs({pa.data(), pb.data()}, ph.data(), {n16.data(), n16.data()}, {n2.data(), n2.data()},
+                         {bu.data(), pl.data()}, block);
+        mixer.zoneStage(zone, po.data(), (int)po.size(), block);
+    }
+    return out;
 }
 
 // What a3-library's analog strip makes of a pair with these controls at 3D 0: moving + steady.
@@ -133,27 +161,6 @@ Planes libraryDeckStrip(const a3::StripControls& controls, const Planes& in16)
     return out;
 }
 
-// The speakers' way with the Booth's own decode: Main's bus and pair (after MAIN) and the Booth's (before it).
-struct SpatialRun
-{
-    Planes bus = silence(Mixer::bformatChannels), plain = silence(2);
-    Planes boothBus = silence(Mixer::bformatChannels), boothPlain = silence(2);
-};
-
-SpatialRun mixSpatialWithBooth(Mixer& mixer, const Planes& a16, const Planes& b16, const Planes& a, const Planes& b)
-{
-    SpatialRun run;
-    for (int at0 = 0; at0 < frames; at0 += block)
-    {
-        const auto pa16 = at(a16, at0), pb16 = at(b16, at0), pa = at(a, at0), pb = at(b, at0);
-        auto bus = at(run.bus, at0), plain = at(run.plain, at0), boothBus = at(run.boothBus, at0),
-             boothPlain = at(run.boothPlain, at0);
-        const Mixer::BoothBus booth{boothBus.data(), boothPlain.data()};
-        mixer.mixSpatial({pa16.data(), pb16.data()}, {pa.data(), pb.data()}, bus.data(), plain.data(), block, &booth);
-    }
-    return run;
-}
-
 struct MixerTest : ::testing::Test
 {
     Mixer mixer;
@@ -189,7 +196,7 @@ TEST_F(MixerTest, StartsFlatAndAtUnity)
     const auto run = mixPairs(mixer, a, silence(2));
     for (int side = 0; side < 2; ++side)
     {
-        const auto in = energy(a[(size_t)side]), out = energy(run.main[(size_t)side]);
+        const auto in = energy(a[(size_t)side]), out = energy(run.phones[(size_t)side]);
         EXPECT_NEAR(10.0 * std::log10(out / in), 0.0, 0.1) << "within 0.1 dB of what goes in";
     }
 }
@@ -203,29 +210,21 @@ TEST_F(MixerTest, AChannelIsTheLibrarysStrip)
     const auto expected = libraryChannel(mixer.channel(0), a);
     for (int side = 0; side < 2; ++side)
     {
-        EXPECT_EQ(run.main[(size_t)side], expected[(size_t)side]) << "side " << side;
-        EXPECT_LT(energy(run.main[(size_t)side]), 0.9 * energy(a[(size_t)side])) << "the controls act";
+        EXPECT_EQ(run.phones[(size_t)side], expected[(size_t)side]) << "side " << side;
+        EXPECT_LT(energy(run.phones[(size_t)side]), 0.9 * energy(a[(size_t)side])) << "the controls act";
     }
 }
 
 TEST_F(MixerTest, TheSpatialChannelIsTheLibrarysDeckStrip)
 {
     setOffDefaults(mixer.channel(1));
-    const auto b = noise(Mixer::bformatChannels, 3);
-    const auto none = silence(Mixer::bformatChannels);
-    const auto plainNone = silence(2);
-    Planes bus = silence(Mixer::bformatChannels), plain = silence(2);
-    for (int at0 = 0; at0 < frames; at0 += block)
-    {
-        const auto pa = at(none, at0), pb = at(b, at0), qa = at(plainNone, at0), qb = at(plainNone, at0);
-        auto pbus = at(bus, at0), pplain = at(plain, at0);
-        mixer.mixSpatial({pa.data(), pb.data()}, {qa.data(), qb.data()}, pbus.data(), pplain.data(), block);
-    }
-    const auto expected = libraryDeckStrip(mixer.channel(1), b);
+    const auto b16 = noise(Mixer::bformatChannels, 3);
+    const auto run = mixAll(mixer, silence(2), silence(2), silence(Mixer::bformatChannels), b16);
+    const auto expected = libraryDeckStrip(mixer.channel(1), b16);
     for (int ch = 0; ch < Mixer::bformatChannels; ++ch)
-        EXPECT_EQ(bus[(size_t)ch], expected[(size_t)ch]) << "ACN " << ch;
+        EXPECT_EQ(run.bus[(size_t)ch], expected[(size_t)ch]) << "ACN " << ch;
     for (int side = 0; side < 2; ++side)
-        EXPECT_EQ(energy(plain[(size_t)side]), 0.0);
+        EXPECT_EQ(energy(run.plain[(size_t)side]), 0.0);
 }
 
 TEST_F(MixerTest, MainIsTheSumOfTheChannels)
@@ -247,34 +246,12 @@ TEST_F(MixerTest, MainIsTheSumOfTheChannels)
     }
     const auto both = mixPairs(mixer, a, b), ra = mixPairs(onlyA, a, silence(2)), rb = mixPairs(onlyB, silence(2), b);
     for (int side = 0; side < 2; ++side)
-        EXPECT_GT(energy(both.main[(size_t)side]), 1e-3) << "something plays";
+        EXPECT_GT(energy(both.phones[(size_t)side]), 1e-3) << "something plays";
     for (int side = 0; side < 2; ++side)
         for (int i = 0; i < frames; ++i)
-            ASSERT_NEAR(both.main[(size_t)side][(size_t)i], ra.main[(size_t)side][(size_t)i] + rb.main[(size_t)side][(size_t)i],
-                        1e-6f)
+            ASSERT_NEAR(both.phones[(size_t)side][(size_t)i],
+                        ra.phones[(size_t)side][(size_t)i] + rb.phones[(size_t)side][(size_t)i], 1e-6f)
                 << "side " << side << " frame " << i;
-}
-
-TEST_F(MixerTest, BoothIsMainAtItsOwnLevel)
-{
-    setOffDefaults(mixer.channel(0));
-    const auto a = noise(2, 6), b = noise(2, 7);
-    const auto same = mixPairs(mixer, a, b);
-    for (int side = 0; side < 2; ++side)
-        EXPECT_EQ(same.booth[(size_t)side], same.main[(size_t)side]) << "BOOTH at 1: bit for bit Main";
-
-    Mixer quieter;
-    quieter.prepare(rate, block);
-    setOffDefaults(quieter.channel(0));
-    quieter.booth.store(0.5f);
-    const auto run = mixPairs(quieter, a, b);
-    const auto expectedDb = 20.0 * std::log10(a3::laws::stageGain(0.5));
-    for (int side = 0; side < 2; ++side)
-    {
-        EXPECT_EQ(run.main[(size_t)side], same.main[(size_t)side]) << "BOOTH leaves Main alone";
-        const auto db = 10.0 * std::log10(energy(run.booth[(size_t)side], block * 8) / energy(run.main[(size_t)side], block * 8));
-        EXPECT_NEAR(db, expectedDb, 0.05);
-    }
 }
 
 // R18: a control at 0 is silence, not the -40 dB floor.
@@ -288,14 +265,14 @@ TEST_F(MixerTest, VolumeZeroOrGainZeroIsSilence)
         const auto run = mixPairs(m, noise(2, 8), silence(2));
         for (int side = 0; side < 2; ++side)
             for (int i = block * 8; i < frames; ++i) // after the 10 ms fade
-                ASSERT_EQ(run.main[(size_t)side][(size_t)i], 0.0f);
+                ASSERT_EQ(run.phones[(size_t)side][(size_t)i], 0.0f);
     }
-    EXPECT_GT(energy(mixPairs(mixer, noise(2, 9), silence(2)).main[0]), 1e-3) << "at the start it plays";
+    EXPECT_GT(energy(mixPairs(mixer, noise(2, 9), silence(2)).phones[0]), 1e-3) << "at the start it plays";
     mixer.main.store(0.0f);
     const auto run = mixPairs(mixer, noise(2, 9), noise(2, 10));
     for (int side = 0; side < 2; ++side)
         for (int i = block * 8; i < frames; ++i)
-            ASSERT_EQ(run.main[(size_t)side][(size_t)i], 0.0f) << "MAIN 0";
+            ASSERT_EQ(run.phones[(size_t)side][(size_t)i], 0.0f) << "MAIN 0: the phones hear Main";
 }
 
 TEST_F(MixerTest, StemFaderZeroIsSilenceAndItsTopUnity)
@@ -342,41 +319,41 @@ TEST_F(MixerTest, MetersReadThePlayingChannelOnly)
     EXPECT_GT(a.post, 0.1f);
     EXPECT_EQ(b.pre, 0.0f);
     EXPECT_EQ(b.post, 0.0f);
-    EXPECT_GT(mixer.takeOutputLevel(Mixer::Output::main).peak, 0.1f);
-    EXPECT_EQ(mixer.takeOutputLevel(Mixer::Output::main).peak, 0.0f) << "a take resets the peak";
+    EXPECT_GT(mixer.takeOutputLevel(Mixer::Output::phones).peak, 0.1f);
+    EXPECT_EQ(mixer.takeOutputLevel(Mixer::Output::phones).peak, 0.0f) << "a take resets the peak";
 }
 
-// PHONES is the level of the headphone pair (the phones' Main on the device's first pair), after MAIN:
-// MAIN sets the mix, PHONES what reaches the ears. The Booth takes the sum before MAIN and is not touched.
+// PHONES is the level of the headphone pair, after MAIN: MAIN sets the mix, PHONES what reaches the ears.
+// The zones' bus is taken before MAIN and PHONES and is touched by neither.
 TEST_F(MixerTest, PhonesIsTheHeadphonePairsLevelAfterMain)
 {
     EXPECT_EQ(mixer.phones.load(), 1.0f) << "unity at start, as MAIN and BOOTH";
-    const auto a = noise(2, 20), b = noise(2, 21);
-    const auto unity = mixPairs(mixer, a, b);
+    const auto a = noise(2, 20), b = noise(2, 21), a16 = noise(Mixer::bformatChannels, 22);
+    const auto unity = mixAll(mixer, a, b, a16, silence(Mixer::bformatChannels), a, b);
 
     Mixer quieter;
     quieter.prepare(rate, block);
     quieter.phones.store(0.5f);
     quieter.main.store(0.8f);
-    const auto run = mixPairs(quieter, a, b);
+    const auto run = mixAll(quieter, a, b, a16, silence(Mixer::bformatChannels), a, b);
     const auto expectedDb = 20.0 * std::log10(a3::laws::stageGain(0.5) * a3::laws::stageGain(0.8));
     for (int side = 0; side < 2; ++side)
     {
-        const auto db = 10.0 * std::log10(energy(run.main[(size_t)side], block * 8) / energy(unity.main[(size_t)side], block * 8));
+        const auto db =
+            10.0 * std::log10(energy(run.phones[(size_t)side], block * 8) / energy(unity.phones[(size_t)side], block * 8));
         EXPECT_NEAR(db, expectedDb, 0.05) << "PHONES and MAIN in series on the phones' pair";
-        EXPECT_EQ(run.booth[(size_t)side], unity.booth[(size_t)side]) << "the Booth hears neither";
+        EXPECT_EQ(run.plain[(size_t)side], unity.plain[(size_t)side]) << "the zones' pair hears neither";
     }
+    for (int ch = 0; ch < Mixer::bformatChannels; ++ch)
+        EXPECT_EQ(run.bus[(size_t)ch], unity.bus[(size_t)ch]) << "the zones' bus hears neither, ACN " << ch;
 
     Mixer silent;
     silent.prepare(rate, block);
     silent.phones.store(0.0f);
     const auto none = mixPairs(silent, a, b);
     for (int side = 0; side < 2; ++side)
-    {
         for (int i = block * 8; i < frames; ++i) // after the 10 ms fade
-            ASSERT_EQ(none.main[(size_t)side][(size_t)i], 0.0f) << "PHONES 0 is silence";
-        EXPECT_GT(energy(none.booth[(size_t)side]), 1e-3) << "the Booth plays on";
-    }
+            ASSERT_EQ(none.phones[(size_t)side][(size_t)i], 0.0f) << "PHONES 0 is silence";
 }
 
 // MIX (the header's pot right of PHONES) blends the phones between the cue (0) and the Main mix (1) by
@@ -392,7 +369,7 @@ TEST_F(MixerTest, MixBlendsThePhonesBetweenTheCueAndMainByCoresLaw)
     mixer.phonesMix.store(1.0f);
     const auto atOne = mixPairs(mixer, a, b);
     for (int side = 0; side < 2; ++side)
-        EXPECT_EQ(atOne.main[(size_t)side], asBefore.main[(size_t)side]);
+        EXPECT_EQ(atOne.phones[(size_t)side], asBefore.phones[(size_t)side]);
 
     // VOLUME down on both decks: Main is silent, the cue (before VOLUME) is not.
     const auto cueOnly = [&](float mix) {
@@ -410,27 +387,27 @@ TEST_F(MixerTest, MixBlendsThePhonesBetweenTheCueAndMainByCoresLaw)
     const auto settled = block * 8; // after the 10 ms glides
     for (int side = 0; side < 2; ++side)
     {
-        const auto ref = energy(full.main[(size_t)side], settled);
-        EXPECT_NEAR(10.0 * std::log10(energy(atZero.main[(size_t)side], settled) / ref),
+        const auto ref = energy(full.phones[(size_t)side], settled);
+        EXPECT_NEAR(10.0 * std::log10(energy(atZero.phones[(size_t)side], settled) / ref),
                     20.0 * std::log10(a3::laws::cueWeight(0.0)), 0.05) << "0: the cue alone, at full";
-        EXPECT_NEAR(10.0 * std::log10(energy(half.main[(size_t)side], settled) / ref),
+        EXPECT_NEAR(10.0 * std::log10(energy(half.phones[(size_t)side], settled) / ref),
                     20.0 * std::log10(a3::laws::cueWeight(0.5)), 0.05) << "0.5: Core's equal-power point";
         for (int i = settled; i < frames; ++i)
-            ASSERT_EQ(master.main[(size_t)side][(size_t)i], 0.0f) << "1: Main alone, and Main is silent";
-        EXPECT_EQ(atZero.booth[(size_t)side], master.booth[(size_t)side]) << "the Booth hears none of it";
+            ASSERT_EQ(master.phones[(size_t)side][(size_t)i], 0.0f) << "1: Main alone, and Main is silent";
     }
 }
 
-// Each header meter reads its own path's output: MAIN after MAIN (before PHONES), PHONES the pair the
-// phones get, BOOTH the Booth pair; peak since the last take, RMS now (a3::Meters).
+// Each header meter reads its own output: PHONES the headphone pair, MAIN and BOOTH their zone's stage
+// outputs; a zone that is not staged reads nothing, and meterSilence lets its RMS fall.
 TEST_F(MixerTest, OutputMetersReadTheirOwnPath)
 {
     using Output = Mixer::Output;
     mixer.phones.store(0.0f);
-    mixPairs(mixer, noise(2, 22), noise(2, 23), true);
+    const auto ports = noise(3, 23);
+    stagedZone(mixer, Output::main, noise(2, 22), noise(2, 24), ports);
     for (auto output : {Output::main, Output::booth, Output::phones})
-        mixer.takeOutputLevel(output); // past PHONES' 10 ms glide down and the Booth's last block
-    mixPairs(mixer, noise(2, 22), noise(2, 23), false);
+        mixer.takeOutputLevel(output); // past PHONES' 10 ms glide down
+    stagedZone(mixer, Output::main, noise(2, 22), noise(2, 24), ports);
     const auto main = mixer.takeOutputLevel(Output::main);
     EXPECT_GT(main.peak, 0.1f);
     EXPECT_GT(main.rms, 0.05f);
@@ -438,188 +415,124 @@ TEST_F(MixerTest, OutputMetersReadTheirOwnPath)
     const auto phones = mixer.takeOutputLevel(Output::phones);
     EXPECT_LT(phones.peak, 1e-3f) << "PHONES 0: its meter falls, MAIN's does not";
     EXPECT_LT(phones.rms, 1e-3f);
-    const auto booth = mixer.takeOutputLevel(Output::booth);
-    EXPECT_EQ(booth.peak, 0.0f) << "no Booth pair: nothing to read";
-    EXPECT_LT(booth.rms, 1e-3f) << "and its RMS falls, it does not stand at the last value";
+    EXPECT_EQ(mixer.takeOutputLevel(Output::booth).peak, 0.0f) << "the Booth was not staged: nothing to read";
 
-    mixer.phones.store(1.0f);
-    mixPairs(mixer, noise(2, 24), noise(2, 25), true);
-    EXPECT_GT(mixer.takeOutputLevel(Output::phones).peak, 0.1f);
+    stagedZone(mixer, Output::booth, noise(2, 25), noise(2, 26), ports);
     EXPECT_GT(mixer.takeOutputLevel(Output::booth).rms, 0.05f);
-    EXPECT_EQ(mixer.takeOutputLevel(Output::phones).peak, 0.0f) << "a take resets the peak";
+    for (int i = 0; i < blocks; ++i)
+        mixer.meterSilence(Output::booth, block);
+    EXPECT_LT(mixer.takeOutputLevel(Output::booth).rms, 1e-3f) << "silence fed: its RMS falls, it does not stand";
 }
 
-// On the speakers there are no phones and no Booth: only MAIN's meter moves.
-TEST_F(MixerTest, OnTheSpeakersOnlyMainIsMetered)
+// MAIN and BOOTH are Core's stage law on their zone's decoder outputs (behind the decoder, as Core's
+// EngineZone has it): exactly 1 at the top, stageGain in between after the 10 ms glide, exact silence at 0;
+// the zone's meter reads those outputs (the loudest one). One zone's level leaves the other alone.
+TEST_F(MixerTest, EachZoneIsTheStageLawOnItsDecodersOutputs)
 {
     using Output = Mixer::Output;
-    const auto b16 = noise(Mixer::bformatChannels, 26);
-    const auto pair = noise(2, 27);
-    Planes bus = silence(Mixer::bformatChannels), plain = silence(2);
-    for (int at0 = 0; at0 < frames; at0 += block)
-    {
-        const auto p16 = at(b16, at0), pp = at(pair, at0);
-        auto pbus = at(bus, at0), pplain = at(plain, at0);
-        mixer.mixSpatial({p16.data(), p16.data()}, {pp.data(), pp.data()}, pbus.data(), pplain.data(), block);
-    }
-    EXPECT_GT(mixer.takeOutputLevel(Output::main).peak, 0.1f);
-    EXPECT_EQ(mixer.takeOutputLevel(Output::phones).peak, 0.0f);
-    EXPECT_EQ(mixer.takeOutputLevel(Output::booth).peak, 0.0f);
+    const auto in = noise(5, 40);
+    for (const auto zone : {Output::main, Output::booth})
+        for (const float control : {1.0f, 0.5f, 0.0f})
+        {
+            Mixer m;
+            (zone == Output::main ? m.main : m.booth).store(control); // before prepare: it starts there
+            (zone == Output::main ? m.booth : m.main).store(0.3f);    // the other zone's level
+            m.prepare(rate, block);
+            const auto ports = stagedZone(m, zone, silence(2), silence(2), in);
+            const auto gain = (float)a3::laws::stageGain(control);
+            for (size_t c = 0; c < ports.size(); ++c)
+                for (int i = 0; i < frames; ++i)
+                    ASSERT_EQ(ports[c][(size_t)i], in[c][(size_t)i] * gain)
+                        << "zone " << (int)zone << ", control " << control << ", port " << c;
+            float loudest = 0.0f;
+            for (const auto& port : ports)
+                for (const auto x : port)
+                    loudest = std::max(loudest, std::abs(x));
+            EXPECT_EQ(m.takeOutputLevel(zone).peak, loudest) << "control " << control;
+        }
 }
 
-// The Booth's own decode reads the decks' sum before MAIN (as Core's booth zone reads the bus, its
-// BOOTH stage behind the decoder): MAIN moves Main's bus and pair, never the Booth's.
-TEST_F(MixerTest, TheBoothsBusIsTheSumBeforeMain)
+// The zones' bus is the decks' sum before MAIN, as Core's zones decode the same bus: MAIN moves the
+// phones, never the bus (MAIN and BOOTH act behind the decoders).
+TEST_F(MixerTest, TheZonesBusIsTheSumBeforeMain)
 {
     setOffDefaults(mixer.channel(0));
     const auto a16 = noise(Mixer::bformatChannels, 30), b16 = noise(Mixer::bformatChannels, 31);
     const auto a = noise(2, 32), b = noise(2, 33);
-    const auto unity = mixSpatialWithBooth(mixer, a16, b16, a, b);
-    for (int ch = 0; ch < Mixer::bformatChannels; ++ch)
-        EXPECT_EQ(unity.boothBus[(size_t)ch], unity.bus[(size_t)ch]) << "MAIN at its top: the same bus, ACN " << ch;
+    const auto unity = mixAll(mixer, a, b, a16, b16, a, b);
     for (int side = 0; side < 2; ++side)
-    {
-        EXPECT_GT(energy(unity.boothPlain[(size_t)side]), 1e-3);
-        EXPECT_EQ(unity.boothPlain[(size_t)side], unity.plain[(size_t)side]) << "side " << side;
-    }
+        EXPECT_GT(energy(unity.plain[(size_t)side]), 1e-3);
 
     Mixer lower;
     lower.prepare(rate, block);
     setOffDefaults(lower.channel(0));
     lower.main.store(0.2f);
-    lower.booth.store(0.3f); // BOOTH acts behind the decoder (boothStage), not on its bus
-    const auto run = mixSpatialWithBooth(lower, a16, b16, a, b);
+    lower.booth.store(0.3f);
+    const auto run = mixAll(lower, a, b, a16, b16, a, b);
     for (int ch = 0; ch < Mixer::bformatChannels; ++ch)
-        EXPECT_EQ(run.boothBus[(size_t)ch], unity.boothBus[(size_t)ch]) << "MAIN leaves the Booth alone, ACN " << ch;
+        EXPECT_EQ(run.bus[(size_t)ch], unity.bus[(size_t)ch]) << "ACN " << ch;
     for (int side = 0; side < 2; ++side)
     {
-        EXPECT_EQ(run.boothPlain[(size_t)side], unity.boothPlain[(size_t)side]);
-        EXPECT_LT(energy(run.plain[(size_t)side], block * 8), 0.5 * energy(unity.plain[(size_t)side], block * 8))
-            << "MAIN acts on Main";
+        EXPECT_EQ(run.plain[(size_t)side], unity.plain[(size_t)side]);
+        EXPECT_LT(energy(run.phones[(size_t)side], block * 8), 0.5 * energy(unity.phones[(size_t)side], block * 8))
+            << "MAIN acts on the phones";
     }
 }
 
-// On the phones the Booth's decode reads the same sum the speakers' way makes of the same decks: the
-// B-format through the deck strips, the plain pair through strips of the Booth's own (the phones' strips
-// carry the binaural pair). The phones' pair is what mixPairs makes of it.
-TEST_F(MixerTest, ThePhonesBoothBusIsTheSpeakersOne)
+// The zones' dry pair runs through strips of their own (the phones' strips carry the binaural pair), with
+// the same controls: at 3D 0 a deck's dry pair is the library's strip on it, as the phones' pair is.
+TEST_F(MixerTest, TheZonesDryPairIsTheLibrarysStrip)
 {
-    for (auto* m : {&mixer})
-    {
-        setOffDefaults(m->channel(1));
-        m->channel(0).filterOn.store(1.0f);
-    }
-    Mixer speakers, phonesOnly;
-    for (auto* m : {&speakers, &phonesOnly})
-    {
-        m->prepare(rate, block);
-        setOffDefaults(m->channel(1));
-        m->channel(0).filterOn.store(1.0f);
-    }
-    const auto a16 = noise(Mixer::bformatChannels, 34), b16 = noise(Mixer::bformatChannels, 35);
-    const auto dryA = noise(2, 36), dryB = noise(2, 37), pairA = noise(2, 38), pairB = noise(2, 39);
-    const auto expected = mixSpatialWithBooth(speakers, a16, b16, dryA, dryB);
-    const auto phones = mixPairs(phonesOnly, pairA, pairB, false);
-
-    Planes mainOut = silence(2), boothBus = silence(Mixer::bformatChannels), boothPlain = silence(2);
-    for (int at0 = 0; at0 < frames; at0 += block)
-    {
-        const auto pa16 = at(a16, at0), pb16 = at(b16, at0), da = at(dryA, at0), db = at(dryB, at0),
-                   pa = at(pairA, at0), pb = at(pairB, at0);
-        auto m = at(mainOut, at0), bus = at(boothBus, at0), plain = at(boothPlain, at0);
-        mixer.mixPairsWithBooth({pa.data(), pb.data()}, m.data(), {pa16.data(), pb16.data()}, {da.data(), db.data()},
-                                {bus.data(), plain.data()}, block);
-    }
-    for (int ch = 0; ch < Mixer::bformatChannels; ++ch)
-        EXPECT_EQ(boothBus[(size_t)ch], expected.boothBus[(size_t)ch]) << "ACN " << ch;
+    setOffDefaults(mixer.channel(0));
+    const auto dry = noise(2, 36);
+    const auto run = mixAll(mixer, noise(2, 37), silence(2), silence(Mixer::bformatChannels),
+                            silence(Mixer::bformatChannels), dry, silence(2));
+    const auto expected = libraryChannel(mixer.channel(0), dry);
     for (int side = 0; side < 2; ++side)
-    {
-        EXPECT_EQ(boothPlain[(size_t)side], expected.boothPlain[(size_t)side]) << "side " << side;
-        EXPECT_GT(energy(mainOut[(size_t)side]), 1e-3);
-        EXPECT_EQ(mainOut[(size_t)side], phones.main[(size_t)side]) << "the phones as without the Booth";
-    }
+        EXPECT_EQ(run.plain[(size_t)side], expected[(size_t)side]) << "side " << side;
 }
 
-// BOOTH is Core's stage law on the Booth decoder's outputs (behind the decoder, as Core's EngineZone
-// has it): exactly 1 at its top, stageGain in between after its 10 ms glide, exact silence at 0; its
-// meter reads those outputs (the loudest one), not a pair of its own.
-TEST_F(MixerTest, BoothIsTheStageLawOnTheDecodersOutputs)
+// A zone's path rests (no decode) only while its level stands at 0: not while it glides there, and no
+// longer once it is raised. The other zone is not affected.
+TEST_F(MixerTest, AZoneIsSilentOnlyAtRestAtZero)
 {
     using Output = Mixer::Output;
-    const auto in = noise(5, 40);
-    for (const float control : {1.0f, 0.5f, 0.0f})
-    {
-        Mixer m;
-        m.booth.store(control); // before prepare: it starts there, no glide
-        m.prepare(rate, block);
-        auto ports = in;
-        for (int at0 = 0; at0 < frames; at0 += block)
-        {
-            auto p = at(ports, at0);
-            m.boothStage(p.data(), (int)p.size(), block);
-        }
-        const auto gain = (float)a3::laws::stageGain(control);
-        for (size_t c = 0; c < ports.size(); ++c)
-            for (int i = 0; i < frames; ++i)
-                ASSERT_EQ(ports[c][(size_t)i], in[c][(size_t)i] * gain) << "control " << control << ", port " << c;
-        const auto level = m.takeOutputLevel(Output::booth);
-        float loudest = 0.0f;
-        for (const auto& port : ports)
-            for (const auto x : port)
-                loudest = std::max(loudest, std::abs(x));
-        EXPECT_EQ(level.peak, loudest) << "control " << control;
-    }
-}
-
-// The Booth's path rests (no strips, no decode) only while BOOTH stands at 0: not while it glides there,
-// and no longer once it is raised.
-TEST_F(MixerTest, TheBoothIsSilentOnlyAtRestAtZero)
-{
-    EXPECT_FALSE(mixer.boothSilent()) << "BOOTH starts at its top";
+    EXPECT_FALSE(mixer.zoneSilent(Output::booth)) << "BOOTH starts at its top";
     mixer.booth.store(0.0f);
-    EXPECT_FALSE(mixer.boothSilent()) << "it glides down first";
-    Planes ports = noise(2, 41);
-    for (int at0 = 0; at0 < 8 * block; at0 += block)
-    {
-        auto p = at(ports, at0);
-        mixer.boothStage(p.data(), 2, block);
-    }
-    EXPECT_TRUE(mixer.boothSilent());
+    EXPECT_FALSE(mixer.zoneSilent(Output::booth)) << "it glides down first";
+    stagedZone(mixer, Output::booth, silence(2), silence(2), noise(2, 41));
+    EXPECT_TRUE(mixer.zoneSilent(Output::booth));
+    EXPECT_FALSE(mixer.zoneSilent(Output::main)) << "MAIN plays on";
     mixer.booth.store(0.4f);
-    EXPECT_FALSE(mixer.boothSilent()) << "raised: the path runs again, gliding up from silence";
+    EXPECT_FALSE(mixer.zoneSilent(Output::booth)) << "raised: the path runs again, gliding up from silence";
 }
 
 TEST_F(MixerTest, NoAllocationWhileMixing)
 {
     const auto a = noise(2, 12), b = noise(2, 13);
     const auto b16 = noise(Mixer::bformatChannels, 14);
-    Planes mainOut = silence(2), boothOut = silence(2), bus = silence(Mixer::bformatChannels);
+    Planes phonesOut = silence(2), plain = silence(2), bus = silence(Mixer::bformatChannels), ports = silence(7);
     const auto pa = at(a, 0), pb = at(b, 0), p16 = at(b16, 0);
-    auto pm = at(mainOut, 0), pbo = at(boothOut, 0), pbus = at(bus, 0);
-    Planes boothBus = silence(Mixer::bformatChannels);
-    auto boothBus16 = at(boothBus, 0);
+    auto pp = at(phonesOut, 0), ppl = at(plain, 0), pbus = at(bus, 0), pports = at(ports, 0);
     mixer.channel(0).filterOn.store(1.0f);
     int allocated = 0;
     {
         alloccount::Scope counting;
         for (int i = 0; i < 64; ++i)
         {
-            mixer.mixPairs({pa.data(), pb.data()}, pm.data(), pbo.data(), block);
-            mixer.mixSpatial({p16.data(), p16.data()}, {pa.data(), pb.data()}, pbus.data(), pm.data(), block);
-            const Mixer::BoothBus booth{boothBus16.data(), pbo.data()};
-            mixer.mixSpatial({p16.data(), p16.data()}, {pa.data(), pb.data()}, pbus.data(), pm.data(), block, &booth);
-            mixer.mixPairsWithBooth({pa.data(), pb.data()}, pm.data(), {p16.data(), p16.data()}, {pa.data(), pb.data()},
-                                    booth, block);
-            mixer.boothStage(pbus.data(), 7, block);
+            mixer.mixOutputs({pa.data(), pb.data()}, pp.data(), {p16.data(), p16.data()}, {pa.data(), pb.data()},
+                             {pbus.data(), ppl.data()}, block);
+            mixer.zoneStage(Mixer::Output::main, pports.data(), 7, block);
+            mixer.zoneStage(Mixer::Output::booth, pports.data(), 7, block);
+            mixer.meterSilence(Mixer::Output::booth, block);
         }
         allocated = alloccount::allocations.load();
     }
     EXPECT_EQ(allocated, 0);
 }
 
-// The desk's own share of a block (slice 4 review): both channels with EQ and the filter on, the
-// phones' way and the speakers' way, at 128 frames. Reported, not asserted (DeckEngineTest's block
-// time is the budget check).
+// The desk's own share of a block: both channels with EQ and the filter on, all outputs at once, at 128
+// frames. Reported, not asserted (DeckEngineTest's block time is the budget check).
 TEST_F(MixerTest, CostPerBlock)
 {
     for (int d = 0; d < Mixer::channels; ++d)
@@ -629,24 +542,19 @@ TEST_F(MixerTest, CostPerBlock)
     }
     const auto a = noise(2, 15), b = noise(2, 16);
     const auto b16 = noise(Mixer::bformatChannels, 17);
-    Planes mainOut = silence(2), boothOut = silence(2), bus = silence(Mixer::bformatChannels);
-    for (const bool speakers : {false, true})
+    Planes phonesOut = silence(2), plain = silence(2), bus = silence(Mixer::bformatChannels);
+    double worst = 0.0, total = 0.0;
+    for (int at0 = 0; at0 < frames; at0 += block)
     {
-        double worst = 0.0, total = 0.0;
-        for (int at0 = 0; at0 < frames; at0 += block)
-        {
-            const auto pa = at(a, at0), pb = at(b, at0), p16 = at(b16, at0);
-            auto pm = at(mainOut, at0), pbo = at(boothOut, at0), pbus = at(bus, at0);
-            const auto start = std::chrono::steady_clock::now();
-            if (speakers)
-                mixer.mixSpatial({p16.data(), p16.data()}, {pa.data(), pb.data()}, pbus.data(), pm.data(), block);
-            else
-                mixer.mixPairs({pa.data(), pb.data()}, pm.data(), pbo.data(), block);
-            const auto took = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count();
-            worst = std::max(worst, took);
-            total += took;
-        }
-        std::cout << "[ desk     ] " << (speakers ? "speakers" : "phones") << " " << block << " frames: worst " << worst
-                  << " us, mean " << total / blocks << " us" << std::endl;
+        const auto pa = at(a, at0), pb = at(b, at0), p16 = at(b16, at0);
+        auto pp = at(phonesOut, at0), ppl = at(plain, at0), pbus = at(bus, at0);
+        const auto start = std::chrono::steady_clock::now();
+        mixer.mixOutputs({pa.data(), pb.data()}, pp.data(), {p16.data(), p16.data()}, {pa.data(), pb.data()},
+                         {pbus.data(), ppl.data()}, block);
+        const auto took = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count();
+        worst = std::max(worst, took);
+        total += took;
     }
+    std::cout << "[ desk     ] all outputs " << block << " frames: worst " << worst << " us, mean " << total / blocks
+              << " us" << std::endl;
 }

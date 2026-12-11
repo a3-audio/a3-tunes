@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "Settings.h"
 
+#include "HeadphoneEq.h"
+
 #include <OwnerOnlyFile.h>
 
 #include <cmath>
@@ -156,25 +158,23 @@ juce::var separationJson(const Settings& settings)
     return juce::var(separation.release());
 }
 
-juce::String outputKindWord(OutputKind kind)
+juce::String weightWord(DecoderWeight weight)
 {
-    return kind == OutputKind::speakers ? "speakers" : "phones";
+    switch (weight)
+    {
+        case DecoderWeight::basic: return "basic";
+        case DecoderWeight::maxRe: return "maxrE";
+        case DecoderWeight::inPhase: break;
+    }
+    return "inPhase";
 }
 
-// A list of texts, at most a zone's outputs; anything else is the default routing (none saved).
-juce::StringArray readPorts(const juce::var& value)
+DecoderWeight readWeight(const juce::var& value)
 {
-    const auto* list = value.getArray();
-    if (list == nullptr || list->size() > maxSpeakerPorts)
-        return {};
-    juce::StringArray ports;
-    for (const auto& port : *list)
-    {
-        if (!port.isString())
-            return {};
-        ports.add(port.toString());
-    }
-    return ports;
+    for (auto weight : {DecoderWeight::basic, DecoderWeight::maxRe, DecoderWeight::inPhase})
+        if (value.isString() && value.toString() == weightWord(weight))
+            return weight;
+    return DecoderWeight::inPhase;
 }
 
 // A folder named by an absolute path; anything else is none.
@@ -185,41 +185,63 @@ juce::File readFolder(const juce::var& value)
     return {};
 }
 
-// A whole number 1..maxBoothChannel; anything else is 0, right after Main.
-int readBoothChannel(const juce::var& value)
+// A crossover within IEM's range; anything else is the layout's own (0).
+float readCrossover(const juce::var& value)
 {
-    if (!value.isInt() && !value.isInt64())
-        return 0;
-    const auto channel = (int)value;
-    return channel >= 1 && channel <= maxBoothChannel ? channel : 0;
+    const auto hz = numberWithin(value, lowestCrossoverHz, highestCrossoverHz);
+    return hz ? (float)*hz : 0.0f;
 }
 
-// An unknown kind is the phones (always there); a layout that is not an absolute path is none.
+ZoneSettings readZone(const juce::var& zone)
+{
+    ZoneSettings settings;
+    settings.layout = readFolder(zone["layout"]);
+    if (const auto& sub = zone["sub"]; sub.isBool())
+        settings.sub = (bool)sub;
+    settings.crossoverHz = readCrossover(zone["crossover"]);
+    return settings;
+}
+
+// The output before the rework (kind, layout, ports, booth, boothLayout, boothChannel): its layouts are
+// MAIN's and BOOTH's; the rest was routing, which PipeWire does now.
+void readOldOutput(const juce::var& output, OutputSettings& settings)
+{
+    settings.main.layout = readFolder(output["layout"]);
+    settings.booth.layout = readFolder(output["boothLayout"]);
+}
+
+// Each zone from its own object when there is one, else from the old keys; every value on its own.
 void readOutput(const juce::var& output, Settings& settings)
 {
     if (output.getDynamicObject() == nullptr)
         return;
-    settings.output.kind = output["kind"].toString() == "speakers" ? OutputKind::speakers : OutputKind::phones;
-    settings.output.layout = readFolder(output["layout"]);
-    settings.output.ports = readPorts(output["ports"]);
-    settings.output.booth = (bool)output.getProperty("booth", false);
-    settings.output.boothLayout = readFolder(output["boothLayout"]);
-    settings.output.boothChannel = readBoothChannel(output["boothChannel"]);
+    auto& read = settings.output;
+    readOldOutput(output, read);
+    if (output["main"].isObject())
+        read.main = readZone(output["main"]);
+    if (output["booth"].isObject())
+        read.booth = readZone(output["booth"]);
+    read.weight = readWeight(output["weight"]);
+    const auto eq = output["phonesEq"].toString();
+    read.phonesEq = headphoneeq::known(eq) ? eq : juce::String();
+}
+
+juce::var zoneJson(const ZoneSettings& zone)
+{
+    auto object = std::make_unique<juce::DynamicObject>();
+    object->setProperty("layout", zone.layout == juce::File() ? juce::String() : zone.layout.getFullPathName());
+    object->setProperty("sub", zone.sub);
+    object->setProperty("crossover", zone.crossoverHz);
+    return juce::var(object.release());
 }
 
 juce::var outputJson(const OutputSettings& output)
 {
     auto object = std::make_unique<juce::DynamicObject>();
-    object->setProperty("kind", outputKindWord(output.kind));
-    object->setProperty("layout", output.layout == juce::File() ? juce::String() : output.layout.getFullPathName());
-    object->setProperty("booth", output.booth);
-    object->setProperty("boothLayout",
-                        output.boothLayout == juce::File() ? juce::String() : output.boothLayout.getFullPathName());
-    object->setProperty("boothChannel", output.boothChannel);
-    juce::Array<juce::var> ports;
-    for (const auto& port : output.ports)
-        ports.add(port);
-    object->setProperty("ports", ports);
+    object->setProperty("weight", weightWord(output.weight));
+    object->setProperty("main", zoneJson(output.main));
+    object->setProperty("booth", zoneJson(output.booth));
+    object->setProperty("phonesEq", output.phonesEq.isEmpty() ? juce::String("off") : output.phonesEq);
     return juce::var(object.release());
 }
 

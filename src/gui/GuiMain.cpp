@@ -4,23 +4,20 @@
 //   a3tunes-gui [--library <dir>] [--index <library.json>] [--open <file.a3mkv>] [--screenshot <out.png>] [--smoke]
 // --smoke paints the window once and quits; --screenshot waits until the library scan and the open
 // are done, writes the window's content and quits (0 when it painted, 2 otherwise). Neither opens
-// the audio device. The status line is also written to stdout. Speakers (Settings, OUTPUT) play on
-// JACK ports of their own, client "A3 Tunes", ports named as the Core names a zone's (main_sub,
-// main_top_1, ...), linked to the chosen playback ports; the engine leaves the device for them and
-// comes back with the phones. Where that client cannot open, the speakers play on the device's
-// first channels: as many as the layout has outputs, never fewer.
-// The block (Settings, OUTPUT, Block; AudioBlock.h) is forced before the device opens, as A3 Core's
-// engine does: pw-metadata's clock.force-quantum, and PIPEWIRE_LATENCY for the JACK clients this
-// process opens from then on. A change forces the new block and opens the device again.
+// the audio. The status line is also written to stdout. The outputs are three JACK clients of
+// Tunes' own (ZoneClients): "A3 Tunes Main", "A3 Tunes Booth" and "A3 Tunes Phones", their ports
+// named as A3 Core names a zone's (main_sub, main_top_1, ...; booth_...; phones_L, phones_R). Tunes
+// links none of them: the routing is PipeWire's. There is no JUCE audio device.
+// The block (Settings, OUTPUT, Processing; AudioBlock.h) is forced before the clients open, as A3
+// Core's engine does: pw-metadata's clock.force-quantum, and PIPEWIRE_LATENCY for the JACK clients
+// this process opens from then on. A change forces the new block and opens the clients again.
 #include "ui/EditorSession.h"
 #include "ui/GuiOptions.h"
-#include "ui/JackSpeakers.h"
+#include "ui/ZoneClients.h"
 #include "ui/LibraryIndex.h"
 #include "ui/MainWindow.h"
 
 #include <Prepare.h>
-
-#include <juce_audio_devices/juce_audio_devices.h>
 
 #include <cstdlib>
 #include <iostream>
@@ -100,43 +97,26 @@ public:
     void shutdown() override
     {
         stopTimer();
-        speakers.reset(); // its client plays the window's engine
-        devices.removeAudioCallback(&player);
-        player.setSource(nullptr);
-        devices.closeAudioDevice();
+        clients.reset(); // they play the window's engine
         window.reset();
     }
 
 private:
     std::unique_ptr<MainWindow> window;
-    std::unique_ptr<JackSpeakers> speakers;
-    juce::AudioDeviceManager devices;
-    juce::AudioSourcePlayer player;
+    std::unique_ptr<ZoneClients> clients;
     juce::File screenshot;
     int waitedMs = 0;
 
-    // 0 inputs, 2 outputs at 44.1 kHz through JACK (pipewire-jack), never another device type
-    // (ALSA's default would go through pipewire-pulse); a problem goes to the status line, not a
-    // dialog, and the window stays usable without sound.
+    // The block first (the clients take its latency when they open), then the three clients; a problem goes
+    // to the status line, not a dialog, and the window stays usable without sound.
     void openAudio()
     {
-        // Before the device opens: its JACK client takes the block's latency when it is made.
+        clients = std::make_unique<ZoneClients>(window->session().decks());
         window->attachBlockDevice(blockDevice());
-        const auto error = startJack();
-        if (error.isNotEmpty())
-            return window->showDeviceProblem("Audio device: " + error);
-        auto* device = devices.getCurrentAudioDevice();
-        window->showStatus("Audio: JACK, " + device->getName() + ", " + juce::String(device->getCurrentSampleRate(), 0) + " Hz");
-        player.setSource(&window->session().decks());
-        devices.addAudioCallback(&player);
-        speakers = std::make_unique<JackSpeakers>(window->session().decks(), [this](bool onDevice) {
-            if (onDevice)
-                devices.addAudioCallback(&player);
-            else
-                devices.removeAudioCallback(&player);
-        });
-        window->attachOutputDevice({[this] { return outputChannels(); }, [this](int count) { return useFirstOutputs(count); }},
-                                   speakers->hooks());
+        window->attachOutputs(clients->hooks());
+        if (clients->blockSize() > 0)
+            window->showStatus("Audio: JACK, " + juce::String(ZoneClients::sampleRate, 0) + " Hz, "
+                               + juce::String(clients->blockSize()) + " frames");
     }
 
     BlockDevice blockDevice()
@@ -144,90 +124,10 @@ private:
         BlockDevice device;
         device.run = runCommand;
         device.setClientLatency = [](const juce::String& latency) { ::setenv("PIPEWIRE_LATENCY", latency.toRawUTF8(), 1); };
-        device.reopen = [this](int frames) { return reopenDevice(frames); };
-        device.current = [this] {
-            auto* open = devices.getCurrentAudioDevice();
-            return open != nullptr ? open->getCurrentBufferSizeSamples() : 0;
-        };
+        device.reopen = [this](int) { return clients->reopenAll(); };
+        device.current = [this] { return clients->blockSize(); };
         device.sampleRate = editorSampleRate;
         return device;
-    }
-
-    // The device closed and opened again with its setup (channels, rate): a new JACK client, which takes
-    // the new latency, and the engine prepared at the block the graph now runs. Nothing open: nothing to do.
-    juce::String reopenDevice(int frames)
-    {
-        if (devices.getCurrentAudioDevice() == nullptr)
-            return {};
-        auto setup = devices.getAudioDeviceSetup();
-        setup.bufferSize = frames; // JUCE's JACK device ignores it; another device type takes it
-        devices.closeAudioDevice();
-        auto error = devices.setAudioDeviceSetup(setup, true);
-        if (error.isEmpty() && devices.getCurrentAudioDevice() == nullptr)
-            error = "no device opened";
-        return error;
-    }
-
-    // The channels the device can open: JUCE's JACK device has as many as the client it is
-    // connected to has ports.
-    int outputChannels()
-    {
-        auto* device = devices.getCurrentAudioDevice();
-        return device != nullptr ? device->getOutputChannelNames().size() : 0;
-    }
-
-    // Plays on channels 1..count (the speakers' outputs 1:1, or the phones' two). The device restarts;
-    // a refusal puts the setup back as it was.
-    juce::String useFirstOutputs(int count)
-    {
-        const auto before = devices.getAudioDeviceSetup();
-        auto setup = before;
-        setup.useDefaultOutputChannels = false;
-        setup.outputChannels.clear();
-        setup.outputChannels.setRange(0, count, true);
-        auto error = devices.setAudioDeviceSetup(setup, true);
-        auto* device = devices.getCurrentAudioDevice();
-        if (error.isEmpty() && (device == nullptr || device->getActiveOutputChannels().countNumberOfSetBits() != count))
-            error = "it opened " + juce::String(device != nullptr ? device->getActiveOutputChannels().countNumberOfSetBits() : 0)
-                    + " of them";
-        if (error.isNotEmpty())
-            devices.setAudioDeviceSetup(before, true);
-        return error;
-    }
-
-    juce::String startJack()
-    {
-        juce::AudioIODeviceType* jack = nullptr;
-        for (auto* type : devices.getAvailableDeviceTypes())
-            if (type->getTypeName() == "JACK")
-                jack = type;
-        if (jack == nullptr)
-            return "this build has no JACK support";
-        devices.setCurrentAudioDeviceType("JACK", false);
-        jack->scanForDevices();
-        const auto outputs = jack->getDeviceNames(false);
-        if (outputs.isEmpty())
-            return "no JACK server (is PipeWire with pipewire-jack running?)";
-
-        juce::AudioDeviceManager::AudioDeviceSetup setup;
-        setup.outputDeviceName = outputs[0];
-        setup.sampleRate = editorSampleRate;
-        if (auto error = devices.initialise(0, 2, nullptr, false, {}, &setup); error.isNotEmpty())
-            return error;
-        auto* device = devices.getCurrentAudioDevice();
-        if (device == nullptr || devices.getCurrentAudioDeviceType() != "JACK")
-        {
-            devices.closeAudioDevice();
-            return "no JACK output could be opened";
-        }
-        if (device->getCurrentSampleRate() != editorSampleRate)
-        {
-            const auto rate = device->getCurrentSampleRate();
-            devices.closeAudioDevice();
-            return "JACK runs at " + juce::String(rate, 0) + " Hz, not " + juce::String(editorSampleRate)
-                   + "; tracks would play at the wrong speed";
-        }
-        return {};
     }
 
     void timerCallback() override

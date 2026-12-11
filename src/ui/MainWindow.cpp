@@ -106,7 +106,7 @@ public:
           tokenPlace(std::move(place.token)), workRoot(place.workRoot),
           session(place.folder == juce::File() ? juce::File() : place.folder.getChildFile(deckAnalysisCacheName))
     {
-        output = std::make_unique<SpeakerOutput>(&session.decks(), place.layouts);
+        output = std::make_unique<ZoneOutputs>(&session.decks(), place.layouts);
         output->onChange = [this] { showOutput(); };
         setWantsKeyboardFocus(true);
         addAndMakeVisible(tabBar);
@@ -1188,11 +1188,10 @@ public:
         }
     }
 
-    // The device is open: the saved output plays now, or the phones stay and the status line says why
-    // (the file keeps the choice: on another card it may play).
-    void attachOutputDevice(OutputDevice device, SpeakerPorts ports)
+    // The clients are there: the saved output plays now; what cannot play goes to the status line (the file
+    // keeps the choice: on another machine it may play).
+    void attachOutputs(ZonePorts ports)
     {
-        output->attachDevice(std::move(device));
         output->attachPorts(std::move(ports));
         if (!output->apply(store.get().output))
             showProblem(output->problem());
@@ -1205,13 +1204,14 @@ public:
         block.start(store.get().audioBlock);
     }
 
-    // The transport's indicator, and the header's pots for what plays: the Booth while it plays (beside
-    // the phones or the speakers), the phones while they are the output (MAIN always).
+    // The transport's indicator, and the header's pots: MAIN and BOOTH while their zone has a layout to
+    // play (the phones always play).
     void showOutput()
     {
         transport.setOutput(output->indicator(), output->summary());
-        outputLevels.setAvailable(Mixer::Output::booth, output->boothOn());
-        outputLevels.setAvailable(Mixer::Output::phones, !output->speakersOn());
+        outputLevels.setAvailable(Mixer::Output::main, output->portsOf(OutputZone::main).size() > 0);
+        outputLevels.setAvailable(Mixer::Output::booth, output->portsOf(OutputZone::booth).size() > 0);
+        outputLevels.setAvailable(Mixer::Output::phones, true);
     }
 
     // ---- separation (Plan 15.3) ----------------------------------------------------------------
@@ -1396,7 +1396,7 @@ public:
     bool indexWritable = true;
     EditorSession session;
     // After the session, whose preview it hands the decoder to: it goes first.
-    std::unique_ptr<SpeakerOutput> output;
+    std::unique_ptr<ZoneOutputs> output;
     TransportBar transport;
     MixerPanel mixer{session.decks().mixer()};
     StemLanes lanesA{session.decks().mixer(), 0}, lanesB{session.decks().mixer(), 1};
@@ -2126,12 +2126,12 @@ void MainWindow::openSettings()
     content->openSettings();
 }
 
-void MainWindow::attachOutputDevice(OutputDevice device, SpeakerPorts ports)
+void MainWindow::attachOutputs(ZonePorts ports)
 {
-    content->attachOutputDevice(std::move(device), std::move(ports));
+    content->attachOutputs(std::move(ports));
 }
 
-SpeakerOutput& MainWindow::output()
+ZoneOutputs& MainWindow::output()
 {
     return *content->output;
 }

@@ -149,9 +149,10 @@ if(A3TUNES_GUI)
         src/ui/StripModel.cpp src/ui/WaveformStrip.cpp src/ui/TrackAudio.cpp src/ui/PlaybackEngine.cpp
         src/ui/LibraryIndex.cpp src/ui/LibraryList.cpp src/ui/EditorSession.cpp src/ui/TransportBar.cpp
         src/ui/SaveEvents.cpp src/ui/SpatialPreview.cpp src/ui/ShotKeys.cpp src/ui/DroppedFile.cpp
-        src/ui/Settings.cpp src/ui/SettingsWindow.cpp src/ui/SeparationSettings.cpp src/ui/DropDecision.cpp
+        src/ui/Settings.cpp src/ui/HeadphoneEq.cpp src/ui/SettingsWindow.cpp src/ui/SeparationSettings.cpp src/ui/DropDecision.cpp
         src/ui/OriginalOnlyBar.cpp src/ui/LibraryPlacement.cpp src/ui/SeparationQueue.cpp
-        src/ui/SpeakerLayouts.cpp src/ui/SpeakerDecoder.cpp src/ui/SpeakerOutput.cpp src/ui/JackSpeakers.cpp
+        src/ui/SpeakerLayouts.cpp src/ui/SpeakerDecoder.cpp src/ui/ZoneOutputs.cpp src/ui/ZoneClients.cpp src/ui/ZoneFanout.cpp
+        src/ui/ZoneChapter.cpp src/ui/PhonesEq.cpp
         src/ui/LayoutEditor.cpp src/ui/TabBar.cpp src/ui/GearKey.cpp src/ui/LibraryDivider.cpp src/ui/DeckSets.cpp src/ui/DeckEngine.cpp src/ui/DeckTransport.cpp src/ui/DeckHeader.cpp
         src/ui/HotCues.cpp src/ui/HotCuePads.cpp src/ui/Mixer.cpp src/ui/MixerPanel.cpp src/ui/DeskMeter.cpp src/ui/ModeSwitch.cpp src/ui/DeskLook.cpp src/ui/OutputLevels.cpp src/ui/AudioBlock.cpp src/ui/DualView.cpp src/ui/SphereBlobs.cpp src/ui/DeckOverview.cpp
         src/ui/DeckLoads.cpp src/ui/PlayLayoutSwitch.cpp src/ui/StemLanes.cpp src/ui/TempoModel.cpp src/ui/DeckTempoRow.cpp src/ui/SyncFollower.cpp src/ui/DeckSync.cpp src/ui/MasterState.cpp)
@@ -164,11 +165,13 @@ if(A3TUNES_GUI)
     # JackOutput (a3-jack-output, StemDeck's client; it links libjack, which pipewire-jack provides).
     # The layout editor (15.4d) hosts IEM's AllRADecoder editor (a3::AllRadDesigner, in a3-iem, which
     # a3-library already compiles for the zone files): no target and no dependency of its own.
+    # The phones' headphone curve (PhonesEq) convolves IEM BinauralDecoder's EQ responses, the binary data
+    # a3-library already builds for its BinauralDecoder node (a3-iem-BinauralEQs, EQData.h).
     # The desk (Mixer) is Core's channel DSP from a3-library's a3-strip (DeckStrip, ChannelStrip, the laws).
     # a3tunes-core: prepare's limits (DroppedFile), the token's store and the model sets (Settings);
     # through it libcurl, which the GUI's separation (13.6h, 15.3) talks over.
     target_link_libraries(a3tunes-ui PUBLIC a3tunes-juce a3tunes-waveform a3tunes-core a3tunes-tabs a3-analysis a3-analysis-ui
-        a3t-read a3t a3-spatial-view a3-spatial a3-jack-output a3-deck a3-strip)
+        a3t-read a3t a3-spatial-view a3-spatial a3-jack-output a3-deck a3-strip a3-iem-BinauralEQs)
 
     add_executable(a3tunes-gui src/gui/GuiMain.cpp)
     target_link_libraries(a3tunes-gui PRIVATE a3tunes-ui)
@@ -183,12 +186,13 @@ if(A3TUNES_GUI)
         tests/ui/EditorStyleFromPaletteTest.cpp
         tests/ui/SphereRecTest.cpp tests/ui/SaveEventsTest.cpp tests/ui/SidecarFoldTest.cpp
         tests/ui/AllocationCounter.cpp tests/ui/SpatialPreviewTest.cpp tests/ui/ShotKeysTest.cpp
-        tests/ui/DroppedFileTest.cpp tests/ui/SettingsTest.cpp tests/ui/SettingsWindowTest.cpp
+        tests/ui/DroppedFileTest.cpp tests/ui/SettingsTest.cpp tests/ui/HeadphoneEqTest.cpp tests/ui/SettingsWindowTest.cpp
         tests/ui/DropDecisionTest.cpp tests/ui/DropTest.cpp tests/ui/SeparationSettingsTest.cpp
         tests/ui/LibraryPlacementTest.cpp tests/ui/SeparationQueueTest.cpp tests/ui/OriginalOnlyBarTest.cpp
         tests/ui/GuiSeparationTest.cpp tests/SimSeparationService.cpp tests/FakeSeparationServer.cpp
         tests/ui/SpeakerLayoutsTest.cpp tests/ui/SpeakerDecoderTest.cpp tests/ui/SpeakerPreviewTest.cpp
-        tests/ui/SpeakerOutputTest.cpp tests/ui/JackSpeakersTest.cpp tests/ui/LayoutEditorTest.cpp
+        tests/ui/ZoneOutputsTest.cpp tests/ui/ZoneClientsTest.cpp tests/ui/ZoneFanoutTest.cpp tests/ui/ZoneChapterTest.cpp
+        tests/ui/PhonesEqTest.cpp tests/ui/LayoutEditorTest.cpp
         tests/ui/TabBarTest.cpp tests/ui/DeckLinkTest.cpp tests/ui/DeckSetsTest.cpp tests/ui/DeckEngineTest.cpp tests/ui/DeckTransportTest.cpp tests/ui/DeckEditorTest.cpp
         tests/ui/DeckHeaderTest.cpp tests/ui/TwoDecksFlowTest.cpp
         tests/ui/HotCuesTest.cpp tests/ui/HotCuePadsTest.cpp tests/ui/HotCuesFlowTest.cpp

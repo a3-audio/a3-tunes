@@ -70,10 +70,10 @@ juce::AudioBuffer<float> coreDecodes(const juce::File& layout, const juce::Audio
 
 // The same through Tunes' SpeakerDecoder, as the preview drives it (the Booth's: loadBooth).
 juce::AudioBuffer<float> tunesDecodes(const juce::File& layout, const juce::AudioBuffer<float>& in, int channels,
-                                      bool booth = false)
+                                      bool booth = false, const ZoneTuning& tuning = {})
 {
     juce::String error;
-    auto speakers = booth ? SpeakerDecoder::loadBooth(layout, error) : SpeakerDecoder::load(layout, error);
+    auto speakers = booth ? SpeakerDecoder::loadBooth(layout, error, tuning) : SpeakerDecoder::load(layout, error, tuning);
     EXPECT_NE(speakers, nullptr) << error;
     speakers->prepare(rate, block);
     juce::AudioBuffer<float> out(channels, frames);
@@ -249,4 +249,115 @@ TEST(SpeakerDecoder, WritePortsToFillsItsChannelsAndLeavesTheRest)
     for (int p = 0; p < 3; ++p)
         for (int i = 0; i < block; ++i)
             ASSERT_EQ(out.getSample(5 + p, i), reference.getSample(p, i)) << "port " << p + 1;
+}
+
+// What a3-core's decoder makes of the bus with the layout's parameters edited as Settings tunes a zone:
+// SimpleDecoder's weights, the sub off (swMode 0, the layout read again without it), the crossover on the
+// sub's low pass and the tops' high pass.
+juce::AudioBuffer<float> coreDecodesTuned(const juce::File& layout, const juce::AudioBuffer<float>& in, int channels,
+                                          int weights, bool sub, float crossoverHz)
+{
+    juce::String error;
+    auto design = a3::loadZone(layout, "main", error);
+    EXPECT_TRUE(design.has_value()) << error;
+    auto parameters = design->parameters.clone();
+    auto* values = parameters.getDynamicObject();
+    values->setProperty("weights", weights);
+    if (!sub)
+        values->setProperty("swMode", 0);
+    values->setProperty("lowPassFrequency", crossoverHz);
+    values->setProperty("highPassFrequency", crossoverHz);
+    // The Core's layout with that weight, as its SPEAKERS page writes it: IEM's file names it too.
+    auto decoderJson = juce::JSON::parse(design->layout.decoderJson);
+    const char* const names[] = {"none", "maxrE", "inPhase"};
+    decoderJson["Decoder"].getDynamicObject()->setProperty("Weights", names[weights]);
+    auto layoutRead = a3::parseLayout(juce::JSON::toString(decoderJson), parameters, error);
+    EXPECT_TRUE(layoutRead.has_value()) << error;
+    a3::ZoneDecoder zone(a3::ZoneDesign{*layoutRead, parameters}, "main");
+    zone.prepare(rate, block);
+    juce::AudioBuffer<float> out(channels, frames), chunk(SpeakerDecoder::busChannels, block);
+    out.clear();
+    inCalls([&](int at, int count) {
+        for (int c = 0; c < SpeakerDecoder::busChannels; ++c)
+            chunk.copyFrom(c, 0, in, c, at, count);
+        zone.process(chunk, count);
+        zone.emit(out.getArrayOfWritePointers(), out.getNumChannels(), at, count);
+    });
+    return out;
+}
+
+// Settings' weight, sub and crossover reach IEM's decoder: Tunes decodes the layout as the Core would with
+// those parameters, sample for sample.
+TEST(SpeakerDecoder, ATunedZoneIsTheCoresDecodeWithThoseParameters)
+{
+    const auto layout = speakerfix::layoutFixture("default-4.1");
+    const auto in = knownBformat();
+    const ZoneTuning maxReAt90{1, true, 90.0f};
+    expectSameSamples(tunesDecodes(layout, in, 8, false, maxReAt90), coreDecodesTuned(layout, in, 8, 1, true, 90.0f), 5);
+    const ZoneTuning basicWithoutSub{0, false, 150.0f};
+    expectSameSamples(tunesDecodes(layout, in, 8, false, basicWithoutSub), coreDecodesTuned(layout, in, 8, 0, false, 150.0f),
+                      4);
+}
+
+TEST(SpeakerDecoder, WithoutTheSubTheZoneHasNoSubPort)
+{
+    juce::String error;
+    const auto four = SpeakerDecoder::load(speakerfix::layoutFixture("default-4.1"), error, ZoneTuning{std::nullopt, false, 0.0f});
+    ASSERT_NE(four, nullptr) << error;
+    EXPECT_EQ(four->outputs(), 4);
+    EXPECT_EQ(four->portNames(), juce::StringArray({"main_top_1", "main_top_2", "main_top_3", "main_top_4"}));
+    const auto booth = SpeakerDecoder::loadBooth(speakerfix::layoutFixture("default-4.1"), error, ZoneTuning{std::nullopt, false, 0.0f});
+    ASSERT_NE(booth, nullptr) << error;
+    EXPECT_EQ(booth->portNames()[0], "booth_top_1");
+}
+
+// A different weight changes what plays (else the control would do nothing).
+TEST(SpeakerDecoder, TheWeightChangesTheDecode)
+{
+    const auto layout = speakerfix::layoutFixture("default-4.1");
+    const auto in = knownBformat();
+    const auto basic = tunesDecodes(layout, in, 5, false, ZoneTuning{0, true, 0.0f});
+    const auto inPhase = tunesDecodes(layout, in, 5, false, ZoneTuning{2, true, 0.0f});
+    double difference = 0.0;
+    for (int c = 1; c < 5; ++c)
+        for (int i = 0; i < frames; ++i)
+            difference += std::abs(basic.getSample(c, i) - inPhase.getSample(c, i));
+    EXPECT_GT(difference, 1.0);
+}
+
+// The layout's own values stand where Settings leaves them (no weight, the sub on, crossover 0).
+TEST(SpeakerDecoder, AnUntunedZoneIsTheLayoutAsItIs)
+{
+    const auto layout = speakerfix::layoutFixture("booth-6.1");
+    const auto in = knownBformat();
+    expectSameSamples(tunesDecodes(layout, in, 9, false, ZoneTuning{}), coreDecodes(layout, in, 9), 7);
+}
+
+// What the OUTPUT page shows of a layout as it is: whether it has a sub (the Subwoofer box can act) and its
+// own crossover (Crossover's value at "the layout's own").
+TEST(SpeakerDecoder, ALayoutsOwnSubAndCrossoverAreRead)
+{
+    const auto facts = SpeakerDecoder::readFacts(speakerfix::layoutFixture("default-4.1"));
+    ASSERT_TRUE(facts.has_value());
+    EXPECT_TRUE(facts->hasSub);
+    EXPECT_FLOAT_EQ(facts->crossoverHz, 150.0f);
+
+    const juce::TemporaryFile temp;
+    const auto withoutSub = temp.getFile();
+    speakerfix::copyLayout("default-4.1", withoutSub);
+    const auto file = withoutSub.getChildFile("main.parameters.json");
+    auto parameters = juce::JSON::parse(file);
+    parameters.getDynamicObject()->setProperty("swMode", 0);
+    parameters.getDynamicObject()->setProperty("lowPassFrequency", 80.0);
+    ASSERT_TRUE(file.replaceWithText(juce::JSON::toString(parameters)));
+    const auto none = SpeakerDecoder::readFacts(withoutSub);
+    ASSERT_TRUE(none.has_value());
+    EXPECT_FALSE(none->hasSub);
+    EXPECT_FLOAT_EQ(none->crossoverHz, 80.0f);
+    withoutSub.deleteRecursively();
+
+    EXPECT_FALSE(SpeakerDecoder::readFacts(withoutSub).has_value()) << "gone: nothing to read";
+    const auto booth = SpeakerDecoder::readBoothFacts(speakerfix::layoutFixture("booth-6.1"));
+    ASSERT_TRUE(booth.has_value());
+    EXPECT_TRUE(booth->hasSub);
 }

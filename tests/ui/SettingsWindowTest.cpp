@@ -9,7 +9,10 @@
 #include "ui/SettingsWindow.h"
 #include "ui/TransportBar.h"
 #include "ui/SpatialPreview.h"
-#include "ui/SpeakerOutput.h"
+#include "ui/DeckEngine.h"
+#include "ui/EditorSession.h"
+#include "ui/HeadphoneEq.h"
+#include "ui/ZoneOutputs.h"
 #include "MessagePump.h"
 #include "SpeakerFixtures.h"
 #include "TinyA3mkv.h"
@@ -344,7 +347,7 @@ TEST(SettingsWindow, TheFieldsKeepTheHeightOfTheButtonsAtAnyWindowSize)
         int fields = 0;
         // The settings' categories: the fields of each, shown one category at a time.
         for (const auto category : {SettingsPanel::Category::library, SettingsPanel::Category::output,
-                                    SettingsPanel::Category::separation, SettingsPanel::Category::playback})
+                                    SettingsPanel::Category::separation})
         {
             panel.showCategory(category);
             int buttonHeight = 0;
@@ -362,8 +365,8 @@ TEST(SettingsWindow, TheFieldsKeepTheHeightOfTheButtonsAtAnyWindowSize)
                         << size.x << "x" << size.y;
                 }
         }
-        // provider, address, server token, model set, cost mode, price; Modal token id and secret; speaker
-        // layout; booth layout and booth channels; block
+        // provider, address, server token, model set, cost mode, price; Modal token id and secret; block,
+        // decoder weight, speaker layouts, headphone curve (MAIN's and BOOTH's boxes are their chapters')
         EXPECT_EQ(fields, 12);
     }
 }
@@ -687,327 +690,7 @@ TEST(SettingsWindow, TheWindowScrollsTheWholeContentAtAnySize)
     }
 }
 
-// ---- OUTPUT (Plan 15.4b) ------------------------------------------------------------------------
-
-namespace
-{
-struct FakeCard
-{
-    int channels = 8;
-    std::vector<int> opened;
-
-    OutputDevice hooks()
-    {
-        return {[this] { return channels; },
-                [this](int count) {
-                    opened.push_back(count);
-                    return juce::String();
-                }};
-    }
-};
-} // namespace
-
-TEST(SettingsWindow, WithoutLayoutsTheOutputSaysSoAndOnlyThePhonesAreThere)
-{
-    Home h;
-    MainWindow window({}, h.index, h.place());
-    FakeCard card;
-    window.attachOutputDevice(card.hooks());
-    window.openSettings();
-    auto& panel = *window.settingsPanel();
-    EXPECT_EQ(panel.shownOutput(), OutputKind::phones);
-    EXPECT_FALSE(panel.speakersSelectable());
-    EXPECT_TRUE(panel.layoutChoices().isEmpty());
-    EXPECT_TRUE(panel.outputStatus().contains("No speaker layouts on this machine")) << panel.outputStatus();
-    EXPECT_TRUE(panel.outputStatus().contains("/usr/share/a3-engine/spatial") || panel.outputStatus().contains("A3 Core"))
-        << panel.outputStatus();
-
-    panel.chooseOutput(OutputKind::speakers);
-    EXPECT_EQ(panel.shownOutput(), OutputKind::phones) << "nothing to choose";
-    EXPECT_FALSE(window.output().speakersOn());
-    EXPECT_EQ(h.saved().output, OutputSettings{}) << "nothing saved";
-    EXPECT_EQ(window.transport().outputText(), "PHONES");
-}
-
-TEST(SettingsWindow, ChoosingSpeakersPlaysThemSavesItAndTheTransportShowsIt)
-{
-    Home h;
-    h.installLayouts();
-    MainWindow window({}, h.index, h.place());
-    FakeCard card;
-    window.attachOutputDevice(card.hooks());
-    window.openSettings();
-    auto& panel = *window.settingsPanel();
-    EXPECT_TRUE(panel.speakersSelectable());
-    EXPECT_EQ(panel.layoutChoices(),
-              juce::StringArray({"Default 4.1 (5 outputs, A3 Core)", "Booth 6.1 (7 outputs, A3 Tunes)"}));
-    EXPECT_EQ(window.transport().outputText(), "PHONES");
-
-    panel.chooseOutput(OutputKind::speakers);
-    EXPECT_EQ(panel.shownOutput(), OutputKind::speakers);
-    EXPECT_TRUE(window.output().speakersOn());
-    EXPECT_EQ(card.opened, std::vector<int>{5});
-    EXPECT_EQ(window.transport().outputText(), "SPEAKERS");
-    EXPECT_TRUE(panel.outputStatus().contains("Default 4.1, 5 outputs on channels 1-5")) << panel.outputStatus();
-    EXPECT_EQ(h.saved().output, (OutputSettings{OutputKind::speakers, h.layouts.coreInstalled}));
-
-    panel.chooseLayout(1);
-    EXPECT_EQ(window.output().playingLayout().name, "Booth 6.1");
-    EXPECT_EQ(h.saved().output.layout, h.layouts.tunes.getChildFile("booth"));
-
-    panel.chooseOutput(OutputKind::phones);
-    EXPECT_FALSE(window.output().speakersOn());
-    EXPECT_EQ(window.transport().outputText(), "PHONES");
-    EXPECT_EQ(h.saved().output, (OutputSettings{OutputKind::phones, h.layouts.tunes.getChildFile("booth")}))
-        << "the layout is kept for the next time speakers are chosen";
-}
-
-TEST(SettingsWindow, TheBoothKeyOpensTheNextPairAndIsSaved)
-{
-    Home h;
-    MainWindow window({}, h.index, h.place());
-    FakeCard card;
-    window.attachOutputDevice(card.hooks());
-    window.openSettings();
-    auto& panel = *window.settingsPanel();
-    EXPECT_FALSE(panel.boothShown());
-    panel.chooseBooth(true);
-    EXPECT_TRUE(panel.boothShown());
-    EXPECT_TRUE(window.output().boothOn());
-    EXPECT_EQ(card.opened.back(), 4);
-    EXPECT_TRUE(h.saved().output.booth);
-    EXPECT_TRUE(panel.outputStatus().contains("Booth on channels 3-4")) << panel.outputStatus();
-
-    card.channels = 2;
-    panel.chooseBooth(false);
-    EXPECT_FALSE(window.output().boothOn());
-    EXPECT_FALSE(h.saved().output.booth);
-    panel.chooseBooth(true);
-    EXPECT_FALSE(panel.boothShown()) << "a card with two channels has no Booth";
-    EXPECT_FALSE(h.saved().output.booth) << "nothing saved that does not play";
-    EXPECT_TRUE(panel.outputStatus().contains("Booth not used")) << panel.outputStatus();
-}
-
-TEST(SettingsWindow, ACardWithTooFewChannelsIsSaidAndNothingChanges)
-{
-    Home h;
-    h.installLayouts();
-    MainWindow window({}, h.index, h.place());
-    FakeCard card;
-    card.channels = 2;
-    window.attachOutputDevice(card.hooks());
-    window.openSettings();
-    auto& panel = *window.settingsPanel();
-    panel.chooseOutput(OutputKind::speakers);
-    EXPECT_EQ(panel.shownOutput(), OutputKind::phones);
-    EXPECT_FALSE(window.output().speakersOn());
-    EXPECT_TRUE(panel.outputStatus().contains("the audio device has 2 output channels, the layout Default 4.1 needs 5"))
-        << panel.outputStatus();
-    EXPECT_TRUE(card.opened.empty());
-    EXPECT_EQ(h.saved().output, OutputSettings{}) << "a choice that does not play is not saved";
-    EXPECT_EQ(window.transport().outputText(), "PHONES");
-}
-
-// The saved choice is played once the application's device is open; when it cannot be, the phones
-// play, the status line says why, and the file keeps the choice for a machine where it works.
-TEST(SettingsWindow, TheSavedOutputIsPlayedWhenTheDeviceOpens)
-{
-    Home h;
-    h.installLayouts();
-    Settings saved;
-    saved.output = {OutputKind::speakers, h.layouts.tunes.getChildFile("booth")};
-    juce::String problem;
-    ASSERT_TRUE(saveSettings(h.settingsFile, saved, problem)) << problem;
-    {
-        MainWindow window({}, h.index, h.place());
-        EXPECT_FALSE(window.output().speakersOn()) << "no device yet";
-        FakeCard card;
-        window.attachOutputDevice(card.hooks());
-        EXPECT_TRUE(window.output().speakersOn());
-        EXPECT_EQ(window.output().playingLayout().name, "Booth 6.1");
-        EXPECT_EQ(window.transport().outputText(), "SPEAKERS");
-    }
-    {
-        MainWindow window({}, h.index, h.place());
-        FakeCard card;
-        card.channels = 4;
-        window.attachOutputDevice(card.hooks());
-        EXPECT_FALSE(window.output().speakersOn());
-        EXPECT_TRUE(window.status().contains("the audio device has 4 output channels")) << window.status();
-        EXPECT_EQ(h.saved().output, saved.output) << "kept as chosen";
-    }
-}
-
-// ---- the speakers' ports (Plan 15.4c) ------------------------------------------------------------
-
-namespace
-{
-const juce::StringArray fourOnePorts{"main_sub", "main_top_1", "main_top_2", "main_top_3", "main_top_4"};
-const juce::String notLinked = "(not linked)";
-
-juce::StringArray withNotLinked(juce::StringArray ports)
-{
-    ports.insert(0, notLinked);
-    return ports;
-}
-} // namespace
-
-// One row per output, named as the Core names its ports, each with the graph's playback ports to
-// choose from; by default output n on playback port n. A choice links at once and is saved.
-TEST(SettingsWindow, EachSpeakerOutputHasItsPortToChoose)
-{
-    Home h;
-    h.installLayouts();
-    MainWindow window({}, h.index, h.place());
-    FakeCard card;
-    speakerfix::FakePorts ports;
-    window.attachOutputDevice(card.hooks(), ports.hooks());
-    window.openSettings();
-    auto& panel = *window.settingsPanel();
-    EXPECT_TRUE(panel.portRows().isEmpty()) << "no rows on the phones";
-
-    panel.chooseOutput(OutputKind::speakers);
-    ASSERT_TRUE(window.output().ownPorts());
-    EXPECT_TRUE(card.opened.empty()) << "the device was not asked";
-    EXPECT_EQ(panel.portRows(), fourOnePorts);
-    EXPECT_TRUE(panel.portsSelectable());
-    for (int row = 0; row < 5; ++row)
-    {
-        EXPECT_EQ(panel.portChoices(row), withNotLinked(speakerfix::playbackPorts(1, 8))) << row;
-        EXPECT_EQ(panel.chosenPort(row), "system:playback_" + juce::String(row + 1)) << row;
-    }
-    EXPECT_TRUE(panel.outputStatus().contains("5 outputs on JACK ports main_sub to main_top_4, 5 linked"))
-        << panel.outputStatus();
-    EXPECT_TRUE(h.saved().output.ports.isEmpty()) << "the default is not written down: it follows the card";
-
-    panel.choosePort(2, "system:playback_7");
-    const juce::StringArray chosen{"system:playback_1", "system:playback_2", "system:playback_7", "system:playback_4",
-                                   "system:playback_5"};
-    EXPECT_EQ(ports.links.back(), chosen);
-    EXPECT_EQ(h.saved().output.ports, chosen);
-    EXPECT_EQ(panel.chosenPort(2), "system:playback_7");
-    EXPECT_EQ(ports.opened.size(), 1u) << "a port choice links, it does not reopen";
-
-    panel.choosePort(0, {});
-    EXPECT_EQ(panel.chosenPort(0), "");
-    EXPECT_EQ(h.saved().output.ports[0], "");
-    EXPECT_TRUE(panel.outputStatus().contains("4 linked")) << panel.outputStatus();
-    EXPECT_TRUE(panel.note().contains("main_sub")) << panel.note();
-}
-
-// Another layout has other outputs: its ports start from the default again.
-TEST(SettingsWindow, AnotherLayoutStartsFromTheDefaultRouting)
-{
-    Home h;
-    h.installLayouts();
-    MainWindow window({}, h.index, h.place());
-    FakeCard card;
-    speakerfix::FakePorts ports;
-    window.attachOutputDevice(card.hooks(), ports.hooks());
-    window.openSettings();
-    auto& panel = *window.settingsPanel();
-    panel.chooseOutput(OutputKind::speakers);
-    panel.choosePort(1, "system:playback_8");
-    ASSERT_FALSE(h.saved().output.ports.isEmpty());
-
-    panel.chooseLayout(1);
-    EXPECT_EQ(window.output().playingLayout().name, "Booth 6.1");
-    EXPECT_TRUE(h.saved().output.ports.isEmpty());
-    EXPECT_EQ(ports.links.back(), speakerfix::playbackPorts(1, 7));
-    EXPECT_EQ(panel.portRows().size(), 7);
-}
-
-// A saved port that is not in the graph now (a card not plugged in) stays chosen, shown as missing,
-// and is linked when it appears.
-TEST(SettingsWindow, ASavedPortThatIsNotThereStaysChosen)
-{
-    Home h;
-    h.installLayouts();
-    Settings saved;
-    saved.output = {OutputKind::speakers, h.layouts.coreInstalled,
-                    {"Scarlett:playback_1", "system:playback_2", "system:playback_3", "system:playback_4", ""}};
-    juce::String problem;
-    ASSERT_TRUE(saveSettings(h.settingsFile, saved, problem)) << problem;
-    MainWindow window({}, h.index, h.place());
-    FakeCard card;
-    speakerfix::FakePorts ports;
-    window.attachOutputDevice(card.hooks(), ports.hooks());
-    ASSERT_TRUE(window.output().ownPorts()) << window.output().problem();
-    EXPECT_EQ(ports.links.back(), saved.output.ports);
-    window.openSettings();
-    auto& panel = *window.settingsPanel();
-    EXPECT_EQ(panel.chosenPort(0), "Scarlett:playback_1");
-    EXPECT_TRUE(panel.portChoices(0).contains("Scarlett:playback_1 (not there now)")) << panel.portChoices(0).joinIntoString("|");
-    EXPECT_EQ(panel.chosenPort(4), "");
-}
-
-// No JACK ports of their own: the speakers play on the device's first channels, the rows are not
-// there and the status line says why.
-TEST(SettingsWindow, WithoutOwnPortsThereIsNothingToRoute)
-{
-    Home h;
-    h.installLayouts();
-    MainWindow window({}, h.index, h.place());
-    FakeCard card;
-    speakerfix::FakePorts ports;
-    ports.refusal = "No JACK server reachable";
-    window.attachOutputDevice(card.hooks(), ports.hooks());
-    window.openSettings();
-    auto& panel = *window.settingsPanel();
-    panel.chooseOutput(OutputKind::speakers);
-    EXPECT_TRUE(window.output().speakersOn());
-    EXPECT_FALSE(window.output().ownPorts());
-    EXPECT_TRUE(panel.portRows().isEmpty());
-    EXPECT_FALSE(panel.portsSelectable());
-    EXPECT_TRUE(panel.outputStatus().contains("channels 1-5 of the audio device (no JACK ports of their own: No JACK "
-                                              "server reachable)"))
-        << panel.outputStatus();
-}
-
-// The port rows are rows like the others: their boxes as tall as a button, within the content's
-// width, all of them reachable by scrolling, at the window sizes the other layout tests use.
-TEST(SettingsWindow, ThePortRowsKeepTheRowsAtAnyWindowSize)
-{
-    Home h;
-    h.installLayouts();
-    MainWindow window({}, h.index, h.place());
-    FakeCard card;
-    speakerfix::FakePorts ports;
-    window.attachOutputDevice(card.hooks(), ports.hooks());
-    window.openSettings();
-    auto& panel = *window.settingsPanel();
-    const auto openingWidth = panel.getWidth();
-    panel.showCategory(SettingsPanel::Category::output);
-    panel.chooseOutput(OutputKind::speakers);
-    panel.chooseLayout(1); // seven rows
-    ASSERT_EQ(panel.portRows().size(), 7);
-    auto* scroller = panel.findParentComponentOfClass<juce::Viewport>();
-    ASSERT_NE(scroller, nullptr);
-    for (const auto size : {juce::Point<int>(648, 594), juce::Point<int>(1280, 800), juce::Point<int>(1920, 1080),
-                            juce::Point<int>(480, 700)})
-    {
-        scroller->setSize(size.x, size.y);
-        EXPECT_GE(panel.getHeight(), panel.naturalHeight()) << size.x << "x" << size.y;
-        int buttonHeight = 0;
-        for (auto* child : panel.getChildren())
-            if (dynamic_cast<juce::TextButton*>(child) != nullptr && child->isVisible())
-                buttonHeight = buttonHeight == 0 ? child->getHeight() : std::min(buttonHeight, child->getHeight());
-        const auto boxes = panel.portBoxes();
-        ASSERT_EQ(boxes.size(), 7u);
-        for (auto* box : boxes)
-        {
-            EXPECT_TRUE(box->isVisible());
-            EXPECT_GE(box->getHeight(), buttonHeight - 2) << size.x << "x" << size.y;
-            EXPECT_LE(box->getHeight(), buttonHeight + 2) << "a row, not more: " << size.x << "x" << size.y;
-            EXPECT_LE(box->getRight(), openingWidth) << size.x << "x" << size.y;
-            EXPECT_LE(box->getBottom(), panel.getHeight()) << size.x << "x" << size.y;
-            EXPECT_GT(box->getWidth(), openingWidth / 3) << "room for a port's name: " << size.x << "x" << size.y;
-        }
-        EXPECT_LE(panel.getWidth(), size.x) << "no sideways scrolling";
-    }
-}
-
-// ---- Layout editor (Plan 15.4d) ------------------------------------------------------------------
+// ---- OUTPUT (plan 2026-12-09): five chapters, three JACK clients -------------------------------
 
 namespace
 {
@@ -1030,16 +713,198 @@ int choiceIndex(SettingsPanel& panel, const juce::String& text)
 {
     return panel.layoutChoices().indexOf(text);
 }
+
+int zoneChoice(ZoneChapter& chapter, const juce::String& text)
+{
+    return chapter.layoutChoices().indexOf(text);
+}
 } // namespace
 
-// New layout... opens IEM's editor in a window; what it saves is listed at once and plays when chosen.
+// Without layouts MAIN and BOOTH are silent and say so; the phones play on their own client.
+TEST(SettingsWindow, WithoutLayoutsOnlyThePhonesPlayAndTheOutputSaysWhy)
+{
+    Home h;
+    MainWindow window({}, h.index, h.place());
+    speakerfix::FakeZonePorts ports;
+    window.attachOutputs(ports.hooks());
+    window.openSettings();
+    auto& panel = *window.settingsPanel();
+    EXPECT_TRUE(panel.layoutChoices().isEmpty());
+    EXPECT_TRUE(panel.outputStatus().contains("No speaker layouts on this machine")) << panel.outputStatus();
+    EXPECT_EQ(ports.open.count(OutputZone::main), 0u);
+    EXPECT_EQ(ports.open[OutputZone::phones], juce::StringArray({"phones_L", "phones_R"}));
+    EXPECT_EQ(panel.zoneChapter(OutputZone::main).layoutChoices(), juce::StringArray{"Default (none)"});
+    EXPECT_FALSE(panel.zoneChapter(OutputZone::main).subSelectable());
+    EXPECT_FALSE(window.outputLevels().pot(Mixer::Output::main).isEnabled());
+    EXPECT_FALSE(window.outputLevels().pot(Mixer::Output::booth).isEnabled());
+    EXPECT_TRUE(window.outputLevels().pot(Mixer::Output::phones).isEnabled());
+}
+
+// MAIN and BOOTH play the default at once (the shipped layout, the Booth MAIN's), each on its own client;
+// a layout chosen for one zone plays there at once, is saved, and leaves the other alone.
+TEST(SettingsWindow, EachZoneChoosesItsLayoutPlaysItAndSavesIt)
+{
+    Home h;
+    h.installLayouts();
+    MainWindow window({}, h.index, h.place());
+    speakerfix::FakeZonePorts ports;
+    window.attachOutputs(ports.hooks());
+    window.openSettings();
+    auto& panel = *window.settingsPanel();
+    auto& main = panel.zoneChapter(OutputZone::main);
+    auto& booth = panel.zoneChapter(OutputZone::booth);
+    EXPECT_EQ(main.layoutChoices(), juce::StringArray({"Default (Default 4.1)", "Default 4.1 (5 outputs, A3 Core)",
+                                                       "Booth 6.1 (7 outputs, A3 Tunes)"}));
+    EXPECT_EQ(main.shownLayout(), 0);
+    EXPECT_EQ(ports.open[OutputZone::main].size(), 5);
+    EXPECT_EQ(ports.open[OutputZone::booth][0], "booth_sub");
+    EXPECT_EQ(window.transport().outputText(), "JACK");
+    EXPECT_TRUE(window.outputLevels().pot(Mixer::Output::booth).isEnabled());
+
+    booth.chooseLayout(zoneChoice(booth, "Booth 6.1 (7 outputs, A3 Tunes)"));
+    EXPECT_EQ(ports.open[OutputZone::booth].size(), 7);
+    EXPECT_EQ(ports.open[OutputZone::main].size(), 5) << "MAIN is not touched";
+    EXPECT_EQ(h.saved().output.booth.layout, h.layouts.tunes.getChildFile("booth"));
+    EXPECT_EQ(h.saved().output.main.layout, juce::File()) << "MAIN keeps the default";
+    EXPECT_EQ(booth.shownLayout(), 2);
+    EXPECT_TRUE(panel.note().startsWith("BOOTH layout")) << panel.note();
+
+    booth.chooseLayout(0);
+    EXPECT_EQ(h.saved().output.booth.layout, juce::File());
+    EXPECT_EQ(ports.open[OutputZone::booth].size(), 5) << "back on MAIN's layout";
+}
+
+// Subwoofer off: the zone's client has no sub port and the choice is saved; Crossover is greyed while no sub
+// plays, and a crossover of its own is saved in Hz; the weight is one for both zones.
+TEST(SettingsWindow, SubCrossoverAndWeightAreAppliedAndSaved)
+{
+    Home h;
+    h.installLayouts();
+    MainWindow window({}, h.index, h.place());
+    speakerfix::FakeZonePorts ports;
+    window.attachOutputs(ports.hooks());
+    window.openSettings();
+    auto& panel = *window.settingsPanel();
+    auto& main = panel.zoneChapter(OutputZone::main);
+    EXPECT_TRUE(main.subShown());
+    EXPECT_FLOAT_EQ(main.crossoverShown(), 150.0f) << "the layout's own";
+    EXPECT_TRUE(main.crossoverIsTheLayouts());
+
+    main.chooseSub(false);
+    EXPECT_FALSE(h.saved().output.main.sub);
+    EXPECT_EQ(ports.open[OutputZone::main][0], "main_top_1") << "no sub port";
+    EXPECT_FALSE(main.subShown());
+    EXPECT_FALSE(main.crossoverSelectable());
+    EXPECT_EQ(ports.open[OutputZone::booth][0], "booth_sub") << "BOOTH keeps its sub";
+    main.chooseSub(true);
+    EXPECT_EQ(ports.open[OutputZone::main][0], "main_sub");
+
+    main.chooseCrossover(90.0f);
+    EXPECT_FLOAT_EQ(h.saved().output.main.crossoverHz, 90.0f);
+    EXPECT_FLOAT_EQ(main.crossoverShown(), 90.0f);
+    EXPECT_FALSE(main.crossoverIsTheLayouts());
+    main.chooseCrossover(150.0f);
+    EXPECT_FLOAT_EQ(h.saved().output.main.crossoverHz, 0.0f) << "the layout's own again: it follows the layout";
+
+    EXPECT_EQ(panel.weightChoices(), juce::StringArray({"basic", "max-rE", "in-phase"}));
+    EXPECT_EQ(panel.shownWeight(), DecoderWeight::inPhase);
+    EXPECT_TRUE(panel.weightText().startsWith("in-phase:")) << panel.weightText();
+    panel.chooseWeight(DecoderWeight::maxRe);
+    EXPECT_EQ(h.saved().output.weight, DecoderWeight::maxRe);
+    EXPECT_EQ(panel.shownWeight(), DecoderWeight::maxRe);
+    EXPECT_TRUE(panel.weightText().startsWith("max-rE:")) << panel.weightText();
+}
+
+// PHONES: None and IEM's 23 curves; a curve is saved by IEM's name and reaches the engine.
+TEST(SettingsWindow, ThePhonesCurveIsChosenSavedAndPlayed)
+{
+    Home h;
+    MainWindow window({}, h.index, h.place());
+    speakerfix::FakeZonePorts ports;
+    window.attachOutputs(ports.hooks());
+    window.openSettings();
+    auto& panel = *window.settingsPanel();
+    const auto choices = panel.phonesEqChoices();
+    ASSERT_EQ(choices.size(), 24);
+    EXPECT_EQ(choices[0], "None");
+    EXPECT_EQ(panel.shownPhonesEq(), juce::String());
+    const auto& model = headphoneeq::models()[3];
+    panel.choosePhonesEq(model.iemName);
+    EXPECT_EQ(h.saved().output.phonesEq, model.iemName);
+    EXPECT_EQ(panel.shownPhonesEq(), model.iemName);
+    EXPECT_EQ(window.session().decks().phonesCurve(), model.iemName);
+    panel.choosePhonesEq("no-such-headphone");
+    EXPECT_EQ(h.saved().output.phonesEq, model.iemName) << "an unknown curve is refused";
+    panel.choosePhonesEq({});
+    EXPECT_EQ(h.saved().output.phonesEq, juce::String());
+    EXPECT_EQ(window.session().decks().phonesCurve(), juce::String());
+}
+
+// At start (moved from PLAYBACK): 3D on and FULL | DECK are defaults, saved, shown on OUTPUT.
+TEST(SettingsWindow, TheStartDefaultsAreOnTheOutputPage)
+{
+    Home h;
+    MainWindow window({}, h.index, h.place());
+    window.openSettings();
+    auto& panel = *window.settingsPanel();
+    panel.showCategory(SettingsPanel::Category::output);
+    EXPECT_TRUE(panel.previewOnShown());
+    panel.setPreviewOnAtStart(false);
+    panel.choosePreviewMode(PreviewMode::deck);
+    EXPECT_FALSE(panel.previewOnShown());
+    EXPECT_EQ(panel.shownPreviewMode(), PreviewMode::deck);
+    EXPECT_FALSE(h.saved().previewOn);
+    EXPECT_EQ(h.saved().previewMode, PreviewMode::deck);
+}
+
+// No JACK server: every zone says it has no client; the choice is saved for the next start.
+TEST(SettingsWindow, WithoutJackTheZonesSayItAndTheChoiceIsKept)
+{
+    Home h;
+    h.installLayouts();
+    MainWindow window({}, h.index, h.place());
+    speakerfix::FakeZonePorts ports;
+    ports.refusal = "no JACK server";
+    window.attachOutputs(ports.hooks());
+    window.openSettings();
+    auto& panel = *window.settingsPanel();
+    EXPECT_TRUE(panel.outputStatus().contains("MAIN has no JACK client: no JACK server")) << panel.outputStatus();
+    EXPECT_EQ(window.transport().outputText(), "NO JACK");
+    panel.zoneChapter(OutputZone::main).chooseSub(false);
+    EXPECT_FALSE(h.saved().output.main.sub) << "saved for a machine where it plays";
+}
+
+// The saved output plays once the clients are there (the next start).
+TEST(SettingsWindow, TheSavedOutputIsPlayedWhenTheClientsOpen)
+{
+    Home h;
+    h.installLayouts();
+    {
+        SettingsStore store(h.settingsFile);
+        ASSERT_TRUE(store.update([&](Settings& s) {
+            s.output.main.layout = h.layouts.tunes.getChildFile("booth");
+            s.output.booth.sub = false;
+            s.output.phonesEq = headphoneeq::models()[0].iemName;
+        }));
+    }
+    MainWindow window({}, h.index, h.place());
+    speakerfix::FakeZonePorts ports;
+    window.attachOutputs(ports.hooks());
+    EXPECT_EQ(ports.open[OutputZone::main].size(), 7);
+    EXPECT_EQ(ports.open[OutputZone::booth][0], "booth_top_1");
+    EXPECT_EQ(window.session().decks().phonesCurve(), headphoneeq::models()[0].iemName);
+    window.openSettings();
+    EXPECT_EQ(window.settingsPanel()->zoneChapter(OutputZone::main).shownLayout(), 2);
+}
+
+// New... opens IEM's editor in a window; what it saves is listed at once and can be chosen for a zone.
 TEST(SettingsWindow, ANewLayoutIsSavedListedAndCanBeChosen)
 {
     Home h;
     h.installLayouts();
     MainWindow window({}, h.index, h.place());
-    FakeCard card;
-    window.attachOutputDevice(card.hooks());
+    speakerfix::FakeZonePorts ports;
+    window.attachOutputs(ports.hooks());
     window.openSettings();
     auto& panel = *window.settingsPanel();
     ASSERT_EQ(panel.layoutEditor(), nullptr);
@@ -1053,13 +918,14 @@ TEST(SettingsWindow, ANewLayoutIsSavedListedAndCanBeChosen)
     editor.enterName("Club");
     ASSERT_TRUE(editor.pressSave()) << editor.message();
     EXPECT_EQ(panel.note(), "Layout saved: Club");
-    const auto index = choiceIndex(panel, "Club (5 outputs, A3 Tunes)");
-    ASSERT_GE(index, 0) << panel.layoutChoices().joinIntoString(" | ");
+    ASSERT_GE(choiceIndex(panel, "Club (5 outputs, A3 Tunes)"), 0) << panel.layoutChoices().joinIntoString(" | ");
 
-    panel.chooseOutput(OutputKind::speakers);
-    panel.chooseLayout(index);
-    EXPECT_EQ(window.output().playingLayout().name, "Club");
-    EXPECT_EQ(h.saved().output.layout, h.layouts.tunes.getChildFile("Club"));
+    auto& main = panel.zoneChapter(OutputZone::main);
+    const auto index = zoneChoice(main, "Club (5 outputs, A3 Tunes)");
+    ASSERT_GE(index, 0) << main.layoutChoices().joinIntoString(" | ");
+    main.chooseLayout(index);
+    EXPECT_EQ(window.output().playing(OutputZone::main).name, "Club");
+    EXPECT_EQ(h.saved().output.main.layout, h.layouts.tunes.getChildFile("Club"));
 
     panel.pressNewLayout();
     EXPECT_EQ(&panel.layoutEditor()->editor(), &editor) << "one editor at a time: the open one comes to the front";
@@ -1067,14 +933,16 @@ TEST(SettingsWindow, ANewLayoutIsSavedListedAndCanBeChosen)
     ASSERT_TRUE(uitest::pumpUntil([&] { return panel.layoutEditor() == nullptr; }));
 }
 
-// Edit layout... on A3 Core's layout starts from it and saves a copy among Tunes' own; Core's folders
-// are never written.
+// Edit... on A3 Core's layout starts from it and saves a copy among Tunes' own; Core's folders are never
+// written.
 TEST(SettingsWindow, EditingACoreLayoutSavesACopyAndNeverWritesTheCores)
 {
     Home h;
     h.installLayouts();
     const auto coreBefore = speakerfix::filesIn(h.layouts.coreInstalled);
     MainWindow window({}, h.index, h.place());
+    speakerfix::FakeZonePorts ports;
+    window.attachOutputs(ports.hooks());
     window.openSettings();
     auto& panel = *window.settingsPanel();
     panel.chooseLayout(0);
@@ -1092,16 +960,15 @@ TEST(SettingsWindow, EditingACoreLayoutSavesACopyAndNeverWritesTheCores)
     EXPECT_GE(choiceIndex(panel, "Default copy (5 outputs, A3 Tunes)"), 0) << panel.layoutChoices().joinIntoString(" | ");
 }
 
-// Delete layout... always asks, naming the folder; only Tunes' own, never A3 Core's, never the one
-// playing.
+// Delete... always asks, naming the folder; only Tunes' own, never A3 Core's, never one a zone plays.
 TEST(SettingsWindow, DeletingAsksNamesTheFolderAndTakesOnlyTunesOwn)
 {
     Home h;
     h.installLayouts();
     const auto booth = h.layouts.tunes.getChildFile("booth");
     MainWindow window({}, h.index, h.place());
-    FakeCard card;
-    window.attachOutputDevice(card.hooks());
+    speakerfix::FakeZonePorts ports;
+    window.attachOutputs(ports.hooks());
     window.openSettings();
     auto& panel = *window.settingsPanel();
     Asked asked;
@@ -1113,14 +980,16 @@ TEST(SettingsWindow, DeletingAsksNamesTheFolderAndTakesOnlyTunesOwn)
     EXPECT_TRUE(h.layouts.coreInstalled.getChildFile("main.decoder.json").existsAsFile());
     EXPECT_TRUE(panel.note().contains("never touched")) << panel.note();
 
-    panel.chooseOutput(OutputKind::speakers);
+    auto& boothChapter = panel.zoneChapter(OutputZone::booth);
+    boothChapter.chooseLayout(zoneChoice(boothChapter, "Booth 6.1 (7 outputs, A3 Tunes)"));
+    ASSERT_EQ(window.output().playing(OutputZone::booth).directory, booth);
     panel.chooseLayout(1);
-    ASSERT_EQ(window.output().playingLayout().directory, booth);
     panel.pressDeleteLayout();
-    EXPECT_TRUE(asked.questions.isEmpty()) << "the layout playing is not deleted";
+    EXPECT_TRUE(asked.questions.isEmpty()) << "a layout a zone plays is not deleted";
     EXPECT_TRUE(panel.note().contains("plays now")) << panel.note();
-    panel.chooseOutput(OutputKind::phones);
+    boothChapter.chooseLayout(0);
 
+    panel.chooseLayout(1);
     ASSERT_TRUE(panel.layoutDeletable());
     asked.answer = false;
     panel.pressDeleteLayout();
@@ -1134,32 +1003,31 @@ TEST(SettingsWindow, DeletingAsksNamesTheFolderAndTakesOnlyTunesOwn)
     EXPECT_EQ(asked.questions.size(), 2);
     EXPECT_FALSE(booth.exists());
     EXPECT_EQ(panel.layoutChoices(), juce::StringArray{"Default 4.1 (5 outputs, A3 Core)"});
-    EXPECT_EQ(h.saved().output.layout, juce::File()) << "the settings do not keep a deleted layout";
     EXPECT_TRUE(h.layouts.coreInstalled.getChildFile("main.decoder.json").existsAsFile());
 }
 
-// Saving over the layout that plays: the speakers play the new files at once.
+// Saving over a layout a zone plays: that zone plays the new files at once, on new ports.
 TEST(SettingsWindow, ReplacingTheLayoutThatPlaysPlaysTheNewOne)
 {
     Home h;
     h.installLayouts();
     MainWindow window({}, h.index, h.place());
-    FakeCard card;
-    window.attachOutputDevice(card.hooks());
+    speakerfix::FakeZonePorts ports;
+    window.attachOutputs(ports.hooks());
     window.openSettings();
     auto& panel = *window.settingsPanel();
-    panel.chooseOutput(OutputKind::speakers);
+    auto& main = panel.zoneChapter(OutputZone::main);
+    main.chooseLayout(zoneChoice(main, "Booth 6.1 (7 outputs, A3 Tunes)"));
+    ASSERT_EQ(ports.open[OutputZone::main].size(), 7);
     panel.chooseLayout(1);
-    ASSERT_EQ(window.output().playingLayout().outputs, 7);
     panel.pressEditLayout();
     ASSERT_NE(panel.layoutEditor(), nullptr);
     auto& editor = panel.layoutEditor()->editor();
     EXPECT_TRUE(editor.target().sourceIsOwn);
     editor.setLoudspeakers(speakerfix::loudspeakersOf("default-4.1"));
     ASSERT_TRUE(editor.pressSave()) << editor.message();
-    EXPECT_TRUE(window.output().speakersOn());
-    EXPECT_EQ(window.output().playingLayout().outputs, 5) << "the new files play";
-    EXPECT_EQ(card.opened.back(), 5);
+    EXPECT_EQ(window.output().playing(OutputZone::main).outputs, 5) << "the new files play";
+    EXPECT_EQ(ports.open[OutputZone::main].size(), 5);
     EXPECT_EQ(panel.layoutChoices()[1], "Booth 6.1 (5 outputs, A3 Tunes)") << "variant.json keeps the folder's name";
 }
 
@@ -1176,7 +1044,8 @@ TEST(SettingsWindow, TheLayoutKeysKeepTheRowsAtAnyWindowSize)
     ASSERT_NE(scroller, nullptr);
     std::vector<juce::TextButton*> keys;
     for (auto* child : panel.getChildren())
-        if (auto* button = dynamic_cast<juce::TextButton*>(child); button != nullptr && button->getButtonText().endsWith("layout..."))
+        if (auto* button = dynamic_cast<juce::TextButton*>(child);
+            button != nullptr && juce::StringArray({"New...", "Edit...", "Delete..."}).contains(button->getButtonText()))
             keys.push_back(button);
     ASSERT_EQ(keys.size(), 3u);
     for (const auto size : {juce::Point<int>(648, 594), juce::Point<int>(1280, 800), juce::Point<int>(1920, 1080),
@@ -1193,13 +1062,19 @@ TEST(SettingsWindow, TheLayoutKeysKeepTheRowsAtAnyWindowSize)
             EXPECT_GE(key->getHeight(), rowHeight - 2) << size.x << "x" << size.y;
             EXPECT_LE(key->getHeight(), rowHeight + 2 * rowHeight / 10 + 2) << "a row, not more: " << size.x << "x" << size.y;
             EXPECT_LE(key->getRight(), openingWidth) << size.x << "x" << size.y;
-            EXPECT_GT(key->getWidth(), openingWidth / 6) << "room for its word: " << size.x << "x" << size.y;
             const auto font = juce::LookAndFeel::getDefaultLookAndFeel().getTextButtonFont(*key, key->getHeight());
             EXPECT_LE(juce::GlyphArrangement::getStringWidthInt(font, key->getButtonText()), key->getWidth())
                 << key->getButtonText() << " fits at " << size.x << "x" << size.y;
         }
         EXPECT_EQ(keys[0]->getY(), keys[2]->getY()) << "one line";
         EXPECT_LE(panel.getWidth(), size.x) << "no sideways scrolling";
+        for (auto zone : {OutputZone::main, OutputZone::booth})
+        {
+            auto& chapter = panel.zoneChapter(zone);
+            EXPECT_TRUE(chapter.isVisible());
+            EXPECT_LE(chapter.getRight(), openingWidth) << size.x << "x" << size.y;
+            EXPECT_EQ(chapter.getHeight() % ZoneChapter::rows, 0) << "whole rows";
+        }
     }
 }
 
@@ -1217,194 +1092,52 @@ void writeOutputPicture(SettingsPanel& panel, const juce::File& out)
 }
 } // namespace
 
-// Not a check: with A3TUNES_TEST_PICTURES naming a folder, writes the OUTPUT section as a user meets
-// it: on phones with layouts to choose from, on speakers, on a machine without layouts, and after a
-// card with too few channels refused the choice.
+// Not a check: with A3TUNES_TEST_PICTURES naming a folder, the OUTPUT page as a user meets it, at 1366x768
+// and 1920x1080 (the window as tall as the screen allows, scrolled to the top): the defaults; BOOTH on a
+// layout of its own without sub, a crossover of its own and a curve; and a machine without JACK.
 TEST(SettingsWindow, OutputPicturesWhenAsked)
 {
     const auto folder = juce::File(juce::SystemStats::getEnvironmentVariable("A3TUNES_TEST_PICTURES", {}));
     if (folder == juce::File())
         GTEST_SKIP() << "A3TUNES_TEST_PICTURES is not set";
-    {
+    const auto shoot = [&folder](const char* word, const std::function<void(SettingsPanel&)>& set, juce::String refusal) {
         Home h;
         h.installLayouts();
         MainWindow window({}, h.index, h.place());
-        FakeCard card;
-        window.attachOutputDevice(card.hooks());
+        speakerfix::FakeZonePorts ports;
+        ports.refusal = refusal;
+        window.attachOutputs(ports.hooks());
         window.openSettings();
         auto& panel = *window.settingsPanel();
-        writeOutputPicture(panel, folder.getChildFile("output-phones.png"));
-        panel.chooseOutput(OutputKind::speakers);
-        writeOutputPicture(panel, folder.getChildFile("output-speakers.png"));
-        writePicture(window.transport(), folder.getChildFile("transport-speakers.png"));
-    }
-    {
-        Home h;
-        MainWindow window({}, h.index, h.place());
-        FakeCard card;
-        window.attachOutputDevice(card.hooks());
-        window.openSettings();
-        writeOutputPicture(*window.settingsPanel(), folder.getChildFile("output-no-layouts.png"));
-    }
-    {
-        // The whole window at the sizes the layout tests use, scrolled down to OUTPUT, on speakers.
-        Home h;
-        h.installLayouts();
-        MainWindow window({}, h.index, h.place());
-        FakeCard card;
-        window.attachOutputDevice(card.hooks());
-        window.openSettings();
-        auto& panel = *window.settingsPanel();
-        panel.chooseOutput(OutputKind::speakers);
+        set(panel);
+        writeOutputPicture(panel, folder.getChildFile(juce::String("output-") + word + "-full.png"));
         auto* scroller = panel.findParentComponentOfClass<juce::Viewport>();
         ASSERT_NE(scroller, nullptr);
-        for (const auto size : {juce::Point<int>(648, 594), juce::Point<int>(1280, 800), juce::Point<int>(1920, 1080),
-                                juce::Point<int>(480, 700)})
+        const auto openingWidth = scroller->getWidth();
+        for (const auto size : {juce::Point<int>{1366, 768}, juce::Point<int>{1920, 1080}})
         {
-            scroller->setSize(size.x, size.y);
-            scroller->setViewPosition(0, panel.getHeight());
-            writePicture(*scroller, folder.getChildFile("output-window-" + juce::String(size.x) + "x" + juce::String(size.y) + ".png"));
-        }
-    }
-    {
-        // The speakers on their own JACK ports: the rows, one with a port chosen by hand, one unlinked,
-        // and the window at the layout tests' sizes scrolled down to them.
-        Home h;
-        h.installLayouts();
-        MainWindow window({}, h.index, h.place());
-        FakeCard card;
-        speakerfix::FakePorts ports;
-        window.attachOutputDevice(card.hooks(), ports.hooks());
-        window.openSettings();
-        auto& panel = *window.settingsPanel();
-        panel.chooseOutput(OutputKind::speakers);
-        writeOutputPicture(panel, folder.getChildFile("output-ports-default.png"));
-        panel.choosePort(2, "system:playback_7");
-        panel.choosePort(4, {});
-        writeOutputPicture(panel, folder.getChildFile("output-ports-chosen.png"));
-        auto* scroller = panel.findParentComponentOfClass<juce::Viewport>();
-        ASSERT_NE(scroller, nullptr);
-        for (const auto size : {juce::Point<int>(648, 594), juce::Point<int>(1280, 800), juce::Point<int>(1920, 1080),
-                                juce::Point<int>(480, 700)})
-        {
-            scroller->setSize(size.x, size.y);
-            scroller->setViewPosition(0, panel.getHeight());
-            writePicture(*scroller, folder.getChildFile("output-ports-" + juce::String(size.x) + "x" + juce::String(size.y) + ".png"));
-        }
-    }
-    {
-        Home h;
-        h.installLayouts();
-        MainWindow window({}, h.index, h.place());
-        FakeCard card;
-        speakerfix::FakePorts ports;
-        ports.refusal = "No JACK server reachable";
-        window.attachOutputDevice(card.hooks(), ports.hooks());
-        window.openSettings();
-        window.settingsPanel()->chooseOutput(OutputKind::speakers);
-        writeOutputPicture(*window.settingsPanel(), folder.getChildFile("output-ports-none.png"));
-    }
-    {
-        Home h;
-        h.installLayouts();
-        MainWindow window({}, h.index, h.place());
-        FakeCard card;
-        card.channels = 2;
-        window.attachOutputDevice(card.hooks());
-        window.openSettings();
-        auto& panel = *window.settingsPanel();
-        panel.chooseOutput(OutputKind::speakers);
-        writeOutputPicture(panel, folder.getChildFile("output-too-few-channels.png"));
-    }
-    {
-        // The layout keys (15.4d), on phones with layouts of both kinds, at the layout tests' sizes.
-        Home h;
-        h.installLayouts();
-        MainWindow window({}, h.index, h.place());
-        FakeCard card;
-        window.attachOutputDevice(card.hooks());
-        window.openSettings();
-        auto& panel = *window.settingsPanel();
-        panel.chooseLayout(1);
-        writeOutputPicture(panel, folder.getChildFile("output-layout-keys.png"));
-        auto* scroller = panel.findParentComponentOfClass<juce::Viewport>();
-        ASSERT_NE(scroller, nullptr);
-        for (const auto size : {juce::Point<int>(648, 594), juce::Point<int>(1280, 800), juce::Point<int>(1920, 1080),
-                                juce::Point<int>(480, 700)})
-        {
-            scroller->setSize(size.x, size.y);
-            scroller->setViewPosition(0, panel.getHeight());
-            writePicture(*scroller, folder.getChildFile("output-layout-keys-" + juce::String(size.x) + "x" + juce::String(size.y) + ".png"));
-        }
-    }
-}
-
-// Not a check: with A3TUNES_TEST_PICTURES naming a folder, the Booth's choices in OUTPUT (beside the phones
-// with a booth layout, beside the speakers with the default, a refusal) and the header's BOOTH pot greyed
-// and live, each at 1366x768 and 1920x1080.
-TEST(SettingsWindow, BoothPicturesWhenAsked)
-{
-    const auto folder = juce::File(juce::SystemStats::getEnvironmentVariable("A3TUNES_TEST_PICTURES", {}));
-    if (folder == juce::File())
-        GTEST_SKIP() << "A3TUNES_TEST_PICTURES is not set";
-    const juce::Point<int> sizes[] = {{1366, 768}, {1920, 1080}};
-    const auto name = [](const juce::String& what, juce::Point<int> size) {
-        return what + "-" + juce::String(size.x) + "x" + juce::String(size.y) + ".png";
-    };
-    const auto settingsAt = [&](SettingsPanel& panel, const juce::String& what) {
-        writeOutputPicture(panel, folder.getChildFile(what + ".png"));
-        auto* scroller = panel.findParentComponentOfClass<juce::Viewport>();
-        ASSERT_NE(scroller, nullptr);
-        for (const auto size : sizes)
-        {
-            scroller->setSize(size.x, size.y);
-            scroller->setViewPosition(0, panel.getHeight());
-            writePicture(*scroller, folder.getChildFile(name("window-" + what, size)));
-        }
-    };
-    const auto headerAt = [&](MainWindow& window, const juce::String& what) {
-        for (const auto size : sizes)
-        {
-            window.setSize(size.x, size.y);
-            const auto& levels = window.outputLevels();
-            const auto row = juce::Rectangle<int>(0, 0, window.getWidth(), levels.getBottom());
-            auto image = window.createComponentSnapshot(row, true, 1.0f);
-            auto out = folder.getChildFile(name("header-" + what, size));
+            panel.showCategory(SettingsPanel::Category::output);
+            scroller->setSize(openingWidth, std::min(size.y - size.y / 10, panel.naturalHeight()));
+            scroller->setViewPosition(0, 0);
+            const auto image = scroller->createComponentSnapshot(scroller->getLocalBounds());
+            const auto out = folder.getChildFile(juce::String("output-") + word + "-" + juce::String(size.x) + "x"
+                                                 + juce::String(size.y) + ".png");
             out.deleteFile();
             juce::FileOutputStream stream(out);
             ASSERT_TRUE(stream.openedOk());
             EXPECT_TRUE(juce::PNGImageFormat().writeImageToStream(image, stream));
-            const auto zoom = window.createComponentSnapshot(levels.getBounds(), true, 3.0f);
-            auto zoomOut = folder.getChildFile(name("header-zoom-" + what, size));
-            zoomOut.deleteFile();
-            juce::FileOutputStream zoomStream(zoomOut);
-            ASSERT_TRUE(zoomStream.openedOk());
-            EXPECT_TRUE(juce::PNGImageFormat().writeImageToStream(zoom, zoomStream));
         }
     };
-    {
-        Home h;
-        h.installLayouts();
-        MainWindow window({}, h.index, h.place());
-        FakeCard card;
-        card.channels = 12;
-        window.attachOutputDevice(card.hooks());
-        headerAt(window, "booth-off");
-        window.openSettings();
-        auto& panel = *window.settingsPanel();
-        settingsAt(panel, "booth-off");
-        panel.chooseBoothLayout(1);
-        panel.chooseBooth(true);
-        settingsAt(panel, "booth-phones-layout");
-        headerAt(window, "booth-on");
-        panel.chooseOutput(OutputKind::speakers);
-        panel.chooseBoothLayout(0);
-        settingsAt(panel, "booth-speakers-default");
-        headerAt(window, "booth-speakers");
-        card.channels = 10; // 5 + 7 outputs do not fit
-        panel.chooseBoothLayout(2);
-        settingsAt(panel, "booth-speakers-refused");
-    }
+    shoot("defaults", [](SettingsPanel&) {}, {});
+    shoot("chosen", [](SettingsPanel& panel) {
+        auto& booth = panel.zoneChapter(OutputZone::booth);
+        booth.chooseLayout(2);
+        booth.chooseSub(false);
+        panel.zoneChapter(OutputZone::main).chooseCrossover(90.0f);
+        panel.chooseWeight(DecoderWeight::maxRe);
+        panel.choosePhonesEq(headphoneeq::models()[5].iemName);
+    }, {});
+    shoot("no-jack", [](SettingsPanel&) {}, "Cannot connect to server socket");
 }
 
 namespace
@@ -1531,128 +1264,6 @@ TEST(SettingsWindow, WithoutADeviceTheBlockSaysSo)
     EXPECT_EQ(h.saved().audioBlock, 128) << "nothing saved";
 }
 
-// The header's BOOTH pot follows the Booth: greyed until it plays on channels 3-4; PHONES greyed while
-// the speakers play.
-TEST(SettingsWindow, TheHeaderPotsFollowWhatPlays)
-{
-    Home h;
-    h.installLayouts();
-    MainWindow window({}, h.index, h.place());
-    FakeCard card;
-    window.attachOutputDevice(card.hooks());
-    auto& levels = window.outputLevels();
-    EXPECT_FALSE(levels.pot(Mixer::Output::booth).isEnabled());
-    EXPECT_TRUE(levels.pot(Mixer::Output::phones).isEnabled());
-    window.openSettings();
-    auto& panel = *window.settingsPanel();
-    panel.chooseBooth(true);
-    EXPECT_TRUE(levels.pot(Mixer::Output::booth).isEnabled());
-    EXPECT_TRUE(levels.mixPot().isEnabled()) << "MIX with PHONES";
-    panel.chooseOutput(OutputKind::speakers);
-    EXPECT_FALSE(levels.pot(Mixer::Output::booth).isEnabled());
-    EXPECT_FALSE(levels.pot(Mixer::Output::phones).isEnabled());
-    EXPECT_FALSE(levels.mixPot().isEnabled());
-    EXPECT_TRUE(levels.pot(Mixer::Output::main).isEnabled());
-    panel.chooseOutput(OutputKind::phones);
-    EXPECT_TRUE(levels.pot(Mixer::Output::phones).isEnabled());
-    EXPECT_TRUE(levels.mixPot().isEnabled());
-    EXPECT_TRUE(levels.pot(Mixer::Output::booth).isEnabled()) << "the Booth comes back with the phones";
-}
-
-// The Booth's own layout and its first channel: chosen in OUTPUT, played at once and saved when they play;
-// while the Booth is off a choice is only remembered.
-TEST(SettingsWindow, TheBoothsLayoutAndChannelAreChosenPlayedAndSaved)
-{
-    Home h;
-    h.installLayouts();
-    MainWindow window({}, h.index, h.place());
-    FakeCard card;
-    card.channels = 12;
-    window.attachOutputDevice(card.hooks());
-    window.openSettings();
-    auto& panel = *window.settingsPanel();
-    const auto layouts = panel.boothLayoutChoices();
-    ASSERT_EQ(layouts.size(), 3);
-    EXPECT_TRUE(layouts[0].startsWith("Default")) << layouts[0];
-    EXPECT_EQ(layouts[1], "Default 4.1 (5 outputs, A3 Core)");
-    EXPECT_EQ(layouts[2], "Booth 6.1 (7 outputs, A3 Tunes)");
-    const auto channels = panel.boothChannelChoices();
-    EXPECT_EQ(channels[0], "Right after Main's outputs");
-    EXPECT_EQ(channels[3], "From channel 3");
-    EXPECT_GE(channels.size(), 13) << "a first channel for each of the card's 12";
-
-    panel.chooseBoothLayout(1);
-    EXPECT_FALSE(window.output().boothOn()) << "the Booth is off: only remembered";
-    EXPECT_EQ(h.saved().output.boothLayout, h.layouts.coreInstalled);
-    EXPECT_EQ(panel.shownBoothLayout(), 1);
-
-    panel.chooseBooth(true);
-    EXPECT_TRUE(window.output().boothDecoded());
-    EXPECT_EQ(card.opened.back(), 7);
-    EXPECT_TRUE(panel.outputStatus().contains("Booth: Default 4.1, 5 outputs on channels 3-7")) << panel.outputStatus();
-
-    panel.chooseBoothChannel(5);
-    EXPECT_EQ(card.opened.back(), 9);
-    EXPECT_EQ(h.saved().output.boothChannel, 5);
-    EXPECT_EQ(panel.shownBoothChannel(), 5);
-
-    panel.chooseBoothLayout(0);
-    EXPECT_TRUE(window.output().boothOn());
-    EXPECT_FALSE(window.output().boothDecoded()) << "the default beside the phones: Main's sum as a pair";
-    EXPECT_TRUE(panel.outputStatus().contains("Booth on channels 5-6")) << panel.outputStatus();
-    EXPECT_EQ(h.saved().output.boothLayout, juce::File());
-}
-
-// Beside the speakers the Booth key is live; with no booth layout chosen the Booth plays the speaker
-// layout's own booth, as A3 Core. A choice the card cannot hold is said, not saved, and the Booth plays on.
-TEST(SettingsWindow, BesideTheSpeakersTheBoothHasItsOwnDecoder)
-{
-    Home h;
-    h.installLayouts();
-    MainWindow window({}, h.index, h.place());
-    FakeCard card;
-    card.channels = 10;
-    window.attachOutputDevice(card.hooks());
-    window.openSettings();
-    auto& panel = *window.settingsPanel();
-    panel.chooseOutput(OutputKind::speakers);
-    EXPECT_TRUE(panel.boothSelectable());
-    panel.chooseBooth(true);
-    EXPECT_TRUE(window.output().boothDecoded());
-    EXPECT_EQ(card.opened.back(), 10);
-    EXPECT_TRUE(panel.outputStatus().contains("Booth: Default 4.1, 5 outputs on channels 6-10")) << panel.outputStatus();
-    EXPECT_TRUE(h.saved().output.booth);
-    auto& levels = window.outputLevels();
-    EXPECT_TRUE(levels.pot(Mixer::Output::booth).isEnabled()) << "the Booth plays beside the speakers";
-    EXPECT_FALSE(levels.pot(Mixer::Output::phones).isEnabled());
-
-    panel.chooseBoothLayout(2); // the 6.1: 5 + 7 outputs, the card has 10
-    EXPECT_TRUE(panel.outputStatus().contains("Booth not used")) << panel.outputStatus();
-    EXPECT_EQ(h.saved().output.boothLayout, juce::File()) << "not saved";
-    EXPECT_EQ(panel.shownBoothLayout(), 0) << "the box shows what is chosen and plays";
-    EXPECT_TRUE(window.output().boothDecoded()) << "the Booth plays on as it was";
-}
-
-// Edit... beside the booth layout opens the layout editor on that layout; the default is no layout to edit.
-TEST(SettingsWindow, EditBesideTheBoothLayoutOpensTheEditorOnIt)
-{
-    Home h;
-    h.installLayouts();
-    MainWindow window({}, h.index, h.place());
-    FakeCard card;
-    window.attachOutputDevice(card.hooks());
-    window.openSettings();
-    auto& panel = *window.settingsPanel();
-    EXPECT_FALSE(panel.boothLayoutEditable()) << "the default names no layout";
-    panel.chooseBoothLayout(2);
-    ASSERT_TRUE(panel.boothLayoutEditable());
-    panel.pressEditBoothLayout();
-    ASSERT_NE(panel.layoutEditor(), nullptr);
-    EXPECT_EQ(panel.layoutEditor()->editor().target().source, h.layouts.tunes.getChildFile("booth"));
-    EXPECT_TRUE(panel.layoutEditor()->editor().target().sourceIsOwn);
-    panel.closeLayoutEditor();
-}
-
 // Pictures of the block row: in effect, applying, and a device that keeps another block.
 TEST(SettingsWindow, BlockPicturesWhenAsked)
 {
@@ -1661,8 +1272,8 @@ TEST(SettingsWindow, BlockPicturesWhenAsked)
         GTEST_SKIP() << "A3TUNES_TEST_PICTURES is not set";
     Home h;
     MainWindow window({}, h.index, h.place());
-    FakeCard card;
-    window.attachOutputDevice(card.hooks());
+    speakerfix::FakeZonePorts ports;
+    window.attachOutputs(ports.hooks());
     FakeBlockDevice device;
     device.frames = 128;
     window.attachBlockDevice(device.hooks());
@@ -1684,7 +1295,7 @@ TEST(SettingsWindow, BlockPicturesWhenAsked)
 namespace
 {
 using Category = SettingsPanel::Category;
-constexpr Category categories[] = {Category::library, Category::output, Category::separation, Category::playback};
+constexpr Category categories[] = {Category::library, Category::output, Category::separation};
 
 // The texts of the controls shown now.
 juce::String shownText(juce::Component& panel)
@@ -1703,9 +1314,10 @@ bool isControl(juce::Component* c)
 }
 } // namespace
 
-// The settings in four categories, a key each across the top: LIBRARY (where it opens), OUTPUT,
-// SEPARATION, PLAYBACK. A key shows its category alone; the content is as tall as it, not as all.
-TEST(SettingsWindow, TheSettingsAreInFourCategories)
+// The settings in three categories, a key each across the top: LIBRARY (where it opens), OUTPUT,
+// SEPARATION (PLAYBACK went into OUTPUT's Processing, 2026-12-09). A key shows its category alone; the
+// content is as tall as it, not as all.
+TEST(SettingsWindow, TheSettingsAreInThreeCategories)
 {
     Home h;
     h.installLayouts();
@@ -1716,16 +1328,15 @@ TEST(SettingsWindow, TheSettingsAreInFourCategories)
     EXPECT_EQ(panel.categoryKey(Category::library).getButtonText(), "LIBRARY");
     EXPECT_EQ(panel.categoryKey(Category::output).getButtonText(), "OUTPUT");
     EXPECT_EQ(panel.categoryKey(Category::separation).getButtonText(), "SEPARATION");
-    EXPECT_EQ(panel.categoryKey(Category::playback).getButtonText(), "PLAYBACK");
+    EXPECT_FALSE(allText(panel).contains("PLAYBACK")) << "no PLAYBACK page any more";
     const struct
     {
         Category category;
         const char* shown;
         const char* notShown;
     } expected[] = {{Category::library, "Add folder...", "Check connection"},
-                    {Category::output, "Phones (binaural)", "Add folder..."},
-                    {Category::separation, "Check connection", "3D preview on at start"},
-                    {Category::playback, "3D preview on at start", "Phones (binaural)"}};
+                    {Category::output, "Headphone curve", "Add folder..."},
+                    {Category::separation, "Check connection", "Headphone curve"}};
     std::vector<int> heights;
     for (const auto& e : expected)
     {
@@ -1748,9 +1359,14 @@ TEST(SettingsWindow, TheSettingsAreInFourCategories)
                     EXPECT_FALSE(a->getBounds().intersects(b->getBounds())) << a->getName() << "/" << b->getName();
     }
     EXPECT_NE(heights[0], heights[2]) << "LIBRARY is shorter than SEPARATION";
-    EXPECT_FALSE(shownText(panel).contains("Block")) << "the block is not PLAYBACK's";
+    EXPECT_FALSE(shownText(panel).contains("Block")) << "the block is not SEPARATION's";
     panel.showCategory(Category::output);
-    EXPECT_TRUE(shownText(panel).contains("Block")) << "the block is OUTPUT's (the device's), the maintainer 2026-12-09";
+    const auto output = shownText(panel);
+    for (const auto* chapter : {"PROCESSING", "Block", "Decoder weight", "At start", "SPEAKER LAYOUTS", "MAIN", "BOOTH",
+                                "Subwoofer", "Crossover", "PHONES", "Headphone curve"})
+        EXPECT_TRUE(output.contains(chapter)) << chapter;
+    for (const auto* gone : {"Heard on", "Booth channels", "(not linked)", "Phones (binaural)"})
+        EXPECT_FALSE(output.contains(gone)) << gone;
 }
 
 // Every control of the panel is in one category and only one (the category keys in all), so nothing
@@ -1760,8 +1376,8 @@ TEST(SettingsWindow, EveryControlIsInExactlyOneCategory)
     Home h;
     h.installLayouts();
     MainWindow window({}, h.index, h.place());
-    FakeCard card;
-    window.attachOutputDevice(card.hooks());
+    speakerfix::FakeZonePorts ports;
+    window.attachOutputs(ports.hooks());
     window.openSettings();
     auto& panel = *window.settingsPanel();
     ASSERT_TRUE(panel.noticeShown()) << "a first opening: the notice's key is there too";
@@ -1779,7 +1395,7 @@ TEST(SettingsWindow, EveryControlIsInExactlyOneCategory)
             continue;
         const auto isKey = std::any_of(std::begin(categories), std::end(categories),
                                        [&](Category c) { return &panel.categoryKey(c) == child; });
-        EXPECT_EQ(seen[child], isKey ? 4 : 1) << allText(*child);
+        EXPECT_EQ(seen[child], isKey ? 3 : 1) << allText(*child);
     }
 }
 

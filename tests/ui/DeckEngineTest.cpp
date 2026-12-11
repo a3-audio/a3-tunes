@@ -69,17 +69,36 @@ struct DeckEngineTest : ::testing::Test
         return engine;
     }
 
-    static Channels render(DeckEngine& engine, int blocks, int channels = 2)
+    // Every channel the engine renders (zonelayout: MAIN, BOOTH, the phones at their places).
+    static Channels renderAll(DeckEngine& engine, int blocks)
     {
-        Channels out((size_t)channels);
-        juce::AudioBuffer<float> buffer(channels, block);
+        Channels out((size_t)zonelayout::channels);
+        juce::AudioBuffer<float> buffer(zonelayout::channels, block);
         for (int b = 0; b < blocks; ++b)
         {
             engine.getNextAudioBlock(juce::AudioSourceChannelInfo(buffer));
-            for (int c = 0; c < channels; ++c)
+            for (int c = 0; c < zonelayout::channels; ++c)
                 out[(size_t)c].insert(out[(size_t)c].end(), buffer.getReadPointer(c), buffer.getReadPointer(c) + block);
         }
         return out;
+    }
+
+    // The zone's first `ports` channels of a render.
+    static Channels zoneOf(const Channels& all, OutputZone zone, int ports)
+    {
+        const auto first = all.begin() + zonelayout::first(zone);
+        return Channels(first, first + ports);
+    }
+
+    // The phones' pair.
+    static Channels render(DeckEngine& engine, int blocks)
+    {
+        return zoneOf(renderAll(engine, blocks), OutputZone::phones, 2);
+    }
+
+    static Channels renderZone(DeckEngine& engine, int blocks, OutputZone zone, int ports)
+    {
+        return zoneOf(renderAll(engine, blocks), zone, ports);
     }
 
     static double energy(const std::vector<float>& s)
@@ -157,7 +176,7 @@ TEST_F(DeckEngineTest, ADeckAloneIsHeardAlone)
 TEST_F(DeckEngineTest, NoAllocationWhileRendering)
 {
     auto engine = engineWith(true, true, true, true);
-    juce::AudioBuffer<float> buffer(2, block);
+    juce::AudioBuffer<float> buffer(zonelayout::channels, block);
     for (int b = 0; b < 16; ++b) // the resamplers and the engines settle
         engine->getNextAudioBlock(juce::AudioSourceChannelInfo(buffer));
     int allocated = 0, freed = 0;
@@ -185,37 +204,34 @@ TEST_F(DeckEngineTest, PhonesGetBinauralFromBothDecks)
     }
 }
 
-TEST_F(DeckEngineTest, SpeakersGetTheMainLayoutFromBothDecks)
+// MAIN decodes its layout from both decks, at its place; the phones' binaural decoder runs beside it (all
+// three outputs play at once).
+TEST_F(DeckEngineTest, MainGetsItsLayoutFromBothDecks)
 {
-    constexpr int deviceChannels = 8;
-    const auto layout = [] {
-        juce::String error;
-        std::shared_ptr<SpeakerDecoder> decoder = SpeakerDecoder::load(speakerfix::layoutFixture("default-4.1"), error);
-        EXPECT_NE(decoder, nullptr) << error;
-        return decoder;
-    };
     auto onlyA = engineWith(true, true, true, false);
     auto onlyB = engineWith(true, false, true, true);
     auto both = engineWith(true, true, true, true);
     for (auto* engine : {onlyA.get(), onlyB.get(), both.get()})
     {
-        engine->setSpeakers(layout());
-        EXPECT_EQ(engine->speakerOutputs(), 5);
-        EXPECT_FALSE(engine->deck(0).spatialPorts().settings().phonesDecoderOn.load()) << "speakers or phones";
+        engine->setZone(OutputZone::main, mainDecoder("default-4.1"));
+        EXPECT_EQ(engine->zoneOutputs(OutputZone::main), 5);
+        EXPECT_EQ(engine->zoneOutputs(OutputZone::booth), 0);
+        EXPECT_TRUE(engine->deck(0).spatialPorts().settings().phonesDecoderOn.load()) << "the phones play too";
     }
-    const auto a = render(*onlyA, halfSecond, deviceChannels), b = render(*onlyB, halfSecond, deviceChannels),
-               ab = render(*both, halfSecond, deviceChannels);
+    const auto a = renderZone(*onlyA, halfSecond, OutputZone::main, zonelayout::zoneWidth),
+               b = renderZone(*onlyB, halfSecond, OutputZone::main, zonelayout::zoneWidth),
+               ab = renderZone(*both, halfSecond, OutputZone::main, zonelayout::zoneWidth);
     for (int c = 0; c < 5; ++c)
     {
         EXPECT_GT(energy(ab[(size_t)c]), 1e-6) << "output " << c + 1;
         EXPECT_LT(largestDifference(ab[(size_t)c], sum(a[(size_t)c], b[(size_t)c])), 1e-4f) << "output " << c + 1;
     }
-    for (int c = 5; c < deviceChannels; ++c)
+    for (int c = 5; c < zonelayout::zoneWidth; ++c)
         EXPECT_EQ(energy(ab[(size_t)c]), 0.0) << "channel " << c + 1;
 
-    both->setSpeakers(nullptr);
-    EXPECT_EQ(both->speakerOutputs(), 0);
-    EXPECT_TRUE(both->deck(0).spatialPorts().settings().phonesDecoderOn.load()) << "back to the phones";
+    both->setZone(OutputZone::main, nullptr);
+    EXPECT_EQ(both->zoneOutputs(OutputZone::main), 0);
+    EXPECT_EQ(energy(renderZone(*both, 4, OutputZone::main, 1)[0]), 0.0) << "a zone without a decoder is silent";
 }
 
 // With 3D off a deck is the plain sum of its stems, as one deck alone renders them.
@@ -376,231 +392,238 @@ TEST_F(DeckEngineTest, ASoloLeavesThatStemAloneOnItsDeck)
 // A channel's VOLUME at 0 leaves the other deck, alone, on the phones and on the speakers.
 TEST_F(DeckEngineTest, AChannelAtZeroLeavesTheOtherDeck)
 {
-    for (const bool speakers : {false, true})
-    {
-        auto onlyB = engineWith(true, false, true, true);
-        auto both = engineWith(true, true, true, true);
-        both->mixer().channel(0).volume.store(0.0f);
-        const int channels = speakers ? 8 : 2;
-        if (speakers)
-            for (auto* engine : {onlyB.get(), both.get()})
-            {
-                juce::String error;
-                engine->setSpeakers(SpeakerDecoder::load(speakerfix::layoutFixture("default-4.1"), error));
-                ASSERT_EQ(error, juce::String());
-            }
-        const auto b = render(*onlyB, halfSecond, channels), heard = render(*both, halfSecond, channels);
-        for (int c = 0; c < (speakers ? 5 : 2); ++c)
+    auto onlyB = engineWith(true, false, true, true);
+    auto both = engineWith(true, true, true, true);
+    both->mixer().channel(0).volume.store(0.0f);
+    for (auto* engine : {onlyB.get(), both.get()})
+        engine->setZone(OutputZone::main, mainDecoder("default-4.1"));
+    const auto b = renderAll(*onlyB, halfSecond), heard = renderAll(*both, halfSecond);
+    for (const auto& [zone, ports] : {std::pair{OutputZone::phones, 2}, {OutputZone::main, 5}})
+        for (int c = 0; c < ports; ++c)
         {
-            EXPECT_GT(energy(heard[(size_t)c]), 1e-6) << "output " << c + 1;
-            std::vector<float> tailHeard(heard[(size_t)c].begin() + 8 * block, heard[(size_t)c].end());
-            std::vector<float> tailB(b[(size_t)c].begin() + 8 * block, b[(size_t)c].end());
-            EXPECT_LT(largestDifference(tailHeard, tailB), 1e-5f) << (speakers ? "speakers" : "phones") << ", output " << c + 1;
+            const auto at = (size_t)(zonelayout::first(zone) + c);
+            EXPECT_GT(energy(heard[at]), 1e-6) << "channel " << at + 1;
+            EXPECT_LT(largestDifference(tail(heard[at]), tail(b[at])), 1e-5f) << "channel " << at + 1;
         }
-    }
 }
 
-// Booth: Main again at its own level, on the device's third and fourth channels (phones only).
-TEST_F(DeckEngineTest, BoothIsMainOnTheNextPair)
+// Without a layout MAIN and BOOTH are silent and their meters fall; the phones play.
+TEST_F(DeckEngineTest, WithoutDecodersOnlyThePhonesPlay)
 {
     auto engine = engineWith(true, true, true, true);
-    auto heard = render(*engine, halfSecond, 4);
+    const auto heard = renderAll(*engine, halfSecond);
+    for (int c = 0; c < 2 * zonelayout::zoneWidth; ++c)
+        EXPECT_EQ(energy(heard[(size_t)c]), 0.0) << "channel " << c + 1;
     for (int side = 0; side < 2; ++side)
+        EXPECT_GT(energy(heard[(size_t)(zonelayout::first(OutputZone::phones) + side)]), 1e-4);
+    EXPECT_EQ(engine->mixer().takeOutputLevel(Mixer::Output::main).peak, 0.0f);
+    EXPECT_EQ(engine->mixer().takeOutputLevel(Mixer::Output::booth).peak, 0.0f);
+    EXPECT_GT(engine->mixer().takeOutputLevel(Mixer::Output::phones).peak, 0.0f);
+}
+
+// A caller with a stereo buffer (fewer channels than the zones' layout: a test, a plain device) hears the
+// phones' pair on its two channels, as the engine played before the zones; MAIN and BOOTH are not written
+// over it, and the phones are the same samples as at their place in the full layout.
+TEST_F(DeckEngineTest, AStereoBufferGetsThePhonesPair)
+{
+    auto full = engineWith(true, true, true, true);
+    auto stereo = engineWith(true, true, true, true);
+    for (auto* engine : {full.get(), stereo.get()})
+        engine->setZone(OutputZone::main, mainDecoder("default-4.1"));
+    const auto expected = render(*full, halfSecond);
+    Channels heard(2);
+    juce::AudioBuffer<float> buffer(2, block);
+    for (int b = 0; b < halfSecond; ++b)
     {
-        EXPECT_GT(energy(heard[(size_t)side]), 1e-4);
-        EXPECT_EQ(heard[(size_t)side + 2], heard[(size_t)side]) << "BOOTH at 1 is Main bit for bit";
+        stereo->getNextAudioBlock(juce::AudioSourceChannelInfo(buffer));
+        for (int side = 0; side < 2; ++side)
+            heard[(size_t)side].insert(heard[(size_t)side].end(), buffer.getReadPointer(side),
+                                       buffer.getReadPointer(side) + block);
     }
-    engine->mixer().booth.store(0.0f);
-    heard = render(*engine, halfSecond, 4);
     for (int side = 0; side < 2; ++side)
     {
-        EXPECT_GT(energy(heard[(size_t)side]), 1e-4) << "Main plays on";
-        EXPECT_EQ(energy(std::vector<float>(heard[(size_t)side + 2].begin() + 8 * block, heard[(size_t)side + 2].end())), 0.0);
+        EXPECT_GT(energy(heard[(size_t)side]), 1e-4) << "side " << side;
+        EXPECT_EQ(heard[(size_t)side], expected[(size_t)side]) << "side " << side;
     }
 }
 
-// The Booth's own decoder on the speakers (a3-core's booth zone): the same mix, before MAIN, decoded for
-// the booth layout on its own channels beside Main's. At BOOTH's top it is exactly what the booth layout
-// played as Main at MAIN's top would be; Main is the same with or without it.
-TEST_F(DeckEngineTest, OnTheSpeakersTheBoothDecodesItsOwnLayoutOnItsOwnChannels)
+// BOOTH decodes its own layout (a3-core's booth zone) from the same mix before MAIN, at its own place: at
+// the levels' tops it is exactly what that layout as MAIN would be; MAIN is the same with or without it,
+// and the phones are the same with or without either zone.
+TEST_F(DeckEngineTest, TheBoothDecodesItsOwnLayoutAtItsOwnPlace)
 {
-    constexpr int channels = 12; // main 1-5, Booth 6-12
     auto mainOnly = engineWith(true, true, true, true);
     auto withBooth = engineWith(true, true, true, true);
     auto boothAsMain = engineWith(true, true, true, true);
-    mainOnly->setSpeakers(mainDecoder("default-4.1"));
-    withBooth->setSpeakers(mainDecoder("default-4.1"));
-    withBooth->setBooth(boothDecoder("booth-6.1"), 5);
-    boothAsMain->setSpeakers(boothDecoder("booth-6.1"));
-    EXPECT_EQ(withBooth->boothOutputs(), 7);
-    EXPECT_EQ(mainOnly->boothOutputs(), 0);
+    auto phonesOnly = engineWith(true, true, true, true);
+    mainOnly->setZone(OutputZone::main, mainDecoder("default-4.1"));
+    withBooth->setZone(OutputZone::main, mainDecoder("default-4.1"));
+    withBooth->setZone(OutputZone::booth, boothDecoder("booth-6.1"));
+    boothAsMain->setZone(OutputZone::main, boothDecoder("booth-6.1"));
+    EXPECT_EQ(withBooth->zoneOutputs(OutputZone::booth), 7);
 
-    const auto main = render(*mainOnly, halfSecond, channels), both = render(*withBooth, halfSecond, channels),
-               reference = render(*boothAsMain, halfSecond, channels);
+    const auto main = renderAll(*mainOnly, halfSecond), both = renderAll(*withBooth, halfSecond),
+               reference = renderAll(*boothAsMain, halfSecond), phones = renderAll(*phonesOnly, halfSecond);
     for (int c = 0; c < 5; ++c)
-        EXPECT_EQ(both[(size_t)c], main[(size_t)c]) << "Main, output " << c + 1 << ", as without the Booth";
-    for (int p = 0; p < 7; ++p)
+        EXPECT_EQ(both[(size_t)c], main[(size_t)c]) << "MAIN, output " << c + 1 << ", as without the Booth";
+    const auto boothAt = (size_t)zonelayout::first(OutputZone::booth);
+    for (size_t p = 0; p < 7; ++p)
     {
-        EXPECT_GT(energy(both[(size_t)(5 + p)]), 1e-6) << "Booth output " << p + 1;
-        EXPECT_EQ(both[(size_t)(5 + p)], reference[(size_t)p]) << "Booth output " << p + 1 << ": the booth layout's decode";
+        EXPECT_GT(energy(both[boothAt + p]), 1e-6) << "BOOTH output " << p + 1;
+        EXPECT_EQ(both[boothAt + p], reference[p]) << "BOOTH output " << p + 1 << ": the booth layout's decode";
     }
+    const auto phonesAt = (size_t)zonelayout::first(OutputZone::phones);
+    for (size_t side = 0; side < 2; ++side)
+        EXPECT_EQ(both[phonesAt + side], phones[phonesAt + side]) << "the phones as without the zones";
 }
 
-// MAIN never reaches the Booth (it takes the mix before MAIN, as in Core); BOOTH is the Booth's own level,
-// exact silence at 0, and leaves Main alone.
-TEST_F(DeckEngineTest, MainAndBoothLevelsAreIndependentOnTheSpeakers)
+// MAIN never reaches BOOTH (it takes the mix before MAIN, as in Core); BOOTH never reaches MAIN or the
+// phones; each is exact silence at 0. The phones sit after MAIN.
+TEST_F(DeckEngineTest, MainAndBoothLevelsAreIndependent)
 {
-    constexpr int channels = 10;
     auto unity = engineWith(true, true, true, true);
     auto mainDown = engineWith(true, true, true, true);
     auto boothDown = engineWith(true, true, true, true);
     for (auto* engine : {unity.get(), mainDown.get(), boothDown.get()})
     {
-        engine->setSpeakers(mainDecoder("default-4.1"));
-        engine->setBooth(boothDecoder("default-4.1"), 5);
+        engine->setZone(OutputZone::main, mainDecoder("default-4.1"));
+        engine->setZone(OutputZone::booth, boothDecoder("default-4.1"));
     }
     mainDown->mixer().main.store(0.0f);
     boothDown->mixer().booth.store(0.0f);
-    const auto u = render(*unity, halfSecond, channels), m = render(*mainDown, halfSecond, channels),
-               b = render(*boothDown, halfSecond, channels);
-    for (int c = 0; c < 5; ++c)
+    const auto u = renderAll(*unity, halfSecond), m = renderAll(*mainDown, halfSecond), b = renderAll(*boothDown, halfSecond);
+    const auto boothAt = (size_t)zonelayout::first(OutputZone::booth), phonesAt = (size_t)zonelayout::first(OutputZone::phones);
+    for (size_t c = 0; c < 5; ++c)
     {
-        // MAIN stands in front of Main's decoder (unchanged here): its crossover rings out below -120 dB.
-        EXPECT_LT(energy(tail(m[(size_t)c])), 1e-12) << "MAIN 0 silences Main, output " << c + 1;
-        EXPECT_EQ(b[(size_t)c], u[(size_t)c]) << "BOOTH leaves Main alone, output " << c + 1;
+        EXPECT_EQ(energy(tail(m[c])), 0.0) << "MAIN 0 is silence, output " << c + 1;
+        EXPECT_EQ(b[c], u[c]) << "BOOTH leaves MAIN alone, output " << c + 1;
+        EXPECT_GT(energy(u[boothAt + c]), 1e-6);
+        EXPECT_EQ(m[boothAt + c], u[boothAt + c]) << "MAIN leaves BOOTH alone, output " << c + 1;
+        EXPECT_EQ(energy(tail(b[boothAt + c])), 0.0) << "BOOTH 0 is silence, output " << c + 1;
     }
-    for (int c = 5; c < channels; ++c)
+    for (size_t side = 0; side < 2; ++side)
     {
-        EXPECT_GT(energy(u[(size_t)c]), 1e-6);
-        EXPECT_EQ(m[(size_t)c], u[(size_t)c]) << "MAIN leaves the Booth alone, Booth output " << c - 4;
-        EXPECT_EQ(energy(tail(b[(size_t)c])), 0.0) << "BOOTH 0 is silence, Booth output " << c - 4;
+        EXPECT_EQ(b[phonesAt + side], u[phonesAt + side]) << "BOOTH leaves the phones alone";
+        EXPECT_EQ(energy(tail(m[phonesAt + side])), 0.0) << "the phones sit after MAIN";
     }
 }
 
-// On the phones with a booth layout: the phones' pair as without it, and the Booth decoded for its layout
-// from the decks' B-format (the same the speakers decode) on its channels.
-TEST_F(DeckEngineTest, OnThePhonesTheBoothDecodesItsLayoutBesideThePair)
+// Each zone's header meter reads its decoder's outputs after its level; PHONES the phones' pair.
+TEST_F(DeckEngineTest, TheZoneMetersReadTheirDecodersOutputs)
 {
-    constexpr int channels = 7; // phones 1-2, Booth 3-7
-    auto phonesOnly = engineWith(true, true, true, true);
-    auto withBooth = engineWith(true, true, true, true);
-    auto boothAsMain = engineWith(true, true, true, true);
-    phonesOnly->setBooth(nullptr, -1);
-    withBooth->setBooth(boothDecoder("default-4.1"), 2);
-    boothAsMain->setSpeakers(boothDecoder("default-4.1"));
-    const auto phones = render(*phonesOnly, halfSecond, channels), both = render(*withBooth, halfSecond, channels),
-               reference = render(*boothAsMain, halfSecond, channels);
-    for (int side = 0; side < 2; ++side)
+    for (const auto zone : {OutputZone::main, OutputZone::booth})
     {
-        EXPECT_GT(energy(both[(size_t)side]), 1e-4);
-        EXPECT_EQ(both[(size_t)side], phones[(size_t)side]) << "the phones as without the Booth";
+        const auto meter = zone == OutputZone::main ? Mixer::Output::main : Mixer::Output::booth;
+        auto engine = engineWith(true, true, true, true);
+        engine->setZone(zone, zone == OutputZone::main ? mainDecoder("default-4.1") : boothDecoder("default-4.1"));
+        engine->mixer().phones.store(0.0f);
+        const auto heard = renderZone(*engine, halfSecond, zone, 5);
+        float loudest = 0.0f;
+        for (const auto& port : heard)
+            for (const auto x : std::vector<float>(port.end() - 4 * block, port.end()))
+                loudest = std::max(loudest, std::abs(x));
+        engine->mixer().takeOutputLevel(meter);
+        engine->mixer().takeOutputLevel(Mixer::Output::phones); // past PHONES' glide down
+        renderAll(*engine, 4);
+        const auto level = engine->mixer().takeOutputLevel(meter);
+        EXPECT_GT(level.peak, 0.3f * loudest);
+        EXPECT_GT(level.rms, 1e-3f);
+        EXPECT_LT(engine->mixer().takeOutputLevel(Mixer::Output::phones).peak, 1e-6f) << "PHONES 0: the phones' meter falls";
     }
-    for (int p = 0; p < 5; ++p)
-    {
-        EXPECT_GT(energy(both[(size_t)(2 + p)]), 1e-6) << "Booth output " << p + 1;
-        EXPECT_LT(largestDifference(both[(size_t)(2 + p)], reference[(size_t)p]), 1e-6f)
-            << "Booth output " << p + 1 << ": the booth layout's decode of the decks";
-    }
-    for (int c = 2; c < channels; ++c)
-        EXPECT_EQ(energy(phones[(size_t)c]), 0.0) << "no Booth set: nothing on channel " << c + 1;
 }
 
-// The Booth's header meter reads the Booth decoder's outputs (after BOOTH), not the phones' pair.
-TEST_F(DeckEngineTest, TheBoothMeterReadsTheBoothDecodersOutputs)
+// A zone standing at 0 rests: its decoder does not run, its channels are silent; raised again it decodes
+// again, gliding up from silence. The other zone and the phones play on.
+TEST_F(DeckEngineTest, AZoneAtZeroRests)
+{
+    for (const auto zone : {OutputZone::main, OutputZone::booth})
+    {
+        auto engine = engineWith(true, true, true, true);
+        engine->setZone(OutputZone::main, mainDecoder("default-4.1"));
+        engine->setZone(OutputZone::booth, boothDecoder("default-4.1"));
+        auto& level = zone == OutputZone::main ? engine->mixer().main : engine->mixer().booth;
+        const auto other = zone == OutputZone::main ? OutputZone::booth : OutputZone::main;
+        renderAll(*engine, 4);
+        EXPECT_EQ(engine->zoneDecodes(zone), 4);
+        level.store(0.0f);
+        renderAll(*engine, 8); // its 10 ms glide down
+        const auto before = engine->zoneDecodes(zone);
+        const auto resting = renderAll(*engine, 16);
+        EXPECT_EQ(engine->zoneDecodes(zone), before) << "nothing decoded while it stands at 0";
+        for (int c = 0; c < 5; ++c)
+        {
+            EXPECT_EQ(energy(resting[(size_t)(zonelayout::first(zone) + c)]), 0.0) << "output " << c + 1;
+            EXPECT_GT(energy(resting[(size_t)(zonelayout::first(other) + c)]), 1e-6) << "the other zone plays on";
+        }
+        level.store(1.0f);
+        const auto back = renderAll(*engine, 8);
+        EXPECT_EQ(engine->zoneDecodes(zone), before + 8);
+        EXPECT_GT(energy(back[(size_t)zonelayout::first(zone)]), 1e-6);
+    }
+}
+
+// The headphone curve acts on the phones alone.
+TEST_F(DeckEngineTest, ThePhonesCurveActsOnThePhonesOnly)
+{
+    auto flat = engineWith(true, true, true, true);
+    auto curved = engineWith(true, true, true, true);
+    for (auto* engine : {flat.get(), curved.get()})
+        engine->setZone(OutputZone::main, mainDecoder("default-4.1"));
+    ASSERT_TRUE(curved->setPhonesEq("Sennheiser-HD650"));
+    EXPECT_EQ(curved->phonesCurve(), "Sennheiser-HD650");
+    EXPECT_FALSE(curved->setPhonesEq("Koss-PortaPro"));
+    ASSERT_TRUE(curved->setPhonesEq("Sennheiser-HD650"));
+    uitest::pumpUntil([] { return false; }, 300); // the convolution loads its curve on its own thread
+    const auto f = renderAll(*flat, halfSecond), c = renderAll(*curved, halfSecond);
+    const auto phonesAt = (size_t)zonelayout::first(OutputZone::phones);
+    for (size_t side = 0; side < 2; ++side)
+        EXPECT_GT(largestDifference(tail(c[phonesAt + side]), tail(f[phonesAt + side])), 1e-3f) << "the curve is heard";
+    for (size_t p = 0; p < 5; ++p)
+        EXPECT_EQ(c[p], f[p]) << "MAIN untouched, output " << p + 1;
+}
+
+TEST_F(DeckEngineTest, NoAllocationWithAllThreeOutputs)
 {
     auto engine = engineWith(true, true, true, true);
-    engine->setBooth(boothDecoder("default-4.1"), 2);
-    engine->mixer().phones.store(0.0f);
-    const auto heard = render(*engine, halfSecond, 7);
-    float loudest = 0.0f;
-    for (int c = 2; c < 7; ++c)
-        for (const auto x : std::vector<float>(heard[(size_t)c].end() - 4 * block, heard[(size_t)c].end()))
-            loudest = std::max(loudest, std::abs(x));
-    engine->mixer().takeOutputLevel(Mixer::Output::booth);
-    engine->mixer().takeOutputLevel(Mixer::Output::phones); // past PHONES' glide down
-    render(*engine, 4, 7);
-    const auto level = engine->mixer().takeOutputLevel(Mixer::Output::booth);
-    EXPECT_GT(level.peak, 0.3f * loudest);
-    EXPECT_GT(level.rms, 1e-3f);
-    EXPECT_LT(engine->mixer().takeOutputLevel(Mixer::Output::phones).peak, 1e-6f) << "PHONES 0: the phones' meter falls";
-}
-
-// A Booth standing at 0 rests: its strips and its decoder do not run (Booth off costs nothing), its
-// channels are silent; raised again it decodes again, gliding up from silence.
-TEST_F(DeckEngineTest, ABoothAtZeroRests)
-{
-    for (const bool speakers : {false, true})
+    engine->setZone(OutputZone::main, mainDecoder("default-4.1"));
+    engine->setZone(OutputZone::booth, boothDecoder("booth-6.1"));
+    ASSERT_TRUE(engine->setPhonesEq("AKG-K702"));
+    juce::AudioBuffer<float> buffer(zonelayout::channels, block);
+    for (int b = 0; b < 16; ++b)
+        engine->getNextAudioBlock(juce::AudioSourceChannelInfo(buffer));
+    uitest::pumpUntil([] { return false; }, 300); // the curve is in before the count
+    for (int b = 0; b < 16; ++b)
+        engine->getNextAudioBlock(juce::AudioSourceChannelInfo(buffer));
+    int allocated = 0, freed = 0;
     {
-        auto engine = engineWith(true, true, true, true);
-        if (speakers)
-            engine->setSpeakers(mainDecoder("default-4.1"));
-        engine->setBooth(boothDecoder("default-4.1"), speakers ? 5 : 2);
-        const int channels = speakers ? 10 : 7;
-        render(*engine, 4, channels);
-        EXPECT_EQ(engine->boothDecodes(), 4) << (speakers ? "speakers" : "phones");
-        engine->mixer().booth.store(0.0f);
-        render(*engine, 8, channels); // its 10 ms glide down
-        const auto before = engine->boothDecodes();
-        const auto resting = render(*engine, 16, channels);
-        EXPECT_EQ(engine->boothDecodes(), before) << "nothing decoded while BOOTH stands at 0";
-        for (int c = speakers ? 5 : 2; c < channels; ++c)
-            EXPECT_EQ(energy(resting[(size_t)c]), 0.0) << "channel " << c + 1;
-        EXPECT_GT(energy(resting[0]), 1e-6) << "Main plays on";
-        engine->mixer().booth.store(1.0f);
-        const auto back = render(*engine, 8, channels);
-        EXPECT_EQ(engine->boothDecodes(), before + 8);
-        EXPECT_GT(energy(back[(size_t)(speakers ? 5 : 2)]), 1e-6);
-    }
-}
-
-TEST_F(DeckEngineTest, NoAllocationWithTheBooth)
-{
-    for (const bool speakers : {false, true})
-    {
-        auto engine = engineWith(true, true, true, true);
-        if (speakers)
-            engine->setSpeakers(mainDecoder("default-4.1"));
-        engine->setBooth(boothDecoder("default-4.1"), speakers ? 5 : 2);
-        juce::AudioBuffer<float> buffer(speakers ? 10 : 7, block);
-        for (int b = 0; b < 16; ++b)
+        alloccount::Scope counting;
+        for (int b = 0; b < (int)rate / block; ++b)
             engine->getNextAudioBlock(juce::AudioSourceChannelInfo(buffer));
-        int allocated = 0, freed = 0;
-        {
-            alloccount::Scope counting;
-            for (int b = 0; b < (int)rate / block; ++b)
-                engine->getNextAudioBlock(juce::AudioSourceChannelInfo(buffer));
-            allocated = alloccount::allocations.load();
-            freed = alloccount::deallocations.load();
-        }
-        EXPECT_EQ(allocated, 0) << (speakers ? "speakers" : "phones");
-        EXPECT_EQ(freed, 0) << (speakers ? "speakers" : "phones");
+        allocated = alloccount::allocations.load();
+        freed = alloccount::deallocations.load();
     }
+    EXPECT_EQ(allocated, 0);
+    EXPECT_EQ(freed, 0);
 }
 
-// Review Focus 1: both decks playing with key lock, a loop and live shots, at 64 and 128 frames.
-// Records the worst and the mean block against the block's real time; fails only above it.
-// The Booth's decoder doubles the speakers' decode: phones + Booth and speakers + Booth (Core's default booth,
-// the 4.1 again, on its own channels) at 128 and 256 too.
+// Review Focus 1: both decks playing with key lock, a loop and live shots. Records the worst and the mean
+// block against the block's real time; fails only above it. All three outputs play at once now: the phones
+// alone (no layout), MAIN and BOOTH on Core's default 4.1 beside them, and that with a headphone curve.
 TEST_F(DeckEngineTest, BlockTimeWithTwoDecks)
 {
-    enum class Way { phones, speakers, phonesBooth, speakersBooth };
+    enum class Way { phonesOnly, allThree, allThreeCurve };
     const auto wayName = [](Way way) {
         switch (way)
         {
-        case Way::phones: return std::string("phones");
-        case Way::speakers: return std::string("speakers");
-        case Way::phonesBooth: return std::string("phones_booth");
-        case Way::speakersBooth: return std::string("speakers_booth");
+        case Way::phonesOnly: return std::string("phones_only");
+        case Way::allThree: return std::string("main_booth_phones");
+        case Way::allThreeCurve: return std::string("main_booth_phones_curve");
         }
         return std::string();
     };
     for (const int frames : {64, 128, 256})
-        for (const auto way : {Way::phones, Way::speakers, Way::phonesBooth, Way::speakersBooth})
+        for (const auto way : {Way::phonesOnly, Way::allThree, Way::allThreeCurve})
     {
-        if (frames == 64 && (way == Way::phonesBooth || way == Way::speakersBooth))
-            continue; // 64 is over budget without the Booth already
-        const bool speakers = way == Way::speakers || way == Way::speakersBooth;
-        const bool booth = way == Way::phonesBooth || way == Way::speakersBooth;
         auto engine = std::make_unique<DeckEngine>();
         engine->prepareToPlay(frames, rate);
         // Slice 4: both channels off their defaults, the DJ filter on (it always runs, on or off).
@@ -612,14 +635,13 @@ TEST_F(DeckEngineTest, BlockTimeWithTwoDecks)
             channel.volume.store(0.9f);
             channel.filterOn.store(1.0f);
         }
-        if (speakers)
+        if (way != Way::phonesOnly)
         {
-            juce::String error;
-            engine->setSpeakers(SpeakerDecoder::load(speakerfix::layoutFixture("default-4.1"), error));
-            ASSERT_EQ(error, juce::String());
+            engine->setZone(OutputZone::main, mainDecoder("default-4.1"));
+            engine->setZone(OutputZone::booth, boothDecoder("default-4.1"));
         }
-        if (booth)
-            engine->setBooth(boothDecoder("default-4.1"), speakers ? 5 : 2);
+        if (way == Way::allThreeCurve)
+            ASSERT_TRUE(engine->setPhonesEq("Beyerdynamic-DT770PRO-250Ohms"));
         ASSERT_EQ(engine->load(0, setOf(songA)), juce::String());
         ASSERT_EQ(engine->load(1, setOf(songB)), juce::String());
         ASSERT_TRUE(uitest::pumpUntil([&] { return engine->deck(0).player().isReady() && engine->deck(1).player().isReady(); }));
@@ -631,7 +653,7 @@ TEST_F(DeckEngineTest, BlockTimeWithTwoDecks)
             player.setLoop(1.0, 3.0);
             player.play();
         }
-        juce::AudioBuffer<float> buffer((speakers ? 5 : 2) + (booth ? 5 : 0), frames);
+        juce::AudioBuffer<float> buffer(zonelayout::channels, frames);
         const auto blocks = 4 * (int)rate / frames;
         double worst = 0.0, total = 0.0;
         for (int b = 0; b < blocks; ++b)
@@ -648,8 +670,8 @@ TEST_F(DeckEngineTest, BlockTimeWithTwoDecks)
                 total += took;
             }
         }
-        if (booth)
-            EXPECT_EQ(engine->boothDecodes(), blocks) << "the Booth's decoder ran every block";
+        if (way != Way::phonesOnly)
+            EXPECT_EQ(engine->zoneDecodes(OutputZone::booth), blocks) << "the Booth's decoder ran every block";
         const auto budget = 1e6 * frames / rate;
         const auto mean = total / (blocks - 64);
         std::cout << "[ timing   ] " << wayName(way) << " " << frames << " frames: worst " << worst << " us, mean " << mean << " us, budget "
