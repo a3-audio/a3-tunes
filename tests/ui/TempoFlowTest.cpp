@@ -1,11 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Raphael Eismann
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/DeckEngine.h"
+#include "ui/DeckOverview.h"
 #include "ui/DeckTempoRow.h"
 #include "ui/EditorSession.h"
 #include "ui/LibraryList.h"
 #include "ui/MainWindow.h"
-#include "ui/PlayLayoutSwitch.h"
 #include "ui/Settings.h"
 #include "ui/ShotKeys.h"
 #include "ui/TabBar.h"
@@ -70,7 +70,6 @@ struct TempoFlow : ::testing::Test
             reply(MainWindow::UnsavedChoice::discard);
         };
         window->tabBar().select(tabs::Tab::play);
-        window->playLayoutSwitch().select(PlayLayout::decks);
     }
 
     void close()
@@ -103,29 +102,21 @@ struct TempoFlow : ::testing::Test
 };
 } // namespace
 
-// DECKS: each deck's tempo row right under its event keys, as wide; SPLIT, BROWSE and EDIT show none (the
-// library or the editor takes the room, as for the event keys).
-TEST_F(TempoFlow, TheRowsStandUnderTheEventKeysInDecksOnly)
+// PLAY: each deck's tempo row right under its overview, as wide (mockup play-mirrored); EDIT shows none (the
+// editor takes the room, as for the event keys).
+TEST_F(TempoFlow, TheRowsStandUnderTheOverviewsOnPlayOnly)
 {
     for (const auto size : {juce::Point<int>{1366, 768}, juce::Point<int>{1920, 1080}})
     {
         window->setSize(size.x, size.y);
-        window->playLayoutSwitch().select(PlayLayout::decks);
         for (int d = 0; d < DeckEngine::decks; ++d)
         {
             ASSERT_TRUE(row(d).isVisible()) << size.x;
-            EXPECT_GT(row(d).getY(), window->shotKeys(d).getBottom() - 1) << size.x;
-            EXPECT_EQ(row(d).getX(), window->shotKeys(d).getX()) << size.x;
-            EXPECT_EQ(row(d).getWidth(), window->shotKeys(d).getWidth()) << size.x;
-        }
-        for (const auto layout : {PlayLayout::split, PlayLayout::browse})
-        {
-            window->playLayoutSwitch().select(layout);
-            for (int d = 0; d < DeckEngine::decks; ++d)
-                EXPECT_FALSE(row(d).isVisible()) << playlayout::word(layout);
+            EXPECT_GT(row(d).getY(), window->deckOverview(d).getBottom()) << size.x;
+            EXPECT_EQ(row(d).getX(), window->deckOverview(d).getX()) << size.x;
+            EXPECT_EQ(row(d).getWidth(), window->deckOverview(d).getWidth()) << size.x;
         }
     }
-    window->playLayoutSwitch().select(PlayLayout::decks);
     window->tabBar().select(tabs::Tab::edit);
     for (int d = 0; d < DeckEngine::decks; ++d)
         EXPECT_FALSE(row(d).isVisible()) << "EDIT";
@@ -316,7 +307,6 @@ TEST_F(TempoFlow, PicturesWhenAsked)
     ASSERT_TRUE(loadInto(0, setA));
     ASSERT_TRUE(loadInto(1, setB));
     window->tabBar().select(tabs::Tab::play);
-    window->playLayoutSwitch().select(PlayLayout::decks);
     const auto settle = [&] {
         juce::AudioBuffer<float> buffer(2, blockSize);
         for (int tick = 0; tick < 8; ++tick)

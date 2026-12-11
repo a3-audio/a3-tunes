@@ -9,23 +9,7 @@ namespace tabs
 {
 namespace
 {
-struct TabInfo
-{
-    const char* name;
-    bool enabled;
-    Page page; // meaningless for MENU, which opens a window
-};
-
-constexpr std::array<TabInfo, tabCount> allTabs{{
-    {"SOURCE", true, Page::library},
-    {"BROWSE", true, Page::library},
-    {"TAGS", false, Page::library},
-    {"PLAYLIST", false, Page::library},
-    {"SEARCH", false, Page::library},
-    {"MENU", true, Page::library},
-    {"PLAY", true, Page::playEdit},
-    {"EDIT", true, Page::playEdit},
-}};
+constexpr std::array<const char*, tabCount> tabNames{"PLAY", "EDIT"};
 
 struct SubInfo
 {
@@ -38,16 +22,6 @@ constexpr std::array<SubInfo, subCount> allSubs{{
     {"3D", true},
     {"GRID", false},
 }};
-
-const TabInfo& info(Tab tab)
-{
-    return allTabs[(std::size_t)tab];
-}
-
-const SubInfo& info(Sub sub)
-{
-    return allSubs[(std::size_t)sub];
-}
 } // namespace
 
 Tab tabAt(int index)
@@ -62,27 +36,17 @@ Sub subAt(int index)
 
 const char* TabModel::name(Tab tab)
 {
-    return info(tab).name;
+    return tabNames[(std::size_t)tab];
 }
 
-const char* TabModel::name(Sub sub)
+const char* TabModel::name(Sub s)
 {
-    return info(sub).name;
+    return allSubs[(std::size_t)s].name;
 }
 
-bool TabModel::enabled(Tab tab)
+bool TabModel::enabled(Sub s)
 {
-    return info(tab).enabled;
-}
-
-bool TabModel::enabled(Sub sub)
-{
-    return info(sub).enabled;
-}
-
-Page TabModel::page() const
-{
-    return info(activeTab).page;
+    return allSubs[(std::size_t)s].enabled;
 }
 
 bool TabModel::lit(Tab tab) const
@@ -95,23 +59,17 @@ bool TabModel::lit(Sub s) const
     return activeTab == Tab::edit && s == sub;
 }
 
-bool TabModel::inView(Tab tab) const
-{
-    return tab != activeTab && tab != Tab::menu && enabled(tab) && info(tab).page == page();
-}
-
 bool TabModel::subTabsShown() const
 {
-    return page() == Page::playEdit;
+    return activeTab == Tab::edit;
 }
 
 Effect TabModel::select(Tab tab)
 {
-    if (!enabled(tab) || tab == activeTab)
+    if (tab == activeTab)
         return Effect::nothing;
-    if (tab == Tab::menu)
-        return Effect::openMenu;
-    return moveTo(tab);
+    activeTab = tab;
+    return Effect::showPage;
 }
 
 Effect TabModel::select(Sub s)
@@ -121,13 +79,7 @@ Effect TabModel::select(Sub s)
     sub = s;
     if (activeTab == Tab::edit)
         return Effect::mark;
-    return moveTo(Tab::edit);
-}
-
-Effect TabModel::moveTo(Tab tab)
-{
-    const auto before = page();
-    activeTab = tab;
-    return page() == before ? Effect::mark : Effect::showPage;
+    activeTab = Tab::edit;
+    return Effect::showPage;
 }
 } // namespace tabs

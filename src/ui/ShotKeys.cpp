@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ShotKeys.h"
 
+#include <algorithm>
+
 #include "Palette.h"
 
 #include <A3tAdapter.h>
@@ -436,15 +438,29 @@ void ShotKeys::layoutDeckRow()
     auto area = getLocalBounds();
     const auto gap = std::max(1, juce::roundToInt((float)getHeight() * deckGapShare));
     area.reduce(gap, gap);
-    const auto captionArea = area.removeFromLeft(juce::roundToInt((float)getWidth() * captionShare));
+    // Deck B mirrored: its caption at the right end, its keys QUANT first.
+    const auto captionWidth = juce::roundToInt((float)getWidth() * captionShare);
+    const auto captionArea = mirrored ? area.removeFromRight(captionWidth) : area.removeFromLeft(captionWidth);
     for (auto* label : {&captionLabel, &noteLabel})
     {
         label->setFont(juce::FontOptions((float)area.getHeight() * captionFontShare));
         label->setBounds(captionArea);
     }
-    area.removeFromLeft(gap);
+    if (mirrored)
+        area.removeFromRight(gap);
+    else
+        area.removeFromLeft(gap);
 
-    const auto parts = deckRowParts();
+    auto parts = deckRowParts();
+    if (mirrored)
+    {
+        std::reverse(parts.begin(), parts.end());
+        // The length keeps its own order: shorter at the left, longer at the right (the mockup's ◀ 4 BARS ▶).
+        const auto at = [&parts](const juce::Component* c) {
+            return std::find_if(parts.begin(), parts.end(), [c](const RowPart& p) { return p.component == c; });
+        };
+        std::iter_swap(at(&shorterKey), at(&longerKey));
+    }
     const auto room = (float)(area.getWidth() - gap * ((int)parts.size() - 1));
     keyLook->letterHeight = 0.0f;
     const auto own = keyLook->getTextButtonFont(quantizeKey, area.getHeight());
@@ -493,4 +509,12 @@ float ShotKeys::deckRowWidth(const std::vector<RowPart>& parts, const juce::Font
     for (const auto& part : parts)
         width += partWidth(part, font);
     return width;
+}
+
+void ShotKeys::setMirrored(bool shouldMirror)
+{
+    if (mirrored == shouldMirror)
+        return;
+    mirrored = shouldMirror;
+    resized();
 }

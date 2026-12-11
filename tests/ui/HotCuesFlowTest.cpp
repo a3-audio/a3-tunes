@@ -7,6 +7,7 @@
 #include "ui/HotCuePads.h"
 #include "ui/HotCues.h"
 #include "ui/MainWindow.h"
+#include "ui/DeckOverview.h"
 #include "ui/ShotKeys.h"
 #include "ui/WaveformStrip.h"
 #include "DeckPlay.h"
@@ -90,7 +91,7 @@ struct HotCuesFlow : ::testing::Test
 };
 } // namespace
 
-TEST_F(HotCuesFlow, EachDeckHasARowOfPadsUnderItsHeader)
+TEST_F(HotCuesFlow, EachDeckHasARowOfPadsInItsColumn)
 {
     ASSERT_TRUE(loads(0, four)); // brings the PLAY page up
     for (int d = 0; d < 2; ++d)
@@ -100,7 +101,7 @@ TEST_F(HotCuesFlow, EachDeckHasARowOfPadsUnderItsHeader)
         EXPECT_TRUE(window->hotCuePads(d).isVisible());
         EXPECT_EQ(row.getX(), header.getX());
         EXPECT_GE(row.getY(), header.getBottom());
-        EXPECT_LT(row.getBottom(), window->strip().getBoundsInParent().getY() + 1) << "above the strip";
+        EXPECT_GE(row.getY(), window->deckOverview(d).getBottom()) << "under the deck's overview";
         EXPECT_GT(row.getHeight(), 10);
     }
     EXPECT_LT(window->hotCuePads(0).getRight(), window->hotCuePads(1).getX() + 1);

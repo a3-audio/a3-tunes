@@ -19,7 +19,6 @@
 #include "OutputLevels.h"
 #include "OriginalOnlyBar.h"
 #include "Palette.h"
-#include "PlayLayoutSwitch.h"
 #include "SaveEvents.h"
 #include "SeparationQueue.h"
 #include "SeparationSettings.h"
@@ -30,6 +29,8 @@
 #include "StemLanes.h"
 #include "SphereView.h"
 #include "StemDirections.h"
+#include "GearKey.h"
+#include "LibraryDivider.h"
 #include "TabBar.h"
 #include "TransportBar.h"
 #include "WaveformStrip.h"
@@ -38,6 +39,8 @@
 #include "SphereBlobs.h"
 
 #include <SeparationServer.h>
+#include <a3t/Events.h>
+#include <algorithm>
 
 #include <array>
 #include <atomic>
@@ -51,22 +54,20 @@ constexpr int minimumWidth = 900, minimumHeight = 560;
 constexpr int refreshHz = 30;
 constexpr int syncHz = 60;
 // Shares of the content's own size (the PLAY page, mockup tunes-play-edit3d).
-constexpr float laneHeightShare = 0.5f;    // of what the bars leave: the sphere and the strip; the panel below
+constexpr float laneHeightShare = 0.5f;    // EDIT, of what the bars leave: the sphere and the strip; the panel below
 constexpr float mixerWidthShare = 0.24f;  // of the page under the bars: the desk at its right
 constexpr float sphereWidthShare = 0.3f;   // of the page at most; else as wide as the strip is tall
 constexpr float lineHeightPerFont = 1.7f;  // of the default font's height
 const char* const deckAnalysisCacheName = "deck-analysis-cache.xml"; // the decks' grids and sections
-constexpr float tabLines = 2.1f;           // the tab row, in line heights
-using dualview::deckHeaderLines; // the decks' headers across the top of PLAY, in line heights
-using dualview::hotCuePadLines;  // the decks' hot cue pads under the headers, in line heights
-using dualview::pageGapLines;    // between the sphere, the strip and the panel
+// EDIT: the decks' headers and their hot cue pads across the top, in line heights; the gap is the PLAY page's.
+constexpr float deckHeaderLines = 2.0f, hotCuePadLines = 1.7f;
+constexpr float pageGapLines = dualview::gapLines;
 constexpr float transportLines = 2.2f;     // in line heights
 constexpr float shotKeyLines = 1.8f;       // the shot keys' row, in line heights
 constexpr float editLaneControlsShare = 0.07f; // EDIT: the selected deck's stem controls, of the strip's room
 constexpr float originalOnlyLines = 1.4f;  // the original-only bar, in line heights
 constexpr float dropEdgeLines = 0.2f;      // the drop highlight's frame, in line heights
 constexpr float dropTintAlpha = 0.1f;      // the highlight's wash over the window
-constexpr float browseRowScale = 2.0f;     // BROWSE's library rows, of the usual row: for the finger
 
 const juce::String dropHintText = "Drop to open: WAV, AIFF, FLAC (original only) or .a3mkv";
 const juce::String noFolderText = "Add a library folder in Settings first: separated tracks go to the first one";
@@ -109,6 +110,8 @@ public:
         output->onChange = [this] { showOutput(); };
         setWantsKeyboardFocus(true);
         addAndMakeVisible(tabBar);
+        addAndMakeVisible(gear);
+        addChildComponent(divider);
         addAndMakeVisible(outputLevels);
         status.setColour(juce::Label::textColourId, palette::textDim);
         problem.setColour(juce::Label::textColourId, palette::selected);
@@ -143,11 +146,9 @@ public:
         for (auto* lanes : stemLanes)
             addChildComponent(lanes);
         addAndMakeVisible(library);
-        addChildComponent(layoutSwitch);
         addAndMakeVisible(status);
         addAndMakeVisible(problem);
         wire();
-        layoutSwitch.show(store.get().playLayout); // the PLAY tab opens as it was left
         outputLevels.setMix(store.get().phonesMix);
         applyTempoDefaults();
         showPage();
@@ -336,8 +337,6 @@ public:
 
     void showTrack(std::shared_ptr<const LoadedTrack> track)
     {
-        if (tabBar.model().page() != tabs::Page::playEdit)
-            tabBar.select(tabs::Tab::play);
         strip.setTrack(track);
         strip.setMode(session.mode());
         showEvents(*track);
@@ -545,7 +544,10 @@ public:
             const auto grid = player.getBeatGrid();
             if (grid.isValid())
                 shown.bpm = grid.bpm * player.getSpeed();
+            if (track != nullptr)
+                shown.beat = secondsToBeat(track->open.data, shown.seconds);
             headers[(size_t)d]->show(shown);
+            tempoRows[(size_t)d]->showTransport(shown.loaded, shown.playing);
             padRows[(size_t)d]->show(hotCues[(size_t)d], track != nullptr && !track->originalOnly());
         }
         library.setDeckLoads(loads);
@@ -656,10 +658,22 @@ public:
         }
         for (int d = 0; d < DeckEngine::decks; ++d)
         {
-            deckBlobs[(size_t)d]->setBlobs(dualview::blobsFor(inputs[(size_t)d], d));
+            const auto blobs = dualview::blobsFor(inputs[(size_t)d], d);
+            deckBlobs[(size_t)d]->setBlobs(blobs);
             deckBlobs[(size_t)d]->setSelected(d, stemOf(d));
+            showDeckMixer(d, blobs);
         }
         showSelectedTrail();
+    }
+
+    // A deck's S|O switch and WIDTH pot on the mixer: the mode it plays, the width its selected stem has.
+    void showDeckMixer(int deck, const std::vector<dualview::Blob>& blobs)
+    {
+        const auto track = session.trackOf(deck);
+        mixer.showMode(deck, track != nullptr, track != nullptr && track->hasStems(), session.modeFor(deck));
+        const auto stem = stemOf(deck);
+        const auto blob = std::find_if(blobs.begin(), blobs.end(), [stem](const dualview::Blob& b) { return b.stem == stem; });
+        mixer.showWidth(deck, blob != blobs.end() ? (double)blob->direction.width : a3t::defaultWidthDegrees);
     }
 
     // The stem a deck's editor works on: the panel's for the selected deck, the one it was left on for
@@ -793,7 +807,25 @@ public:
     // The keyboard's row: the selected deck's.
     ShotKeys& selectedShots() { return *deckShots[(size_t)session.transport().selected()]; }
 
-    void paint(juce::Graphics& g) override { g.fillAll(palette::background); }
+    // The PLAY page's frames: each deck's in its colour, the library's in the outline's (mockup play-mirrored).
+    void paint(juce::Graphics& g) override
+    {
+        g.fillAll(palette::background);
+        if (!dualPage())
+            return;
+        const auto border = (float)dualLayout.border;
+        const auto corner = (float)dualLayout.gap;
+        const auto frame = [&g, border, corner](juce::Rectangle<int> area, juce::Colour colour) {
+            const auto inside = area.toFloat().reduced(border * 0.5f);
+            g.setColour(palette::frameGround);
+            g.fillRoundedRectangle(inside, corner);
+            g.setColour(colour);
+            g.drawRoundedRectangle(inside, corner, border);
+        };
+        frame(dualLayout.deck[0].frame, palette::deckA);
+        frame(dualLayout.deck[1].frame, palette::deckB);
+        frame(dualLayout.library, palette::outline);
+    }
 
     // Over the children: the drop highlight covers the whole window, as the whole window takes it.
     void paintOverChildren(juce::Graphics& g) override
@@ -801,7 +833,7 @@ public:
         if (dragDeck >= 0)
         {
             g.setColour(palette::selected);
-            g.drawRect(dualLayout.deck[dragDeck], std::max(2, juce::roundToInt((float)lineHeight() * dropEdgeLines)));
+            g.drawRect(dualLayout.deck[dragDeck].frame,std::max(2, juce::roundToInt((float)lineHeight() * dropEdgeLines)));
         }
         if (!dropHover)
             return;
@@ -844,7 +876,7 @@ public:
             offerToSeparate(decision.separable);
     }
 
-    // ---- rows of the library dropped on a deck (SPLIT, BROWSE): loaded there, no question -----------
+    // ---- rows of the library dropped on a deck: loaded there, no question -----------------------------
 
     bool isInterestedInDragSource(const SourceDetails& details) override
     {
@@ -864,7 +896,7 @@ public:
         openFileInto(deck, file);
     }
 
-    // The deck whose column is at `point` on the PLAY tab; -1 elsewhere.
+    // The deck whose frame is at `point` on the PLAY tab; -1 elsewhere.
     int deckUnder(juce::Point<int> point) const
     {
         return dualPage() ? dualview::deckAt(dualLayout, point) : -1;
@@ -888,67 +920,66 @@ public:
 
     int lineHeight() const { return juce::roundToInt(juce::FontOptions().getHeight() * lineHeightPerFont); }
 
-    // The page the tabs ask for: the library, or PLAY with EDIT > 3D. The bars and the status line
-    // belong to every page.
-    // The PLAY tab's layout (DECKS | SPLIT | BROWSE); DECKS on every other page.
-    PlayLayout shownLayout() const { return dualPage() ? layoutSwitch.layout() : PlayLayout::decks; }
-
+    // The page the tabs ask for: PLAY (the decks over the library) or EDIT (the editor). The key row and
+    // the status line belong to both.
     void showPage()
     {
-        const auto play = tabBar.model().page() == tabs::Page::playEdit;
-        const auto dual = play && dualPage();
-        const auto edit = play && !dual;
-        const auto layout = shownLayout();
-        const auto lanes = layout != PlayLayout::browse; // BROWSE: no lanes, no sphere, no desk
-        const auto browser = dual && layout != PlayLayout::decks;
-        transport.setVisible(play);
-        mixer.setVisible(play && lanes);
+        const auto dual = dualPage();
+        const auto edit = !dual;
+        transport.setVisible(edit); // PLAY's keys are the decks' own (mockup play-mirrored)
+        mixer.setVisible(true);
         for (auto* c : std::initializer_list<juce::Component*>{&strip, &panel, &sphere})
             c->setVisible(edit); // the editor's sphere (tabs, REC) is EDIT's; PLAY has a sphere a deck
         for (int d = 0; d < DeckEngine::decks; ++d)
         {
-            deckSpheres[(size_t)d]->setVisible(dual && lanes);
-            deckBlobs[(size_t)d]->setVisible(dual && lanes);
+            deckSpheres[(size_t)d]->setVisible(dual);
+            deckBlobs[(size_t)d]->setVisible(dual);
         }
         showDeckParts();
         for (int d = 0; d < DeckEngine::decks; ++d)
         {
-            dualStrips[(size_t)d].setVisible(dual && lanes);
+            dualStrips[(size_t)d].setVisible(dual);
             overviews[(size_t)d].setVisible(dual);
-            headers[(size_t)d]->setVisible(play);
-            padRows[(size_t)d]->setVisible(play);
+            headers[(size_t)d]->setVisible(true);
+            padRows[(size_t)d]->setVisible(true);
         }
-        layoutSwitch.setVisible(dual);
-        library.setVisible(!play || browser);
-        library.setPlayBrowser(browser);
-        library.setRowScale(dual && layout == PlayLayout::browse ? browseRowScale : 1.0f);
+        library.setVisible(dual);
+        divider.setVisible(dual);
+        library.setPlayBrowser(dual);
         for (auto* header : headers)
-            header->setStacked(dual && lanes); // under half the page wide in the dual view; BROWSE gives it half
+            header->setTitleBar(dual);
         resized();
-        if (play)
-            refreshEditor();
+        repaint();
+        refreshEditor();
     }
 
     void resized() override
     {
         auto area = getLocalBounds();
         const auto line = lineHeight();
-        // The tab row: the tabs, and at its right end MAIN, BOOTH and PHONES (OutputLevels).
-        auto tabRow = area.removeFromTop(juce::roundToInt((float)line * tabLines));
-        outputLevels.setBounds(tabRow.removeFromRight(OutputLevels::widthFor(tabRow.getHeight())));
-        if (layoutSwitch.isVisible())
-            layoutSwitch.setBounds(tabRow.removeFromRight(PlayLayoutSwitch::widthFor(tabRow.getHeight())));
-        tabBar.setBounds(tabRow);
-        if (originalOnly.isVisible())
-            originalOnly.setBounds(area.removeFromTop(juce::roundToInt((float)line * originalOnlyLines)));
         auto statusArea = area.removeFromBottom(line);
         problem.setBounds(statusArea.removeFromRight(problem.getText().isEmpty() ? 0 : statusArea.getWidth() / 2));
         status.setBounds(statusArea);
-        library.setBounds(area);
+        if (originalOnly.isVisible())
+            originalOnly.setBounds(area.removeFromBottom(juce::roundToInt((float)line * originalOnlyLines)));
+        // The PLAY page's layout gives the key row on both pages: the tabs, then MAIN, BOOTH, PHONES and MIX.
+        const auto layout = dualview::layoutFor(area, line, deckShare);
+        dualLayout = layout;
+        dualArea = area;
+        divider.setBounds(layout.divider);
+        auto keyRow = layout.header;
+        gear.setBounds(layout.gear);
+        keyRow.removeFromRight(layout.gear.getWidth() + layout.gap);
+        outputLevels.setBounds(keyRow.removeFromRight(OutputLevels::widthFor(keyRow.getHeight())));
+        tabBar.setBounds(keyRow);
+        const auto page = area.withTrimmedTop(layout.header.getBottom() - area.getY() + layout.gap);
+        library.setBounds(dualPage() ? layout.library : page);
 
-        layoutEditPage(area, line);
+        layoutEditPage(page, line);
         if (dualPage())
-            layoutDualPage(area, line);
+            layoutDualPage(layout);
+        else
+            mixer.clearTiles();
         placeListenKeys();
         refreshStemLanes();
     }
@@ -983,49 +1014,50 @@ public:
         panel.setBounds(area.withTrimmedTop(gap));
     }
 
-    // The PLAY tab's page: the transport across the top, under it dualview::layoutFor in the chosen
-    // layout (DECKS: each deck's event keys under its overview); SPLIT and BROWSE put the library under
-    // the decks.
-    void layoutDualPage(juce::Rectangle<int> area, int line)
+    // The PLAY tab's page (dualview::layoutFor): each deck's parts in its frame, the library under them.
+    void layoutDualPage(const dualview::Layout& layout)
     {
-        transport.setBounds(area.removeFromTop(juce::roundToInt((float)line * transportLines)));
-        const auto playLayout = shownLayout();
-        const auto layout = dualview::layoutFor(area, line, playLayout);
-        dualLayout = layout;
-        if (playLayout != PlayLayout::decks)
-            library.setBounds(layout.browser);
+        juce::Rectangle<int> desk;
         for (int d = 0; d < DeckEngine::decks; ++d)
         {
-            headers[(size_t)d]->setBounds(layout.header[d]);
-            padRows[(size_t)d]->setBounds(layout.pads[d]);
-            dualStrips[(size_t)d].setBounds(layout.strip[d]);
-            stemLanes[(size_t)d]->setBounds(layout.laneControls[d]);
-            overviews[(size_t)d].setBounds(layout.overview[d]);
-            deckShots[(size_t)d]->setBounds(layout.shots[d]);
-            tempoRows[(size_t)d]->setBounds(layout.tempo[d]);
-            deckSpheres[(size_t)d]->setBounds(layout.sphere[d]);
-            deckBlobs[(size_t)d]->setBounds(layout.sphere[d]);
+            const auto& deck = layout.deck[d];
+            headers[(size_t)d]->setBounds(deck.title);
+            padRows[(size_t)d]->setBounds(deck.transport);
+            dualStrips[(size_t)d].setBounds(deck.strip);
+            stemLanes[(size_t)d]->setBounds(deck.laneControls);
+            overviews[(size_t)d].setBounds(deck.overview);
+            deckShots[(size_t)d]->setBounds(deck.shots);
+            tempoRows[(size_t)d]->setBounds(deck.tempo);
+            deckSpheres[(size_t)d]->setBounds(deck.sphere);
+            deckBlobs[(size_t)d]->setBounds(deck.sphere);
+            for (const auto& tile : {deck.volume, deck.eq, deck.width, deck.modes, deck.filter})
+                desk = desk.isEmpty() ? tile : desk.getUnion(tile);
         }
-        mixer.setBounds(layout.mixer);
+        mixer.setBounds(desk);
+        const auto local = [&desk](juce::Rectangle<int> r) { return r - desk.getPosition(); };
+        for (int d = 0; d < DeckEngine::decks; ++d)
+        {
+            const auto& deck = layout.deck[d];
+            mixer.setTiles(d, {local(deck.volume), local(deck.eq), local(deck.width), local(deck.modes), local(deck.filter)});
+        }
     }
 
     // What each deck has of its own on the page: on PLAY (with lanes) both decks' stem controls; on EDIT
     // the selected deck's beside the editor's strip.
     void showDeckParts()
     {
-        const auto play = tabBar.model().page() == tabs::Page::playEdit;
-        const auto dual = play && dualPage();
-        const auto lanes = dual && shownLayout() != PlayLayout::browse;
+        const auto dual = dualPage();
+        const auto lanes = dual;
         const auto selected = session.transport().selected();
-        const auto deckRows = dual && shownLayout() == PlayLayout::decks; // SPLIT, BROWSE: the browser takes them
+        const auto deckRows = dual;
         for (int d = 0; d < DeckEngine::decks; ++d)
         {
-            stemLanes[(size_t)d]->setVisible(lanes || (play && !dual && d == selected));
+            stemLanes[(size_t)d]->setVisible(lanes || (!dual && d == selected));
             auto& row = *deckShots[(size_t)d];
             row.setDeckRow(dual);
             row.setActive(deckRows && d == selected);
-            row.setVisible(deckRows || (play && !dual && d == selected));
-            tempoRows[(size_t)d]->setVisible(deckRows); // EDIT, SPLIT, BROWSE: none (the editor or the library)
+            row.setVisible(deckRows || (!dual && d == selected));
+            tempoRows[(size_t)d]->setVisible(deckRows); // EDIT: none (the editor)
         }
     }
 
@@ -1351,6 +1383,9 @@ public:
 
     MainWindow& owner;
     TabBar tabBar;
+    GearKey gear;
+    LibraryDivider divider;
+    juce::Rectangle<int> dualArea; // what the PLAY page's layout was given, for the divider's share
     juce::TooltipWindow tooltips; // on the desktop, so it also serves the Settings window; without one, no setTooltip in the GUI shows anything
     juce::File indexFile;
     SettingsStore store;
@@ -1393,7 +1428,8 @@ public:
     std::array<WaveformStrip, DeckEngine::decks> dualStrips; // the dual view's own, one a deck
     std::array<DeckOverview, DeckEngine::decks> overviews;
     LibraryList library;
-    PlayLayoutSwitch layoutSwitch;
+    // The frames' share of the PLAY page (the divider), for this run.
+    float deckShare = dualview::defaultDeckShare;
     OriginalOnlyBar originalOnly;
     // After the bar: it goes first, so a job's last report never reaches a bar that is gone.
     SeparationQueue separation{
@@ -1455,7 +1491,7 @@ private:
         };
         host.recArmed = [this, isSelected] { return isSelected() && panel.recArmed(); };
         host.editing = [this, isSelected] {
-            return isSelected() && tabBar.model().page() == tabs::Page::playEdit && !dualPage();
+            return isSelected() && !dualPage();
         };
         host.typing = [] {
             return dynamic_cast<juce::TextEditor*>(juce::Component::getCurrentlyFocusedComponent()) != nullptr;
@@ -1466,11 +1502,18 @@ private:
     void wire()
     {
         tabBar.onEffect = [this](tabs::Effect effect) {
-            if (effect == tabs::Effect::openMenu)
-                return openSettings();
-            // PLAY and EDIT are one page to the tab model, two layouts to the window: the lit key moving is enough.
             if (effect == tabs::Effect::showPage || effect == tabs::Effect::mark)
                 showPage();
+        };
+        gear.onClick = [this] { openSettings(); };
+        // The divider's share is kept for the session; saving it waits for the Settings branch (OUTPUT plan).
+        divider.onDrag = [this](int top) {
+            deckShare = dualview::deckShareFor(dualArea, lineHeight(), top);
+            resized();
+        };
+        divider.onReset = [this] {
+            deckShare = dualview::defaultDeckShare;
+            resized();
         };
         library.onOpen = [this](const juce::File& file) { openFile(file); };
         library.onLoad = [this](int deck, const juce::File& file) { openFileInto(deck, file); };
@@ -1479,6 +1522,16 @@ private:
             headers[(size_t)d]->onSelect = [this, d] { selectDeck(d); };
             headers[(size_t)d]->onPlay = [this, d] { togglePlay(d); };
             headers[(size_t)d]->onCue = [this, d] { cue(d); };
+            // PLAY and CUE are the tempo row's on the PLAY page (mockup play-mirrored), innermost by the mixer.
+            tempoRows[(size_t)d]->onPlay = [this, d] { togglePlay(d); };
+            tempoRows[(size_t)d]->onCue = [this, d] { cue(d); };
+            // Deck B is deck A mirrored about the page's centre line.
+            const auto mirrored = d == 1;
+            headers[(size_t)d]->setMirrored(mirrored);
+            padRows[(size_t)d]->setMirrored(mirrored);
+            tempoRows[(size_t)d]->setMirrored(mirrored);
+            deckShots[(size_t)d]->setMirrored(mirrored);
+            dualStrips[(size_t)d].setDeckLanes(true); // events fill their lanes, loops lie over them
             padRows[(size_t)d]->onPad = [this, d](int pad) { pressHotCue(d, pad); };
             wireTempoRow(d);
             padRows[(size_t)d]->onDelete = [this, d] { toggleHotCueDelete(d); };
@@ -1492,10 +1545,6 @@ private:
         separation.onFinished = [this](const SeparationSnapshot& job) { separationFinished(job); };
         library.onNewPlaylist = [this] { newPlaylist(); };
         outputLevels.onMixChosen = [this](float mix) { store.update([mix](Settings& s) { s.phonesMix = mix; }); };
-        layoutSwitch.onChange = [this](PlayLayout layout) {
-            store.update([layout](Settings& s) { s.playLayout = layout; });
-            showPage();
-        };
         library.onAddToPlaylist = [this](int playlist, std::vector<int> tracks) { addToPlaylist(playlist, tracks); };
         transport.onPlayPause = [this] { togglePlay(); };
         transport.onMode = [this](StripMode mode) { switchMode(mode); };
@@ -1578,6 +1627,21 @@ private:
             SphereRec::Value value;
             value.width = width;
             recGesture(SphereRec::Target::width, gesture, value);
+        };
+        // The mixer's WIDTH and S|O on PLAY work on their own deck: chosen first, as a header press does.
+        mixer.onWidth = [this](int deck, MixerPanel::Drag drag, double width) {
+            if (drag == MixerPanel::Drag::begin)
+                selectDeck(deck);
+            SphereRec::Value value;
+            value.width = width;
+            const auto step = drag == MixerPanel::Drag::begin  ? EventPanel::Gesture::begin
+                              : drag == MixerPanel::Drag::move ? EventPanel::Gesture::move
+                                                               : EventPanel::Gesture::end;
+            recGesture(SphereRec::Target::width, step, value);
+        };
+        mixer.onMode = [this](int deck, StripMode mode) {
+            selectDeck(deck);
+            switchMode(mode);
         };
     }
 
@@ -1934,6 +1998,16 @@ TabBar& MainWindow::tabBar()
     return content->tabBar;
 }
 
+GearKey& MainWindow::gearKey()
+{
+    return content->gear;
+}
+
+LibraryDivider& MainWindow::libraryDivider()
+{
+    return content->divider;
+}
+
 WaveformStrip& MainWindow::strip()
 {
     return content->strip;
@@ -1977,11 +2051,6 @@ EventDocument* MainWindow::document()
 LibraryList& MainWindow::library()
 {
     return content->library;
-}
-
-PlayLayoutSwitch& MainWindow::playLayoutSwitch()
-{
-    return content->layoutSwitch;
 }
 
 TransportBar& MainWindow::transport()

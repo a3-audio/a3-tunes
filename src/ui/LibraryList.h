@@ -20,6 +20,9 @@
 // and is drawn dimmed. One list serves the library page and the PLAY page's browser: there
 // (setPlayBrowser) LOAD A and LOAD B become small A and B keys at each row's right, and BROWSE makes
 // the rows taller (setRowScale); selection, search and sort are the list's own, so they stay.
+// Over sources and table a strip (mockup play-mirrored, 2026-12-09): BROWSE | PLAYLIST | TAGS, the search,
+// and a line saying how a row gets onto a deck. BROWSE lists every source, PLAYLIST the playlists alone
+// (the first one's tracks shown); TAGS has no page yet, its key dimmed.
 class LibraryList : public juce::Component,
                     public juce::DragAndDropContainer,
                     private juce::TableListBoxModel
@@ -73,6 +76,24 @@ public:
     // Where a row's badge is drawn, at the left of its title's cell, in the list's coordinates.
     juce::Rectangle<int> badgeArea(int row) const;
     bool rowIsOnADeck(int row) const;
+
+    enum class View
+    {
+        browse,
+        playlist,
+        tags
+    };
+    // A view without a page (TAGS) changes nothing.
+    void setView(View);
+    View view() const { return shownView; }
+    juce::TextButton& viewKey(View);
+    const juce::TextEditor& searchBox() const { return searchField; }
+    // The strip across the top; the sources under it at the left; the table at the right.
+    juce::Rectangle<int> stripArea() const { return strip; }
+    juce::Rectangle<int> sourcesArea() const { return sources; }
+    juce::Rectangle<int> tableArea() const { return table.getBounds(); }
+    // The sources the tree lists that can be chosen, top to bottom (headers left out).
+    juce::StringArray sourcesShown() const;
 
     // The PLAY page's browser: the row's own A and B keys instead of LOAD A and LOAD B over the table.
     void setPlayBrowser(bool);
@@ -147,6 +168,8 @@ private:
     DeckLoads loads;
     bool playBrowser = false;
     float rowScale = 1.0f;
+    View shownView = View::browse;
+    juce::Rectangle<int> strip, sources;
 
     juce::TreeView tree;
     std::unique_ptr<juce::TreeViewItem> treeRoot;
@@ -154,6 +177,9 @@ private:
     juce::TextButton newPlaylistButton{"New playlist"};
     std::array<juce::TextButton, 2> loadButtons{juce::TextButton{"LOAD A"}, juce::TextButton{"LOAD B"}};
     juce::TableListBox table;
+    std::array<juce::TextButton, 3> viewKeys{juce::TextButton{"BROWSE"}, juce::TextButton{"PLAYLIST"},
+                                             juce::TextButton{"TAGS"}};
+    juce::Label hint;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(LibraryList)
 };

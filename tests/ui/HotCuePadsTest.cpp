@@ -116,3 +116,33 @@ TEST(HotCuePads, TheLetterAndTheTimeOfASetPadNeverShareARectAndFitTheirPad)
             << "the time fits its area at " << size.x;
     }
 }
+
+// DELETE's label fits its key at every row size (it read "DELE" at 1366x768), and it is a key's label, smaller
+// than the pads' letters (mockup play-mirrored).
+TEST(HotCuePads, TheDeleteLabelFitsItsKey)
+{
+    for (const auto size : {juce::Point<int>{900, 40}, juce::Point<int>{652, 52}, juce::Point<int>{470, 41}})
+    {
+        HotCuePads pads("A");
+        pads.setSize(size.x, size.y);
+        const auto font = pads.deleteFont();
+        EXPECT_LE(juce::GlyphArrangement::getStringWidth(juce::Font(font), "DELETE"), (float)pads.deleteArea().getWidth() * 0.9f)
+            << size.x;
+        EXPECT_LT(font.getHeight(), (float)size.y * 0.5f) << "below the pad letters, " << size.x;
+    }
+}
+
+// Deck B mirrored (mockup play-mirrored): DELETE outermost, at the right end; the pads A to H still left to right.
+TEST(HotCuePads, MirroredDeleteIsAtTheRightAndThePadsStillRunAToH)
+{
+    HotCuePads a("A"), b("B");
+    b.setMirrored(true);
+    for (auto* pads : {&a, &b})
+        pads->setSize(900, 40);
+    EXPECT_LT(a.deleteArea().getRight(), a.padArea(0).getX()) << "A: DELETE at the left (outermost)";
+    EXPECT_GT(b.deleteArea().getX(), b.padArea(HotCues::pads - 1).getRight()) << "B: at the right";
+    for (int pad = 1; pad < HotCues::pads; ++pad)
+        EXPECT_GT(b.padArea(pad).getX(), b.padArea(pad - 1).getRight()) << "A to H left to right, " << pad;
+    EXPECT_EQ(b.deleteArea().getWidth(), a.deleteArea().getWidth());
+    EXPECT_EQ(b.deleteArea().getX(), 900 - a.deleteArea().getRight()) << "the mirror image";
+}

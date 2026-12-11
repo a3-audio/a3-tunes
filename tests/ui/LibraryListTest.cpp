@@ -306,3 +306,68 @@ TEST(LibraryList, ADragOfRowsNamesItsFirstTrack)
     EXPECT_EQ(list.fileOfDrag(juce::var("something else")), juce::File());
     EXPECT_EQ(list.fileOfDrag(juce::var("a3tunes-tracks:99")), juce::File());
 }
+
+// The library's strip (mockup play-mirrored, 2026-12-09): BROWSE | PLAYLIST | TAGS, then the search,
+// over the sources (left) and the table (right). TAGS has no page yet: dimmed.
+TEST(LibraryList, AStripOfViewKeysAndTheSearchStandsOverSourcesAndTable)
+{
+    LibraryList list;
+    list.setSize(1904, 300);
+    EXPECT_EQ(list.view(), LibraryList::View::browse);
+    const auto strip = list.stripArea();
+    EXPECT_EQ(strip.getY(), 0);
+    EXPECT_EQ(strip.getWidth(), list.getWidth());
+    juce::Rectangle<int> previous;
+    for (const auto view : {LibraryList::View::browse, LibraryList::View::playlist, LibraryList::View::tags})
+    {
+        const auto& key = list.viewKey(view);
+        EXPECT_TRUE(key.isVisible());
+        EXPECT_TRUE(strip.contains(key.getBounds()));
+        EXPECT_GT(key.getX(), previous.getRight() - 1) << key.getButtonText();
+        previous = key.getBounds();
+    }
+    EXPECT_EQ(list.viewKey(LibraryList::View::browse).getButtonText(), "BROWSE");
+    EXPECT_EQ(list.viewKey(LibraryList::View::playlist).getButtonText(), "PLAYLIST");
+    EXPECT_EQ(list.viewKey(LibraryList::View::tags).getButtonText(), "TAGS");
+    EXPECT_TRUE(list.viewKey(LibraryList::View::browse).getToggleState());
+    EXPECT_FALSE(list.viewKey(LibraryList::View::tags).isEnabled()) << "no tag page yet";
+    EXPECT_TRUE(strip.contains(list.searchBox().getBounds())) << "the search in the strip";
+    EXPECT_GT(list.searchBox().getX(), previous.getRight());
+    EXPECT_GE(list.sourcesArea().getY(), strip.getBottom());
+    EXPECT_GE(list.tableArea().getY(), strip.getBottom());
+    EXPECT_LE(list.sourcesArea().getRight(), list.tableArea().getX()) << "sources left, table right";
+}
+
+// BROWSE: every source (all tracks, the folders, the playlists); PLAYLIST: the playlists alone on the left,
+// the first one's tracks on the right.
+TEST(LibraryList, PlaylistShowsThePlaylistsLeftAndTheirTracksRight)
+{
+    LibraryList list;
+    list.setSize(1200, 400);
+    list.setTracks(threeTracks());
+    list.setRoots({juce::File("/lib")});
+    Playlist set, warm;
+    set.name = "Set";
+    warm.name = "Warm up";
+    PlaylistEntry a;
+    a.uuid = "ua";
+    a.path = "/lib/a.a3mkv";
+    set.entries = {a};
+    list.setPlaylists({set, warm});
+    EXPECT_TRUE(list.sourcesShown().contains("All tracks"));
+    EXPECT_TRUE(list.sourcesShown().contains("lib"));
+    EXPECT_TRUE(list.sourcesShown().contains("Set"));
+
+    list.setView(LibraryList::View::playlist);
+    EXPECT_TRUE(list.viewKey(LibraryList::View::playlist).getToggleState());
+    EXPECT_FALSE(list.viewKey(LibraryList::View::browse).getToggleState());
+    EXPECT_EQ(list.sourcesShown(), (juce::StringArray{"Set", "Warm up"}));
+    EXPECT_EQ(titles(list), juce::StringArray{"Humanoid"}) << "the first playlist's tracks";
+
+    list.setView(LibraryList::View::browse);
+    EXPECT_TRUE(list.sourcesShown().contains("All tracks"));
+    EXPECT_EQ(list.rowCount(), 3) << "back to all tracks";
+
+    list.setView(LibraryList::View::tags);
+    EXPECT_EQ(list.view(), LibraryList::View::browse) << "a view without a page changes nothing";
+}

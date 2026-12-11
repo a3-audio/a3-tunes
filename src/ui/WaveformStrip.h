@@ -5,11 +5,13 @@
 #include "LoadedTrack.h"
 #include "StripModel.h"
 
+#include <EventMarkers.h>
 #include <WaveformColumns.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include <functional>
 #include <memory>
+#include <optional>
 
 // The track's waveform rows around a fixed playhead: one row per stem with its event markers, or
 // the original alone. The events come from the shared model (a3-analysis eventmarkers) and look as in
@@ -67,6 +69,11 @@ public:
     juce::Rectangle<int> labelArea() const;
     // Event `index`'s block, in the strip's coordinates, cut at the wave area; empty if the event is not shown.
     juce::Rectangle<float> blockBounds(int index) const;
+    // The PLAY page's deck lanes (mockup play-mirrored): an event's block fills its stem's lane, the track's
+    // loops lie over every stem as a translucent blue. Off (EDIT): the blocks keep their rows, no loops.
+    void setDeckLanes(bool);
+    // Where each of the track's loops is drawn (deck lanes only), clipped to the waves.
+    std::vector<juce::Rectangle<float>> loopAreas() const;
     // Whether event `index`'s block carries the NOW tag: it runs under the playhead and is wide enough.
     bool nowTagShown(int index) const;
     // Whether the blocks in view carry chips at all: not when too many are in view (StemDeck's rule).
@@ -87,6 +94,10 @@ public:
     void mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
 
 private:
+    // A block's rect in the marker window, filled out to its stem's lane on the deck lanes.
+    std::optional<eventmarkers::Rect> laneRect(const eventmarkers::Marker&, std::optional<eventmarkers::Rect>,
+                                               const eventmarkers::Window&) const;
+    void paintLoops(juce::Graphics&) const;
     void rebuildRows();
     waveformColumns::Grid grid() const;
     // The wave area as the shared model sees it: x from the area's left, four lanes of a row each.
@@ -112,6 +123,7 @@ private:
     double span = 16.0;
     int selected = -1;
     int highlightedStem = -1;
+    bool deckLanes = false;
 
     // Built when the track or mode changes, so paint allocates nothing of its own.
     std::vector<int> rows;              // audio track per row

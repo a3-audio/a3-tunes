@@ -80,6 +80,9 @@ public:
     void faster();
     void slower();
     bool quantize() const { return quantizeKey.getToggleState(); }
+    juce::Rectangle<int> quantizeKeyArea() const { return quantizeKey.getBounds(); }
+    // A deck row of deck B: A's mirror image (the caption at the right end, QUANT first).
+    void setMirrored(bool);
     // The row the keyboard works on (the selected deck's): outlined in the selection's colour.
     bool active() const { return isActive; }
     void setActive(bool);
@@ -138,6 +141,7 @@ private:
     std::unique_ptr<KeyLook> keyLook; // before the keys that use it: it goes last
     std::array<juce::TextButton, 4> pads;
     juce::TextButton shorterKey, longerKey, quantizeKey{"QUANTIZE"};
+    bool mirrored = false;
     juce::Label lengthLabel, tempoLabel, noteLabel, captionLabel{{}, "3D EVENTS"};
     bool isActive = false;
     bool isDeckRow = false;

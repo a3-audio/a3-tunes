@@ -3,14 +3,15 @@
 #include "ui/DeckEngine.h"
 #include "ui/DeckHeader.h"
 #include "ui/DeckOverview.h"
+#include "ui/DeckTempoRow.h"
 #include "ui/EditorSession.h"
 #include "ui/HotCuePads.h"
+#include "ui/LibraryDivider.h"
 #include "ui/LibraryList.h"
 #include "ui/MainWindow.h"
 #include "ui/MixerPanel.h"
 #include "ui/OutputLevels.h"
 #include "ui/SettingsWindow.h"
-#include "ui/PlayLayoutSwitch.h"
 #include "ui/Settings.h"
 #include "ui/ShotKeys.h"
 #include "ui/SphereBlobs.h"
@@ -26,9 +27,8 @@
 
 #include <gtest/gtest.h>
 
-// The PLAY page with the library under the decks (DECKS | SPLIT | BROWSE, mockup
-// tunes-rekordbox-2026-12-08): the one library list laid out under the decks, loading from it without
-// a question, and the layout kept in settings.json.
+// The PLAY page with the library under the decks (mockup play-mirrored, 2026-12-09): the one library list
+// laid out under the decks' frames, loading from it without a question.
 namespace
 {
 constexpr int blockSize = 256;
@@ -106,11 +106,7 @@ struct PlayBrowser : ::testing::Test
             session().decks().getNextAudioBlock(juce::AudioSourceChannelInfo(buffer));
     }
 
-    void showPlay(PlayLayout layout)
-    {
-        window->tabBar().select(tabs::Tab::play);
-        window->playLayoutSwitch().select(layout);
-    }
+    void showPlay() { window->tabBar().select(tabs::Tab::play); }
 
     juce::Rectangle<int> page() { return window->getContentComponent()->getLocalBounds(); }
 };
@@ -125,80 +121,38 @@ std::vector<juce::Component*> visibleOf(const std::vector<juce::Component*>& com
 }
 } // namespace
 
-TEST(PlayLayoutSwitch, APressLightsItsKeyAndTellsTheWindowOnce)
+// The divider between the decks and the library (mockup play-mirrored): dragged, the library grows or
+// shrinks by as much; a double click puts it back; EDIT has none. (Kept for the session: Settings is
+// another branch's, so the share is not saved yet.)
+TEST_F(PlayBrowser, TheDividerSetsTheLibrarysHeight)
 {
-    PlayLayoutSwitch layouts;
-    std::vector<PlayLayout> told;
-    layouts.onChange = [&told](PlayLayout layout) { told.push_back(layout); };
-    EXPECT_EQ(layouts.layout(), PlayLayout::decks);
-    EXPECT_TRUE(layouts.key(PlayLayout::decks).getToggleState());
-    layouts.select(PlayLayout::split);
-    layouts.select(PlayLayout::split);
-    EXPECT_EQ(told, std::vector<PlayLayout>{PlayLayout::split});
-    EXPECT_TRUE(layouts.key(PlayLayout::split).getToggleState());
-    EXPECT_FALSE(layouts.key(PlayLayout::decks).getToggleState());
-    layouts.show(PlayLayout::browse);
-    EXPECT_EQ(told.size(), 1u) << "showing the saved layout tells nobody";
-    EXPECT_EQ(layouts.key(PlayLayout::browse).getButtonText(), "BROWSE");
+    showPlay();
+    window->setSize(1920, 1080);
+    auto& divider = window->libraryDivider();
+    ASSERT_TRUE(divider.isVisible());
+    EXPECT_GE(divider.getY(), window->shotKeys(0).getBottom()) << "under the decks";
+    EXPECT_LE(divider.getBottom(), library().getY()) << "over the library";
+    EXPECT_GT(divider.getWidth(), page().getWidth() * 9 / 10);
+    const auto libraryTop = library().getY();
+    const auto dividerTop = divider.getY();
+    ASSERT_TRUE(divider.onDrag != nullptr);
+    divider.onDrag(dividerTop - 100);
+    EXPECT_NEAR(divider.getY(), dividerTop - 100, 1);
+    EXPECT_NEAR(library().getY(), libraryTop - 100, 1) << "the library 100 taller";
+    window->setSize(1920, 1080);
+    EXPECT_NEAR(library().getY(), libraryTop - 100, 1) << "kept through a relayout";
+    divider.onReset();
+    EXPECT_EQ(library().getY(), libraryTop);
+    divider.onDrag(0);
+    EXPECT_GE(divider.getY(), window->shotKeys(0).getBottom()) << "the decks keep their rows";
+    window->tabBar().select(tabs::Tab::edit);
+    EXPECT_FALSE(divider.isVisible());
 }
 
-TEST_F(PlayBrowser, TheSwitchStandsInTheTabRowOnThePlayPageOnly)
+// The library is always the lower part of PLAY: under both decks' frames, across the page, beside nothing.
+TEST_F(PlayBrowser, TheLibraryLiesUnderTheDecksOnThePlayPage)
 {
-    for (const auto size : laptopSizes)
-    {
-        window->setSize(size.x, size.y);
-        const auto where = juce::String(size.x) + "x" + juce::String(size.y);
-        window->tabBar().select(tabs::Tab::play);
-        const auto& layouts = window->playLayoutSwitch();
-        ASSERT_TRUE(layouts.isVisible()) << where;
-        const auto row = window->tabBar().getBounds(), box = layouts.getBounds(), levels = window->outputLevels().getBounds();
-        EXPECT_EQ(box.getY(), row.getY()) << where;
-        EXPECT_EQ(box.getHeight(), row.getHeight()) << "in the tab row, " << where;
-        EXPECT_LE(row.getRight(), box.getX()) << "right of the tabs, " << where;
-        EXPECT_LE(box.getRight(), levels.getX()) << "left of MAIN, BOOTH and PHONES, " << where;
-        EXPECT_GE(box.getWidth(), PlayLayoutSwitch::widthFor(row.getHeight()) - 1) << where;
-        // Every key in the row keeps its word: the switch's, and the tabs left of it (GRID read "G..." with
-        // wider switch keys at 1366x768).
-        const auto fits = [&](const juce::TextButton& key) {
-            if (!key.isVisible())
-                return;
-            auto& button = const_cast<juce::TextButton&>(key);
-            const auto font = key.getLookAndFeel().getTextButtonFont(button, key.getHeight());
-            // LookAndFeel_V2::drawButtonText's indents either side of the text.
-            const auto fontHeight = juce::roundToInt(font.getHeight() * 0.6f);
-            const auto corner = std::min(key.getWidth(), key.getHeight()) / 2;
-            const auto indent = std::min(fontHeight, 2 + corner / 2);
-            EXPECT_GE(key.getWidth() - 2 * indent, juce::GlyphArrangement::getStringWidthInt(font, key.getButtonText()))
-                << key.getButtonText() << " " << where;
-        };
-        for (const auto layout : playlayout::all)
-            fits(layouts.key(layout));
-        for (int i = 0; i < tabs::tabCount; ++i)
-            fits(window->tabBar().key(tabs::tabAt(i)));
-        for (int i = 0; i < tabs::subCount; ++i)
-            fits(window->tabBar().key(tabs::subAt(i)));
-        for (const auto tab : {tabs::Tab::browse, tabs::Tab::edit, tabs::Tab::source})
-        {
-            window->tabBar().select(tab);
-            EXPECT_FALSE(window->playLayoutSwitch().isVisible()) << "PLAY only, " << where;
-        }
-    }
-}
-
-TEST_F(PlayBrowser, DecksIsThePageAsItWas)
-{
-    window->setSize(1440, 900);
-    window->tabBar().select(tabs::Tab::play);
-    EXPECT_EQ(window->playLayoutSwitch().layout(), PlayLayout::decks) << "the default";
-    EXPECT_FALSE(library().isVisible());
-    EXPECT_TRUE(window->shotKeys().isVisible());
-    for (auto* c : std::initializer_list<juce::Component*>{&window->dualStrip(0), &window->deckSphere(0), &window->mixerPanel()})
-        EXPECT_TRUE(c->isVisible());
-}
-
-TEST_F(PlayBrowser, SplitShowsTheLibraryUnderTheDecksWithTheSphereAndTheDesk)
-{
-    showPlay(PlayLayout::split);
+    showPlay();
     for (const auto size : laptopSizes)
     {
         window->setSize(size.x, size.y);
@@ -208,7 +162,8 @@ TEST_F(PlayBrowser, SplitShowsTheLibraryUnderTheDecksWithTheSphereAndTheDesk)
         std::vector<juce::Component*> parts{&window->deckHeader(0), &window->deckHeader(1), &window->hotCuePads(0),
                                             &window->hotCuePads(1), &window->dualStrip(0), &window->dualStrip(1),
                                             &window->deckOverview(0), &window->deckOverview(1), &window->deckSphere(0),
-                                            &window->deckSphere(1), &window->mixerPanel(), &library(), &window->transport()};
+                                            &window->deckSphere(1), &window->tempoRow(0), &window->tempoRow(1),
+                                            &window->shotKeys(0), &window->shotKeys(1), &library()};
         for (auto* c : parts)
         {
             EXPECT_TRUE(c->isVisible()) << where;
@@ -218,79 +173,58 @@ TEST_F(PlayBrowser, SplitShowsTheLibraryUnderTheDecksWithTheSphereAndTheDesk)
                 if (other != c)
                     EXPECT_FALSE(c->getBounds().intersects(other->getBounds())) << where;
         }
-        EXPECT_FALSE(window->shotKeys().isVisible()) << "the shot keys' row makes room, as the mockup draws it";
+        EXPECT_FALSE(window->transport().isVisible()) << "PLAY's keys are the decks' own, " << where;
         for (int d = 0; d < DeckEngine::decks; ++d)
-            EXPECT_LE(window->deckOverview(d).getBottom(), library().getY()) << where;
-        EXPECT_LE(window->mixerPanel().getBottom(), library().getY());
-        EXPECT_GE(library().getHeight(), page().getHeight() * 4 / 10) << where;
-        EXPECT_LT(window->dualStrip(0).getHeight(), page().getHeight() / 3) << "the lanes shrink, " << where;
+            EXPECT_LT(window->hotCuePads(d).getBottom(), library().getY()) << where;
+        EXPECT_LT(window->mixerPanel().getBottom(), library().getY());
+        EXPECT_GE(library().getWidth(), page().getWidth() * 95 / 100) << where;
+        EXPECT_GE(library().getHeight(), page().getHeight() / 5) << where;
     }
 }
 
-TEST_F(PlayBrowser, BrowseKeepsEachDecksHeaderPadsAndOverview)
+// On PLAY each channel stands in its deck's tiles (mockup play-mirrored): VOLUME innermost, the outer column
+// with WIDTH over the S|O switch over FILTER; on EDIT the columns again, without WIDTH and S|O.
+TEST_F(PlayBrowser, TheMixerStandsInEachDecksTiles)
 {
-    showPlay(PlayLayout::split);
+    showPlay();
     window->setSize(1920, 1080);
-    const auto splitRow = library().rowBounds(0).getHeight();
-    window->playLayoutSwitch().select(PlayLayout::browse);
-    for (const auto size : laptopSizes)
+    auto& mixer = window->mixerPanel();
+    for (int d = 0; d < DeckEngine::decks; ++d)
     {
-        window->setSize(size.x, size.y);
-        const auto where = juce::String(size.x) + "x" + juce::String(size.y);
-        for (auto* hidden : std::initializer_list<juce::Component*>{&window->dualStrip(0), &window->dualStrip(1), &window->deckSphere(0),
-                                                                    &window->deckSphere(1), &window->sphereBlobs(0), &window->sphereBlobs(1),
-                                                                    &window->mixerPanel(), &window->shotKeys(0), &window->shotKeys(1)})
-            EXPECT_FALSE(hidden->isVisible()) << where;
-        const auto shown = visibleOf({&window->deckHeader(0), &window->deckHeader(1), &window->hotCuePads(0), &window->hotCuePads(1),
-                                      &window->deckOverview(0), &window->deckOverview(1), &library(), &window->transport()});
-        EXPECT_EQ(shown.size(), 8u) << where;
-        for (auto* c : shown)
-        {
-            EXPECT_TRUE(page().contains(c->getBounds())) << where;
-            for (auto* other : shown)
-                if (other != c)
-                    EXPECT_FALSE(c->getBounds().intersects(other->getBounds())) << where;
-        }
-        EXPECT_GE(library().getHeight(), page().getHeight() * 6 / 10) << where;
-        EXPECT_LE(window->deckOverview(0).getBottom(), library().getY());
+        const auto volume = mixer.slider(MixerPanel::Control::volume, d).getBounds();
+        const auto width = mixer.widthPot(d).getBounds(), modes = mixer.modeSwitch(d).getBounds();
+        const auto filter = mixer.slider(MixerPanel::Control::filter, d).getBounds();
+        EXPECT_TRUE(mixer.widthPot(d).isVisible()) << d;
+        EXPECT_TRUE(mixer.modeSwitch(d).isVisible()) << d;
+        EXPECT_LT(width.getBottom(), modes.getY()) << d;
+        EXPECT_LT(modes.getBottom(), filter.getY()) << d;
+        if (d == 0)
+            EXPECT_LT(width.getRight(), volume.getX()) << "A: the outer column at the left";
+        else
+            EXPECT_GT(width.getX(), volume.getRight()) << "B: the outer column at the right";
     }
-    window->setSize(1920, 1080);
-    EXPECT_GE(library().rowBounds(0).getHeight(), splitRow * 3 / 2) << "taller rows for the finger";
-    window->tabBar().select(tabs::Tab::browse);
-    EXPECT_FALSE(library().isPlayBrowser()) << "the library page is as it was";
-    EXPECT_EQ(library().rowBounds(0).getHeight(), splitRow);
+    window->tabBar().select(tabs::Tab::edit);
+    for (int d = 0; d < DeckEngine::decks; ++d)
+    {
+        EXPECT_FALSE(mixer.widthPot(d).isVisible()) << d;
+        EXPECT_FALSE(mixer.modeSwitch(d).isVisible()) << d;
+    }
 }
 
 TEST_F(PlayBrowser, SelectionSearchAndSortStayAcrossThePages)
 {
     window->setSize(1440, 900);
-    window->tabBar().select(tabs::Tab::browse);
+    window->tabBar().select(tabs::Tab::edit);
     library().sortBy(LibraryList::title, false); // Two, Four
     library().setSearchText("o");
     library().selectRow(1);
     ASSERT_EQ(library().textAt(1, LibraryList::title), "Four");
-    showPlay(PlayLayout::split);
+    showPlay();
     EXPECT_EQ(library().textAt(0, LibraryList::title), "Two");
     EXPECT_EQ(library().selectedRow(), 1);
-    window->playLayoutSwitch().select(PlayLayout::browse);
-    EXPECT_EQ(library().selectedRow(), 1);
-    window->tabBar().select(tabs::Tab::browse);
+    window->tabBar().select(tabs::Tab::edit);
     EXPECT_EQ(library().selectedRow(), 1);
     EXPECT_EQ(library().textAt(1, LibraryList::title), "Four");
-}
-
-TEST_F(PlayBrowser, TheLayoutIsSavedAndComesBackAtStart)
-{
-    showPlay(PlayLayout::browse);
-    const auto saved = loadSettings(settingsFileIn(config));
-    EXPECT_EQ(saved.settings.playLayout, PlayLayout::browse) << saved.problem;
-    close();
-    open();
-    window->setSize(1440, 900);
-    EXPECT_EQ(window->playLayoutSwitch().layout(), PlayLayout::browse);
-    window->tabBar().select(tabs::Tab::play);
-    EXPECT_TRUE(library().isVisible()) << "PLAY opens as it was left";
-    EXPECT_FALSE(window->sphere().isVisible());
 }
 
 // The phones' MIX is saved when chosen and set again at start (the Mixer and the pot).
@@ -313,7 +247,7 @@ TEST_F(PlayBrowser, EnterLoadsIntoTheSelectedDeckWithoutAQuestion)
     ASSERT_TRUE(loaded(0, four));
     window->openFileInto(1, four);
     ASSERT_TRUE(loaded(1, four));
-    showPlay(PlayLayout::split);
+    showPlay();
     player(0).play();
     player(1).play();
     blocks(4);
@@ -331,7 +265,7 @@ TEST_F(PlayBrowser, ARowsKeyLoadsThatDeckAndSelectsIt)
 {
     window->openFileInto(0, four);
     ASSERT_TRUE(loaded(0, four));
-    showPlay(PlayLayout::split);
+    showPlay();
     player(0).play();
     blocks(4);
     const auto seeksA = player(0).seeks();
@@ -346,7 +280,7 @@ TEST_F(PlayBrowser, ARowsKeyLoadsThatDeckAndSelectsIt)
 TEST_F(PlayBrowser, ARowDroppedOnADeckLoadsThatDeck)
 {
     window->setSize(1440, 900);
-    showPlay(PlayLayout::browse);
+    showPlay();
     auto* target = dynamic_cast<juce::DragAndDropTarget*>(window->getContentComponent());
     ASSERT_NE(target, nullptr) << "the page takes drops of rows";
     juce::SparseSet<int> rows;
@@ -360,14 +294,14 @@ TEST_F(PlayBrowser, ARowDroppedOnADeckLoadsThatDeck)
     EXPECT_EQ(session().trackOf(0), nullptr) << "A untouched";
     EXPECT_EQ(session().transport().selected(), 1);
 
-    showPlay(PlayLayout::decks);
+    showPlay();
     rows.clear();
     rows.addRange({rowOf("Four"), rowOf("Four") + 1});
-    target->itemDropped({library().dragDescription(rows), &library(), window->deckHeader(0).getBounds().getCentre()});
+    target->itemDropped({library().dragDescription(rows), &library(), window->deckSphere(0).getBounds().getCentre()});
     ASSERT_TRUE(loaded(0, four));
     EXPECT_EQ(session().transport().selected(), 0);
 
-    showPlay(PlayLayout::split);
+    showPlay();
     target->itemDropped({library().dragDescription(rows), &library(), library().getBounds().getCentre()});
     uitest::pumpFor(50);
     EXPECT_EQ(session().trackOf(1)->file, two) << "a drop on the list itself loads nothing";
@@ -389,7 +323,7 @@ TEST_F(PlayBrowser, TheRowsOfTheLoadedTracksCarryTheirDecksBadge)
     EXPECT_EQ(library().badgeAt(rowOf("Two")), "");
 }
 
-TEST_F(PlayBrowser, PlaybackGoesOnWhileTheLayoutSwitches)
+TEST_F(PlayBrowser, PlaybackGoesOnWhileThePagesSwitch)
 {
     window->openFileInto(0, four);
     ASSERT_TRUE(loaded(0, four));
@@ -397,19 +331,19 @@ TEST_F(PlayBrowser, PlaybackGoesOnWhileTheLayoutSwitches)
     player(0).play();
     blocks(4);
     const auto seeks = player(0).seeks();
-    for (const auto layout : {PlayLayout::split, PlayLayout::browse, PlayLayout::decks, PlayLayout::browse})
+    for (const auto tab : {tabs::Tab::edit, tabs::Tab::play, tabs::Tab::edit, tabs::Tab::play})
     {
-        window->playLayoutSwitch().select(layout);
+        window->tabBar().select(tab);
         window->refreshTransport();
         blocks(2);
-        EXPECT_TRUE(player(0).isPlaying()) << playlayout::word(layout);
+        EXPECT_TRUE(player(0).isPlaying());
     }
-    window->tabBar().select(tabs::Tab::browse);
+    window->tabBar().select(tabs::Tab::edit);
     EXPECT_TRUE(player(0).isPlaying());
     EXPECT_EQ(player(0).seeks(), seeks) << "never moved";
 }
 
-// Not a check: pictures of DECKS, SPLIT and BROWSE at 1366x768 and 1920x1080 when A3TUNES_TEST_PICTURES
+// Not a check: pictures of PLAY and EDIT at 1366x768 and 1920x1080 when A3TUNES_TEST_PICTURES
 // names a folder. A3TUNES_TEST_LIBRARY is a folder of copies of real sets (its first two by title on the
 // decks unless A3TUNES_TEST_SET_A / _B name others); without it the fixtures'.
 TEST_F(PlayBrowser, PicturesWhenAsked)
@@ -459,18 +393,16 @@ TEST_F(PlayBrowser, PicturesWhenAsked)
     };
     window->tabBar().select(tabs::Tab::play);
     for (const auto size : {juce::Point<int>{1366, 768}, juce::Point<int>{1920, 1080}})
-        for (const auto layout : playlayout::all)
+    {
+        window->setSize(size.x, size.y);
+        for (int tick = 0; tick < 5; ++tick)
         {
-            window->setSize(size.x, size.y);
-            window->playLayoutSwitch().select(layout);
-            for (int tick = 0; tick < 5; ++tick)
-            {
-                blocks(44100 / blockSize / 10);
-                uitest::pumpFor(35);
-            }
-            window->refreshTransport();
-            picture("play-" + playlayout::word(layout) + "-" + juce::String(size.x) + "x" + juce::String(size.y) + ".png");
+            blocks(44100 / blockSize / 10);
+            uitest::pumpFor(35);
         }
+        window->refreshTransport();
+        picture("play-" + juce::String(size.x) + "x" + juce::String(size.y) + ".png");
+    }
     window->tabBar().select(tabs::Tab::edit);
     for (const auto size : {juce::Point<int>{1366, 768}, juce::Point<int>{1920, 1080}})
     {
@@ -483,8 +415,6 @@ TEST_F(PlayBrowser, PicturesWhenAsked)
         window->refreshTransport();
         picture("edit-" + juce::String(size.x) + "x" + juce::String(size.y) + ".png");
     }
-    window->tabBar().select(tabs::Tab::browse);
-    picture("library-page-1920x1080.png");
     for (int d = 0; d < DeckEngine::decks; ++d)
         player(d).pause();
 

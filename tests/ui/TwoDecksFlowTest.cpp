@@ -3,6 +3,7 @@
 #include "EventPanel.h"
 #include "ui/DeckEngine.h"
 #include "ui/DeckOverview.h"
+#include "ui/DeckTempoRow.h"
 #include "ui/DualView.h"
 #include "ui/SphereBlobs.h"
 #include "ui/DeckHeader.h"
@@ -11,7 +12,6 @@
 #include "ui/LibraryList.h"
 #include "ui/MainWindow.h"
 #include "ui/MixerPanel.h"
-#include "ui/PlayLayoutSwitch.h"
 #include "ui/ShotKeys.h"
 #include "ui/StemLanes.h"
 #include "ui/TabBar.h"
@@ -114,7 +114,8 @@ TEST_F(TwoDecksFlow, HeadersForAAndB)
     window->refreshTransport();
     EXPECT_TRUE(window->deckHeader(0).isVisible()) << "on the PLAY page";
     EXPECT_EQ(window->deckHeader(0).titleText(), "Four");
-    EXPECT_TRUE(window->deckHeader(0).timeText().endsWith("/ 0:06.0")) << window->deckHeader(0).timeText();
+    EXPECT_TRUE(window->deckHeader(0).timeText().contains("/ 0:06.0")) << window->deckHeader(0).timeText();
+    EXPECT_TRUE(window->deckHeader(0).timeText().endsWith("bar 1.1")) << "the title bar's bar, from the grid";
     EXPECT_EQ(window->deckHeader(0).tempoText(), "120.0 BPM") << "the file's grid";
     const auto deckA = window->deckHeader(0).getBounds(), deckB = window->deckHeader(1).getBounds();
     EXPECT_EQ(deckA.getY(), deckB.getY()) << "side by side across the top";
@@ -307,8 +308,7 @@ TEST_F(TwoDecksFlow, PicturesWhenAsked)
     window->selectDeck(0);
     window->refreshTransport();
     picture("two-decks-a-selected.png");
-    window->tabBar().select(tabs::Tab::browse);
-    picture("library-load-keys.png");
+    picture("library-load-keys.png"); // the library under the decks
 
     // Slice 4: the desk while both decks play, its controls moved off their start.
     window->tabBar().select(tabs::Tab::play);
@@ -398,7 +398,7 @@ TEST_F(TwoDecksFlow, ThePlayPageIsTheDualView)
     for (const auto size : laptopSizes)
     {
         window->setSize(size.x, size.y);
-        window->tabBar().select(tabs::Tab::browse);
+        window->tabBar().select(tabs::Tab::edit);
         window->tabBar().select(tabs::Tab::play);
         const auto where = juce::String(size.x) + "x" + juce::String(size.y);
         const auto page = window->getContentComponent()->getLocalBounds();
@@ -437,11 +437,14 @@ TEST_F(TwoDecksFlow, ThePlayPageIsTheDualView)
         EXPECT_NEAR(window->mixerPanel().getBounds().getCentreX(), sphere.getCentreX(), 2);
         EXPECT_LE(window->deckHeader(0).getRight(), sphere.getX());
         EXPECT_GE(window->deckHeader(1).getX(), sphere.getRight());
-        EXPECT_LE(window->deckHeader(0).getBottom(), window->hotCuePads(0).getY());
-        EXPECT_LE(window->hotCuePads(0).getBottom(), window->dualStrip(0).getY());
+        // The column top to bottom (mockup play-mirrored): title, lanes, overview, tempo, hot cues, 3D keys.
+        EXPECT_LE(window->deckHeader(0).getBottom(), window->dualStrip(0).getY());
         EXPECT_LE(window->dualStrip(0).getBottom(), window->deckOverview(0).getY());
-        EXPECT_GE(window->dualStrip(0).getHeight(), page.getHeight() / 3) << "a strip stays readable, " << where;
-        EXPECT_GE(window->mixerPanel().getHeight(), page.getHeight() / 3) << where;
+        EXPECT_LE(window->deckOverview(0).getBottom(), window->tempoRow(0).getY());
+        EXPECT_LE(window->tempoRow(0).getBottom(), window->hotCuePads(0).getY());
+        EXPECT_LE(window->hotCuePads(0).getBottom(), window->shotKeys(0).getY());
+        EXPECT_GE(window->dualStrip(0).getHeight(), 4 * 20) << "a strip stays readable, " << where;
+        EXPECT_GE(window->mixerPanel().getHeight(), page.getHeight() / 5) << where;
         for (int deck = 0; deck < DeckEngine::decks; ++deck)
         {
             const auto& pads = window->hotCuePads(deck);
@@ -480,7 +483,10 @@ TEST_F(TwoDecksFlow, TheStemControlsStandInEachDecksLanes)
             auto& lanes = window->stemLanes(d);
             const auto& strip = window->dualStrip(d);
             ASSERT_TRUE(lanes.isVisible()) << where;
-            EXPECT_EQ(lanes.getRight(), strip.getX()) << "right beside the lanes, " << where;
+            if (d == 0)
+                EXPECT_EQ(lanes.getX(), strip.getRight()) << "on the inner side of the lanes, " << where;
+            else
+                EXPECT_EQ(lanes.getRight(), strip.getX()) << "on the inner side of the lanes, " << where;
             EXPECT_EQ(lanes.getY(), strip.getY()) << where;
             for (int s = 0; s < strip.rowCount(); ++s)
             {
@@ -505,13 +511,6 @@ TEST_F(TwoDecksFlow, TheStemControlsStandInEachDecksLanes)
     EXPECT_TRUE(player(0).isStemMuted(0)) << "the solo reaches deck A's player";
     EXPECT_FALSE(player(0).isStemMuted(2));
     EXPECT_FALSE(player(1).isStemMuted(0)) << "deck B is not touched";
-
-    window->playLayoutSwitch().select(PlayLayout::browse);
-    EXPECT_FALSE(window->stemLanes(0).isVisible()) << "no lanes in BROWSE";
-    window->playLayoutSwitch().select(PlayLayout::split);
-    EXPECT_TRUE(window->stemLanes(1).isVisible());
-    EXPECT_EQ(window->stemLanes(1).getRight(), window->dualStrip(1).getX());
-    window->playLayoutSwitch().select(PlayLayout::decks);
 }
 
 // The EDIT page keeps its own layout: the selected deck's stem controls at the left of its strip (they
@@ -680,25 +679,19 @@ TEST_F(TwoDecksFlow, EachDeckHasItsOwnRowOfEventKeysUnderItsOverview)
             const auto& row = window->shotKeys(d);
             ASSERT_TRUE(row.isVisible()) << where;
             EXPECT_GE(row.getY(), window->deckOverview(d).getBottom()) << "under its overview, " << where;
+            EXPECT_GE(row.getY(), window->hotCuePads(d).getBottom()) << "the column's last row, " << where;
             EXPECT_EQ(row.getX(), window->deckHeader(d).getX()) << where;
             EXPECT_EQ(row.getRight(), window->deckHeader(d).getRight()) << "across its column, " << where;
             EXPECT_TRUE(window->getContentComponent()->getLocalBounds().contains(row.getBounds())) << where;
             EXPECT_EQ(row.active(), d == 0) << "the selected deck's row is lit, " << where;
         }
-        EXPECT_LT(window->transport().getBottom(), window->deckHeader(0).getY() + 1) << "no row above the decks, " << where;
+        EXPECT_FALSE(window->transport().isVisible()) << "no row above the decks, " << where;
     }
     window->selectDeck(1);
     EXPECT_FALSE(window->shotKeys(0).active());
     EXPECT_TRUE(window->shotKeys(1).active());
     EXPECT_EQ(&window->shotKeys(), &window->shotKeys(1)) << "the keyboard's row is the selected deck's";
 
-    for (const auto layout : {PlayLayout::split, PlayLayout::browse})
-    {
-        window->playLayoutSwitch().select(layout);
-        EXPECT_FALSE(window->shotKeys(0).isVisible());
-        EXPECT_FALSE(window->shotKeys(1).isVisible());
-    }
-    window->playLayoutSwitch().select(PlayLayout::decks);
 
     window->tabBar().select(tabs::Tab::edit);
     EXPECT_TRUE(window->shotKeys(1).isVisible());

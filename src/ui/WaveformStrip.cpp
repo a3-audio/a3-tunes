@@ -33,6 +33,7 @@ constexpr float chipPadShare = 0.3f;        // left of the chip, of a block's he
 constexpr float nowMinBlockShare = 4.5f;    // a block shows NOW from this many of its heights wide
 constexpr float cueLineAlpha = 0.8f;        // a cue's line through the lanes
 constexpr float flagHeightShare = 0.55f;    // a flag, of the label strip
+constexpr float loopAlpha = 0.22f;          // a loop's veil over the deck lanes
 
 juce::Rectangle<float> toJuce(const eventmarkers::Rect& r)
 {
@@ -372,7 +373,8 @@ juce::Rectangle<float> WaveformStrip::blockBounds(int index) const
     if (index < 0 || (size_t)index >= list.size() || !list[(size_t)index].shown)
         return {};
     const auto& m = list[(size_t)index];
-    const auto rect = eventmarkers::blockRect(m.marker, m.seconds, m.runEndSeconds, markerWindow());
+    const auto window = markerWindow();
+    const auto rect = laneRect(m.marker, eventmarkers::blockRect(m.marker, m.seconds, m.runEndSeconds, window), window);
     if (!rect)
         return {};
     return toJuce(*rect).translated((float)waveArea().getX(), (float)labelHeight());
@@ -518,6 +520,7 @@ void WaveformStrip::paint(juce::Graphics& g)
         g.setColour(palette::outline);
         g.drawHorizontalLine(rowArea(row).getBottom() - 1, 0.0f, (float)getWidth());
     }
+    paintLoops(g);
     paintCueLines(g);
     // Over every row at once: a pos or width marker reaches into the neighbouring lane.
     if (stripMode == StripMode::stems)
@@ -612,7 +615,7 @@ void WaveformStrip::paintMarkers(juce::Graphics& g) const
     const auto playheadX = (float)waveArea().getWidth() * playheadShare;
     const auto paintOne = [&](int i, bool isSelected) {
         const auto& m = list[(size_t)i];
-        const auto rect = eventmarkers::blockRect(m.marker, m.seconds, m.runEndSeconds, window);
+        const auto rect = laneRect(m.marker, eventmarkers::blockRect(m.marker, m.seconds, m.runEndSeconds, window), window);
         if (!rect)
             return;
         BlockLook look;
@@ -723,4 +726,55 @@ void WaveformStrip::mouseDown(const juce::MouseEvent& event)
 void WaveformStrip::mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails& wheel)
 {
     zoomBy(wheel.deltaY * 4.0f);
+}
+
+void WaveformStrip::setDeckLanes(bool on)
+{
+    if (deckLanes == on)
+        return;
+    deckLanes = on;
+    repaint();
+}
+
+std::optional<eventmarkers::Rect> WaveformStrip::laneRect(const eventmarkers::Marker& marker,
+                                                           std::optional<eventmarkers::Rect> rect,
+                                                           const eventmarkers::Window& window) const
+{
+    if (!rect || !deckLanes)
+        return rect;
+    const auto lane = window.height / (float)eventmarkers::laneCount;
+    rect->y = lane * (float)std::clamp(marker.stem, 0, eventmarkers::laneCount - 1);
+    rect->h = lane;
+    return rect;
+}
+
+std::vector<juce::Rectangle<float>> WaveformStrip::loopAreas() const
+{
+    std::vector<juce::Rectangle<float>> areas;
+    if (!deckLanes || track == nullptr || rowCount() == 0)
+        return areas;
+    const auto top = (float)rowArea(0).getY();
+    const auto bottom = (float)rowArea(rowCount() - 1).getBottom();
+    const auto wave = waveArea().toFloat();
+    for (const auto& loop : track->open.data.loops)
+    {
+        const auto left = std::max(wave.getX(), xForSeconds(loop.in));
+        const auto right = std::min(wave.getRight(), xForSeconds(loop.out));
+        if (right > left)
+            areas.push_back({left, top, right - left, bottom - top});
+    }
+    return areas;
+}
+
+// A loop as a blue veil over the lanes, its in and out as lines.
+void WaveformStrip::paintLoops(juce::Graphics& g) const
+{
+    for (const auto& area : loopAreas())
+    {
+        g.setColour(palette::loop.withAlpha(loopAlpha));
+        g.fillRect(area);
+        g.setColour(palette::loop);
+        g.fillRect(area.withWidth(1.0f));
+        g.fillRect(area.withLeft(area.getRight() - 1.0f));
+    }
 }

@@ -10,11 +10,16 @@
 #include <memory>
 #include <optional>
 
-// A deck's tempo row under its 3D event keys (PLAY, DECKS; mockup play-tempo-row, 2026-12-09). On its top
-// line, left to right: SYNC, MASTER, KEY (key lock), the range key (±8 / ±16 / ±50 %), RESET and the readout
-// at the right end (the grid's BPM times the tempo over the percentage). Under them, on a line of its own and
-// across the row, the horizontal tempo fader (0 % at the middle, right faster; a double click returns it to
-// 0 %). The row holds the fader's TempoModel; the window applies what it reports to the deck's player. While
+namespace desk
+{
+class KnobLook;
+}
+
+// A deck's tempo row under its overview (mockup play-mirrored, 2026-12-09), one line from the mixer
+// outwards: PLAY, CUE, SYNC, MASTER, KEY (key lock), the range key (±8 / ±16 / ±50 %), the pitch pot and the
+// readout (the grid's BPM times the tempo over the percentage). Deck A's mixer is at its right, so A reads
+// right to left; deck B (setMirrored) is its mirror image. The pot: 0 % straight up, clockwise faster, a
+// double click returns it to 0 % (RESET's job before; the key stays for its tests and is not shown). The row holds the fader's TempoModel; the window applies what it reports to the deck's player. While
 // the deck follows (synced) the fader is greyed and the readout shows the tempo it follows, with whom it
 // follows; a synced deck that leads (the master) keeps its fader. Keys and readout are as wide as their words;
 // where the top line is too narrow for the words at the keys' letters, the letters get smaller.
@@ -29,6 +34,12 @@ public:
     juce::TextButton& keyLockKey() { return keyLock; }
     juce::TextButton& rangeKey() { return range; }
     juce::TextButton& resetKey() { return reset; }
+    juce::TextButton& playKey() { return play; }
+    juce::TextButton& cueKey() { return cue; }
+    // Deck B: PLAY at the left (next to its mixer), the readout at the right end.
+    void setMirrored(bool);
+    // PLAY reads PAUSE while the deck plays; both keys dimmed while it is empty.
+    void showTransport(bool loaded, bool playing);
     juce::Slider& fader() { return tempoFader; }
 
     const TempoModel& model() const { return tempoModel; }
@@ -70,6 +81,8 @@ public:
     std::function<void(tempo::Range)> onRange;
     std::function<void()> onSync;
     std::function<void()> onMaster;
+    std::function<void()> onPlay;
+    std::function<void()> onCue;
 
     void paint(juce::Graphics&) override;
     void resized() override;
@@ -86,8 +99,10 @@ private:
     TempoModel tempoModel;
     std::optional<double> gridBpm;
     SyncShown shown;
+    bool mirrored = false;
     std::unique_ptr<KeyLook> keyLook; // before the keys that use it: it goes last
-    juce::TextButton sync{"SYNC"}, master{"MASTER"}, keyLock{"KEY"}, range, reset{"RESET"};
+    std::unique_ptr<desk::KnobLook> potLook;
+    juce::TextButton play{"PLAY"}, cue{"CUE"}, sync{"SYNC"}, master{"MASTER"}, keyLock{"KEY"}, range, reset{"RESET"};
     juce::Slider tempoFader;
     juce::Rectangle<int> readout;
 
