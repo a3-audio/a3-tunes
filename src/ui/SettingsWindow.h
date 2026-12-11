@@ -104,6 +104,8 @@ public:
     // OUTPUT: each applied to the outputs at once and saved.
     void chooseWeight(DecoderWeight);
     void choosePhonesEq(const juce::String& iemName); // empty: none
+    void choosePhonesOn(bool);
+    bool phonesOnShown() const { return phonesOnToggle.getToggleState(); }
     ZoneChapter& zoneChapter(OutputZone zone) { return zone == OutputZone::booth ? boothChapter : mainChapter; }
     // Speaker layouts: which one Edit... and Delete... act on (in layoutChoices()); it plays nowhere by this.
     void chooseLayout(int index);
@@ -240,6 +242,7 @@ private:
     std::unique_ptr<LayoutEditorWindow> layoutWindow;
     ZoneChapter mainChapter{"MAIN"}, boothChapter{"BOOTH"};
     juce::Label phonesHeading{{}, "PHONES"}, phonesEqCaption{{}, "Headphone curve"}, outputStatusLabel;
+    juce::ToggleButton phonesOnToggle{"On"};
     juce::ComboBox phonesEqBox;
     juce::TextButton libraryKey{"LIBRARY"}, outputKey{"OUTPUT"}, separationKey{"SEPARATION"};
     std::array<juce::TextButton*, categoryCount> categoryKeys{&libraryKey, &outputKey, &separationKey};

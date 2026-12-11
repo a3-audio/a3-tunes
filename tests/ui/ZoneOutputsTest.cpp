@@ -192,3 +192,42 @@ TEST_F(ZoneOutputsTest, TheSummaryNamesEachZone)
     EXPECT_EQ(outputs.summary(), "MAIN: Default 4.1, 5 ports; BOOTH: Default 4.1, 5 ports; PHONES: 2 ports, AKG K702");
     EXPECT_EQ(outputs.indicator(), "JACK");
 }
+
+// A zone switched off has no decoder and no client; the others play on, and nothing is said about it.
+TEST_F(ZoneOutputsTest, AZoneSwitchedOffIsSilentWithoutAClientAndWithoutAProblem)
+{
+    ZoneOutputs outputs(&sink, places);
+    outputs.attachPorts(ports.hooks());
+    ASSERT_TRUE(outputs.apply(OutputSettings{})) << outputs.problem();
+    OutputSettings off;
+    off.booth.on = false;
+    EXPECT_TRUE(outputs.apply(off)) << outputs.problem();
+    EXPECT_TRUE(outputs.problem().isEmpty());
+    EXPECT_EQ(sink.of(OutputZone::booth), nullptr);
+    EXPECT_FALSE(outputs.clientOpen(OutputZone::booth));
+    EXPECT_EQ(ports.open.count(OutputZone::booth), 0u) << "its client is closed";
+    EXPECT_NE(sink.of(OutputZone::main), nullptr);
+    EXPECT_EQ(ports.open[OutputZone::main], fourOneMain);
+    EXPECT_EQ(outputs.indicator(), "JACK") << "an off zone is not a missing client";
+    EXPECT_TRUE(outputs.summary().contains("BOOTH: off"));
+
+    EXPECT_TRUE(outputs.apply(OutputSettings{}));
+    EXPECT_NE(sink.of(OutputZone::booth), nullptr) << "on again: it plays";
+    EXPECT_EQ(ports.open[OutputZone::booth], fourOneBooth);
+}
+
+TEST_F(ZoneOutputsTest, ThePhonesSwitchedOffCloseTheirClient)
+{
+    ZoneOutputs outputs(&sink, places);
+    outputs.attachPorts(ports.hooks());
+    ASSERT_TRUE(outputs.apply(OutputSettings{})) << outputs.problem();
+    OutputSettings off;
+    off.phonesOn = false;
+    EXPECT_TRUE(outputs.apply(off)) << outputs.problem();
+    EXPECT_EQ(ports.open.count(OutputZone::phones), 0u);
+    EXPECT_FALSE(outputs.clientOpen(OutputZone::phones));
+    EXPECT_EQ(outputs.indicator(), "JACK");
+    EXPECT_EQ(ports.open[OutputZone::main], fourOneMain) << "MAIN plays on";
+    EXPECT_TRUE(outputs.apply(OutputSettings{}));
+    EXPECT_EQ(ports.open[OutputZone::phones], phonesPorts);
+}

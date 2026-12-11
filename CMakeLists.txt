@@ -151,7 +151,7 @@ if(A3TUNES_GUI)
         src/ui/SaveEvents.cpp src/ui/SpatialPreview.cpp src/ui/ShotKeys.cpp src/ui/DroppedFile.cpp
         src/ui/Settings.cpp src/ui/HeadphoneEq.cpp src/ui/SettingsWindow.cpp src/ui/SeparationSettings.cpp src/ui/DropDecision.cpp
         src/ui/OriginalOnlyBar.cpp src/ui/LibraryPlacement.cpp src/ui/SeparationQueue.cpp
-        src/ui/SpeakerLayouts.cpp src/ui/SpeakerDecoder.cpp src/ui/ZoneOutputs.cpp src/ui/ZoneClients.cpp src/ui/ZoneFanout.cpp
+        src/ui/SpeakerLayouts.cpp src/ui/SpeakerDecoder.cpp src/ui/ZoneOutputs.cpp src/ui/ZoneClients.cpp src/ui/ZoneRender.cpp
         src/ui/ZoneChapter.cpp src/ui/PhonesEq.cpp
         src/ui/LayoutEditor.cpp src/ui/TabBar.cpp src/ui/GearKey.cpp src/ui/LibraryDivider.cpp src/ui/DeckSets.cpp src/ui/DeckEngine.cpp src/ui/DeckTransport.cpp src/ui/DeckHeader.cpp
         src/ui/HotCues.cpp src/ui/HotCuePads.cpp src/ui/Mixer.cpp src/ui/MixerPanel.cpp src/ui/DeskMeter.cpp src/ui/ModeSwitch.cpp src/ui/DeskLook.cpp src/ui/OutputLevels.cpp src/ui/AudioBlock.cpp src/ui/DualView.cpp src/ui/SphereBlobs.cpp src/ui/DeckOverview.cpp
@@ -191,7 +191,7 @@ if(A3TUNES_GUI)
         tests/ui/LibraryPlacementTest.cpp tests/ui/SeparationQueueTest.cpp tests/ui/OriginalOnlyBarTest.cpp
         tests/ui/GuiSeparationTest.cpp tests/SimSeparationService.cpp tests/FakeSeparationServer.cpp
         tests/ui/SpeakerLayoutsTest.cpp tests/ui/SpeakerDecoderTest.cpp tests/ui/SpeakerPreviewTest.cpp
-        tests/ui/ZoneOutputsTest.cpp tests/ui/ZoneClientsTest.cpp tests/ui/ZoneFanoutTest.cpp tests/ui/ZoneChapterTest.cpp
+        tests/ui/ZoneOutputsTest.cpp tests/ui/ZoneClientsTest.cpp tests/ui/ZoneRenderTest.cpp tests/ui/ZoneChapterTest.cpp
         tests/ui/PhonesEqTest.cpp tests/ui/LayoutEditorTest.cpp
         tests/ui/TabBarTest.cpp tests/ui/DeckLinkTest.cpp tests/ui/DeckSetsTest.cpp tests/ui/DeckEngineTest.cpp tests/ui/DeckTransportTest.cpp tests/ui/DeckEditorTest.cpp
         tests/ui/DeckHeaderTest.cpp tests/ui/TwoDecksFlowTest.cpp

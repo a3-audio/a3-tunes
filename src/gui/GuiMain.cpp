@@ -5,7 +5,7 @@
 // --smoke paints the window once and quits; --screenshot waits until the library scan and the open
 // are done, writes the window's content and quits (0 when it painted, 2 otherwise). Neither opens
 // the audio. The status line is also written to stdout. The outputs are three JACK clients of
-// Tunes' own (ZoneClients): "A3 Tunes Main", "A3 Tunes Booth" and "A3 Tunes Phones", their ports
+// Tunes' own (ZoneClients): "A3 Tunes", with the ports
 // named as A3 Core names a zone's (main_sub, main_top_1, ...; booth_...; phones_L, phones_R). Tunes
 // links none of them: the routing is PipeWire's. There is no JUCE audio device.
 // The block (Settings, OUTPUT, Processing; AudioBlock.h) is forced before the clients open, as A3

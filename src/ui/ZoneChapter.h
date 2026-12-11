@@ -39,6 +39,7 @@ public:
     };
     void show(const Shown&);
 
+    std::function<void(bool)> onOn;
     std::function<void(const juce::File&)> onLayout; // empty: the default
     std::function<void(bool)> onSub;
     std::function<void(float)> onCrossover; // Hz; 0: the layout's own
@@ -46,6 +47,8 @@ public:
     // What the controls do, callable from a test. Index in layoutChoices(); 0 is the default.
     void chooseLayout(int index);
     void chooseSub(bool);
+    void chooseOn(bool);
+    bool onShown() const { return onToggle.getToggleState(); }
     void chooseCrossover(float hz);
 
     juce::StringArray layoutChoices() const;
@@ -63,7 +66,7 @@ private:
     float captionShare;
     juce::Label heading, layoutCaption{{}, "Layout"}, crossoverCaption{{}, "Crossover"}, crossoverNote;
     juce::ComboBox layoutBox;
-    juce::ToggleButton subToggle{"Subwoofer"};
+    juce::ToggleButton onToggle{"On"}, subToggle{"Subwoofer"};
     juce::Slider crossover{juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::TextBoxRight};
     desk::KnobLook knobLook; // JUCE's own knob is a dot at a row's height
     std::vector<SpeakerLayout> layouts;

@@ -19,6 +19,8 @@ ZoneChapter::ZoneChapter(const juce::String& headingText, float captionShare) : 
     heading.setFont(juce::FontOptions().withStyle("Bold"));
     for (auto* caption : {&layoutCaption, &crossoverCaption, &crossoverNote})
         caption->setColour(juce::Label::textColourId, palette::textDim);
+    onToggle.setColour(juce::ToggleButton::textColourId, palette::text);
+    onToggle.setTooltip(headingText + " plays on its ports; off: no ports, the zone is silent");
     subToggle.setColour(juce::ToggleButton::textColourId, palette::text);
     subToggle.setTooltip("The layout's sub plays on its own port; off: no sub port, the tops play full range");
     layoutBox.setTooltip("The speaker layout " + headingText + " is decoded for; Default: the one shipped with A3 Core");
@@ -32,13 +34,14 @@ ZoneChapter::ZoneChapter(const juce::String& headingText, float captionShare) : 
     crossover.setColour(juce::Slider::textBoxOutlineColourId, palette::outline);
 
     layoutBox.onChange = [this] { chooseLayout(layoutBox.getSelectedId() - defaultId); };
+    onToggle.onClick = [this] { chooseOn(onToggle.getToggleState()); };
     subToggle.onClick = [this] { chooseSub(subToggle.getToggleState()); };
     crossover.onDragEnd = [this] { chooseCrossover((float)crossover.getValue()); };
     crossover.onValueChange = [this] {
         if (!crossover.isMouseButtonDown())
             chooseCrossover((float)crossover.getValue());
     };
-    for (auto* child : std::initializer_list<juce::Component*>{&heading, &layoutCaption, &layoutBox, &subToggle,
+    for (auto* child : std::initializer_list<juce::Component*>{&heading, &onToggle, &layoutCaption, &layoutBox, &subToggle,
                                                                &crossoverCaption, &crossover, &crossoverNote})
         addAndMakeVisible(child);
 }
@@ -51,6 +54,8 @@ ZoneChapter::~ZoneChapter()
 void ZoneChapter::show(const Shown& shown)
 {
     layouts = shown.layouts;
+    onToggle.setToggleState(shown.chosen.on, juce::dontSendNotification);
+    onToggle.setEnabled(shown.available);
     layoutBox.clear(juce::dontSendNotification);
     layoutBox.addItem(shown.defaultName.isEmpty() ? juce::String("Default (none)") : "Default (" + shown.defaultName + ")",
                       defaultId);
@@ -83,6 +88,12 @@ void ZoneChapter::chooseLayout(int index)
     if (!juce::isPositiveAndNotGreaterThan(index, (int)layouts.size()) || onLayout == nullptr)
         return;
     onLayout(index == 0 ? juce::File() : layouts[(size_t)index - 1].directory);
+}
+
+void ZoneChapter::chooseOn(bool on)
+{
+    if (onOn != nullptr)
+        onOn(on);
 }
 
 void ZoneChapter::chooseSub(bool on)
@@ -149,7 +160,9 @@ void ZoneChapter::resized()
     const auto row = area.getHeight() / rows;
     const auto inset = (int)((float)row * fieldInsetPerRow);
     const auto captionWidth = juce::roundToInt((float)area.getWidth() * captionShare);
-    heading.setBounds(area.removeFromTop(row));
+    auto headingRow = area.removeFromTop(row);
+    heading.setBounds(headingRow.removeFromLeft(captionWidth));
+    onToggle.setBounds(headingRow);
     auto layoutRow = area.removeFromTop(row);
     layoutCaption.setBounds(layoutRow.removeFromLeft(captionWidth));
     layoutBox.setBounds(layoutRow.reduced(0, inset));

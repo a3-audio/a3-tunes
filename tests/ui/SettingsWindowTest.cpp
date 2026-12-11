@@ -1413,3 +1413,34 @@ TEST(SettingsWindow, TheLastCategoryIsShownAgain)
     window.openSettings();
     EXPECT_EQ(window.settingsPanel()->shownCategory(), Category::separation);
 }
+
+// Each of MAIN, BOOTH and PHONES has an On switch: off closes its JACK client and is saved, on opens it again.
+TEST(SettingsWindow, EachOutputHasAnOnSwitch)
+{
+    Home h;
+    h.installLayouts();
+    MainWindow window({}, h.index, h.place());
+    speakerfix::FakeZonePorts ports;
+    window.attachOutputs(ports.hooks());
+    window.openSettings();
+    auto& panel = *window.settingsPanel();
+    auto& booth = panel.zoneChapter(OutputZone::booth);
+    EXPECT_TRUE(booth.onShown());
+
+    booth.chooseOn(false);
+    EXPECT_FALSE(h.saved().output.booth.on);
+    EXPECT_EQ(ports.open.count(OutputZone::booth), 0u);
+    EXPECT_FALSE(booth.onShown());
+    EXPECT_EQ(ports.open.count(OutputZone::main), 1u) << "MAIN plays on";
+    booth.chooseOn(true);
+    EXPECT_TRUE(h.saved().output.booth.on);
+    EXPECT_EQ(ports.open.count(OutputZone::booth), 1u);
+
+    panel.choosePhonesOn(false);
+    EXPECT_FALSE(h.saved().output.phonesOn);
+    EXPECT_EQ(ports.open.count(OutputZone::phones), 0u);
+    EXPECT_FALSE(panel.phonesOnShown());
+    panel.choosePhonesOn(true);
+    EXPECT_EQ(ports.open.count(OutputZone::phones), 1u);
+    EXPECT_TRUE(panel.phonesOnShown());
+}

@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Raphael Eismann
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The three outputs' JACK clients against a private jackd (dummy backend, 44.1 kHz; a3-library's
-// PrivateJackServer.h): each zone a client of its own with its ports, one engine render shared, nothing
-// linked by Tunes, and each client back after its server went. Skipped where jackd is not installed.
+// The outputs' one JACK client against a private jackd (dummy backend, 44.1 kHz; a3-library's
+// PrivateJackServer.h): the ports of every zone that is on in one client, one engine render per cycle,
+// nothing linked by Tunes, and the client back after its server went. Skipped where jackd is not installed.
 #include "ui/ZoneClients.h"
 #include "MessagePump.h"
 
@@ -66,7 +66,7 @@ const juce::StringArray phonesPorts{"phones_L", "phones_R"};
     if (!(server).running())                                                                                         \
     GTEST_SKIP() << "no jackd on this machine: the zones' clients are not tested against a server"
 
-TEST(ZoneClients, EachZoneIsAClientOfItsOwnWithItsPortsAndNoLinks)
+TEST(ZoneClients, TheZonesPortsAreOneClientsWithNoLinks)
 {
     PrivateJackServer server;
     NEED_SERVER(server);
@@ -77,29 +77,29 @@ TEST(ZoneClients, EachZoneIsAClientOfItsOwnWithItsPortsAndNoLinks)
     EXPECT_EQ(hooks.open(OutputZone::booth, boothPorts), "");
     EXPECT_EQ(hooks.open(OutputZone::phones, phonesPorts), "");
     EXPECT_TRUE(clients.running(OutputZone::main) && clients.running(OutputZone::booth) && clients.running(OutputZone::phones));
-    EXPECT_EQ(engine.prepares.load(), 1) << "one engine, prepared once for the three";
+    EXPECT_GE(engine.prepares.load(), 1);
     EXPECT_EQ(engine.preparedBlock.load(), PrivateJackServer::period);
     EXPECT_EQ(clients.blockSize(), PrivateJackServer::period);
 
     Graph graph;
-    EXPECT_TRUE(graph.has("a3-test-tunes Main:main_sub"));
-    EXPECT_TRUE(graph.has("a3-test-tunes Main:main_top_1"));
-    EXPECT_TRUE(graph.has("a3-test-tunes Booth:booth_top_3"));
-    EXPECT_TRUE(graph.has("a3-test-tunes Phones:phones_L"));
-    EXPECT_TRUE(graph.has("a3-test-tunes Phones:phones_R"));
+    EXPECT_TRUE(graph.has("a3-test-tunes:main_sub"));
+    EXPECT_TRUE(graph.has("a3-test-tunes:main_top_1"));
+    EXPECT_TRUE(graph.has("a3-test-tunes:booth_top_3"));
+    EXPECT_TRUE(graph.has("a3-test-tunes:phones_L"));
+    EXPECT_TRUE(graph.has("a3-test-tunes:phones_R"));
     EXPECT_TRUE(uitest::pumpUntil([&] { return engine.blocks.load() > 8; })) << "the clients play the engine";
     uitest::pumpUntil([] { return false; }, 300);
-    EXPECT_FALSE(graph.linkedAtAll("a3-test-tunes Main:main_sub")) << "routing is PipeWire's, Tunes links nothing";
-    EXPECT_FALSE(graph.linkedAtAll("a3-test-tunes Phones:phones_L"));
+    EXPECT_FALSE(graph.linkedAtAll("a3-test-tunes:main_sub")) << "routing is PipeWire's, Tunes links nothing";
+    EXPECT_FALSE(graph.linkedAtAll("a3-test-tunes:phones_L"));
 
     hooks.close(OutputZone::booth);
     EXPECT_FALSE(clients.running(OutputZone::booth));
-    EXPECT_FALSE(graph.has("a3-test-tunes Booth:booth_top_1"));
+    EXPECT_FALSE(graph.has("a3-test-tunes:booth_top_1"));
     EXPECT_TRUE(clients.running(OutputZone::main)) << "the others play on";
 }
 
-// One render per cycle for all three: the engine is pulled about as often as one client alone would.
-TEST(ZoneClients, ThreeClientsShareOneRenderPerCycle)
+// One client, one render per cycle for all three zones: the engine is pulled as often as for one zone alone.
+TEST(ZoneClients, AllThreeZonesAreRenderedOncePerCycle)
 {
     PrivateJackServer server;
     NEED_SERVER(server);
@@ -116,11 +116,11 @@ TEST(ZoneClients, ThreeClientsShareOneRenderPerCycle)
     ASSERT_EQ(hooks.open(OutputZone::phones, phonesPorts), "");
     uitest::pumpUntil([] { return false; }, 1000);
     EXPECT_GT(shared.blocks.load(), 0);
-    EXPECT_LT(shared.blocks.load(), alone.blocks.load() * 3 / 2) << "not once per client: " << shared.blocks.load()
+    EXPECT_LT(shared.blocks.load(), alone.blocks.load() * 3 / 2) << "not once per zone: " << shared.blocks.load()
                                                                    << " against " << alone.blocks.load();
 }
 
-TEST(ZoneClients, AnotherLayoutReopensThatZoneWithItsNewPorts)
+TEST(ZoneClients, AnotherLayoutOpensTheClientAgainWithItsNewPorts)
 {
     PrivateJackServer server;
     NEED_SERVER(server);
@@ -130,8 +130,8 @@ TEST(ZoneClients, AnotherLayoutReopensThatZoneWithItsNewPorts)
     ASSERT_EQ(hooks.open(OutputZone::main, mainPorts), "");
     ASSERT_EQ(hooks.open(OutputZone::main, {"main_top_1", "main_top_2", "main_top_3"}), "");
     Graph graph;
-    EXPECT_TRUE(graph.has("a3-test-tunes Main:main_top_3"));
-    EXPECT_FALSE(graph.has("a3-test-tunes Main:main_sub"));
+    EXPECT_TRUE(graph.has("a3-test-tunes:main_top_3"));
+    EXPECT_FALSE(graph.has("a3-test-tunes:main_sub"));
 }
 
 TEST(ZoneClients, WithoutAServerEveryZoneSaysSo)
@@ -175,8 +175,8 @@ TEST(ZoneClients, EachClientOpensAgainWhenTheServerComesBack)
                                   10000));
     EXPECT_FALSE(clients.running(OutputZone::booth)) << "a zone that never opened stays closed";
     Graph graph;
-    EXPECT_TRUE(graph.has("a3-test-tunes Main:main_top_1"));
-    EXPECT_TRUE(graph.has("a3-test-tunes Phones:phones_R"));
+    EXPECT_TRUE(graph.has("a3-test-tunes:main_top_1"));
+    EXPECT_TRUE(graph.has("a3-test-tunes:phones_R"));
 }
 
 // A new block: every open client is opened again (a new client takes PIPEWIRE_LATENCY), with its ports.
@@ -193,5 +193,5 @@ TEST(ZoneClients, ReopenAllOpensEveryOpenClientAgain)
     EXPECT_TRUE(clients.running(OutputZone::main) && clients.running(OutputZone::phones));
     EXPECT_FALSE(clients.running(OutputZone::booth));
     Graph graph;
-    EXPECT_TRUE(graph.has("a3-test-tunes Main:main_sub"));
+    EXPECT_TRUE(graph.has("a3-test-tunes:main_sub"));
 }

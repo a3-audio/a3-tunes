@@ -559,3 +559,22 @@ TEST(Settings, ThePlayLayoutIsDecksAtFirstKeptWhenSavedAndFallsBackToDecks)
     }
     EXPECT_EQ(loadKept(file, "{\"version\": 4, \"play\": {\"layout\": \"split\"}}").settings.playLayout, PlayLayout::split);
 }
+
+// MAIN, BOOTH and PHONES each have an on switch; on is what a file without it means, and off survives a save.
+TEST(Settings, TheOutputsSwitchesAreSavedAndOnWithoutThem)
+{
+    tiny::TempDir temp;
+    const auto file = temp.dir.getChildFile("settings.json");
+    EXPECT_TRUE(loadSettings(file).settings.output.main.on);
+    EXPECT_TRUE(loadSettings(file).settings.output.phonesOn);
+    SettingsStore store(file);
+    ASSERT_TRUE(store.update([](Settings& s) {
+        s.output.booth.on = false;
+        s.output.phonesOn = false;
+    })) << store.problem();
+    const auto again = loadSettings(file).settings.output;
+    EXPECT_TRUE(again.main.on);
+    EXPECT_FALSE(again.booth.on);
+    EXPECT_FALSE(again.phonesOn);
+    EXPECT_NE(again, OutputSettings{});
+}

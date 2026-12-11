@@ -82,6 +82,7 @@ private:
     const Zone& zone(OutputZone which) const { return zones[(size_t)which]; }
     bool applyZone(OutputZone, const OutputSettings&, const std::vector<SpeakerLayout>&, bool rebuild, juce::StringArray& why);
     bool openClient(OutputZone, const juce::StringArray& wanted, juce::StringArray& why);
+    bool isOn(OutputZone which) const { return which == OutputZone::phones ? phonesOn : speakersOn[(size_t)which]; }
     juce::File defaultLayout(const std::vector<SpeakerLayout>&) const;
 
     ZoneSink* sink;
@@ -89,6 +90,8 @@ private:
     ZonePorts ports;
     std::array<Zone, 3> zones;
     juce::String phonesCurve;
+    bool phonesOn = true;
+    std::array<bool, 2> speakersOn{true, true}; // MAIN, BOOTH as the last apply had them
     juce::String lastProblem;
 };
 

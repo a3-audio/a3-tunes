@@ -7,7 +7,7 @@
 #include "ui/PlaybackEngine.h"
 #include "ui/SpatialPreview.h"
 #include "ui/SpeakerDecoder.h"
-#include "ui/ZoneFanout.h"
+#include "ui/ZoneRender.h"
 #include "AllocationCounter.h"
 #include "SpeakerFixtures.h"
 
@@ -291,8 +291,8 @@ TEST_F(SpeakerPreview, NoAllocationOnTheSpeakerPath)
     EXPECT_EQ(preview->speakerOutputs(), 7);
 }
 
-// A zone's JACK client plays the engine through a3-library's PortRenderer (its process step) and a
-// ZoneFanout's tap: no allocation there either, also for a block larger than the engine was prepared for
+// The JACK client plays the engine through a3-library's PortRenderer (its process step) and a
+// ZoneRender: no allocation there either, also for a block larger than the engine was prepared for
 // (the server's block grew; the engine plays it in pieces).
 TEST_F(SpeakerPreview, NoAllocationOnTheSpeakersOwnPorts)
 {
@@ -305,9 +305,9 @@ TEST_F(SpeakerPreview, NoAllocationOnTheSpeakersOwnPorts)
     play(stems, SourceKind::stems);
 
     constexpr int ports = 5, jackBlock = 4 * blockSize;
-    ZoneFanout fanout(engine);
-    fanout.prepare(blockSize, rate);
-    auto& source = fanout.tap(OutputZone::main);
+    ZoneRender source(engine);
+    source.prepareToPlay(blockSize, rate);
+    source.setPorts(ZoneRender::channelsOf(OutputZone::main, ports));
     a3::links::PortRenderer renderer;
     renderer.prepare(ports, jackBlock);
     Channels out((size_t)ports, std::vector<float>((size_t)jackBlock));

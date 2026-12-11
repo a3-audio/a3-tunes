@@ -77,10 +77,11 @@ struct ZoneSettings
     juce::File layout;        // the layout's folder (SpeakerLayouts.h); none: the default (ZoneOutputs.h)
     bool sub = true;          // the layout's sub plays where it has one; off: no sub port, the tops full range
     float crossoverHz = 0.0f; // the sub's low pass and the tops' high pass, 20..300 Hz; 0: the layout's own
+    bool on = true;           // off: no decoder, no ports; the zone is silent (last: the older aggregate lists stay valid)
 
     bool operator==(const ZoneSettings& other) const
     {
-        return layout == other.layout && sub == other.sub && crossoverHz == other.crossoverHz;
+        return on == other.on && layout == other.layout && sub == other.sub && crossoverHz == other.crossoverHz;
     }
     bool operator!=(const ZoneSettings& other) const { return !(*this == other); }
 };
@@ -94,11 +95,13 @@ struct OutputSettings
 {
     DecoderWeight weight = DecoderWeight::inPhase;
     ZoneSettings main, booth;
+    bool phonesOn = true;  // off: the phones have no ports
     juce::String phonesEq; // IEM's name of the headphone curve (HeadphoneEq.h); empty: none
 
     bool operator==(const OutputSettings& other) const
     {
-        return weight == other.weight && main == other.main && booth == other.booth && phonesEq == other.phonesEq;
+        return weight == other.weight && main == other.main && booth == other.booth && phonesOn == other.phonesOn
+               && phonesEq == other.phonesEq;
     }
     bool operator!=(const OutputSettings& other) const { return !(*this == other); }
 };

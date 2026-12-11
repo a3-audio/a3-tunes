@@ -195,6 +195,8 @@ float readCrossover(const juce::var& value)
 ZoneSettings readZone(const juce::var& zone)
 {
     ZoneSettings settings;
+    if (const auto& on = zone["on"]; on.isBool())
+        settings.on = (bool)on;
     settings.layout = readFolder(zone["layout"]);
     if (const auto& sub = zone["sub"]; sub.isBool())
         settings.sub = (bool)sub;
@@ -221,6 +223,8 @@ void readOutput(const juce::var& output, Settings& settings)
         read.main = readZone(output["main"]);
     if (output["booth"].isObject())
         read.booth = readZone(output["booth"]);
+    if (const auto& phonesOn = output["phonesOn"]; phonesOn.isBool())
+        read.phonesOn = (bool)phonesOn;
     read.weight = readWeight(output["weight"]);
     const auto eq = output["phonesEq"].toString();
     read.phonesEq = headphoneeq::known(eq) ? eq : juce::String();
@@ -229,6 +233,7 @@ void readOutput(const juce::var& output, Settings& settings)
 juce::var zoneJson(const ZoneSettings& zone)
 {
     auto object = std::make_unique<juce::DynamicObject>();
+    object->setProperty("on", zone.on);
     object->setProperty("layout", zone.layout == juce::File() ? juce::String() : zone.layout.getFullPathName());
     object->setProperty("sub", zone.sub);
     object->setProperty("crossover", zone.crossoverHz);
@@ -241,6 +246,7 @@ juce::var outputJson(const OutputSettings& output)
     object->setProperty("weight", weightWord(output.weight));
     object->setProperty("main", zoneJson(output.main));
     object->setProperty("booth", zoneJson(output.booth));
+    object->setProperty("phonesOn", output.phonesOn);
     object->setProperty("phonesEq", output.phonesEq.isEmpty() ? juce::String("off") : output.phonesEq);
     return juce::var(object.release());
 }

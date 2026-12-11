@@ -263,6 +263,9 @@ SettingsPanel::SettingsPanel(SettingsStore& store, TokenPlace place, ZoneOutputs
             editZone(zone, [&layout](ZoneSettings& z) { z.layout = layout; },
                      "layout: " + (layout == juce::File() ? juce::String("the default") : a3::zoneVariantName(layout, {})));
         };
+        chapter.onOn = [this, zone](bool on) {
+            editZone(zone, [on](ZoneSettings& z) { z.on = on; }, on ? "on" : "off: no ports, silent");
+        };
         chapter.onSub = [this, zone](bool on) {
             editZone(zone, [on](ZoneSettings& z) { z.sub = on; }, on ? "sub on" : "sub off: the tops full range");
         };
@@ -273,6 +276,9 @@ SettingsPanel::SettingsPanel(SettingsStore& store, TokenPlace place, ZoneOutputs
         addAndMakeVisible(chapter);
     }
 
+    phonesOnToggle.setTooltip("The phones play on their ports; off: no ports");
+    phonesOnToggle.onClick = [this] { choosePhonesOn(phonesOnToggle.getToggleState()); };
+    addAndMakeVisible(phonesOnToggle);
     phonesEqBox.addItem(headphoneeq::shownName({}), noCurveId);
     const auto& models = headphoneeq::models();
     for (size_t i = 0; i < models.size(); ++i)
@@ -667,6 +673,8 @@ void SettingsPanel::showOutput()
         if (models[i].iemName == chosen.phonesEq)
             phonesEqBox.setSelectedId((int)i + noCurveId + 1, juce::dontSendNotification);
     phonesEqBox.setEnabled(available);
+    phonesOnToggle.setToggleState(chosen.phonesOn, juce::dontSendNotification);
+    phonesOnToggle.setEnabled(available);
 
     juce::String text;
     if (!available)
@@ -736,6 +744,15 @@ void SettingsPanel::chooseWeight(DecoderWeight weight)
     next.weight = weight;
     const auto id = weightId(weight);
     applyOutput(next, juce::String("Decoder weight: ") + (id > 0 ? weights[(size_t)id - 1].name : "?"));
+}
+
+void SettingsPanel::choosePhonesOn(bool on)
+{
+    if (output == nullptr)
+        return say("The outputs cannot be chosen here");
+    auto next = store.get().output;
+    next.phonesOn = on;
+    applyOutput(next, on ? "PHONES on" : "PHONES off: no ports");
 }
 
 void SettingsPanel::choosePhonesEq(const juce::String& iemName)
@@ -1182,7 +1199,10 @@ std::vector<SettingsPanel::Line> SettingsPanel::linesOf(Category category)
         all.push_back(gap(row / 2));
         all.push_back(rows(boothChapter, ZoneChapter::rows));
         all.push_back(gap(row / 2));
-        all.push_back(one(phonesHeading));
+        all.push_back({row, [this](juce::Rectangle<int> r) {
+                           phonesHeading.setBounds(r.removeFromLeft(juce::roundToInt((float)r.getWidth() * 0.28f)));
+                           phonesOnToggle.setBounds(r);
+                       }});
         all.push_back(captioned(phonesEqCaption, field(phonesEqBox)));
         all.push_back(gap(row / 2));
         all.push_back(rows(outputStatusLabel, outputStatusRows));

@@ -114,6 +114,16 @@ bool ZoneOutputs::applyZone(OutputZone which, const OutputSettings& settings, co
                             bool rebuild, juce::StringArray& why)
 {
     auto& z = zone(which);
+    speakersOn[(size_t)which] = which == OutputZone::booth ? settings.booth.on : settings.main.on;
+    if (!speakersOn[(size_t)which])
+    {
+        if (z.decoder != nullptr)
+            sink->setZone(which, nullptr);
+        z = {};
+        if (hasPorts())
+            ports.close(which);
+        return true;
+    }
     // The zone's own; else the Booth takes MAIN's choice, and MAIN the default.
     auto directory = which == OutputZone::booth ? settings.booth.layout : settings.main.layout;
     if (directory == juce::File() && which == OutputZone::booth)
@@ -165,7 +175,15 @@ bool ZoneOutputs::apply(const OutputSettings& settings)
         why.add("PHONES: A3 Tunes has no headphone curve " + settings.phonesEq + "; still " + headphoneeq::shownName(phonesCurve) + ".");
         ok = false;
     }
-    ok = openClient(OutputZone::phones, phonesPortNames(), why) && ok;
+    phonesOn = settings.phonesOn;
+    if (!phonesOn)
+    {
+        zone(OutputZone::phones) = {};
+        if (hasPorts())
+            ports.close(OutputZone::phones);
+    }
+    else
+        ok = openClient(OutputZone::phones, phonesPortNames(), why) && ok;
     lastProblem = why.joinIntoString(" ");
     if (onChange)
         onChange();
@@ -212,15 +230,15 @@ juce::String ZoneOutputs::summary() const
         const auto& z = zone(which);
         parts.add(nameOf(which) + ": "
                   + (z.decoder != nullptr ? z.layout.name + ", " + juce::String(z.decoder->outputs()) + " ports"
-                                          : juce::String("silent")));
+                                          : juce::String(isOn(which) ? "silent" : "off")));
     }
-    parts.add("PHONES: 2 ports, " + headphoneeq::shownName(phonesCurve));
+    parts.add(phonesOn ? "PHONES: 2 ports, " + headphoneeq::shownName(phonesCurve) : juce::String("PHONES: off"));
     return parts.joinIntoString("; ");
 }
 
 juce::String ZoneOutputs::indicator() const
 {
-    if (!zone(OutputZone::phones).open)
+    if (phonesOn && !zone(OutputZone::phones).open)
         return "NO JACK";
     for (auto which : {OutputZone::main, OutputZone::booth})
         if (zone(which).decoder != nullptr && !zone(which).open)
