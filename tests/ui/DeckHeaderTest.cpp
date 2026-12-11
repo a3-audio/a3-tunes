@@ -141,10 +141,10 @@ int pixelsNearColour(const juce::Image& image, juce::Rectangle<int> area, juce::
 } // namespace
 
 // Each deck wears its own colour everywhere (A orange, B blue): the header's letter too, whether the deck
-// is selected or not; the outline marks the selection.
+// is selected or not.
 TEST(DeckHeader, TheLetterIsInItsDecksColour)
 {
-    EXPECT_EQ(palette::deckA, palette::selected) << "A is orange, as its badge and its outline";
+    EXPECT_EQ(palette::deckA, palette::selected) << "A is orange, as its badge";
     EXPECT_EQ(palette::deckB, juce::Colour(0xff4da3ff)) << "B is the mockup's blue (play-mirrored)";
     for (const auto selected : {false, true})
     {
@@ -193,4 +193,21 @@ TEST(DeckHeader, TheTitleBarShowsTitleTimeAndBarAndNoKeys)
     shown.beat.reset();
     a.show(shown);
     EXPECT_EQ(a.timeText(), "1:04.4 / 9:17.8") << "no grid: no bar";
+}
+
+// The selected deck is not framed (the orange outline, the same for A and B, is gone): the header looks the same.
+TEST(DeckHeader, TheSelectedDeckHasNoFrame)
+{
+    for (const auto* letter : {"A", "B"})
+    {
+        DeckHeader header(letter);
+        header.setSize(600, 40);
+        header.setSelected(false);
+        const auto idle = header.createComponentSnapshot(header.getLocalBounds(), false, 1.0f);
+        header.setSelected(true);
+        const auto selected = header.createComponentSnapshot(header.getLocalBounds(), false, 1.0f);
+        for (const auto& edge : {juce::Point<int>(0, 0), juce::Point<int>(599, 0), juce::Point<int>(0, 39),
+                                 juce::Point<int>(599, 39), juce::Point<int>(300, 0), juce::Point<int>(300, 39)})
+            EXPECT_EQ(idle.getPixelAt(edge.x, edge.y), selected.getPixelAt(edge.x, edge.y)) << letter << " " << edge.x << "," << edge.y;
+    }
 }

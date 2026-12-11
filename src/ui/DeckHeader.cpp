@@ -12,7 +12,6 @@ namespace
 constexpr float letterWidthShare = 1.2f; // of the height
 constexpr float keyWidthShare = 1.8f;    // of the height
 constexpr float gapShare = 0.15f;        // of the height
-constexpr float outlineShare = 0.05f;    // of the height
 constexpr float textShare = 0.42f;       // of the height
 constexpr float timeWidthShare = 0.22f;  // of the width left for the texts
 constexpr float tempoWidthShare = 0.16f; // of the width left for the texts
@@ -150,12 +149,7 @@ void DeckHeader::paint(juce::Graphics& g)
     const auto height = bounds.getHeight();
     g.setColour(palette::panel);
     g.fillRect(bounds);
-    if (isSelected)
-    {
-        g.setColour(palette::selected);
-        g.drawRect(bounds, std::max(1.0f, height * outlineShare));
-    }
-    g.setColour(letter == "A" ? palette::deckA : palette::deckB); // the deck's colour; the outline marks the selection
+    g.setColour(letter == "A" ? palette::deckA : palette::deckB); // the deck's colour
     g.setFont(juce::FontOptions().withHeight(height * textShare * 1.3f));
     g.drawText(letter, letterArea().toFloat(), juce::Justification::centred);
 }

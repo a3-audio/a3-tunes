@@ -359,3 +359,23 @@ TEST(MixerPanel, LoadKeyStandsUnderTheVolumeFader)
     uitest::pumpFor(20);
     EXPECT_EQ(asked, (std::vector<int>{1, 0}));
 }
+
+// LOAD is a press, not a switch: its face is the same before and after a click, and grey only while it is
+// held down.
+TEST(MixerPanel, LoadKeyIsGreyOnlyWhilePressed)
+{
+    Tiled t;
+    auto& key = t.panel.loadKey(0);
+    const auto face = [&] { return key.findColour(juce::TextButton::buttonColourId); };
+    const auto normal = face();
+    EXPECT_FALSE(key.getClickingTogglesState());
+    key.setState(juce::Button::buttonDown);
+    EXPECT_NE(face(), normal) << "grey while down";
+    key.setState(juce::Button::buttonNormal);
+    EXPECT_EQ(face(), normal) << "normal again";
+    key.triggerClick();
+    uitest::pumpFor(20);
+    key.setState(juce::Button::buttonNormal); // the mouse's release
+    EXPECT_EQ(face(), normal) << "a click leaves it as it was";
+    EXPECT_FALSE(key.getToggleState());
+}

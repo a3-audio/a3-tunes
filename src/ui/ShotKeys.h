@@ -112,7 +112,6 @@ public:
     static juce::String speedName(double speed); // "x¼", "x½", "x1", "x2", "x4"
 
     void paint(juce::Graphics&) override;
-    void paintOverChildren(juce::Graphics&) override;
     void resized() override;
 
 private:
