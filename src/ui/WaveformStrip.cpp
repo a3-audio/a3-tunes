@@ -108,24 +108,43 @@ void paintChip(juce::Graphics& g, const StripMarker& m, const ChipLayout& layout
     g.drawText(layout.rest, area(x + layout.glyphWidth, right), juce::Justification::centredLeft, false);
 }
 
-// NOW: a small outlined chip in the stem's colour, no fill, so it does not shout over the waveform.
-void paintNowTag(juce::Graphics& g, const StripMarker& m, const juce::Rectangle<float>& block, float alpha)
+// Under the playhead the label stays with it: the event's glyph in the stem's colour and the bars still to come,
+// on the chip's dark pill, from the playhead on (the chip at the block's start has scrolled away by then).
+void paintPinnedLabel(juce::Graphics& g, const StripMarker& m, const juce::Rectangle<float>& block, float playheadX,
+                      int barsLeft)
 {
-    const auto tag = nowTagRect(block);
-    const auto colour = palette::stem(m.marker.stem).withMultipliedAlpha(alpha);
-    // The lane's own dark inside the outline, as under a chip: the stem's peaks have its colour too.
-    g.setColour(palette::background.withAlpha(chipBackingAlpha * (m.marker.active ? 1.0f : dimAlpha)));
-    g.fillRoundedRectangle(tag, tag.getHeight() * 0.3f);
-    g.setColour(colour);
-    g.drawRoundedRectangle(tag.reduced(0.5f), tag.getHeight() * 0.3f, 1.0f);
-    g.setFont(juce::FontOptions(tag.getHeight() * 0.7f, juce::Font::bold));
-    g.drawText("NOW", tag, juce::Justification::centred, false);
+    const auto text = juce::String::fromUTF8(eventmarkers::chipText(m.marker.kind, 1.0).c_str());
+    const auto glyph = text.substring(0, text.indexOfChar(' '));
+    const auto number = " " + juce::String(barsLeft);
+    const auto fontHeight = chipFontHeight(block.getHeight());
+    const juce::FontOptions bold(fontHeight, juce::Font::bold), plain(fontHeight);
+    const auto padding = block.getHeight() * chipPadShare;
+    const auto glyphWidth = textWidth(bold, glyph), numberWidth = textWidth(plain, number);
+    const auto from = block.withLeft(playheadX);
+    const auto fit = chipFit(glyphWidth + numberWidth, glyphWidth, from.getWidth(), padding);
+    if (fit == ChipFit::none)
+        return;
+    const auto reach = padding + glyphWidth + (fit == ChipFit::full ? numberWidth : 0.0f);
+    const auto stem = palette::stem(m.marker.stem);
+    g.setColour(palette::background.withAlpha(chipBackingAlpha));
+    g.fillRoundedRectangle(chipBackingRect(from, reach - padding, padding), block.getHeight() * cornerShare);
+    const auto x = from.getX() + padding;
+    const auto area = [&](float left, float to) { return juce::Rectangle<float>(left, block.getY(), to - left, block.getHeight()); };
+    g.setFont(bold);
+    g.setColour(stem);
+    g.drawText(glyph, area(x, x + glyphWidth + 1.0f), juce::Justification::centredLeft, false);
+    if (fit == ChipFit::glyphOnly)
+        return;
+    g.setFont(plain);
+    g.setColour(palette::text);
+    g.drawText(number, area(x + glyphWidth, from.getRight()), juce::Justification::centredLeft, false);
 }
 
 struct BlockLook
 {
     bool chip = false;     // the chip is drawn: the rule allows it, it has room, and no block on top covers it
-    bool now = false;      // the NOW tag is drawn
+    bool now = false;      // the label stays at the playhead (paintPinnedLabel); the chip at the block's start is not drawn
+    int countdown = 0;     // the bars still to come, for that label
     bool nowRoom = false;  // the block is the one under the playhead and wide enough: the chip leaves room for the tag
     double bars = 0.0;
     float pathRight = 0.0f; // x where the path's brighter part ends; <= the block's left: none
@@ -154,16 +173,10 @@ void paintBlockBody(juce::Graphics& g, const StripMarker& m, const juce::Rectang
     const auto isTick = block.getWidth() < block.getHeight();
     if (isTick)
         return;
-    if (!look.chip)
-    {
-        if (look.now)
-            paintNowTag(g, m, block, alpha);
+    if (!look.chip || look.now)
         return;
-    }
     const auto right = look.nowRoom ? nowTagRect(block).getX() - block.getHeight() * 0.1f : block.getRight();
     paintChip(g, m, layoutChip(m, look.bars, block, right), block, right, alpha);
-    if (look.now)
-        paintNowTag(g, m, block, alpha);
 }
 
 // A block in its stem's colour, dim when inactive. The part before the playhead is dimmed, the rest
@@ -188,6 +201,13 @@ void paintBlock(juce::Graphics& g, const StripMarker& m, const juce::Rectangle<f
         if (!nonePassed)
             g.reduceClipRegion(juce::Rectangle<int>(split, -far, far, 2 * far));
         paintBlockBody(g, m, block, look, 1.0f);
+    }
+
+    if (look.now && look.countdown > 0)
+    {
+        const juce::Graphics::ScopedSaveState state(g);
+        g.reduceClipRegion(block.getSmallestIntegerContainer());
+        paintPinnedLabel(g, m, block, playheadX, look.countdown);
     }
 
     if (highlighted && !selected)
@@ -433,11 +453,11 @@ std::vector<eventmarkers::ChipVisibility> WaveformStrip::chipVisibility() const
     return byMarker;
 }
 
-bool WaveformStrip::nowTagShown(int index) const
+int WaveformStrip::countdownShown(int index) const
 {
-    if (!nowTagFits(index))
-        return false;
-    return chipVisibility()[(size_t)index].tag;
+    if (!nowTagFits(index) || !chipVisibility()[(size_t)index].tag)
+        return 0;
+    return barsLeft(track->open.data, markers.markers()[(size_t)index], playhead);
 }
 
 bool WaveformStrip::chipShown(int index) const
@@ -623,6 +643,7 @@ void WaveformStrip::paintMarkers(juce::Graphics& g) const
         look.bars = runBars(track->open.data, m);
         look.nowRoom = nowTagFits(i);
         look.now = look.nowRoom && visibility[(size_t)i].tag;
+        look.countdown = look.now ? barsLeft(track->open.data, m, playhead) : 0;
         if (m.pathEndSeconds > m.seconds && m.pathEndSeconds < m.runEndSeconds)
             look.pathRight = eventmarkers::xOf(window, m.pathEndSeconds);
         paintBlock(g, m, toJuce(*rect), look, playheadX, isSelected,

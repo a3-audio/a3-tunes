@@ -93,6 +93,11 @@ int markerAt(const std::vector<StripMarker>&, float x, float y, const eventmarke
 // without a usable grid.
 double runBars(const a3t::A3tData&, const StripMarker&);
 
+// The bars of the marker's run still to come at `playheadSeconds`, the bar the playhead is in included: the
+// countdown the label under the playhead shows (the last bar reads 1). 0 when the playhead is not inside the
+// run, for a tick and without a usable grid.
+int barsLeft(const a3t::A3tData&, const StripMarker&, double playheadSeconds);
+
 // The chip's text is small: this share of its block's height (maintainer, 2026-12-07: the events were
 // "zu fett"), so the waveform stays the picture and the text is a label, not a headline.
 constexpr float chipFontShare = 0.5f;
