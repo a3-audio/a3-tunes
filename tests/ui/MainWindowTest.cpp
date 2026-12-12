@@ -521,3 +521,31 @@ TEST(MainWindow, AddLandsWhereQuantizeSays)
     ASSERT_EQ(window.document()->events().size(), 2u);
     EXPECT_NEAR(window.document()->events()[(size_t)window.document()->selected()].beat, 2.2, 0.01);
 }
+
+// SHIFT and a tap on an event block deletes it (one undo step); DELETE in the toolbar deletes the selected one.
+TEST(MainWindow, ShiftAndATapOnAnEventDeletesIt)
+{
+    tiny::TempDir temp;
+    MainWindow window(temp.dir, indexIn(temp));
+    window.tabBar().select(tabs::Tab::edit);
+    window.showTrack(trackWith(temp, {tiny::shot(1, 2.0)})); // stem 2 at 1.5 s
+    ASSERT_EQ(window.document()->events().size(), 1u);
+    auto& strip = window.strip();
+    const juce::Point<float> onTheBlock{strip.xForSeconds(1.5), (float)strip.rowArea(1).getCentreY()};
+
+    window.shiftKey().state().toggle();
+    strip.clickAt(onTheBlock);
+    EXPECT_TRUE(window.document()->events().empty()) << "SHIFT + tap deletes";
+    EXPECT_FALSE(window.shiftKey().state().latched()) << "the tap used SHIFT up";
+    EXPECT_TRUE(window.status().contains("deleted")) << window.status();
+    window.editToolbar().undoKey().onClick();
+    ASSERT_EQ(window.document()->events().size(), 1u) << "undoable";
+
+    strip.clickAt(onTheBlock);
+    EXPECT_EQ(window.document()->selected(), 0) << "a plain tap selects";
+    EXPECT_EQ(window.document()->events().size(), 1u);
+    window.editToolbar().deleteKey().onClick();
+    EXPECT_TRUE(window.document()->events().empty()) << "DELETE deletes the selected one";
+    window.editToolbar().undoKey().onClick();
+    EXPECT_EQ(window.document()->events().size(), 1u);
+}

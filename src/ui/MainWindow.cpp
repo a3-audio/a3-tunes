@@ -1815,12 +1815,15 @@ private:
             if (publisher != nullptr && deck == session.transport().selected())
                 republishInto(session.decks().deck(deck), *publisher);
         };
+        // A tap selects the event; SHIFT and a tap deletes it (one undo step).
         strip.onSelectEvent = [this](int index) {
             if (document == nullptr)
                 return;
             document->select(index);
             panel.refresh();
             refreshEditor();
+            if (shiftKey.state().take(juce::ModifierKeys::currentModifiers.isShiftDown()))
+                deleteSelectedEvent();
         };
         panel.onStemSelected = [this](int) {
             if (document == nullptr)
