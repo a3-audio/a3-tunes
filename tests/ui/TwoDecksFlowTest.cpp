@@ -11,6 +11,7 @@
 #include "ui/HotCuePads.h"
 #include "ui/LibraryList.h"
 #include "ui/MainWindow.h"
+#include "ui/EditToolbar.h"
 #include "ui/MixerPanel.h"
 #include "ui/ShotKeys.h"
 #include "ui/StemLanes.h"
@@ -120,7 +121,7 @@ TEST_F(TwoDecksFlow, HeadersForAAndB)
     const auto deckA = window->deckHeader(0).getBounds(), deckB = window->deckHeader(1).getBounds();
     EXPECT_EQ(deckA.getY(), deckB.getY()) << "side by side across the top";
     EXPECT_LT(deckA.getRight(), deckB.getX() + 1);
-    EXPECT_LT(deckA.getBottom(), window->strip().getBoundsInParent().getY() + 1) << "above the strip";
+    EXPECT_LT(deckA.getBottom(), window->dualStrip(0).getBoundsInParent().getY() + 1) << "above the deck's strip";
 }
 
 TEST_F(TwoDecksFlow, ClickingAHeaderSelectsIt)
@@ -534,13 +535,16 @@ TEST_F(TwoDecksFlow, TheEditPageHasTheSelectedDecksStemControls)
     EXPECT_FALSE(window->stemLanes(1).isVisible());
 }
 
-TEST_F(TwoDecksFlow, TheEditTabIsThePageAsItWas)
+// EDIT is the editor's page (mockup tunes-edit-3d): the polar view left of the strip, the toolbar under both; no
+// mixer, no panel controls.
+TEST_F(TwoDecksFlow, TheEditTabIsTheEditorsPage)
 {
     ASSERT_TRUE(loads(0, four));
     window->setSize(1440, 900);
     window->tabBar().select(tabs::Tab::edit);
     EXPECT_TRUE(window->strip().isVisible());
-    EXPECT_TRUE(window->eventPanel().isVisible());
+    EXPECT_FALSE(window->eventPanel().isVisible()) << "its logic only; the bars are its face";
+    EXPECT_TRUE(window->editToolbar().isVisible());
     EXPECT_TRUE(window->sphere().isVisible());
     EXPECT_FALSE(window->dualStrip(0).isVisible());
     EXPECT_FALSE(window->dualStrip(1).isVisible());
@@ -548,9 +552,8 @@ TEST_F(TwoDecksFlow, TheEditTabIsThePageAsItWas)
     EXPECT_FALSE(window->sphereBlobs(0).isVisible());
     EXPECT_FALSE(window->deckSphere(1).isVisible());
     EXPECT_LE(window->sphere().getRight(), window->strip().getX()) << "the sphere left of the strip";
-    EXPECT_GE(window->eventPanel().getY(), window->strip().getBottom());
-    EXPECT_TRUE(window->mixerPanel().isVisible()) << "the desk stays at the right";
-    EXPECT_GE(window->mixerPanel().getX(), window->strip().getRight());
+    EXPECT_GE(window->editToolbar().getY(), window->strip().getBottom());
+    EXPECT_FALSE(window->mixerPanel().isVisible()) << "no mixer on EDIT";
 
     window->tabBar().select(tabs::Tab::play);
     EXPECT_TRUE(window->dualStrip(0).isVisible()) << "back on PLAY the dual view returns";
@@ -650,8 +653,7 @@ TEST_F(TwoDecksFlow, TheSpheresOfTheDualViewDoNotRecord)
 {
     ASSERT_TRUE(loads(0, four));
     window->tabBar().select(tabs::Tab::edit);
-    window->eventPanel().pressRec();
-    EXPECT_TRUE(window->sphere().recArmed());
+    EXPECT_TRUE(window->sphere().recArmed()) << "armed whenever the 3D editor is shown";
     window->tabBar().select(tabs::Tab::play);
     EXPECT_FALSE(window->sphere().isVisible()) << "the editor's sphere stays on EDIT";
     for (int d = 0; d < DeckEngine::decks; ++d)
@@ -664,8 +666,7 @@ TEST_F(TwoDecksFlow, TheSpheresOfTheDualViewDoNotRecord)
 }
 
 // Each deck's column has its own row of 3D event keys under its overview (PLAY, DECKS); the selected
-// deck's row is the lit one (the keyboard's). SPLIT and BROWSE have none; EDIT has the selected deck's
-// row across the top, as before.
+// deck's row is the lit one (the keyboard's). SPLIT, BROWSE and EDIT have none.
 TEST_F(TwoDecksFlow, EachDeckHasItsOwnRowOfEventKeysUnderItsOverview)
 {
     ASSERT_TRUE(loads(0, four));
@@ -696,11 +697,10 @@ TEST_F(TwoDecksFlow, EachDeckHasItsOwnRowOfEventKeysUnderItsOverview)
     EXPECT_EQ(&window->shotKeys(), &window->shotKeys(1)) << "the keyboard's row is the selected deck's";
 
 
+    // EDIT has no row of 3D keys (mockup tunes-edit-3d): its toolbar adds events; the keyboard's keys still work.
     window->tabBar().select(tabs::Tab::edit);
-    EXPECT_TRUE(window->shotKeys(1).isVisible());
+    EXPECT_FALSE(window->shotKeys(1).isVisible());
     EXPECT_FALSE(window->shotKeys(0).isVisible());
-    EXPECT_LE(window->shotKeys(1).getBottom(), window->strip().getY()) << "across the top, over the strip";
-    EXPECT_EQ(window->shotKeys(1).getWidth(), window->transport().getWidth()) << "the page's width, as before";
 }
 
 // A deck's on-screen keys act on that deck whichever was selected, and select it; the keyboard acts on

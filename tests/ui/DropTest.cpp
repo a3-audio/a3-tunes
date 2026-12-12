@@ -201,7 +201,7 @@ TEST(Drop, AnA3mkvOpensAsTheLibraryOpensIt)
     EXPECT_FALSE(window.session().track()->originalOnly());
     EXPECT_EQ(window.strip().rowCount(), 4);
     EXPECT_FALSE(window.originalOnlyBar().isVisible());
-    EXPECT_TRUE(window.status().contains("Ready")) << window.status();
+    EXPECT_FALSE(window.status().contains("Ready")) << "the status line reports actions, not the loaded file";
 }
 
 TEST(Drop, ATextFileIsRefusedAndTheShownTrackStays)

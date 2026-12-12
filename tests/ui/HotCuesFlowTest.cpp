@@ -216,26 +216,24 @@ TEST_F(HotCuesFlow, APadOnTheStoppedDeckStartsOnlyThatDeck)
     EXPECT_FALSE(window->hotCues(0).isSet(4));
 }
 
-// EDIT keeps the DELETE key (PLAY's tile has none: SHIFT and a pad).
-TEST_F(HotCuesFlow, OnEditDeleteIsAVisibleToggleThenThePad)
+// EDIT's HOTCUE tile has no DELETE key either (mockup tunes-edit-3d): SHIFT and a pad deletes, as on LIVE.
+TEST_F(HotCuesFlow, OnEditShiftAndAPadDeletes)
 {
     ASSERT_TRUE(loads(0, four));
     window->tabBar().select(tabs::Tab::edit);
     window->quantize().setOn(false);
     player(0).setPosition(1.0);
     pad(0, 3);
+    ASSERT_TRUE(window->hotCues(0).isSet(3));
+    EXPECT_TRUE(window->hotCuePads(0).deleteArea().isEmpty()) << "no DELETE key on EDIT";
     window->hotCuePads(0).pressDelete();
-    EXPECT_TRUE(window->hotCuePads(0).deleteLit());
+    EXPECT_FALSE(window->hotCuePads(0).deleteLit()) << "nothing to arm";
+    window->shiftKey().state().toggle();
     pad(0, 3);
     EXPECT_FALSE(window->hotCues(0).isSet(3));
-    EXPECT_FALSE(window->hotCuePads(0).deleteLit());
     EXPECT_EQ(window->strip().flagCount(), 0);
     EXPECT_FALSE(player(0).isPlaying()) << "a delete does not play";
-    // Armed, then toggled off again: the pad jumps as usual.
-    pad(0, 3);
-    window->hotCuePads(0).pressDelete();
-    window->hotCuePads(0).pressDelete();
-    EXPECT_FALSE(window->hotCuePads(0).deleteLit());
+    EXPECT_FALSE(window->shiftKey().state().latched()) << "the press used SHIFT up";
 }
 
 // PLAY has no DELETE key: SHIFT (a tap, a latch) and then a pad deletes that cue, and the latch is used up.

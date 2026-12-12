@@ -7,6 +7,7 @@
 #include "ui/EditorSession.h"
 #include "ui/MainWindow.h"
 #include "ui/Quantize.h"
+#include "ui/TabBar.h"
 #include "ui/ShotKeys.h"
 #include "ui/DeckEngine.h"
 #include "DeckPlay.h"
@@ -235,10 +236,10 @@ struct WindowKeys : ::testing::Test
 
     bool key(const juce::KeyPress& press) { return window->keyPressedInContent(press); }
 
+    // 3D is armed whenever the 3D editor is shown (no REC key).
     void armRec()
     {
-        if (!window->eventPanel().recArmed())
-            ASSERT_TRUE(key(juce::KeyPress('r', juce::ModifierKeys::commandModifier, 'r')));
+        window->tabBar().select(tabs::Tab::edit);
         ASSERT_TRUE(window->eventPanel().recArmed());
     }
 
@@ -393,8 +394,8 @@ TEST_F(WindowKeys, OneUndoStepPerPress)
 TEST_F(WindowKeys, NoGridSaysNoGrid)
 {
     open(false);
-    window->eventPanel().pressRec();
-    EXPECT_FALSE(window->eventPanel().recArmed()) << "without a grid 3D REC stays dark";
+    window->tabBar().select(tabs::Tab::edit);
+    EXPECT_FALSE(window->eventPanel().recArmed()) << "without a grid 3D stays unarmed, even on EDIT";
     EXPECT_TRUE(key(plain('o')));
     EXPECT_EQ(window->shotKeys().note(), "NO GRID");
     EXPECT_TRUE(shots().empty());
@@ -415,14 +416,13 @@ TEST_F(WindowKeys, RecDisarmedPlaysButDoesNotRecord)
     EXPECT_FALSE(document().dirty());
 }
 
-TEST_F(WindowKeys, CtrlRArmsRecAndRFiresRise)
+// No Ctrl+R any more: REC follows the page (armed on EDIT); R alone is RISE.
+TEST_F(WindowKeys, CtrlRIsNotTakenAndRFiresRise)
 {
     open();
     const auto ctrlR = juce::KeyPress('r', juce::ModifierKeys::commandModifier, 'r');
-    EXPECT_TRUE(key(ctrlR));
-    EXPECT_TRUE(window->eventPanel().recArmed()) << "Ctrl+R: 3D REC (R alone is RISE now)";
-    EXPECT_TRUE(key(ctrlR));
-    EXPECT_FALSE(window->eventPanel().recArmed());
+    EXPECT_FALSE(key(ctrlR));
+    EXPECT_FALSE(window->eventPanel().recArmed()) << "LIVE: not armed, and Ctrl+R does not arm it";
     playTo(1.0);
     EXPECT_TRUE(key(shifted('R')));
     block();

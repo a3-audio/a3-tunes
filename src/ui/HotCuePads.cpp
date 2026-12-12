@@ -73,8 +73,32 @@ void HotCuePads::setTileGrid(int keyWidth, int keyHeight, int gap)
     tileKeyWidth = keyWidth;
     tileKeyHeight = keyHeight;
     tileGap = gap;
+    tileColumns = 2;
+    editKeys.reset();
     showTooltip();
     repaint();
+}
+
+void HotCuePads::setEditTile(const editpage::Keys& keys)
+{
+    tileKeyWidth = keys.width;
+    tileKeyHeight = keys.height;
+    tileGap = keys.gap;
+    tileColumns = 4;
+    editKeys = keys;
+    showTooltip();
+    repaint();
+}
+
+// Where the first pad sits: a gap in from the corner (LIVE's tile), or after the caption's column and centred in
+// the height (EDIT's).
+juce::Point<int> HotCuePads::tileOrigin() const
+{
+    if (!editKeys)
+        return {tileGap, tileGap};
+    const auto rows = HotCues::pads / tileColumns;
+    const auto height = rows * tileKeyHeight + (rows - 1) * tileGap;
+    return {editKeys->padding + editKeys->caption + tileGap, (getHeight() - height) / 2};
 }
 
 void HotCuePads::pressDelete()
@@ -112,8 +136,8 @@ juce::Rectangle<int> HotCuePads::deleteArea() const
 juce::Rectangle<int> HotCuePads::padArea(int pad) const
 {
     if (tiled())
-        return {tileGap + (pad % 2) * (tileKeyWidth + tileGap), tileGap + (pad / 2) * (tileKeyHeight + tileGap),
-                tileKeyWidth, tileKeyHeight};
+        return {tileOrigin().x + (pad % tileColumns) * (tileKeyWidth + tileGap),
+                tileOrigin().y + (pad / tileColumns) * (tileKeyHeight + tileGap), tileKeyWidth, tileKeyHeight};
     const auto gap = (float)getHeight() * gapShare;
     const auto unit = ((float)getWidth() - gap * (float)(HotCues::pads + 1)) / ((float)HotCues::pads + deleteWidthShare);
     // DELETE is outermost: at the left on deck A, at the right on B (mirrored); the pads run A to H either way.
@@ -144,7 +168,13 @@ juce::Rectangle<int> HotCuePads::timeArea(int pad) const
 void HotCuePads::paint(juce::Graphics& g)
 {
     const auto height = tiled() ? (float)tileKeyHeight : (float)getHeight();
-    if (tiled())
+    if (editKeys)
+    {
+        editpage::paintBox(g, getLocalBounds(), *editKeys, palette::outline);
+        editpage::paintCaption(g, getLocalBounds().withTrimmedLeft(editKeys->padding).withWidth(editKeys->caption), "HOTCUE",
+                               *editKeys);
+    }
+    else if (tiled())
     {
         g.setColour(palette::panel);
         g.fillRoundedRectangle(getLocalBounds().toFloat(), (float)tileGap);

@@ -5,6 +5,11 @@
 #include "ui/GearKey.h"
 #include "ui/MainWindow.h"
 #include "ui/ShiftKey.h"
+#include "ui/DeckHeader.h"
+#include "ui/StemLanes.h"
+#include "ui/ViewKeys.h"
+#include "ui/ShotSettings.h"
+#include "ui/EditToolbar.h"
 #include "ui/QuantizeKeys.h"
 #include "ui/DeckEngine.h"
 #include "ui/HotCuePads.h"
@@ -119,138 +124,84 @@ std::shared_ptr<const LoadedTrack> trackWith(const tiny::TempDir& temp, std::vec
 }
 } // namespace
 
-// The PLAY page as the mockup (tunes-play-edit3d) draws it: the sphere left of the strip, the
-// editor's panel under both, as wide as the page.
-TEST(MainWindow, ThePlayPageHasTheSphereLeftOfTheStripAndThePanelUnderBoth)
+// The EDIT page as the mockup (tunes-edit-3d, 2026-12-12) draws it: the polar view over its view bar left of the
+// lanes (each stem's G, W, M, S at their left), the toolbar across the full width, the settings box with the
+// HOTCUE tile at its right, the deck select bar last. The editor's panel is its logic only: hidden.
+TEST(MainWindow, TheEditPageLaysOutAsTheMockup)
 {
     tiny::TempDir temp;
     MainWindow window(temp.dir, indexIn(temp));
-    window.tabBar().select(tabs::Tab::edit); // the editor's page (PLAY is the dual view)
+    window.tabBar().select(tabs::Tab::edit);
+    for (auto size : {juce::Point<int>{1440, 900}, juce::Point<int>{1366, 768}, juce::Point<int>{1920, 1080}})
+    {
+        window.setSize(size.x, size.y);
+        window.showTrack(trackWith(temp, {}));
+        const auto strip = window.strip().getBounds(), sphere = window.sphere().getBounds(),
+                   view = window.viewKeys().getBounds(), lanes = window.stemLanes(0).getBounds(),
+                   bar = window.editToolbar().getBounds(), settings = window.shotSettings().getBounds(),
+                   hotcue = window.hotCuePads(0).getBounds(), deckA = window.deckHeader(0).getBounds(),
+                   deckB = window.deckHeader(1).getBounds();
+        for (auto r : {strip, sphere, view, lanes, bar, settings, hotcue, deckA, deckB})
+            ASSERT_FALSE(r.isEmpty()) << size.x << "x" << size.y;
+        EXPECT_LE(sphere.getBottom(), view.getY()) << "the view bar under the polar view";
+        EXPECT_LE(view.getRight(), lanes.getX());
+        EXPECT_LE(lanes.getRight(), strip.getX()) << "G W M S at the lanes' left";
+        EXPECT_LE(std::max(strip.getBottom(), view.getBottom()), bar.getY());
+        EXPECT_LE(bar.getX(), sphere.getX()) << "the toolbar runs the full width";
+        EXPECT_GE(bar.getRight(), strip.getRight());
+        EXPECT_LE(bar.getBottom(), settings.getY());
+        EXPECT_EQ(settings.getY(), hotcue.getY());
+        EXPECT_LE(settings.getRight(), hotcue.getX()) << "HOTCUE at the settings' right";
+        EXPECT_LE(settings.getBottom(), deckA.getY()) << "the deck select bar last";
+        EXPECT_EQ(deckA.getY(), deckB.getY());
+        EXPECT_LT(deckA.getRight(), deckB.getX());
+        EXPECT_FALSE(window.eventPanel().isVisible()) << "the panel's controls are the bars now";
+        EXPECT_FALSE(window.strip().nameColumn()) << "no lane-name column";
+        EXPECT_TRUE(window.stemLanes(0).isVisible());
+        EXPECT_FALSE(window.stemLanes(1).isVisible()) << "the selected deck's lanes only";
+    }
+}
+
+// The desk is LIVE's: EDIT has no mixer (mockup tunes-edit-3d); on LIVE its controls are the decks' own desk.
+TEST(MainWindow, TheMixerIsOnTheLivePageOnly)
+{
+    tiny::TempDir temp;
+    MainWindow window(temp.dir, indexIn(temp));
     window.setSize(1440, 900);
     window.showTrack(trackWith(temp, {}));
-    const auto strip = window.strip().getBounds(), panel = window.eventPanel().getBounds(),
-               sphere = window.sphere().getBounds();
-    ASSERT_FALSE(panel.isEmpty());
-    ASSERT_FALSE(sphere.isEmpty());
-    EXPECT_EQ(sphere.getY(), strip.getY());
-    EXPECT_LE(sphere.getRight(), strip.getX());
-    EXPECT_GE(panel.getY(), std::max(strip.getBottom(), sphere.getBottom()));
-    EXPECT_LE(panel.getX(), sphere.getX());
-    EXPECT_GE(panel.getRight(), strip.getRight());
-    EXPECT_TRUE(window.eventPanel().tiled()) << "wide: the editor's tiles";
-    EXPECT_GE(window.eventPanel().tileTitles().size(), 4);
-}
-
-// Slice 4: the desk stands at the PLAY page's right, beside the sphere, the strip and the editor,
-// over none of them; its controls are the decks' own desk.
-TEST(MainWindow, ThePlayPageHasTheMixerAtItsRight)
-{
-    tiny::TempDir temp;
-    MainWindow window(temp.dir, indexIn(temp));
-    window.tabBar().select(tabs::Tab::edit); // the editor's page (PLAY is the dual view)
-    for (auto size : {juce::Point<int>{1440, 900}, juce::Point<int>{1366, 768}})
-    {
-        window.setSize(size.x, size.y);
-        window.showTrack(trackWith(temp, {}));
-        auto& mixer = window.mixerPanel();
-        const auto desk = mixer.getBounds();
-        EXPECT_TRUE(mixer.isVisible());
-        ASSERT_FALSE(desk.isEmpty());
-        for (const juce::Component* c : {(juce::Component*)&window.strip(), (juce::Component*)&window.eventPanel(),
-                                         (juce::Component*)&window.sphere()})
-        {
-            EXPECT_FALSE(c->getBounds().isEmpty());
-            EXPECT_FALSE(c->getBounds().intersects(desk)) << size.x << "x" << size.y;
-            EXPECT_LE(c->getRight(), desk.getX());
-        }
-    }
+    window.tabBar().select(tabs::Tab::edit);
+    EXPECT_FALSE(window.mixerPanel().isVisible()) << "EDIT: no mixer";
+    window.tabBar().select(tabs::Tab::play);
+    EXPECT_TRUE(window.mixerPanel().isVisible());
     window.mixerPanel().slider(MixerPanel::Control::volume, 1).setValue(0.25, juce::sendNotificationSync);
     EXPECT_FLOAT_EQ(window.session().decks().mixer().channel(1).volume.load(), 0.25f);
-
-    window.tabBar().select(tabs::Tab::edit);
-    EXPECT_TRUE(window.mixerPanel().isVisible()) << "EDIT keeps the desk";
 }
 
-// The desk's outputs in the header row (the maintainer, 2026-12-07: no long MAIN fader): MAIN, BOOTH
-// and PHONES as pots at the tab row's right end, on every page, the tabs left of them.
-TEST(MainWindow, TheOutputPotsStandInTheHeaderRow)
+// EDIT's HOTCUE tile (mockup tunes-edit-3d): the selected deck's pads A-H in four columns of two rows, at the
+// settings box's right; the other deck's are not shown. LIVE shows both decks' tiles.
+TEST(MainWindow, TheEditPageShowsTheSelectedDecksHotCueTile)
 {
     tiny::TempDir temp;
     MainWindow window(temp.dir, indexIn(temp));
+    window.setSize(1440, 900);
     window.showTrack(trackWith(temp, {}));
-    for (auto size : {juce::Point<int>{1366, 768}, juce::Point<int>{1920, 1080}})
-    {
-        window.setSize(size.x, size.y);
-        for (auto tab : {tabs::Tab::play, tabs::Tab::edit})
-        {
-            window.tabBar().select(tab);
-            const auto& levels = window.outputLevels();
-            const auto row = window.tabBar().getBounds(), box = levels.getBounds();
-            EXPECT_TRUE(levels.isVisible()) << "every page";
-            EXPECT_EQ(box.getY(), row.getY());
-            EXPECT_EQ(box.getHeight(), row.getHeight()) << "in the tab row, not under it";
-            const auto gear = window.gearKey().getBounds();
-            EXPECT_EQ(gear.getY(), row.getY());
-            EXPECT_EQ(gear.getHeight(), row.getHeight());
-            EXPECT_LT(box.getRight(), gear.getX()) << "at the right end, left of the gear";
-            EXPECT_LE(gear.getX() - box.getRight(), gear.getY()) << "one gap (the window's) between them";
-            EXPECT_LE(row.getRight(), box.getX()) << "the tabs left of it";
-            const auto shift = window.shiftKey().getBounds();
-            EXPECT_TRUE(window.shiftKey().isVisible()) << "the one SHIFT, on every page";
-            EXPECT_EQ(shift.getY(), row.getY());
-            EXPECT_EQ(shift.getHeight(), row.getHeight());
-            EXPECT_GE(shift.getX(), row.getRight()) << "right of the page keys";
-            EXPECT_LE(shift.getRight(), box.getX()) << "left of the pots";
-            const auto quantize = window.quantizeKeys().getBounds();
-            EXPECT_TRUE(window.quantizeKeys().isVisible()) << "QUANTIZE and its step, on every page";
-            EXPECT_EQ(quantize.getY(), row.getY());
-            EXPECT_EQ(quantize.getHeight(), row.getHeight());
-            EXPECT_GT(quantize.getX(), shift.getRight()) << "right of SHIFT (mockup: SHIFT QUANTIZE 1/16)";
-            EXPECT_LE(quantize.getRight(), box.getX()) << "left of the pots";
-            EXPECT_GE(box.getWidth(), OutputLevels::widthFor(row.getHeight()) - 1) << size.x << "x" << size.y;
-            EXPECT_GE(window.tabBar().key(tabs::Tab::play).getWidth(), row.getHeight()) << "the tabs keep their room";
-        }
-    }
-    window.outputLevels().pot(Mixer::Output::main).setValue(0.3, juce::sendNotificationSync);
-    EXPECT_FLOAT_EQ(window.session().decks().mixer().main.load(), 0.3f) << "the decks' own desk";
-    EXPECT_TRUE(window.outputLevels().pot(Mixer::Output::phones).isEnabled()) << "the phones play";
-    EXPECT_FALSE(window.outputLevels().pot(Mixer::Output::booth).isEnabled()) << "no Booth without its channels";
-}
-
-// Hot cues and the desk together: the pad row under the headers pushes everything below it down,
-// so the desk is shorter by that row. At both window sizes the pads stand above the desk, and every
-// control of the desk still lies inside it, none on top of another.
-TEST(MainWindow, TheHotCuePadsAndTheMixerShareThePlayPage)
-{
-    tiny::TempDir temp;
-    MainWindow window(temp.dir, indexIn(temp));
-    window.tabBar().select(tabs::Tab::edit); // the editor's page (PLAY is the dual view)
-    for (auto size : {juce::Point<int>{1440, 900}, juce::Point<int>{1366, 768}})
-    {
-        window.setSize(size.x, size.y);
-        window.showTrack(trackWith(temp, {}));
-        const auto desk = window.mixerPanel().getBounds();
-        ASSERT_FALSE(desk.isEmpty()) << size.x << "x" << size.y;
-        for (int deck = 0; deck < DeckEngine::decks; ++deck)
-        {
-            const auto pads = window.hotCuePads(deck).getBounds();
-            EXPECT_TRUE(window.hotCuePads(deck).isVisible());
-            ASSERT_FALSE(pads.isEmpty());
-            EXPECT_LE(pads.getBottom(), desk.getY()) << "deck " << deck << " at " << size.x << "x" << size.y;
-            EXPECT_LE(pads.getBottom(), window.strip().getY());
-        }
-        const auto& panel = window.mixerPanel();
-        for (auto* a : panel.getChildren())
-        {
-            if (!a->isVisible())
-                continue;
-            EXPECT_FALSE(a->getBounds().isEmpty()) << a->getName() << " at " << size.x << "x" << size.y;
-            EXPECT_TRUE(panel.getLocalBounds().contains(a->getBounds())) << a->getName();
-            for (auto* b : panel.getChildren())
-                if (a != b && b->isVisible())
-                    EXPECT_FALSE(a->getBounds().intersects(b->getBounds())) << a->getName() << " / " << b->getName();
-        }
-    }
+    window.tabBar().select(tabs::Tab::edit);
+    auto& pads = window.hotCuePads(0);
+    EXPECT_TRUE(pads.isVisible());
+    EXPECT_FALSE(window.hotCuePads(1).isVisible()) << "the selected deck's only";
+    EXPECT_EQ(pads.padArea(1).getY(), pads.padArea(0).getY()) << "B beside A";
+    EXPECT_EQ(pads.padArea(3).getY(), pads.padArea(0).getY()) << "four in a row";
+    EXPECT_GT(pads.padArea(4).getY(), pads.padArea(0).getY()) << "E under A";
+    EXPECT_EQ(pads.padArea(4).getX(), pads.padArea(0).getX());
+    EXPECT_TRUE(pads.deleteArea().isEmpty()) << "no DELETE key: SHIFT and a pad deletes";
+    for (int pad = 0; pad < HotCues::pads; ++pad)
+        EXPECT_TRUE(pads.getLocalBounds().contains(pads.padArea(pad))) << pad;
+    window.selectDeck(1);
+    EXPECT_TRUE(window.hotCuePads(1).isVisible());
+    EXPECT_FALSE(window.hotCuePads(0).isVisible());
+    window.tabBar().select(tabs::Tab::play);
+    EXPECT_TRUE(window.hotCuePads(0).isVisible()) << "LIVE: both decks' tiles";
+    EXPECT_TRUE(window.hotCuePads(1).isVisible());
 }
 
 // Tabs (CDJ page plan, Phase 1): BROWSE first, a shown track brings PLAY up, the library is a page
@@ -280,7 +231,8 @@ TEST(MainWindow, TheTabsSwitchThePages)
 
     bar.select(tabs::Tab::edit);
     EXPECT_TRUE(window.strip().isVisible()) << "EDIT > 3D is the editor's page, as it was";
-    EXPECT_TRUE(window.eventPanel().isVisible());
+    EXPECT_TRUE(window.editToolbar().isVisible()) << "its bars (mockup tunes-edit-3d)";
+    EXPECT_FALSE(window.eventPanel().isVisible()) << "the panel is their logic only";
     EXPECT_FALSE(window.dualStrip(0).isVisible());
     window.showTrack(trackWith(temp, {}));
     EXPECT_EQ(bar.model().active(), tabs::Tab::edit) << "a track shown on the page stays there";
@@ -302,32 +254,36 @@ TEST(MainWindow, TheTabsSwitchThePages)
     EXPECT_LE(window.outputLevels().getRight(), window.gearKey().getX()) << "the pots left of the gear";
 }
 
-// A GUI test must paint: the PLAY page at the mockup's size draws the tabs, the strip, the sphere
-// and the panel's tiles.
-TEST(MainWindow, ThePlayPagePaintsAtTheMockupsSize)
+// A GUI test must paint: the EDIT page at the mockup's size (1920 x 1080) draws the header, the polar view and its
+// bar, the lanes, the toolbar, the settings box, the HOTCUE tile and the deck select bar. With
+// A3TUNES_TEST_PICTURES set, the frame is written as tunes-edit-3d.png.
+TEST(MainWindow, TheEditPagePaintsAtTheMockupsSize)
 {
     tiny::TempDir temp;
     MainWindow window(temp.dir, indexIn(temp));
-    window.setSize(1440, 900);
+    window.setSize(1920, 1080);
+    window.tabBar().select(tabs::Tab::edit);
     window.showTrack(trackWith(temp, {tiny::shot(1, 2.0)}));
     auto& strip = window.strip();
     strip.clickAt({strip.xForSeconds(1.5), (float)strip.rowArea(1).getCentreY()});
     ASSERT_EQ(window.document()->selected(), 0);
     auto* content = window.getContentComponent();
     const auto frame = content->createComponentSnapshot(content->getLocalBounds());
-    for (const juce::Component* c : {(juce::Component*)&window.tabBar(), (juce::Component*)&window.strip(),
-                                     (juce::Component*)&window.sphere(), (juce::Component*)&window.eventPanel()})
+    for (const juce::Component* c :
+         {(juce::Component*)&window.tabBar(), (juce::Component*)&window.strip(), (juce::Component*)&window.sphere(),
+          (juce::Component*)&window.viewKeys(), (juce::Component*)&window.editToolbar(),
+          (juce::Component*)&window.shotSettings(), (juce::Component*)&window.hotCuePads(0),
+          (juce::Component*)&window.deckHeader(0), (juce::Component*)&window.deckHeader(1)})
         EXPECT_GT(uitest::pixelsUnlike(frame, c->getBoundsInParent(), juce::Colour(0xff121315)), 500)
             << c->getBoundsInParent().toString();
-    const auto panel = window.eventPanel().getBoundsInParent();
-    const auto shape = window.eventPanel().tileBounds("SHAPE");
-    ASSERT_FALSE(shape.isEmpty()) << "a shot is selected: its SHAPE tile";
-    EXPECT_GT(uitest::distinctColours(frame, shape.translated(panel.getX(), panel.getY())), 4);
+    const auto settings = window.shotSettings().getBoundsInParent();
+    EXPECT_GT(uitest::distinctColours(frame, settings), 4) << "a shot is selected: its shape lit";
+    EXPECT_TRUE(window.editToolbar().titleText().contains("Shot")) << window.editToolbar().titleText();
 
     const auto folder = juce::SystemStats::getEnvironmentVariable("A3TUNES_TEST_PICTURES", {});
     if (folder.isEmpty())
         return;
-    const auto out = juce::File(folder).getChildFile("tunes-play-edit3d.png");
+    const auto out = juce::File(folder).getChildFile("tunes-edit-3d.png");
     out.deleteFile();
     juce::FileOutputStream stream(out);
     ASSERT_TRUE(stream.openedOk());
@@ -420,8 +376,7 @@ TEST(MainWindow, RecActsOnTheSelectedStem)
     strip.clickAt({strip.xForSeconds(1.5), strip.blockBounds(0).getCentreY()}); // the pos block, in its lane's top row
     ASSERT_EQ(window.document()->selected(), 0);
     panel.chooseStem(2);
-    panel.pressRec();
-    ASSERT_TRUE(sphere.recArmed());
+    ASSERT_TRUE(sphere.recArmed()) << "3D is armed whenever the 3D editor is shown";
     const auto at = sphere.pointOf(90.0, 30.0);
     sphere.dragBlob(SphereView::Blob::down, at);
     sphere.dragBlob(SphereView::Blob::up, at);
@@ -465,27 +420,24 @@ TEST(MainWindow, AClickOnAStemsLaneChoosesThatStem)
     EXPECT_FALSE(window.document()->canUndo()) << "choosing is no edit";
 }
 
-// LISTEN (the mockup): the transport's STEMS / ORIGINAL / 3D / mode keys sit in a tile after EDIT.
-TEST(MainWindow, ThePlayPageHasTheListenTile)
+// Gone from EDIT (mockup tunes-edit-3d): the transport (play/pause, counter), LISTEN and the 3D REC key. 3D is
+// armed whenever the 3D editor is shown, and only then.
+TEST(MainWindow, TheEditPageHasNoTransportListenOrRecKey)
 {
     tiny::TempDir temp;
     MainWindow window(temp.dir, indexIn(temp));
-    window.tabBar().select(tabs::Tab::edit); // the editor's page (PLAY is the dual view)
     window.setSize(1440, 900);
     window.showTrack(trackWith(temp, {}));
-    auto& panel = window.eventPanel();
-    auto& keys = window.transport().listenKeys();
-    ASSERT_TRUE(panel.tiled());
-    EXPECT_EQ(panel.tileTitles()[panel.tileTitles().size() - 1], "LISTEN");
-    EXPECT_EQ(keys.getParentComponent(), &panel);
-    EXPECT_TRUE(keys.isVisible());
-    EXPECT_TRUE(panel.tileBounds("LISTEN").contains(keys.getBounds()));
-
-    window.transport().pressMode(StripMode::original);
-    EXPECT_EQ(window.strip().mode(), StripMode::original) << "the keys work where they sit";
-    window.setSize(900, 560);
-    EXPECT_TRUE(keys.isVisible());
-    EXPECT_FALSE(keys.getBounds().isEmpty());
+    window.tabBar().select(tabs::Tab::edit);
+    EXPECT_FALSE(window.transport().isVisible());
+    EXPECT_FALSE(window.transport().listenKeys().isShowing());
+    EXPECT_FALSE(window.eventPanel().isShowing()) << "nor the panel's REC, SNAP, LISTEN or SELECTED";
+    EXPECT_TRUE(window.eventPanel().recArmed());
+    EXPECT_TRUE(window.sphere().recArmed());
+    window.tabBar().select(tabs::Tab::play);
+    EXPECT_FALSE(window.eventPanel().recArmed()) << "LIVE: not armed";
+    window.tabBar().select(tabs::Tab::edit);
+    EXPECT_TRUE(window.eventPanel().recArmed());
 }
 
 // QUANTIZE and SNAP are one switch with one step (decided 2026-12-12): the header's keys set what REC snaps to.

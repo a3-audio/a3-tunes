@@ -2,12 +2,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "EditPage.h"
 #include "HotCues.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include <array>
 #include <functional>
+#include <optional>
 
 // One deck's row of hot cue pads, A to H, and the DELETE toggle before them (the CDJ-3000's hot cue
 // buttons and CALL/DELETE). A set pad is filled in its cue's colour and shows its time; an empty one
@@ -38,6 +40,9 @@ public:
     // PLAY's HOTCUE tile: the pads in two columns of four rows, each keyWidth x keyHeight, a gap between and around
     // them; no DELETE key (SHIFT and a pad deletes). EDIT keeps the row.
     void setTileGrid(int keyWidth, int keyHeight, int gap);
+    // EDIT's HOTCUE tile (mockup tunes-edit-3d, 2026-12-12): the bars' box with HOTCUE written up its left
+    // column, the pads in four columns of two rows of the bars' key size, centred in its height; no DELETE.
+    void setEditTile(const editpage::Keys&);
     // Deck B: DELETE at the right end (outermost), the pads still A to H left to right.
     void setMirrored(bool);
     bool padSet(int pad) const { return pad >= 0 && pad < HotCues::pads && shown[(size_t)pad].set; }
@@ -57,6 +62,9 @@ private:
     bool mirrored = false;
     int tileKeyWidth = 0, tileKeyHeight = 0, tileGap = 0; // 0: the row
     bool tiled() const { return tileKeyWidth > 0; }
+    int tileColumns = 2;
+    std::optional<editpage::Keys> editKeys; // EDIT's HOTCUE tile
+    juce::Point<int> tileOrigin() const;
     struct Pad
     {
         bool set = false;

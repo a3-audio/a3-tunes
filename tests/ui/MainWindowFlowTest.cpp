@@ -173,7 +173,7 @@ TEST(MainWindowFlow, AnAudioDeviceProblemStaysWhenATrackOpens)
     ASSERT_TRUE(uitest::pumpUntil([&] { return window.session().track() != nullptr && !window.session().loading(); }));
     uitest::pumpFor(20);
     EXPECT_TRUE(window.status().contains("Audio device: none")) << window.status();
-    EXPECT_TRUE(window.status().contains("Ready")) << window.status();
+    EXPECT_FALSE(window.status().contains("Ready")) << "the status line reports actions, never the loaded file";
 }
 
 namespace
@@ -218,8 +218,9 @@ TEST(MainWindowFlow, APlainFileOpensOriginalOnlyAndReadOnly)
     EXPECT_TRUE(window.keyPressedInContent(juce::KeyPress('s', juce::ModifierKeys::commandModifier, 0)));
     EXPECT_TRUE(window.status().contains("read-only")) << window.status();
     EXPECT_FALSE(window.saveEdits());
-    EXPECT_TRUE(window.keyPressedInContent(juce::KeyPress('r', juce::ModifierKeys::commandModifier, 0)));
-    EXPECT_FALSE(window.eventPanel().recArmed());
+    EXPECT_FALSE(window.keyPressedInContent(juce::KeyPress('r', juce::ModifierKeys::commandModifier, 0)))
+        << "no Ctrl+R: 3D is armed whenever the 3D editor is shown";
+    EXPECT_FALSE(window.eventPanel().recArmed()) << "never on a read-only track";
     window.showStatus({});
     EXPECT_TRUE(window.keyPressedInContent(juce::KeyPress('o', 0, 'o')));
     EXPECT_TRUE(window.status().contains("read-only")) << window.status();
