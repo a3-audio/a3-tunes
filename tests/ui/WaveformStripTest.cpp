@@ -368,7 +368,7 @@ TEST_F(Strip, TheBlockUnderThePlayheadCountsItsBarsDown)
     strip.setPlayheadSeconds(1.8);
     paint(strip);
     EXPECT_EQ(strip.countdownShown(0), 0) << "the playhead is past its end";
-    EXPECT_EQ(strip.countdownShown(1), 0) << "under the playhead, but too short for the tag beside its chip";
+    EXPECT_GT(strip.countdownShown(1), 0) << "a short block under the playhead keeps its label until it is through";
 }
 
 // A pos run on a block of one lane may be drawn over by a shorter one; the selected block is drawn last.
@@ -491,9 +491,8 @@ a3t::Event shotOf(int stem, double beat, double bars)
 }
 } // namespace
 
-// The stem 4 picture: a 4-bar orbit on top of an 8-bar one, the lower block ending a hair inside the NOW tag of the
-// upper. Its outline ran through the letters ("NO" + "NOW"), so the tag drops.
-TEST_F(Strip, ANowTagDropsWhereTheEndOfTheBlockBelowCutsIt)
+// The stem 4 picture: a 4-bar orbit on top of an 8-bar one, both under the playhead: the upper one speaks.
+TEST_F(Strip, OnlyTheUpperOfTwoOverlappingBlocksCarriesTheLabel)
 {
     tiny::Spec spec;
     spec.seconds = 6.0;
@@ -506,10 +505,8 @@ TEST_F(Strip, ANowTagDropsWhereTheEndOfTheBlockBelowCutsIt)
     ASSERT_FALSE(below.isEmpty());
     ASSERT_FALSE(top.isEmpty());
     ASSERT_NEAR(below.getY(), top.getY(), 0.01f) << "one row";
-    const auto tag = nowTagRect(top);
-    ASSERT_GT(below.getRight(), tag.getX()) << "the lower block ends inside the tag...";
-    ASSERT_LT(below.getRight(), top.getRight()) << "...and short of the upper block's end";
-    EXPECT_EQ(strip.countdownShown(1), 0);
+    ASSERT_LT(below.getRight(), top.getRight()) << "the lower block ends short of the upper block's end";
+    EXPECT_GT(strip.countdownShown(1), 0) << "the upper block's label stays with the playhead";
     EXPECT_EQ(strip.countdownShown(0), 0) << "covered by the block on top";
 }
 
@@ -524,7 +521,6 @@ TEST_F(Strip, OnlyTheTopBlockAtThePlayheadCarriesNow)
     strip.setSpanSeconds(6.0);
     paint(strip);
     ASSERT_FALSE(strip.blockBounds(0).isEmpty());
-    ASSERT_LT(strip.blockBounds(1).getRight(), nowTagRect(strip.blockBounds(0)).getX()) << "the lower tag is clear of the upper block";
     EXPECT_GT(strip.countdownShown(1), 0);
     EXPECT_EQ(strip.countdownShown(0), 0);
 }

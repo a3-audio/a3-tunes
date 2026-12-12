@@ -12,9 +12,7 @@
 namespace
 {
 // Shares of a lane's row (no pixel sizes).
-constexpr float stackedAspect = 0.9f; // a row at least this tall for its width stacks the pot over the keys
 constexpr float insetShare = 0.06f;   // around the parts, of the row's smaller side
-constexpr float keyHeightShare = 0.8f; // a side-by-side key's height, of the row's
 } // namespace
 
 namespace stemlanes
@@ -24,29 +22,17 @@ RowParts partsOf(juce::Rectangle<int> row)
     RowParts parts;
     const auto inset = std::max(1, juce::roundToInt((float)std::min(row.getWidth(), row.getHeight()) * insetShare));
     auto area = row.reduced(inset);
-    parts.stacked = (float)row.getHeight() >= (float)row.getWidth() * stackedAspect;
-    if (parts.stacked)
-    {
-        auto top = area.removeFromTop(area.getHeight() / 2);
-        const auto half = top.getWidth() / 2;
-        const auto side = std::min(half, top.getHeight());
-        parts.pot = top.removeFromLeft(half).withSizeKeepingCentre(side, side);
-        parts.width = top.withSizeKeepingCentre(side, side);
-        area.removeFromTop(inset);
-        const auto keyHeight = std::min(area.getHeight(), area.getWidth() / 2);
-        auto keys = area.withSizeKeepingCentre(area.getWidth(), keyHeight);
-        parts.mute = keys.removeFromLeft(keys.getWidth() / 2).withTrimmedRight(inset / 2 + 1);
-        parts.solo = keys.withTrimmedLeft(inset / 2 + 1);
-        return parts;
-    }
-    const auto quarter = area.getWidth() / 4;
-    auto potArea = area.removeFromLeft(quarter);
-    const auto side = std::min(quarter, area.getHeight());
-    parts.pot = potArea.withSizeKeepingCentre(side, side);
-    parts.width = area.removeFromLeft(quarter).withSizeKeepingCentre(side, side);
-    const auto keyHeight = std::max(1, juce::roundToInt((float)area.getHeight() * keyHeightShare));
-    parts.mute = area.removeFromLeft(quarter).withSizeKeepingCentre(quarter - inset, keyHeight);
-    parts.solo = area.withSizeKeepingCentre(area.getWidth() - inset, keyHeight);
+    // GAIN and WIDTH side by side on top, M and S under them, in a wide lane as in a tall one.
+    auto top = area.removeFromTop(area.getHeight() / 2);
+    const auto half = top.getWidth() / 2;
+    const auto side = std::min(half, top.getHeight());
+    parts.pot = top.removeFromLeft(half).withSizeKeepingCentre(side, side);
+    parts.width = top.withSizeKeepingCentre(side, side);
+    area.removeFromTop(inset);
+    const auto keyHeight = std::min(area.getHeight(), area.getWidth() / 2);
+    auto keys = area.withSizeKeepingCentre(area.getWidth(), keyHeight);
+    parts.mute = keys.removeFromLeft(keys.getWidth() / 2).withTrimmedRight(inset / 2 + 1);
+    parts.solo = keys.withTrimmedLeft(inset / 2 + 1);
     return parts;
 }
 

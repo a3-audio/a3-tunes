@@ -75,7 +75,7 @@ public:
     // Where each of the track's loops is drawn (deck lanes only), clipped to the waves.
     std::vector<juce::Rectangle<float>> loopAreas() const;
     // The bars still to come that event `index`'s label shows at the playhead (the label stays with the playhead
-    // while the block runs under it); 0: no label there (not under the playhead, too short, or covered).
+    // while the block runs under it); 0: no label there (not under the playhead, or covered by a block on top).
     int countdownShown(int index) const;
     // Whether the blocks in view carry chips at all: not when too many are in view (StemDeck's rule).
     bool chipsShown() const;
@@ -115,7 +115,8 @@ private:
     void paintMarkers(juce::Graphics&) const;
     void paintCueLines(juce::Graphics&) const;
     void rebuildFlags();
-    bool nowTagFits(int index) const;
+    bool runsUnderPlayhead(int index) const;
+    bool carriesLabel(int index) const;
     std::vector<eventmarkers::ChipVisibility> chipVisibility() const;
 
     std::shared_ptr<const LoadedTrack> track;

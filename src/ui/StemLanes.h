@@ -28,10 +28,8 @@ namespace stemlanes
 struct RowParts
 {
     juce::Rectangle<int> pot, width, mute, solo;
-    bool stacked = false;
 };
-// The pots, M and S in one lane's row: stacked when the row is about as tall as it is wide, else
-// side by side.
+// The pots (GAIN, WIDTH side by side) over M and S in one lane's row, tall or wide.
 RowParts partsOf(juce::Rectangle<int> row);
 // The rows the controls stand in: the lanes' own when there are any (a track of two stems: two rows),
 // else the area split into `stems` rows alike (no track, an original).

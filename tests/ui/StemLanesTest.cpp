@@ -10,15 +10,12 @@
 
 using Rect = juce::Rectangle<int>;
 
-// A tall lane (DECKS at 1080p: about 70 x 125) stacks the two pots over M and S; a short one (SPLIT at
-// 1366x768: about 66 x 28) puts the four side by side. Nothing overlaps, everything is in the row.
-TEST(StemLanes, ATallLaneStacksAShortOneLinesUp)
+// Tall or wide, a lane has the two pots (GAIN, WIDTH) over M and S. Nothing overlaps, everything is in the row.
+TEST(StemLanes, TheTwoPotsStandOverMuteAndSoloInEveryLane)
 {
     for (const auto row : {Rect(0, 0, 70, 125), Rect(10, 40, 96, 130), Rect(0, 0, 66, 28), Rect(0, 0, 91, 52)})
     {
         const auto parts = stemlanes::partsOf(row);
-        const bool tall = row.getHeight() >= row.getWidth();
-        EXPECT_EQ(parts.stacked, tall) << row.toString();
         for (const auto& part : {parts.pot, parts.width, parts.mute, parts.solo})
         {
             EXPECT_FALSE(part.isEmpty()) << row.toString();
@@ -36,13 +33,8 @@ TEST(StemLanes, ATallLaneStacksAShortOneLinesUp)
         EXPECT_FALSE(parts.mute.intersects(parts.solo));
         EXPECT_EQ(parts.pot.getWidth(), parts.pot.getHeight()) << "a round knob";
         EXPECT_LE(parts.mute.getRight(), parts.solo.getX()) << "M left of S";
-        if (parts.stacked)
-        {
-            EXPECT_LE(parts.pot.getBottom(), parts.mute.getY()) << "the pots over the keys";
-            EXPECT_LE(parts.width.getBottom(), parts.mute.getY()) << "the pots over the keys";
-        }
-        else
-            EXPECT_LE(parts.width.getRight(), parts.mute.getX()) << "gain, width, M, S in a row";
+        EXPECT_LE(parts.pot.getBottom(), parts.mute.getY()) << "the pots over the keys, " << row.toString();
+        EXPECT_LE(parts.width.getBottom(), parts.mute.getY()) << "the pots over the keys, " << row.toString();
     }
 }
 

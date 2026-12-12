@@ -30,7 +30,6 @@ constexpr float passedFactor = 0.45f;       // the part before the playhead, aga
 constexpr float cornerShare = 0.2f;         // of a block's height
 constexpr float outlineShare = 0.12f;       // the selection's outline, of a block's height
 constexpr float chipPadShare = 0.3f;        // left of the chip, of a block's height
-constexpr float nowMinBlockShare = 4.5f;    // a block shows NOW from this many of its heights wide
 constexpr float cueLineAlpha = 0.8f;        // a cue's line through the lanes
 constexpr float flagHeightShare = 0.55f;    // a flag, of the label strip
 constexpr float loopAlpha = 0.22f;          // a loop's veil over the deck lanes
@@ -146,7 +145,6 @@ struct BlockLook
     bool chip = false;     // the chip is drawn: the rule allows it, it has room, and no block on top covers it
     bool now = false;      // the label stays at the playhead (paintPinnedLabel); the chip at the block's start is not drawn
     int countdown = 0;     // the bars still to come, for that label
-    bool nowRoom = false;  // the block is the one under the playhead and wide enough: the chip leaves room for the tag
     double bars = 0.0;
     float pathRight = 0.0f; // x where the path's brighter part ends; <= the block's left: none
 };
@@ -176,8 +174,7 @@ void paintBlockBody(juce::Graphics& g, const StripMarker& m, const juce::Rectang
         return;
     if (!look.chip || look.now)
         return;
-    const auto right = look.nowRoom ? nowTagRect(block).getX() - block.getHeight() * 0.1f : block.getRight();
-    paintChip(g, m, layoutChip(m, look.bars, block, right), block, right, alpha);
+    paintChip(g, m, layoutChip(m, look.bars, block, block.getRight()), block, block.getRight(), alpha);
 }
 
 // A block in its stem's colour, dim when inactive. The part before the playhead is dimmed, the rest
@@ -401,15 +398,15 @@ juce::Rectangle<float> WaveformStrip::blockBounds(int index) const
     return toJuce(*rect).translated((float)waveArea().getX(), (float)labelHeight());
 }
 
-bool WaveformStrip::nowTagFits(int index) const
+// The block runs under the playhead: its label (icon and counter) stays left of the playhead until it is through.
+bool WaveformStrip::runsUnderPlayhead(int index) const
 {
     const auto& list = markers.markers();
     if (index < 0 || (size_t)index >= list.size())
         return false;
     const auto& m = list[(size_t)index];
-    const auto block = blockBounds(index);
     return m.shown && m.marker.active && m.runEndSeconds > m.seconds && m.seconds <= playhead && playhead < m.runEndSeconds
-           && block.getWidth() >= block.getHeight() * nowMinBlockShare;
+           && !blockBounds(index).isEmpty();
 }
 
 // The chips and tags the blocks in view may draw, by marker index: the count rule (or the selection) lets a block
@@ -436,14 +433,10 @@ std::vector<eventmarkers::ChipVisibility> WaveformStrip::chipVisibility() const
             continue;
         const auto block = toJuce(*rect);
         const auto allowed = (lettersFit || i == selected) && block.getWidth() >= block.getHeight();
-        const auto fits = nowTagFits(i);
-        const auto right = fits ? nowTagRect(block).getX() - block.getHeight() * 0.1f : block.getRight();
         eventmarkers::ChipSlot slot;
         slot.block = *rect;
         if (allowed)
-            slot.chipWidth = std::min(layoutChip(m, runBars(track->open.data, m), block, right).reach(), block.getWidth());
-        if ((lettersFit || i == selected) && fits)
-            slot.tagWidth = block.getRight() - nowTagRect(block).getX();
+            slot.chipWidth = std::min(layoutChip(m, runBars(track->open.data, m), block, block.getRight()).reach(), block.getWidth());
         slots.push_back(slot);
         slotMarker.push_back(i);
     }
@@ -454,9 +447,26 @@ std::vector<eventmarkers::ChipVisibility> WaveformStrip::chipVisibility() const
     return byMarker;
 }
 
+// The one on top of its row speaks: a block drawn later over the same row under the playhead covers the label.
+bool WaveformStrip::carriesLabel(int index) const
+{
+    if (!runsUnderPlayhead(index))
+        return false;
+    const auto mine = blockBounds(index);
+    bool later = false;
+    for (const auto i : drawOrder)
+    {
+        if (i == index)
+            later = true;
+        else if (later && runsUnderPlayhead(i) && std::abs(blockBounds(i).getY() - mine.getY()) < 0.5f)
+            return false;
+    }
+    return true;
+}
+
 int WaveformStrip::countdownShown(int index) const
 {
-    if (!nowTagFits(index) || !chipVisibility()[(size_t)index].tag)
+    if (!carriesLabel(index))
         return 0;
     return barsLeft(track->open.data, markers.markers()[(size_t)index], playhead);
 }
@@ -642,8 +652,7 @@ void WaveformStrip::paintMarkers(juce::Graphics& g) const
         BlockLook look;
         look.chip = visibility[(size_t)i].chip;
         look.bars = runBars(track->open.data, m);
-        look.nowRoom = nowTagFits(i);
-        look.now = look.nowRoom && visibility[(size_t)i].tag;
+        look.now = carriesLabel(i);
         look.countdown = look.now ? barsLeft(track->open.data, m, playhead) : 0;
         if (m.pathEndSeconds > m.seconds && m.pathEndSeconds < m.runEndSeconds)
             look.pathRight = eventmarkers::xOf(window, m.pathEndSeconds);
