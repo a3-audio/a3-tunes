@@ -655,10 +655,10 @@ void WaveformStrip::paintPeaks(juce::Graphics& g, int row) const
         const auto first = (long long)std::floor(waveformColumns::columnStart(k, g0) * cps);
         const auto end = std::max(first + 1, (long long)std::ceil(waveformColumns::columnEnd(k, g0) * cps));
         const auto [low, high] = peakRange(waveform, rows[(size_t)row], first, end);
-        if (low == 0 && high == 0)
-            continue;
         const auto px = (float)(area.getX() + x);
-        g.fillRect(px, centre - (float)high * scale, 1.0f, std::max(1.0f, (float)(high - low) * scale));
+        // Silence is the zero line (one whole pixel row), not a gap.
+        g.fillRect(px, low == high ? std::floor(centre) : centre - (float)high * scale, 1.0f,
+                   std::max(1.0f, (float)(high - low) * scale));
     }
 }
 

@@ -13,8 +13,8 @@
 #include <optional>
 
 // The EDIT page's settings box (mockup tunes-edit-3d, 2026-12-12): SHAPE (ORBIT CROSS RISE SCAT) | LENGTH /
-// SPEED (the SPEED key: a tap faster, SHIFT and a tap slower; the length stepper < 4 BARS >, the keys LIVE's
-// 3D tile has) | DIRECTION (FORWARD REVERSE, NEW SEED and the seed). Its fields never change: it shows the
+// SPEED (two steppers alike: < x1 > slower to the left, faster to the right, and the length's < 4 BARS >, the
+// keys LIVE's 3D tile has) | DIRECTION (FORWARD REVERSE, NEW SEED and the seed). Its fields never change: it shows the
 // selected shot's values, or (`isNew`) the defaults the next new shot gets, the captions then saying (NEW).
 // It shows what it is told; the window decides what a press changes.
 class ShotSettings : public juce::Component
@@ -39,13 +39,17 @@ public:
     const Shown& shown() const { return last; }
 
     juce::TextButton& shapeKey(a3t::Shape shape) { return shapeButtons[(size_t)shape]; }
-    juce::TextButton& speedKey() { return speedButton; }
+    juce::TextButton& slowerKey() { return slowerButton; }
+    juce::TextButton& fasterKey() { return fasterButton; }
     juce::TextButton& shorterKey() { return shorterButton; }
     juce::TextButton& longerKey() { return longerButton; }
     juce::TextButton& forwardKey() { return forwardButton; }
     juce::TextButton& reverseKey() { return reverseButton; }
     juce::TextButton& newSeedKey() { return newSeedButton; }
     juce::String lengthText() const { return lengthLabel.getText(); }
+    juce::String speedText() const { return speedLabel.getText(); }
+    juce::Rectangle<int> speedReadoutBounds() const { return speedLabel.getBounds(); }
+    juce::Rectangle<int> lengthReadoutBounds() const { return lengthLabel.getBounds(); }
     juce::String seedText() const { return seedLabel.getText(); }
     // The three sections' captions, left to right ("SHAPE (NEW)" for the defaults).
     juce::StringArray captions() const;
@@ -54,9 +58,6 @@ public:
     std::function<void(bool slower)> onSpeed;
     std::function<void()> onShorter, onLonger, onNewSeed;
     std::function<void(bool reversed)> onDirection;
-    // Whether a SPEED tap is a SHIFT tap, given the keyboard's Shift: the window's latch, taken. Unset: the
-    // keyboard's alone.
-    std::function<bool(bool keyboardShift)> shift;
 
     void paint(juce::Graphics&) override;
     void resized() override;
@@ -68,9 +69,9 @@ private:
     editpage::KeyLook keyLook; // before the keys that use it: it goes last
     Shown last;
     std::array<juce::TextButton, 4> shapeButtons;
-    juce::TextButton speedButton, shorterButton, longerButton, forwardButton{"FORWARD"}, reverseButton{"REVERSE"},
+    juce::TextButton slowerButton, fasterButton, shorterButton, longerButton, forwardButton{"FORWARD"}, reverseButton{"REVERSE"},
         newSeedButton{"NEW SEED"};
-    juce::Label lengthLabel, seedLabel;
+    juce::Label speedLabel, lengthLabel, seedLabel;
     std::array<juce::Rectangle<int>, 3> captionAreas;
     std::array<juce::Rectangle<int>, 2> separators;
 

@@ -502,6 +502,33 @@ TEST(MainWindow, TheSettingsBoxEditsTheSelectedShotOrTheNextNewOne)
     EXPECT_TRUE(box.shapeKey(a3t::Shape::scat).getToggleState()) << "the defaults as they were left";
 }
 
+// SPEED is set like LENGTH (2026-12-12): a readout between two keys, < x1 > faster to the right, slower to
+// the left; no SPEED key.
+TEST(MainWindow, SpeedIsAStepperLikeLength)
+{
+    tiny::TempDir temp;
+    MainWindow window(temp.dir, indexIn(temp));
+    window.tabBar().select(tabs::Tab::edit);
+    window.setSize(1440, 900);
+    window.openFile(tiny::write(temp.dir, "speed", {}));
+    ASSERT_TRUE(uitest::pumpUntil([&] { return window.session().track() != nullptr && !window.session().loading(); }));
+    window.refreshTransport();
+    auto& box = window.shotSettings();
+    EXPECT_EQ(box.speedText(), "x1");
+    box.fasterKey().onClick();
+    EXPECT_EQ(box.speedText(), "x2");
+    box.slowerKey().onClick();
+    box.slowerKey().onClick();
+    EXPECT_EQ(box.speedText(), juce::String::fromUTF8("x\xc2\xbd"));
+    const auto speed = box.speedText().isNotEmpty() ? box.slowerKey().getBounds() : juce::Rectangle<int>();
+    EXPECT_EQ(box.slowerKey().getWidth(), box.shorterKey().getWidth()) << "the keys of both steppers alike";
+    EXPECT_EQ(box.slowerKey().getX(), box.shorterKey().getX());
+    EXPECT_EQ(box.fasterKey().getRight(), box.longerKey().getRight());
+    EXPECT_LT(speed.getY(), box.shorterKey().getY()) << "SPEED's stepper over LENGTH's";
+    EXPECT_GT(box.slowerKey().getWidth() * 2, 3 * box.speedReadoutBounds().getWidth()) << "a small readout, big keys";
+    EXPECT_GT(box.shorterKey().getWidth() * 2, 3 * box.lengthReadoutBounds().getWidth());
+}
+
 // ADD lands on the beat while QUANTIZE is on, at the playhead while it is off.
 TEST(MainWindow, AddLandsWhereQuantizeSays)
 {
