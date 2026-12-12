@@ -53,7 +53,7 @@ DeckTempoRow::DeckTempoRow(int deckIndex)
     : deck(deckIndex), keyLook(std::make_unique<KeyLook>()), potLook(std::make_unique<desk::KnobLook>())
 {
     const auto letter = deckLetter(deck);
-    for (auto* key : {&play, &cue, &sync, &master, &keyLock, &range, &reset, &load})
+    for (auto* key : {&play, &cue, &sync, &master, &keyLock, &range, &reset, &load, &loop, &loopIn, &loopOut})
     {
         key->setWantsKeyboardFocus(false);
         key->setLookAndFeel(keyLook.get());
@@ -79,6 +79,32 @@ DeckTempoRow::DeckTempoRow(int deckIndex)
     load.onClick = [this] {
         if (onLoad)
             onLoad();
+    };
+    // The loop keys: a tile's, as LOAD.
+    loop.setName(letter + " LOOP");
+    loopIn.setName(letter + " LOOP IN");
+    loopOut.setName(letter + " LOOP OUT");
+    loop.setTooltip("LOOP: ends the running loop; with none running, starts the last loop again from its start");
+    loopIn.setTooltip("IN: the loop's start at the playhead (on the beat with QUANTIZE)");
+    loopOut.setTooltip("OUT: the loop's end at the playhead; the loop plays from IN");
+    loop.setColour(juce::TextButton::buttonOnColourId, deckColour(deck));
+    loopIn.setColour(juce::TextButton::buttonOnColourId, palette::section);
+    for (auto* key : {&loop, &loopIn, &loopOut})
+    {
+        key->setVisible(false);
+        key->setEnabled(false);
+    }
+    loop.onClick = [this] {
+        if (onLoop)
+            onLoop();
+    };
+    loopIn.onClick = [this] {
+        if (onLoopIn)
+            onLoopIn();
+    };
+    loopOut.onClick = [this] {
+        if (onLoopOut)
+            onLoopOut();
     };
     sync.setName(letter + " SYNC");
     master.setName(letter + " MASTER");
@@ -142,7 +168,7 @@ DeckTempoRow::DeckTempoRow(int deckIndex)
 
 DeckTempoRow::~DeckTempoRow()
 {
-    for (auto* key : {&play, &cue, &sync, &master, &keyLock, &range, &reset, &load})
+    for (auto* key : {&play, &cue, &sync, &master, &keyLock, &range, &reset, &load, &loop, &loopIn, &loopOut})
         key->setLookAndFeel(nullptr);
     tempoFader.setLookAndFeel(nullptr);
 }
@@ -161,7 +187,8 @@ void DeckTempoRow::setTileGrid(int keyWidth, int keyHeight, int gap)
     tileKeyWidth = keyWidth;
     tileKeyHeight = keyHeight;
     tileGap = gap;
-    load.setVisible(tiled());
+    for (auto* key : {&load, &loop, &loopIn, &loopOut})
+        key->setVisible(tiled());
     resized();
     repaint();
 }
@@ -171,6 +198,15 @@ void DeckTempoRow::showTransport(bool loaded, bool playing)
     play.setButtonText(playing ? "PAUSE" : "PLAY");
     play.setEnabled(loaded);
     cue.setEnabled(loaded);
+}
+
+void DeckTempoRow::showLoop(const LoopShown& now)
+{
+    loop.setEnabled(now.loaded && (now.running || now.hasLoop));
+    loop.setToggleState(now.loaded && now.running, juce::dontSendNotification);
+    loopIn.setEnabled(now.loaded);
+    loopIn.setToggleState(now.loaded && now.inMarked, juce::dontSendNotification);
+    loopOut.setEnabled(now.loaded);
 }
 
 void DeckTempoRow::startTrack()
@@ -338,11 +374,15 @@ void DeckTempoRow::layoutTiles()
     play.setBounds(cell(playTile, 0, 2, 2));
     load.setBounds(cell(playTile, 0, 3, 2));
     readout = cell(pitchTile, 0, 0, 2);
-    const auto potRows = cell(pitchTile, 0, 1, 2, 2);
-    const auto side = std::min(potRows.getWidth(), potRows.getHeight());
-    tempoFader.setBounds(potRows.withSizeKeepingCentre(side, side));
-    range.setBounds(cell(pitchTile, 0, 3));
-    keyLock.setBounds(cell(pitchTile, 1, 3));
+    // Decided 2026-12-12: the pot one key row high with LOOP at its right, then the range and KEY, then IN and OUT.
+    const auto potCell = cell(pitchTile, 0, 1);
+    const auto side = std::min(potCell.getWidth(), potCell.getHeight());
+    tempoFader.setBounds(potCell.withSizeKeepingCentre(side, side));
+    loop.setBounds(cell(pitchTile, 1, 1));
+    range.setBounds(cell(pitchTile, 0, 2));
+    keyLock.setBounds(cell(pitchTile, 1, 2));
+    loopIn.setBounds(cell(pitchTile, 0, 3));
+    loopOut.setBounds(cell(pitchTile, 1, 3));
     // The letters: the widest key word (MASTER, PAUSE, a range) must fit one key's width.
     keyLook->letterScale = 1.0f;
     const auto font = keyLook->getTextButtonFont(play, tileKeyHeight);

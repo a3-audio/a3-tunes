@@ -37,10 +37,14 @@ public:
     juce::TextButton& playKey() { return play; }
     juce::TextButton& cueKey() { return cue; }
     juce::TextButton& loadKey() { return load; }
+    // The PITCH tile's loop keys (decided 2026-12-12): LOOP right of the pot, IN and OUT in the last row.
+    juce::TextButton& loopKey() { return loop; }
+    juce::TextButton& loopInKey() { return loopIn; }
+    juce::TextButton& loopOutKey() { return loopOut; }
     // PLAY's two tiles (mockup play-tiles, 2026-12-12) instead of the one line: the component spans both (PITCH
     // and PLAY side by side, a gap between), each tile two key columns and four rows of keyWidth x keyHeight with
-    // a gap between and around them. PLAY: SYNC MASTER / CUE / PLAY / LOAD. PITCH: the readout / the pot over two
-    // rows / the range and KEY. Deck A: PITCH at the left, PLAY at the right; deck B (setMirrored) the mirror
+    // a gap between and around them. PLAY: SYNC MASTER / CUE / PLAY / LOAD. PITCH: the readout / the pot (one row)
+    // and LOOP / the range and KEY / IN and OUT. Deck A: PITCH at the left, PLAY at the right; deck B (setMirrored) the mirror
     // image. 0: the line.
     void setTileGrid(int keyWidth, int keyHeight, int gap);
     // Deck B: PLAY at the left (next to its mixer), the readout at the right end.
@@ -48,6 +52,17 @@ public:
     // PLAY reads PAUSE while the deck plays; both keys dimmed while it is empty.
     void showTransport(bool loaded, bool playing);
     juce::Slider& fader() { return tempoFader; }
+
+    // What the loop keys show: LOOP lit while a loop runs and dimmed while there is none to end or start, IN lit
+    // while a start is marked; all three dimmed while the deck is empty.
+    struct LoopShown
+    {
+        bool loaded = false;
+        bool running = false;
+        bool inMarked = false;
+        bool hasLoop = false;
+    };
+    void showLoop(const LoopShown&);
 
     const TempoModel& model() const { return tempoModel; }
     // A new track: 0 %, reported (decided 2026-12-09).
@@ -92,6 +107,8 @@ public:
     std::function<void()> onCue;
     // LOAD (a tile's last key): the library's highlighted track onto this deck.
     std::function<void()> onLoad;
+    // LOOP, IN, OUT: what they do to the deck is the window's.
+    std::function<void()> onLoop, onLoopIn, onLoopOut;
 
     void paint(juce::Graphics&) override;
     void resized() override;
@@ -112,7 +129,7 @@ private:
     std::unique_ptr<KeyLook> keyLook; // before the keys that use it: it goes last
     std::unique_ptr<desk::KnobLook> potLook;
     juce::TextButton play{"PLAY"}, cue{"CUE"}, sync{"SYNC"}, master{"MASTER"}, keyLock{"KEY"}, range, reset{"RESET"},
-        load{"LOAD"};
+        load{"LOAD"}, loop{"LOOP"}, loopIn{"IN"}, loopOut{"OUT"};
     int tileKeyWidth = 0, tileKeyHeight = 0, tileGap = 0; // 0: the line
     bool tiled() const { return tileKeyWidth > 0; }
     void layoutTiles();

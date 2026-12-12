@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/DeckTempoRow.h"
 #include "ui/DualView.h"
+#include "ui/Palette.h"
+#include "UiTestImages.h"
 
 #include <gtest/gtest.h>
 
@@ -93,13 +95,20 @@ TEST_F(TempoRow, InTilesPitchAndPlayStandInTwoTilesOfFourRows)
         EXPECT_EQ(row.cueKey().getBounds(), cell(playX, 0, 1).getUnion(cell(playX, 1, 1))) << where;
         EXPECT_EQ(row.playKey().getBounds(), cell(playX, 0, 2).getUnion(cell(playX, 1, 2))) << where;
         EXPECT_EQ(row.loadKey().getBounds(), cell(playX, 0, 3).getUnion(cell(playX, 1, 3))) << where;
-        EXPECT_EQ(row.rangeKey().getBounds(), cell(pitchX, 0, 3)) << where;
-        EXPECT_EQ(row.keyLockKey().getBounds(), cell(pitchX, 1, 3)) << where;
         EXPECT_EQ(row.readoutArea(), cell(pitchX, 0, 0).getUnion(cell(pitchX, 1, 0))) << where;
-        const auto potRows = cell(pitchX, 0, 1).getUnion(cell(pitchX, 1, 2));
-        EXPECT_TRUE(potRows.contains(row.fader().getBounds())) << where;
+        // Loops (decided 2026-12-12): the pot one key row high with LOOP at its right, then the range and KEY,
+        // then IN and OUT.
+        const auto potCell = cell(pitchX, 0, 1);
+        EXPECT_TRUE(potCell.contains(row.fader().getBounds())) << where;
         EXPECT_EQ(row.fader().getWidth(), row.fader().getHeight()) << "a pot, " << where;
-        EXPECT_EQ(row.fader().getHeight(), potRows.getHeight()) << "as tall as its two rows, " << where;
+        EXPECT_EQ(row.fader().getHeight(), keyH) << "one key row high, " << where;
+        EXPECT_EQ(row.loopKey().getBounds(), cell(pitchX, 1, 1)) << where;
+        EXPECT_EQ(row.rangeKey().getBounds(), cell(pitchX, 0, 2)) << where;
+        EXPECT_EQ(row.keyLockKey().getBounds(), cell(pitchX, 1, 2)) << where;
+        EXPECT_EQ(row.loopInKey().getBounds(), cell(pitchX, 0, 3)) << where;
+        EXPECT_EQ(row.loopOutKey().getBounds(), cell(pitchX, 1, 3)) << where;
+        for (auto* key : {&row.loopKey(), &row.loopInKey(), &row.loopOutKey()})
+            EXPECT_TRUE(key->isVisible()) << key->getButtonText();
         EXPECT_TRUE(row.loadKey().isVisible());
         EXPECT_FALSE(row.resetKey().isVisible());
     }
@@ -123,7 +132,7 @@ TEST_F(TempoRow, AtTheRealColumnsTheKeysAreTheLayoutsAndHoldTheirWords)
             row.setTileGrid(layout.keyWidth, layout.keyHeight, layout.gap);
             std::vector<juce::Rectangle<int>> parts{row.fader().getBounds(), row.readoutArea()};
             for (auto* key : {&row.playKey(), &row.cueKey(), &row.syncKey(), &row.masterKey(), &row.keyLockKey(),
-                              &row.rangeKey(), &row.loadKey()})
+                              &row.rangeKey(), &row.loadKey(), &row.loopKey(), &row.loopInKey(), &row.loopOutKey()})
             {
                 parts.push_back(key->getBounds());
                 EXPECT_EQ(key->getHeight(), layout.keyHeight) << key->getButtonText() << ", " << where;
@@ -334,4 +343,63 @@ TEST_F(TempoRow, ASyncedDeckThatLeadsKeepsItsFader)
     row.fader().setValue(0.25, juce::sendNotificationSync);
     ASSERT_FALSE(tempi.empty());
     EXPECT_DOUBLE_EQ(tempi.back(), 1.02);
+}
+
+// The loop keys exist on the tiles only; the line (no tiles) has none.
+TEST_F(TempoRow, TheLineHasNoLoopKeys)
+{
+    for (auto* key : {&row.loopKey(), &row.loopInKey(), &row.loopOutKey()})
+        EXPECT_FALSE(key->isVisible()) << key->getButtonText();
+}
+
+// LOOP, IN and OUT tell the window; LOOP is lit while a loop runs, IN while a start is marked; LOOP is dimmed
+// while there is no loop to start or end, and all three while the deck is empty.
+TEST_F(TempoRow, TheLoopKeysTellTheWindowAndShowTheLoop)
+{
+    row.setTileGrid(68, 38, 6);
+    int loops = 0, ins = 0, outs = 0;
+    row.onLoop = [&] { ++loops; };
+    row.onLoopIn = [&] { ++ins; };
+    row.onLoopOut = [&] { ++outs; };
+    row.showLoop({true, false, false, false});
+    row.loopInKey().onClick();
+    row.loopOutKey().onClick();
+    row.loopKey().onClick();
+    EXPECT_EQ(ins, 1);
+    EXPECT_EQ(outs, 1);
+    EXPECT_EQ(loops, 1);
+    EXPECT_FALSE(row.loopKey().isEnabled()) << "nothing to loop yet";
+    EXPECT_FALSE(row.loopKey().getToggleState());
+
+    row.showLoop({true, true, false, true});
+    EXPECT_TRUE(row.loopKey().isEnabled());
+    EXPECT_TRUE(row.loopKey().getToggleState()) << "lit while it runs";
+    EXPECT_FALSE(row.loopInKey().getToggleState());
+    row.showLoop({true, false, true, true});
+    EXPECT_FALSE(row.loopKey().getToggleState());
+    EXPECT_TRUE(row.loopInKey().getToggleState()) << "lit while a start is marked";
+    row.showLoop({false, false, false, false});
+    for (auto* key : {&row.loopKey(), &row.loopInKey(), &row.loopOutKey()})
+        EXPECT_FALSE(key->isEnabled()) << "an empty deck: " << key->getButtonText();
+}
+
+// Painted at the real 1366x768 column: the lit LOOP key's face is the deck's colour, the others are not.
+TEST_F(TempoRow, TheLitLoopKeyPaintsInTheDecksColour)
+{
+    const auto line = juce::roundToInt(juce::FontOptions().getHeight() * 1.7f);
+    const auto layout = dualview::layoutFor({0, 0, 1366, 742}, line);
+    const auto& deck = layout.deck[0];
+    const auto tiles = deck.playTile.getUnion(deck.pitchTile);
+    row.setSize(tiles.getWidth(), tiles.getHeight());
+    row.setTileGrid(layout.keyWidth, layout.keyHeight, layout.gap);
+    row.showLoop({true, true, false, true});
+    const auto picture = row.createComponentSnapshot(row.getLocalBounds(), false, 1.0f);
+    const auto loopFace = row.loopKey().getBounds().reduced(row.loopKey().getHeight() / 4);
+    const auto colourAt = [&](juce::Point<int> p) { return picture.getPixelAt(p.x, p.y); };
+    const auto lit = colourAt({loopFace.getX() + 1, loopFace.getCentreY()});
+    EXPECT_LT(std::abs(lit.getHue() - palette::deckA.getHue()), 0.03f) << lit.toDisplayString(true).toStdString();
+    EXPECT_GT(uitest::distinctColours(picture, row.loopKey().getBounds()), 2) << "a key with its word";
+    const auto inFace = row.loopInKey().getBounds().reduced(row.loopInKey().getHeight() / 4);
+    EXPECT_NE(colourAt({inFace.getX() + 1, inFace.getCentreY()}), lit);
+    EXPECT_GT(uitest::pixelsUnlike(picture, row.fader().getBounds(), palette::panel), 0) << "the pot is painted";
 }

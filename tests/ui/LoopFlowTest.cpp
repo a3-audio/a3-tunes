@@ -7,6 +7,7 @@
 #include "ui/HotCuePads.h"
 #include "ui/HotCues.h"
 #include "ui/LoopModel.h"
+#include "ui/DeckTempoRow.h"
 #include "ui/MainWindow.h"
 #include "ui/Quantize.h"
 #include "DeckPlay.h"
@@ -211,4 +212,27 @@ TEST_F(LoopFlow, ANewTrackEndsTheLoop)
     EXPECT_FALSE(player(0).hasLoop());
     EXPECT_FALSE(window->loops(0).running());
     EXPECT_FALSE(window->loops(0).current().has_value());
+}
+
+// LIVE's PITCH tile: IN, OUT and LOOP are the deck's; LOOP is lit while its loop runs, IN while a start is marked.
+TEST_F(LoopFlow, ThePitchTilesKeysDriveTheLoopAndShowIt)
+{
+    ASSERT_TRUE(loads(0, plain));
+    window->quantize().setOn(false);
+    auto& row = window->tempoRow(0);
+    EXPECT_TRUE(row.loopKey().isVisible()) << "on the PLAY page's tile";
+    EXPECT_FALSE(row.loopKey().isEnabled()) << "no loop yet";
+    player(0).setPosition(1.0);
+    row.loopInKey().onClick();
+    EXPECT_TRUE(row.loopInKey().getToggleState());
+    player(0).setPosition(2.0);
+    row.loopOutKey().onClick();
+    EXPECT_TRUE(player(0).hasLoop());
+    EXPECT_TRUE(row.loopKey().getToggleState());
+    EXPECT_FALSE(row.loopInKey().getToggleState());
+    row.loopKey().onClick();
+    EXPECT_FALSE(player(0).hasLoop());
+    EXPECT_FALSE(row.loopKey().getToggleState());
+    EXPECT_TRUE(row.loopKey().isEnabled()) << "a loop to start again";
+    EXPECT_FALSE(window->tempoRow(1).loopKey().isEnabled()) << "deck B is empty";
 }

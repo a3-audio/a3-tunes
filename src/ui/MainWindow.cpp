@@ -621,6 +621,13 @@ public:
         showHotCues(deck);
     }
 
+    void showLoopKeys(int deck)
+    {
+        const auto& model = loops[(size_t)deck];
+        tempoRows[(size_t)deck]->showLoop(
+            {loopable(deck), model.running(), model.markedIn().has_value(), model.current().has_value()});
+    }
+
     void toggleHotCueDelete(int deck)
     {
         if (session.trackOf(deck) == nullptr)
@@ -651,6 +658,7 @@ public:
     {
         const auto track = session.trackOf(deck);
         padRows[(size_t)deck]->show(hotCues[(size_t)deck], track != nullptr && !track->originalOnly());
+        showLoopKeys(deck);
         if (track == nullptr)
             return;
         const auto cues = hotCues[(size_t)deck].mergedInto(track->open.data.cues);
@@ -1979,6 +1987,9 @@ private:
             tempoRows[(size_t)d]->onPlay = [this, d] { togglePlay(d); };
             tempoRows[(size_t)d]->onCue = [this, d] { cue(d); };
             tempoRows[(size_t)d]->onLoad = [this, d] { library.pressLoad(d); };
+            tempoRows[(size_t)d]->onLoop = [this, d] { pressLoop(d); };
+            tempoRows[(size_t)d]->onLoopIn = [this, d] { pressLoopIn(d); };
+            tempoRows[(size_t)d]->onLoopOut = [this, d] { pressLoopOut(d); };
             // Deck B is deck A mirrored about the page's centre line.
             const auto mirrored = d == 1;
             headers[(size_t)d]->setMirrored(mirrored);
