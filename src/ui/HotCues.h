@@ -48,6 +48,15 @@ public:
     juce::String colourTextOf(int pad) const;
     juce::String nameOf(int pad) const;
 
+    // The CUE page's edits of a set pad (an empty one takes none); each marks the track edited when it changes it.
+    void setName(int pad, const juce::String&);
+    void setColour(int pad, juce::Colour);
+    // A cue on `pad` at `seconds` (held inside the track), set or moved; a moved cue keeps its name and colour.
+    void put(int pad, double seconds, double lengthSeconds);
+    void remove(int pad);
+    // A cue as the file implies it (a pad loop without its hot cue, cueloops::adoptLoopStarts): not an edit.
+    void adopt(int pad, double seconds);
+
     // A press on `pad`. `seconds` is where an empty pad would set (already quantised by the caller,
     // see hotcues::cueTime); it is held inside [0, length). A track of no length keeps every cue at 0.
     Press press(int pad, double seconds, double lengthSeconds);

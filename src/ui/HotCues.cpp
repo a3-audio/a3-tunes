@@ -78,6 +78,65 @@ HotCues::Press HotCues::press(int pad, double seconds, double lengthSeconds)
     return {Action::set, cue.time};
 }
 
+void HotCues::setName(int pad, const juce::String& text)
+{
+    if (!isSet(pad) || slots[(size_t)pad]->name == text)
+        return;
+    slots[(size_t)pad]->name = text;
+    changed = true;
+}
+
+void HotCues::setColour(int pad, juce::Colour colour)
+{
+    if (!isSet(pad))
+        return;
+    const auto text = colourText(colour);
+    if (slots[(size_t)pad]->colour == text)
+        return;
+    slots[(size_t)pad]->colour = text;
+    changed = true;
+}
+
+void HotCues::put(int pad, double seconds, double lengthSeconds)
+{
+    if (pad < 0 || pad >= pads)
+        return;
+    const auto latest = std::max(0.0, lengthSeconds - lastFrameSeconds);
+    const auto time = std::clamp(seconds, 0.0, latest);
+    auto& slot = slots[(size_t)pad];
+    if (slot && slot->time == time)
+        return;
+    if (!slot)
+    {
+        a3t::Cue cue;
+        cue.kind = a3t::Cue::Kind::hot;
+        cue.slot = pad;
+        cue.colour = colourText(defaultColour());
+        slot = cue;
+    }
+    slot->time = time;
+    changed = true;
+}
+
+void HotCues::remove(int pad)
+{
+    if (!isSet(pad))
+        return;
+    slots[(size_t)pad].reset();
+    changed = true;
+}
+
+void HotCues::adopt(int pad, double seconds)
+{
+    if (pad < 0 || pad >= pads || slots[(size_t)pad])
+        return;
+    a3t::Cue cue;
+    cue.kind = a3t::Cue::Kind::hot;
+    cue.slot = pad;
+    cue.time = std::max(0.0, seconds);
+    slots[(size_t)pad] = cue;
+}
+
 std::vector<a3t::Cue> HotCues::mergedInto(const std::vector<a3t::Cue>& fileCues) const
 {
     std::vector<a3t::Cue> merged;
