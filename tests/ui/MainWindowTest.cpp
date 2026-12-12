@@ -11,6 +11,7 @@
 #include "ui/ShotSettings.h"
 #include "ui/EditToolbar.h"
 #include "ui/QuantizeKeys.h"
+#include "ui/Quantize.h"
 #include "ui/DeckEngine.h"
 #include "ui/HotCuePads.h"
 #include "ui/MixerPanel.h"
@@ -451,4 +452,72 @@ TEST(MainWindow, QuantizeIsTheEditorsSnap)
     window.quantizeKeys().key().onClick();
     EXPECT_FALSE(window.quantize().on());
     EXPECT_EQ(window.eventPanel().snapDivision(), std::nullopt) << "off: free";
+}
+
+// The settings box never changes its fields (decided 2026-12-12): with a shot selected it shows and edits that
+// shot; with nothing selected it shows and edits the defaults for the next new shot, its captions saying (NEW).
+// ADD SHOT puts the defaults into the shot it adds.
+TEST(MainWindow, TheSettingsBoxEditsTheSelectedShotOrTheNextNewOne)
+{
+    tiny::TempDir temp;
+    MainWindow window(temp.dir, indexIn(temp));
+    window.tabBar().select(tabs::Tab::edit);
+    window.setSize(1440, 900);
+    window.openFile(tiny::write(temp.dir, "defaults", {}));
+    ASSERT_TRUE(uitest::pumpUntil([&] { return window.session().track() != nullptr && !window.session().loading(); }));
+    window.refreshTransport();
+    auto& box = window.shotSettings();
+    ASSERT_EQ(window.document()->selected(), -1);
+    EXPECT_TRUE(box.shown().isNew);
+    EXPECT_TRUE(box.captions()[0].contains("(NEW)")) << box.captions()[0];
+    EXPECT_TRUE(box.shapeKey(a3t::Shape::orbit).getToggleState()) << "the default shape lit";
+    EXPECT_TRUE(box.shapeKey(a3t::Shape::scat).isEnabled()) << "the defaults can be edited";
+
+    box.shapeKey(a3t::Shape::scat).onClick();
+    box.longerKey().onClick();
+    box.reverseKey().onClick();
+    EXPECT_TRUE(box.shapeKey(a3t::Shape::scat).getToggleState());
+    EXPECT_EQ(box.lengthText(), "8 BARS");
+    EXPECT_FALSE(window.document()->canUndo()) << "a default is no edit";
+
+    window.editToolbar().addKey(a3t::EventType::shot).onClick();
+    ASSERT_EQ(window.document()->events().size(), 1u);
+    const auto added = window.document()->events()[0];
+    EXPECT_EQ(added.shape, a3t::Shape::scat);
+    EXPECT_DOUBLE_EQ(added.bars, 8.0);
+    EXPECT_TRUE(added.reversed);
+    EXPECT_EQ(window.document()->selected(), 0) << "the new shot is selected";
+    EXPECT_FALSE(box.shown().isNew);
+    EXPECT_FALSE(box.captions()[0].contains("(NEW)"));
+
+    box.shapeKey(a3t::Shape::rise).onClick();
+    EXPECT_EQ(window.document()->events()[0].shape, a3t::Shape::rise) << "selected: a tap edits the shot";
+    window.editToolbar().undoKey().onClick();
+    EXPECT_EQ(window.document()->events()[0].shape, a3t::Shape::scat) << "undoable";
+
+    window.document()->select(-1);
+    window.eventPanel().refresh();
+    window.refreshTransport();
+    EXPECT_TRUE(box.shown().isNew);
+    EXPECT_TRUE(box.shapeKey(a3t::Shape::scat).getToggleState()) << "the defaults as they were left";
+}
+
+// ADD lands on the beat while QUANTIZE is on, at the playhead while it is off.
+TEST(MainWindow, AddLandsWhereQuantizeSays)
+{
+    tiny::TempDir temp;
+    MainWindow window(temp.dir, indexIn(temp));
+    window.tabBar().select(tabs::Tab::edit);
+    window.openFile(tiny::write(temp.dir, "quantized", {}));
+    ASSERT_TRUE(uitest::pumpUntil([&] { return window.session().track() != nullptr && !window.session().loading(); }));
+    window.session().transport().seekFrames(juce::int64(44100 * 1.6)); // beat 2.2
+    window.refreshTransport();
+    window.editToolbar().addKey(a3t::EventType::shot).onClick();
+    ASSERT_EQ(window.document()->events().size(), 1u);
+    EXPECT_DOUBLE_EQ(window.document()->events()[0].beat, 2.0);
+    window.quantize().setOn(false);
+    window.eventPanel().chooseStem(1);
+    window.editToolbar().addKey(a3t::EventType::shot).onClick();
+    ASSERT_EQ(window.document()->events().size(), 2u);
+    EXPECT_NEAR(window.document()->events()[(size_t)window.document()->selected()].beat, 2.2, 0.01);
 }

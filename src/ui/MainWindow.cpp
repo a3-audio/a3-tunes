@@ -41,6 +41,7 @@
 #include "DualView.h"
 #include "EditPage.h"
 #include "EditToolbar.h"
+#include "ShotDefaults.h"
 #include "ShotSettings.h"
 #include "ViewKeys.h"
 #include "SphereBlobs.h"
@@ -651,22 +652,48 @@ public:
         bar.canUndo = bar.canAdd && document->canUndo();
         bar.canRedo = bar.canAdd && document->canRedo();
         toolbar.show(bar);
-        shotSettings.show(settingsShown(event, bar.canEdit));
+        shotSettings.show(settingsShown(bar.canEdit, bar.canAdd));
     }
 
-    // The settings box: the selected shot's values.
-    static ShotSettings::Shown settingsShown(const a3t::Event* event, bool editable)
+    // The selected event when it is a shot: what the settings box edits; null: it edits the defaults.
+    const a3t::Event* selectedShot() const
+    {
+        const auto* event = selectedEvent();
+        return event != nullptr && event->type == a3t::EventType::shot ? event : nullptr;
+    }
+
+    // The settings box: the selected shot's values, else the defaults for the next new shot (NEW).
+    ShotSettings::Shown settingsShown(bool canEdit, bool canAdd) const
     {
         ShotSettings::Shown shown;
-        if (event == nullptr || event->type != a3t::EventType::shot)
-            return shown;
-        shown.shape = event->shape;
-        shown.bars = event->bars;
-        shown.speed = event->speed;
-        shown.reversed = event->reversed;
-        shown.seed = event->seed;
-        shown.enabled = editable;
+        const auto* shot = selectedShot();
+        const auto values = shot != nullptr ? *shot : shotDefaults.appliedTo({});
+        shown.shape = values.shape;
+        shown.bars = values.bars;
+        shown.speed = values.speed;
+        shown.reversed = values.reversed;
+        if (shot != nullptr)
+            shown.seed = shot->seed;
+        shown.isNew = shot == nullptr;
+        shown.enabled = shot != nullptr ? canEdit : canAdd;
         return shown;
+    }
+
+    // A settings key: the selected shot changes (one undo step), or the defaults do (no edit).
+    void settingsKey(stemevents::ShotKey key)
+    {
+        if (selectedShot() != nullptr)
+            return panel.pressShotKey(key);
+        shotDefaults.press(key);
+        showEditBars();
+    }
+
+    void settingsShape(a3t::Shape shape)
+    {
+        if (selectedShot() != nullptr)
+            return panel.chooseShape(shape);
+        shotDefaults.shape = shape;
+        showEditBars();
     }
 
     // A toolbar or settings press went through the panel: a refusal goes to the status line, else what it did.
@@ -678,13 +705,36 @@ public:
         showStatus(done);
     }
 
+    // ADD: an event of `type` on the editor's stem at the playhead (on the beat while QUANTIZE is on), at the
+    // pose the stem has there; a shot with the defaults. Selected, as the deck selects what it places.
     void addEvent(a3t::EventType type)
     {
         if (readOnly())
             return refuseReadOnly();
-        panel.pressAdd(type);
-        const auto* event = selectedEvent();
-        reportEdit(event != nullptr ? panel.shownText(EventPanel::Field::header) + " added" : juce::String());
+        if (document == nullptr || !panel.canAdd())
+            return;
+        if (!playheadBeat)
+            return showProblem("No playhead beat to add at");
+        a3t::Event event;
+        event.type = type;
+        event.stem = panel.selectedStem();
+        event.beat = quantize.placeBeat(*playheadBeat);
+        event.origin = a3t::Origin::hand;
+        const auto pose = a3t::poseAt(document->events(), event.stem, event.beat, {});
+        event.azimuth = pose.azimuth;
+        event.elevation = pose.elevation;
+        event.width = pose.width;
+        event.seed = (std::uint64_t)juce::Random::getSystemRandom().nextInt64();
+        if (type == a3t::EventType::shot)
+            event = shotDefaults.appliedTo(event);
+        const auto result = document->insertEvent(event);
+        if (!result.ok())
+            return showProblem(juce::String(result.error));
+        document->select(result.index);
+        panel.refresh();
+        if (panel.onEdited)
+            panel.onEdited();
+        reportEdit(panel.shownText(EventPanel::Field::header) + " added");
     }
 
     void moveEvent(EditToolbar::Move move)
@@ -733,14 +783,14 @@ public:
         toolbar.onUndo = [this] { undoOrRedo(false); };
         toolbar.onRedo = [this] { undoOrRedo(true); };
         shotSettings.shift = [this](bool keyboardShift) { return shiftKey.state().take(keyboardShift); };
-        shotSettings.onShape = [this](a3t::Shape shape) { panel.chooseShape(shape); };
+        shotSettings.onShape = [this](a3t::Shape shape) { settingsShape(shape); };
         shotSettings.onSpeed = [this](bool slower) {
-            panel.pressShotKey(slower ? stemevents::ShotKey::slower : stemevents::ShotKey::faster);
+            settingsKey(slower ? stemevents::ShotKey::slower : stemevents::ShotKey::faster);
         };
-        shotSettings.onShorter = [this] { panel.pressShotKey(stemevents::ShotKey::shorter); };
-        shotSettings.onLonger = [this] { panel.pressShotKey(stemevents::ShotKey::longer); };
+        shotSettings.onShorter = [this] { settingsKey(stemevents::ShotKey::shorter); };
+        shotSettings.onLonger = [this] { settingsKey(stemevents::ShotKey::longer); };
         shotSettings.onDirection = [this](bool reversed) {
-            panel.pressShotKey(reversed ? stemevents::ShotKey::reverse : stemevents::ShotKey::forward);
+            settingsKey(reversed ? stemevents::ShotKey::reverse : stemevents::ShotKey::forward);
         };
         shotSettings.onNewSeed = [this] { panel.pressNewSeed(); };
     }
@@ -1593,6 +1643,7 @@ public:
     ViewKeys viewKeys{sphere};      // its Top | Side | 3D tilt bar under it
     EditToolbar toolbar;            // EDIT: title, ADD, MOVE, DELETE UNDO REDO
     ShotSettings shotSettings;      // EDIT: SHAPE | LENGTH / SPEED | DIRECTION
+    ShotDefaults shotDefaults;      // what the next new shot gets, while no shot is selected
     editpage::Layout editLayout;    // EDIT's rects as last laid out
     SphereView sphereA{editorStyle}, sphereB{editorStyle};
     std::array<SphereView*, DeckEngine::decks> deckSpheres{&sphereA, &sphereB};
