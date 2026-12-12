@@ -60,6 +60,8 @@ public:
     juce::TextEditor& bpmField() { return bpm; }
     // What typing into the BPM field and pressing Return does.
     void typeBpm(const juce::String&);
+    // A BPM typed and not yet taken goes into the edit.
+    void commitTyping();
 
     DeckOverview& overview() { return whole; }
     GridView& view() { return zoomed; }

@@ -106,6 +106,14 @@ void TrackPages::setPlayheadSeconds(double seconds)
     grids.setPlayheadSeconds(seconds);
 }
 
+void TrackPages::commitTyping()
+{
+    if (!isVisible())
+        return;
+    stems.commitTyping();
+    grids.commitTyping();
+}
+
 bool TrackPages::dirty(int deck) const
 {
     const auto* e = editOf(deck);

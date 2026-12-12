@@ -177,6 +177,12 @@ void GridPage::typeBpm(const juce::String& text)
         refresh();
 }
 
+void GridPage::commitTyping()
+{
+    if (editable() && bpm.getText() != edit->text(Field::bpm))
+        typeBpm(bpm.getText());
+}
+
 void GridPage::tapAt(double seconds)
 {
     if (!editable())

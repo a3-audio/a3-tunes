@@ -50,6 +50,8 @@ public:
     juce::TextEditor& field(trackedit::Field);
     // What typing `text` into a field and pressing Return does.
     void typeInto(trackedit::Field, const juce::String& text);
+    // Whatever is typed and not yet taken (Ctrl+S while a field has the focus) goes into the edit.
+    void commitTyping();
 
     int tagRows() const;
     juce::ListBox& tagList() { return tags; }

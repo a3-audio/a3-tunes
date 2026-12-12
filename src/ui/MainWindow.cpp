@@ -268,6 +268,7 @@ public:
             refuseReadOnly();
             return false;
         }
+        trackPages.commitTyping();
         const auto& hot = hotCues[(size_t)session.transport().selected()];
         const auto events = document != nullptr && (document->dirty() || hot.dirty());
         const auto fields = trackPages.dirty();
@@ -1294,6 +1295,7 @@ public:
     {
         addChildComponent(trackPages);
         trackPages.onSave = [this] {
+            trackPages.commitTyping();
             if (!readOnly() && !liveUnsaved())
                 return showStatus("Nothing to save");
             saveEdits();

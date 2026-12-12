@@ -45,6 +45,8 @@ public:
     int selectedDeck() const { return selected; }
     void setPlayheadSeconds(double);
 
+    // What is typed in a field and not yet taken goes into the edit (before a save).
+    void commitTyping();
     bool dirty(int deck) const;
     bool dirty() const { return dirty(selected); }
     // The selected deck's edit; null without one.

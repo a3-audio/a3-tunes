@@ -288,6 +288,12 @@ void StemPage::commit(Cell& cell)
         onEdited();
 }
 
+void StemPage::commitTyping()
+{
+    for (auto& cell : cells)
+        commit(cell);
+}
+
 int StemPage::tagRows() const
 {
     return track != nullptr ? (int)track->open.data.track.tags.size() : 0;

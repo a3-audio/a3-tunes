@@ -124,6 +124,18 @@ TEST(TrackPages, SaveWritesTheFieldsAndTheGridAndTheDeckFollows)
     EXPECT_NEAR(a3t::openTrack(w.t.file).data.analysis.grid->firstBeat, 1.01, 1e-9);
 }
 
+TEST(TrackPages, CtrlSTakesWhatIsTypedInAField)
+{
+    WindowFixture w;
+    ASSERT_TRUE(w.open());
+    w.window->tabBar().select(tabs::Sub::stem);
+    auto& field = w.window->trackPages().stemPage().field(Field::label);
+    field.setText("Drumcode", juce::dontSendNotification); // typed, no Return, still focused
+    const auto ctrl = juce::ModifierKeys::commandModifier;
+    EXPECT_TRUE(w.window->keyPressedInContent(juce::KeyPress('s', ctrl, 0)));
+    EXPECT_EQ(a3t::openTrack(w.t.file).data.track.label, "Drumcode") << w.window->status();
+}
+
 TEST(TrackPages, RevertGoesBackToTheFile)
 {
     WindowFixture w;
@@ -137,3 +149,27 @@ TEST(TrackPages, RevertGoesBackToTheFile)
         << "the deck's grid goes back too";
 }
 
+
+// Pictures of both pages (A3TUNES_TEST_PICTURES: the folder; A3TUNES_TEST_SET_A: a real .a3mkv, opened read-only,
+// else the fixture).
+TEST(TrackPages, PicturesWhenAsked)
+{
+    const auto folder = juce::SystemStats::getEnvironmentVariable("A3TUNES_TEST_PICTURES", {});
+    if (folder.isEmpty())
+        GTEST_SKIP() << "A3TUNES_TEST_PICTURES is not set";
+    WindowFixture w;
+    const auto set = juce::File(juce::SystemStats::getEnvironmentVariable("A3TUNES_TEST_SET_A", w.t.file.getFullPathName()));
+    w.window->openFile(set);
+    ASSERT_TRUE(uitest::pumpUntil([&] { return w.window->session().track() != nullptr && !w.window->session().loading(); },
+                                  120000));
+    w.window->session().transport().seekFrames(44100 * 60);
+    for (const auto& [sub, name] : {std::pair{tabs::Sub::stem, "tunes-stem.png"}, std::pair{tabs::Sub::grid, "tunes-grid.png"}})
+    {
+        w.window->tabBar().select(sub);
+        w.window->refreshTransport();
+        const auto out = juce::File(folder).getChildFile(name);
+        out.deleteFile();
+        juce::FileOutputStream stream(out);
+        ASSERT_TRUE(juce::PNGImageFormat().writeImageToStream(w.snapshot(), stream));
+    }
+}
