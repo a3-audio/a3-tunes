@@ -359,8 +359,11 @@ void ShotKeys::refresh()
         if (key.getButtonText() != name)
             key.setButtonText(name);
     }
-    lengthLabel.setText(lengthName(motion->lengthBars(stem)), juce::dontSendNotification);
-    tempoLabel.setText(speedName(motion->speed(stem)), juce::dontSendNotification);
+    // The tile's steppers show the bare numbers (2026-12-12): no x, no BAR(S).
+    lengthLabel.setText(tiled() ? barsNumber(motion->lengthBars(stem)) : lengthName(motion->lengthBars(stem)),
+                        juce::dontSendNotification);
+    tempoLabel.setText(tiled() ? barsNumber(motionlite::validSpeed(motion->speed(stem))) : speedName(motion->speed(stem)),
+                       juce::dontSendNotification);
 }
 
 ShotKeys::~ShotKeys()

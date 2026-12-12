@@ -204,17 +204,23 @@ int deckAt(const Layout& l, juce::Point<int> point)
     return -1;
 }
 
+std::vector<StemDirection> directionsFor(const DeckInput& input)
+{
+    if (input.events == nullptr || input.stemCount <= 0)
+        return {};
+    auto directions = input.played.empty()
+                          ? directionsAt(*input.events, input.stemCount,
+                                         input.beat.value_or(std::numeric_limits<double>::lowest()))
+                          : input.played;
+    directions.resize(std::min((size_t)input.stemCount, directions.size()));
+    return directions;
+}
+
 std::vector<Blob> blobsFor(const DeckInput& input, int deck)
 {
     std::vector<Blob> blobs;
-    if (input.events == nullptr || input.stemCount <= 0)
-        return blobs;
-    const auto directions = input.played.empty()
-                                ? directionsAt(*input.events, input.stemCount,
-                                               input.beat.value_or(std::numeric_limits<double>::lowest()))
-                                : input.played;
-    const auto shown = std::min((size_t)input.stemCount, directions.size());
-    for (size_t stem = 0; stem < shown; ++stem)
+    const auto directions = directionsFor(input);
+    for (size_t stem = 0; stem < directions.size(); ++stem)
         blobs.push_back({deck, (int)stem, directions[stem]});
     return blobs;
 }

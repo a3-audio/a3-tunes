@@ -19,10 +19,10 @@ const char* const tabTips[tabs::tabCount] = {
     "The editor (its keys are STEM, 3D, GRID and CUE)",
 };
 const char* const subTips[tabs::subCount] = {
-    "The file's stems, its track fields and the original's tags",
     "The 3D event editor",
     "The beat grid editor",
-    "Not built yet: the cue editor",
+    "The hot cue and loop editor",
+    "The file's stems, its track fields and the original's tags",
 };
 
 void styleKey(juce::TextButton& key)

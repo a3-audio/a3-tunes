@@ -74,6 +74,7 @@ public:
     // The PLAY page's deck lanes (mockup play-mirrored): an event's block fills its stem's lane, the track's
     // loops lie over every stem as a translucent blue. Off (EDIT): the blocks keep their rows, no loops.
     void setDeckLanes(bool);
+    bool showsDeckLanes() const { return deckLanes; }
     // The name column at the left (on by default). Off (EDIT, mockup tunes-edit-3d): the waves take the whole
     // width, a lane is chosen by a tap on it, and each lane's left edge carries its stem's colour, lit on the
     // editor's stem.
@@ -138,6 +139,7 @@ private:
     int selected = -1;
     int highlightedStem = -1;
     bool deckLanes = false;
+    int blockUnder(juce::Point<float>) const;
     bool withNames = true;
 
     // Built when the track or mode changes, so paint allocates nothing of its own.

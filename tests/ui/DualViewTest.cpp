@@ -184,19 +184,36 @@ TEST(DualView, TextRowsAreLinesTallAndTheLanesTakeTheRest)
     EXPECT_EQ(a.modes.getHeight(), juce::roundToInt(dualview::modeSwitchLines * line));
     EXPECT_EQ(a.overview.getHeight(), juce::roundToInt(dualview::overviewLines * line));
     EXPECT_EQ(a.shotTile.getHeight(), dualview::tileHeight(l, 4)) << "four key rows";
-    EXPECT_GT(a.strip.getHeight(), 4 * a.overview.getHeight()) << "four lanes, each taller than the overview";
+    EXPECT_GE(a.strip.getHeight(), juce::roundToInt(dualview::minLaneLines * line)) << "a line a stem lane at least";
     EXPECT_EQ(a.sphere.getWidth(), a.sphere.getHeight());
     EXPECT_EQ(a.sphere.getCentreX(), a.polar.getCentreX());
 }
 
-// The mockup at 1080p: the frames about 0.6 of the window's height, the middle about 0.29 of a frame, the
+// The stem tile is half as high as it was (2026-12-12) wherever the page leaves room for it; on the small
+// pages it already stood at its least (four lines), and stays there.
+TEST(DualView, TheStemTileIsHalfAsHighAsItWas)
+{
+    for (const auto& size : sizes)
+    {
+        const Rect page(0, 0, size.width, size.height);
+        const auto was = dualview::layoutFor(page, line, dualview::formerDeckShare).deck[0].strip.getHeight();
+        const auto now = dualview::layoutFor(page, line).deck[0].strip.getHeight();
+        const auto least = juce::roundToInt(dualview::minLaneLines * line);
+        EXPECT_LE(now, std::max(least, juce::roundToInt(0.55f * (float)was))) << size.width;
+        EXPECT_GE(now, least) << size.width;
+        if (size.width == 1920)
+            EXPECT_NEAR((double)now / was, 0.5, 0.06);
+    }
+}
+
+// The mockup at 1080p: the frames about 0.46 of the window's height, the middle about 0.29 of a frame, the
 // stem controls 0.1 of the column, the volume tile and the outer column alike and wider than the EQ's.
 TEST(DualView, ProportionsFollowTheMockup)
 {
     const Rect page(0, 0, 1920, 1054);
     const auto l = dualview::layoutFor(page, line);
     const auto& a = l.deck[0];
-    EXPECT_NEAR((double)a.frame.getHeight() / page.getHeight(), 0.6, 0.03);
+    EXPECT_NEAR((double)a.frame.getHeight() / page.getHeight(), 0.46, 0.03);
     EXPECT_NEAR((double)a.middle.getWidth() / (a.column.getWidth() + l.gap + a.middle.getWidth()),
                 dualview::middleShare, 0.01);
     EXPECT_NEAR((double)a.laneControls.getWidth() / a.column.getWidth(), dualview::laneControlsShare, 0.01);
@@ -391,6 +408,22 @@ TEST(DualView, APlayedPoseWinsOverTheEvents)
     EXPECT_FLOAT_EQ(blobs[1].direction.azimuth, 120.0f) << "the played pose, not the setpos at 90";
     EXPECT_FLOAT_EQ(blobs[1].direction.elevation, 40.0f);
     EXPECT_FLOAT_EQ(blobs[3].direction.azimuth, 90.0f) << "a deck without played poses: its events";
+}
+
+// The 3D editor's polar view takes the same directions while its deck plays (2026-12-12): the panning shows.
+TEST(DualView, TheDirectionsAreThePlayedPosesWhileThereAreAndTheEventsOtherwise)
+{
+    const std::vector<a3t::Event> events{setpos(1, 0.0, 90.0, 10.0)};
+    dualview::DeckInput input{&events, 2, 8.0};
+    auto directions = dualview::directionsFor(input);
+    ASSERT_EQ(directions.size(), 2u);
+    EXPECT_FLOAT_EQ(directions[1].azimuth, 90.0f) << "no played pose: the events'";
+    input.played = std::vector<StemDirection>{{-30.0f, 5.0f, 80.0f}, {120.0f, 40.0f, 20.0f}, {1.0f, 1.0f, 1.0f}};
+    directions = dualview::directionsFor(input);
+    ASSERT_EQ(directions.size(), 2u) << "the stem count decides";
+    EXPECT_FLOAT_EQ(directions[1].azimuth, 120.0f);
+    EXPECT_FLOAT_EQ(directions[0].width, 80.0f);
+    EXPECT_TRUE(dualview::directionsFor({nullptr, 2, 8.0}).empty()) << "without events: none";
 }
 
 TEST(DualView, ThePairSitsAHalfWidthEitherSideOfTheCentre)

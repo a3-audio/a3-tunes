@@ -447,7 +447,7 @@ TEST_F(TwoDecksFlow, ThePlayPageIsTheDualView)
         EXPECT_TRUE(window->hotCuePads(0).getBounds().getHorizontalRange().getIntersectionWith(
                         window->shotKeys(0).getBounds().getHorizontalRange()).isEmpty()) << "side by side, " << where;
         EXPECT_GE(window->dualStrip(0).getHeight(), 4 * 20) << "a strip stays readable, " << where;
-        EXPECT_GE(window->mixerPanel().getHeight(), page.getHeight() / 5) << where;
+        EXPECT_GE(window->mixerPanel().getHeight(), page.getHeight() / 6) << where; // the frames are shorter since 2026-12-12
         for (int deck = 0; deck < DeckEngine::decks; ++deck)
         {
             const auto& pads = window->hotCuePads(deck);

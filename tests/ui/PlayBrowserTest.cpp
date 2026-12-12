@@ -124,6 +124,7 @@ std::vector<juce::Component*> visibleOf(const std::vector<juce::Component*>& com
 // The divider between the decks and the library (mockup play-mirrored): dragged, the library grows or
 // shrinks by as much; a double click puts it back; EDIT has none. (Kept for the session: Settings is
 // another branch's, so the share is not saved yet.)
+// (Only 20 up: the frames stand near their least height since the stem tile was halved, 2026-12-12.)
 TEST_F(PlayBrowser, TheDividerSetsTheLibrarysHeight)
 {
     showPlay();
@@ -136,11 +137,11 @@ TEST_F(PlayBrowser, TheDividerSetsTheLibrarysHeight)
     const auto libraryTop = library().getY();
     const auto dividerTop = divider.getY();
     ASSERT_TRUE(divider.onDrag != nullptr);
-    divider.onDrag(dividerTop - 100);
-    EXPECT_NEAR(divider.getY(), dividerTop - 100, 1);
-    EXPECT_NEAR(library().getY(), libraryTop - 100, 1) << "the library 100 taller";
+    divider.onDrag(dividerTop - 20);
+    EXPECT_NEAR(divider.getY(), dividerTop - 20, 1);
+    EXPECT_NEAR(library().getY(), libraryTop - 20, 1) << "the library 20 taller";
     window->setSize(1920, 1080);
-    EXPECT_NEAR(library().getY(), libraryTop - 100, 1) << "kept through a relayout";
+    EXPECT_NEAR(library().getY(), libraryTop - 20, 1) << "kept through a relayout";
     divider.onReset();
     EXPECT_EQ(library().getY(), libraryTop);
     divider.onDrag(0);

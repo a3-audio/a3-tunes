@@ -552,7 +552,9 @@ TEST_F(KeysOnly, InATileSpeedIsAStepper)
     keys.slowerKey().onClick();
     EXPECT_DOUBLE_EQ(motion->speed(0), 0.5);
     keys.refresh();
-    EXPECT_EQ(keys.speedText(), juce::String::fromUTF8("x\xc2\xbd"));
+    EXPECT_EQ(keys.speedText(), juce::String::fromUTF8("\xc2\xbd")) << "the tile's readout has no x";
+    EXPECT_FALSE(keys.lengthText().containsIgnoreCase("BAR")) << "and the length no BAR(S): " << keys.lengthText();
+    EXPECT_TRUE(keys.lengthText().containsAnyOf("0123456789\xc2")) << keys.lengthText();
 }
 
 // The SHIFT key's latch counts for a shape key's click too: now, not at the next bar.

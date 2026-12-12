@@ -12,7 +12,7 @@ using tabs::Sub;
 using tabs::Tab;
 using tabs::TabModel;
 
-// LIVE (the old PLAY page) and the editor's STEM · 3D · GRID · CUE; the page behind them is still Tab::edit.
+// LIVE (the old PLAY page) and the editor's 3D · GRID · CUE · STEM; the page behind them is still Tab::edit.
 TEST(TabModel, NamesAreLiveAndTheEditorsSubTabs)
 {
     ASSERT_EQ(tabs::tabCount, 2);
@@ -20,6 +20,10 @@ TEST(TabModel, NamesAreLiveAndTheEditorsSubTabs)
     EXPECT_EQ(std::string(TabModel::name(Tab::edit)), "EDIT");
     ASSERT_EQ(tabs::subCount, 4);
     EXPECT_EQ(std::string(TabModel::name(Sub::stem)), "STEM");
+    std::string order;
+    for (int i = 0; i < tabs::subCount; ++i)
+        order += std::string(i ? " " : "") + TabModel::name(tabs::subAt(i));
+    EXPECT_EQ(order, "3D GRID CUE STEM") << "STEM right of CUE";
     EXPECT_EQ(std::string(TabModel::name(Sub::threeD)), "3D");
     EXPECT_EQ(std::string(TabModel::name(Sub::grid)), "GRID");
     EXPECT_EQ(std::string(TabModel::name(Sub::cue)), "CUE");

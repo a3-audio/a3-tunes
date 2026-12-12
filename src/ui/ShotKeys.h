@@ -103,6 +103,7 @@ public:
     juce::TextButton& slowerKey() { return slowerButton; }
     juce::TextButton& fasterKey() { return fasterButton; }
     juce::String speedText() const { return tempoLabel.getText(); }
+    juce::String lengthText() const { return lengthLabel.getText(); }
     juce::Rectangle<int> speedReadoutBounds() const { return tempoLabel.getBounds(); }
     juce::Rectangle<int> lengthReadoutBounds() const { return lengthLabel.getBounds(); }
     juce::TextButton& shorterKey() { return shorterButton; }

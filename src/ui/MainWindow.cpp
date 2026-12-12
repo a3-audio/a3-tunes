@@ -143,6 +143,7 @@ public:
         addChildComponent(originalOnly);
         addAndMakeVisible(strip);
         strip.setNameColumn(false); // EDIT: a lane is chosen by a tap on it (mockup tunes-edit-3d)
+        strip.setDeckLanes(true);   // events as the PLAY viewer draws them: each fills its lane, loops over them
         addChildComponent(panel);   // the editor's logic; its controls are EDIT's bars now
         addAndMakeVisible(sphere);
         sphere.setTabsShown(false); // its view keys are the bar under it
@@ -758,7 +759,13 @@ public:
         if (document == nullptr)
             return;
         const auto beat = playheadBeat.value_or(std::numeric_limits<double>::lowest());
-        sphere.setDirections(directionsAt(document->events(), stemCount, beat));
+        // While the deck plays, the poses its spatial engine plays (the panning, the live shots too); stopped, the
+        // events' at the playhead, so an edit shows at once.
+        const auto deck = session.transport().selected();
+        dualview::DeckInput shown{&document->events(), stemCount, playheadBeat};
+        if (session.decks().deck(deck).player().isPlaying())
+            shown.played = playedPoses(deck);
+        sphere.setDirections(dualview::directionsFor(shown));
         // The editor's stem (plan 11, Task 5.5): in full in the sphere, its markers outlined.
         const auto stem = panel.selectedStem();
         panel.setShownWidth(a3t::poseAt(document->events(), stem, beat, {}).width);

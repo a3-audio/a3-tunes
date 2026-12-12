@@ -94,6 +94,9 @@ public:
     juce::String bpmReadout() const;
     juce::String percentReadout() const;
     juce::Rectangle<int> readoutArea() const { return readout; }
+    // The pitch column's two tiles (2026-12-12), PITCH over LOOP, split by a thin seam; empty unless tiled.
+    juce::Rectangle<int> pitchBox() const;
+    juce::Rectangle<int> loopBox() const;
     // The readout's letters: the BPM line's (true) or the percentage's.
     juce::Font readoutFont(bool bpmLine) const;
 

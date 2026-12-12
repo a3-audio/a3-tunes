@@ -13,6 +13,7 @@ namespace
 // Shares of the row's own size (no pixel sizes).
 constexpr float gapShare = 0.07f;          // between the parts and around them, of the keys' line
 constexpr float keyIndentShare = 1.4f;     // a key's indents and air, of its letters' height (ShotKeys')
+constexpr float readoutSqueeze = 0.5f;      // a tile's readout line: the narrowest its letters get squeezed to
 constexpr float bpmLineShare = 0.46f;      // the readout's BPM letters, of the keys' line inside the gaps
 constexpr float percentLineShare = 0.34f;  // its percentage's
 constexpr float syncedFaderAlpha = 0.55f;  // the greyed fader while synced (the mockup's)
@@ -304,9 +305,9 @@ void DeckTempoRow::paint(juce::Graphics& g)
 {
     if (tiled())
     {
-        for (const auto playTile : {false, true})
+        for (const auto box : {pitchBox(), loopBox(), tileArea(true)})
         {
-            const auto tile = tileArea(playTile).toFloat();
+            const auto tile = box.toFloat();
             g.setColour(palette::panel);
             g.fillRoundedRectangle(tile, (float)tileGap);
             g.setColour(palette::outline);
@@ -321,14 +322,18 @@ void DeckTempoRow::paint(juce::Graphics& g)
     const auto top = area.removeFromTop(area.getHeight() / 2);
     g.setColour(palette::text);
     g.setFont(bpmFont);
-    g.drawSingleLineText(bpmReadout(), tiled() ? top.getCentreX() : top.getRight(),
-                         top.getBottom() - juce::roundToInt(bpmFont.getDescent()),
-                         tiled() ? juce::Justification::horizontallyCentred : juce::Justification::right);
+    if (tiled()) // one key wide beside the pot: each line squeezed to fit, never cut
+        g.drawFittedText(bpmReadout(), top, juce::Justification::centred, 1, readoutSqueeze);
+    else
+        g.drawSingleLineText(bpmReadout(), top.getRight(), top.getBottom() - juce::roundToInt(bpmFont.getDescent()),
+                             juce::Justification::right);
     g.setColour(palette::textDim);
     g.setFont(percentFont);
-    g.drawSingleLineText(percentReadout(), tiled() ? area.getCentreX() : area.getRight(),
-                         area.getY() + juce::roundToInt(percentFont.getAscent()),
-                         tiled() ? juce::Justification::horizontallyCentred : juce::Justification::right);
+    if (tiled())
+        g.drawFittedText(percentReadout(), area, juce::Justification::centred, 1, readoutSqueeze);
+    else
+        g.drawSingleLineText(percentReadout(), area.getRight(), area.getY() + juce::roundToInt(percentFont.getAscent()),
+                             juce::Justification::right);
 }
 
 float DeckTempoRow::keyWidth(const juce::TextButton&, const juce::String& word, const juce::Font& font) const
@@ -349,6 +354,26 @@ float DeckTempoRow::readoutWidth() const
 int DeckTempoRow::keyLineHeight() const
 {
     return tiled() ? tileKeyHeight : getHeight();
+}
+
+// The pitch column as two tiles over each other: the seam runs through the gap between the second and third key
+// row, with a thin slit of its own.
+juce::Rectangle<int> DeckTempoRow::pitchBox() const
+{
+    if (!tiled())
+        return {};
+    const auto column = tileArea(false);
+    const auto seam = column.getY() + 2 * tileGap + 2 * tileKeyHeight + tileGap / 2;
+    return column.withBottom(seam - std::max(1, tileGap / 6));
+}
+
+juce::Rectangle<int> DeckTempoRow::loopBox() const
+{
+    if (!tiled())
+        return {};
+    const auto column = tileArea(false);
+    const auto seam = column.getY() + 2 * tileGap + 2 * tileKeyHeight + tileGap / 2;
+    return column.withTop(seam + std::max(1, tileGap / 6));
 }
 
 // A tile's rectangle: PLAY's is the inner one (the right on deck A), PITCH's the outer.
@@ -373,14 +398,15 @@ void DeckTempoRow::layoutTiles()
     cue.setBounds(cell(playTile, 0, 1, 2));
     play.setBounds(cell(playTile, 0, 2, 2));
     load.setBounds(cell(playTile, 0, 3, 2));
-    readout = cell(pitchTile, 0, 0, 2);
-    // Decided 2026-12-12: the pot one key row high with LOOP at its right, then the range and KEY, then IN and OUT.
-    const auto potCell = cell(pitchTile, 0, 1);
+    // The pitch column is two tiles (2026-12-12): PITCH (the pot one key row high and the readout beside it, then the
+    // range and KEY) over LOOP (LOOP across both columns, then IN and OUT).
+    const auto potCell = cell(pitchTile, 0, 0);
     const auto side = std::min(potCell.getWidth(), potCell.getHeight());
     tempoFader.setBounds(potCell.withSizeKeepingCentre(side, side));
-    loop.setBounds(cell(pitchTile, 1, 1));
-    range.setBounds(cell(pitchTile, 0, 2));
-    keyLock.setBounds(cell(pitchTile, 1, 2));
+    readout = cell(pitchTile, 1, 0);
+    range.setBounds(cell(pitchTile, 0, 1));
+    keyLock.setBounds(cell(pitchTile, 1, 1));
+    loop.setBounds(cell(pitchTile, 0, 2, 2));
     loopIn.setBounds(cell(pitchTile, 0, 3));
     loopOut.setBounds(cell(pitchTile, 1, 3));
     // The letters: the widest key word (MASTER, PAUSE, a range) must fit one key's width.

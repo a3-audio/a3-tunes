@@ -18,10 +18,10 @@ struct SubInfo
 };
 
 constexpr std::array<SubInfo, subCount> allSubs{{
-    {"STEM", true},
     {"3D", true},
     {"GRID", true},
     {"CUE", true},
+    {"STEM", true},
 }};
 } // namespace
 

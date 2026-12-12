@@ -576,3 +576,18 @@ TEST(MainWindow, ShiftAndATapOnAnEventDeletesIt)
     window.editToolbar().undoKey().onClick();
     EXPECT_EQ(window.document()->events().size(), 1u);
 }
+
+// The EDIT page shows its events as the PLAY viewer does (2026-12-12): each stem's lane filled, loops lying
+// over the lanes.
+TEST(MainWindow, TheEditStripShowsEventsLikeThePlayViewer)
+{
+    tiny::TempDir temp;
+    MainWindow window(temp.dir, indexIn(temp));
+    window.tabBar().select(tabs::Tab::edit);
+    window.setSize(1440, 900);
+    window.openFile(tiny::write(temp.dir, "lanes", {}));
+    ASSERT_TRUE(uitest::pumpUntil([&] { return window.session().track() != nullptr && !window.session().loading(); }));
+    window.refreshTransport();
+    EXPECT_TRUE(window.strip().showsDeckLanes());
+    EXPECT_EQ(window.strip().showsDeckLanes(), window.dualStrip(0).showsDeckLanes());
+}

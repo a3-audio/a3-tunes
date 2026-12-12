@@ -74,8 +74,8 @@ TEST_F(TempoRow, OneLineFromTheMixerOutwards)
 }
 
 // PLAY's two tiles (mockup play-tiles, 2026-12-12), each two key columns and four rows of the one key size, the
-// gap between and around them. PLAY: SYNC MASTER / CUE / PLAY / LOAD. PITCH: the readout / the pot over two rows /
-// the range and KEY. Deck A: PITCH at the left, PLAY at the right (next to the mixer); deck B the mirror image.
+// gap between and around them. PLAY: SYNC MASTER / CUE / PLAY / LOAD. The pitch column: PITCH (the pot and the readout /
+// the range and KEY) over LOOP (LOOP / IN OUT). Deck A: PITCH at the left, PLAY at the right (next to the mixer); deck B the mirror image.
 TEST_F(TempoRow, InTilesPitchAndPlayStandInTwoTilesOfFourRows)
 {
     constexpr int keyW = 68, keyH = 38, gap = 6;
@@ -95,18 +95,23 @@ TEST_F(TempoRow, InTilesPitchAndPlayStandInTwoTilesOfFourRows)
         EXPECT_EQ(row.cueKey().getBounds(), cell(playX, 0, 1).getUnion(cell(playX, 1, 1))) << where;
         EXPECT_EQ(row.playKey().getBounds(), cell(playX, 0, 2).getUnion(cell(playX, 1, 2))) << where;
         EXPECT_EQ(row.loadKey().getBounds(), cell(playX, 0, 3).getUnion(cell(playX, 1, 3))) << where;
-        EXPECT_EQ(row.readoutArea(), cell(pitchX, 0, 0).getUnion(cell(pitchX, 1, 0))) << where;
-        // Loops (decided 2026-12-12): the pot one key row high with LOOP at its right, then the range and KEY,
-        // then IN and OUT.
-        const auto potCell = cell(pitchX, 0, 1);
+        // The pitch column is two tiles (2026-12-12): PITCH on top (the pot and the readout side by side, then the
+        // range and KEY), LOOP below (LOOP over both columns, then IN and OUT).
+        const auto potCell = cell(pitchX, 0, 0);
         EXPECT_TRUE(potCell.contains(row.fader().getBounds())) << where;
         EXPECT_EQ(row.fader().getWidth(), row.fader().getHeight()) << "a pot, " << where;
         EXPECT_EQ(row.fader().getHeight(), keyH) << "one key row high, " << where;
-        EXPECT_EQ(row.loopKey().getBounds(), cell(pitchX, 1, 1)) << where;
-        EXPECT_EQ(row.rangeKey().getBounds(), cell(pitchX, 0, 2)) << where;
-        EXPECT_EQ(row.keyLockKey().getBounds(), cell(pitchX, 1, 2)) << where;
+        EXPECT_EQ(row.readoutArea(), cell(pitchX, 1, 0)) << "the readout beside the pot, " << where;
+        EXPECT_EQ(row.rangeKey().getBounds(), cell(pitchX, 0, 1)) << where;
+        EXPECT_EQ(row.keyLockKey().getBounds(), cell(pitchX, 1, 1)) << where;
+        EXPECT_EQ(row.loopKey().getBounds(), cell(pitchX, 0, 2).getUnion(cell(pitchX, 1, 2))) << "LOOP, double width, " << where;
         EXPECT_EQ(row.loopInKey().getBounds(), cell(pitchX, 0, 3)) << where;
         EXPECT_EQ(row.loopOutKey().getBounds(), cell(pitchX, 1, 3)) << where;
+        const auto upper = row.pitchBox(), lower = row.loopBox();
+        EXPECT_FALSE(upper.intersects(lower)) << "two tiles, " << where;
+        EXPECT_LT(upper.getY(), lower.getY()) << where;
+        EXPECT_TRUE(upper.contains(potCell) && upper.contains(cell(pitchX, 1, 1))) << where;
+        EXPECT_TRUE(lower.contains(row.loopKey().getBounds()) && lower.contains(row.loopOutKey().getBounds())) << where;
         for (auto* key : {&row.loopKey(), &row.loopInKey(), &row.loopOutKey()})
             EXPECT_TRUE(key->isVisible()) << key->getButtonText();
         EXPECT_TRUE(row.loadKey().isVisible());

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Raphael Eismann
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The window's page keys (mockup tunes-edit-3d, 2026-12-12): LIVE (the old PLAY page), then the editor's
-// STEM · 3D · GRID · CUE; no EDIT key, a sub-tab is the way in. Pure (no JUCE), so it can move to a3-library as the shared tab model later.
+// 3D · GRID · CUE · STEM; no EDIT key, a sub-tab is the way in. Pure (no JUCE), so it can move to a3-library as the shared tab model later.
 //
 // PLAY is the decks over the library (the library is always PLAY's lower part); EDIT is the editor, its
 // sub-tabs on it. The library's own keys (SOURCE, BROWSE, TAGS, PLAYLIST, SEARCH) moved into the
@@ -19,10 +19,10 @@ enum class Tab
 };
 enum class Sub
 {
-    stem,
     threeD,
     grid,
-    cue
+    cue,
+    stem // right of CUE (2026-12-12)
 };
 
 // What a key asks of the window: nothing; only the lit sub-tab moves (the page stays); show page().

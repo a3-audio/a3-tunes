@@ -755,8 +755,9 @@ void WaveformStrip::clickAt(juce::Point<float> point)
     }
     if (stripMode == StripMode::stems)
     {
-        const auto hit = markerAt(markers.markers(), point.x - (float)waveArea().getX(), point.y - (float)labelHeight(),
-                                  markerWindow());
+        const auto hit = deckLanes ? blockUnder(point)
+                                   : markerAt(markers.markers(), point.x - (float)waveArea().getX(),
+                                              point.y - (float)labelHeight(), markerWindow());
         if (hit >= 0)
         {
             setSelectedEvent(hit);
@@ -768,6 +769,15 @@ void WaveformStrip::clickAt(juce::Point<float> point)
     }
     if (onSeek)
         onSeek(juce::jlimit(0.0, trackSeconds(), secondsAtX(point.x)));
+}
+
+// With the events filling their lanes, a click hits the block where it is drawn: the topmost (drawn last) first.
+int WaveformStrip::blockUnder(juce::Point<float> point) const
+{
+    for (auto it = drawOrder.rbegin(); it != drawOrder.rend(); ++it)
+        if (blockBounds(*it).contains(point))
+            return *it;
+    return -1;
 }
 
 void WaveformStrip::chooseStemAt(float y)
