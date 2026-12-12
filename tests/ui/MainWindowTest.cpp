@@ -5,6 +5,7 @@
 #include "ui/GearKey.h"
 #include "ui/MainWindow.h"
 #include "ui/ShiftKey.h"
+#include "ui/QuantizeKeys.h"
 #include "ui/DeckEngine.h"
 #include "ui/HotCuePads.h"
 #include "ui/MixerPanel.h"
@@ -200,6 +201,12 @@ TEST(MainWindow, TheOutputPotsStandInTheHeaderRow)
             EXPECT_EQ(shift.getHeight(), row.getHeight());
             EXPECT_GE(shift.getX(), row.getRight()) << "right of the page keys";
             EXPECT_LE(shift.getRight(), box.getX()) << "left of the pots";
+            const auto quantize = window.quantizeKeys().getBounds();
+            EXPECT_TRUE(window.quantizeKeys().isVisible()) << "QUANTIZE and its step, on every page";
+            EXPECT_EQ(quantize.getY(), row.getY());
+            EXPECT_EQ(quantize.getHeight(), row.getHeight());
+            EXPECT_GT(quantize.getX(), shift.getRight()) << "right of SHIFT (mockup: SHIFT QUANTIZE 1/16)";
+            EXPECT_LE(quantize.getRight(), box.getX()) << "left of the pots";
             EXPECT_GE(box.getWidth(), OutputLevels::widthFor(row.getHeight()) - 1) << size.x << "x" << size.y;
             EXPECT_GE(window.tabBar().key(tabs::Tab::play).getWidth(), row.getHeight()) << "the tabs keep their room";
         }
@@ -479,4 +486,17 @@ TEST(MainWindow, ThePlayPageHasTheListenTile)
     window.setSize(900, 560);
     EXPECT_TRUE(keys.isVisible());
     EXPECT_FALSE(keys.getBounds().isEmpty());
+}
+
+// QUANTIZE and SNAP are one switch with one step (decided 2026-12-12): the header's keys set what REC snaps to.
+TEST(MainWindow, QuantizeIsTheEditorsSnap)
+{
+    tiny::TempDir temp;
+    MainWindow window(temp.dir, indexIn(temp));
+    EXPECT_EQ(window.eventPanel().snapDivision(), std::optional<double>(0.25)) << "on at 1/16 from the start";
+    window.quantizeKeys().resolution().setSelectedItemIndex(0, juce::sendNotificationSync); // 1/4
+    EXPECT_EQ(window.eventPanel().snapDivision(), std::optional<double>(1.0));
+    window.quantizeKeys().key().onClick();
+    EXPECT_FALSE(window.quantize().on());
+    EXPECT_EQ(window.eventPanel().snapDivision(), std::nullopt) << "off: free";
 }

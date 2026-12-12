@@ -6,6 +6,7 @@
 // rendering blocks as the JACK callback would.
 #include "ui/EditorSession.h"
 #include "ui/MainWindow.h"
+#include "ui/Quantize.h"
 #include "ui/ShotKeys.h"
 #include "ui/DeckEngine.h"
 #include "DeckPlay.h"
@@ -296,7 +297,7 @@ TEST_F(WindowKeys, KeyPressWhilePausedRecordsAtThePlayhead)
     block();
     EXPECT_EQ(motion().stemState(0), motionlite::PadState::idle) << "paused, a press only places";
 
-    window->shotKeys().setQuantize(false);
+    window->quantize().setOn(false);
     EXPECT_TRUE(key(plain('s')));
     recorded = shots();
     ASSERT_EQ(recorded.size(), 2u);
@@ -333,7 +334,7 @@ TEST_F(WindowKeys, ShiftRecordsImmediately)
     ASSERT_EQ(recorded.size(), 1u);
     EXPECT_DOUBLE_EQ(recorded[0].beat, 1.0) << "the beat now, snapped by QUANTIZE";
 
-    window->shotKeys().setQuantize(false);
+    window->quantize().setOn(false);
     playTo(2.2);
     const auto beatNow = ((double)engine().positionFrames() / rate - 0.5) * 2.0;
     EXPECT_TRUE(key(plain('2')));
@@ -470,8 +471,8 @@ TEST_F(KeysOnly, ADeckRowKeepsEveryKeysWord)
     EXPECT_TRUE(allTextOf(keys).contains("NO GRID")) << "the note is shown in a deck row too";
 }
 
-// Deck B's row is A's mirrored (mockup play-mirrored): QUANT at the left, ORBIT at the right, its caption
-// at the right end.
+// Deck B's row is A's mirrored (mockup play-mirrored): the tempo at the left, ORBIT at the right, its caption
+// at the right end. No QUANT key: QUANTIZE is the header's.
 TEST_F(KeysOnly, ADeckRowMirrored)
 {
     keys.setDeckRow(true);
@@ -479,7 +480,8 @@ TEST_F(KeysOnly, ADeckRowMirrored)
     keys.setSize(900, 52);
     const auto orbit = keys.pad(motionlite::Shape::orbit).getBounds();
     EXPECT_GT(orbit.getX(), keys.pad(motionlite::Shape::ping).getRight()) << "ORBIT right of CROSS (ping)";
-    EXPECT_GT(keys.pad(motionlite::Shape::ping).getX(), keys.quantizeKeyArea().getRight()) << "QUANT at the left";
+    EXPECT_GT(keys.pad(motionlite::Shape::ping).getX(), keys.longerKey().getRight()) << "the length left of the pads";
+    EXPECT_FALSE(allTextOf(keys).contains("QUANT")) << "the header's";
 }
 
 namespace
@@ -504,8 +506,9 @@ TEST_F(KeysOnly, TheActiveRowHasNoOutline)
         EXPECT_EQ(idle.getPixelAt(edge.x, edge.y), active.getPixelAt(edge.x, edge.y)) << edge.x << "," << edge.y;
 }
 
-// PLAY's 3D tile (mockup play-tiles, 2026-12-12): two columns of four rows of the one key size, from the top
-// CROSS SCAT / ORBIT RISE / QUANT SPEED / the length stepper over two cells; no caption.
+// LIVE's 3D tile (mockup play-tiles, 2026-12-12): two columns of four rows of the one key size, from the top
+// CROSS SCAT / ORBIT RISE / SPEED over two cells / the length stepper over two cells; no caption. QUANT went
+// to the header (mockup tunes-edit-3d: one QUANTIZE for the window).
 TEST_F(KeysOnly, InATileTheKeysStandInTwoColumnsOfFourRowsWithoutACaption)
 {
     constexpr int keyW = 68, keyH = 38, gap = 6;
@@ -519,9 +522,8 @@ TEST_F(KeysOnly, InATileTheKeysStandInTwoColumnsOfFourRowsWithoutACaption)
     EXPECT_EQ(keys.pad(motionlite::Shape::scat).getBounds(), cell(1, 0)) << "SCAT";
     EXPECT_EQ(keys.pad(motionlite::Shape::orbit).getBounds(), cell(0, 1)) << "ORBIT";
     EXPECT_EQ(keys.pad(motionlite::Shape::rise).getBounds(), cell(1, 1)) << "RISE";
-    EXPECT_EQ(keys.quantizeKeyArea(), cell(0, 2)) << "QUANT";
-    EXPECT_EQ(keys.speedKey().getBounds(), cell(1, 2)) << "SPEED";
-    EXPECT_EQ(keys.quantizeKey().getButtonText(), "QUANT");
+    EXPECT_EQ(keys.speedKey().getBounds(), cell(0, 2).getUnion(cell(1, 2))) << "SPEED over the row";
+    EXPECT_FALSE(allTextOf(keys).contains("QUANT")) << "the header's";
     const auto stepper = cell(0, 3).getUnion(cell(1, 3));
     EXPECT_TRUE(stepper.contains(keys.shorterKey().getBounds()));
     EXPECT_TRUE(stepper.contains(keys.longerKey().getBounds()));
@@ -572,4 +574,22 @@ TEST_F(KeysOnly, InATileAShapeKeyTakesTheLatchedShift)
     shifting.setTileGrid(68, 38, 6);
     shifting.pad(motionlite::Shape::scat).onClick();
     EXPECT_FALSE(latched) << "the click took the latch";
+}
+
+// QUANTIZE is the window's (Host::quantize): off, a placed shot lands where the playhead is.
+TEST_F(KeysOnly, APlacedShotFollowsTheHostsQuantize)
+{
+    bool quantize = true;
+    auto h = host();
+    h.quantize = [&quantize] { return quantize; };
+    ShotKeys placing(h);
+    beat = 2.3;
+    EXPECT_EQ(placing.press(motionlite::Shape::ping, false), ShotKeys::Outcome::placed);
+    ASSERT_EQ(shots(), 1);
+    EXPECT_DOUBLE_EQ(document.events()[0].beat, 2.0) << "on: the nearest beat";
+    quantize = false;
+    stem = 1;
+    EXPECT_EQ(placing.press(motionlite::Shape::scat, false), ShotKeys::Outcome::placed);
+    ASSERT_EQ(shots(), 2);
+    EXPECT_NEAR(document.events()[1].beat, 2.3, 1e-9) << "off: the playhead's beat";
 }

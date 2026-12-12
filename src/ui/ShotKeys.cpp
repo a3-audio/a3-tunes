@@ -26,7 +26,6 @@ constexpr float gapShare = 0.15f;  // of the height
 constexpr float padShare = 0.075f; // of the width
 constexpr float smallShare = 0.035f;
 constexpr float labelShare = 0.065f;
-constexpr float quantizeShare = 0.09f;
 constexpr float armedAlpha = 0.45f;
 // A deck's own row (half the page or less): the caption's share of the width and its letters' of the
 // height; the keys by their words, the gaps narrower than the page's row.
@@ -84,12 +83,7 @@ ShotKeys::ShotKeys(Host newHost) : host(std::move(newHost)), keyLook(std::make_u
         touched();
         longer();
     };
-    quantizeButton.onClick = [this] { touched(); };
-    quantizeButton.setClickingTogglesState(true);
-    quantizeButton.setToggleState(true, juce::dontSendNotification); // the deck's default
-    quantizeButton.setColour(juce::TextButton::buttonOnColourId, palette::selected);
-    quantizeButton.setTooltip("QUANTIZE: a recorded SHIFT press or a placed shot lands on the beat");
-    for (auto* key : {&shorterButton, &longerButton, &quantizeButton})
+    for (auto* key : {&shorterButton, &longerButton})
     {
         key->setWantsKeyboardFocus(false);
         addAndMakeVisible(key);
@@ -314,17 +308,11 @@ void ShotKeys::setTileGrid(int keyWidth, int keyHeight, int gap)
     tileKeyWidth = keyWidth;
     tileKeyHeight = keyHeight;
     tileGap = gap;
-    quantizeButton.setButtonText(tiled() || isDeckRow ? "QUANT" : "QUANTIZE");
     speedButton.setVisible(tiled());
     tempoLabel.setVisible(!tiled()); // the SPEED key shows the value
     showCaption();
     resized();
     repaint();
-}
-
-void ShotKeys::setQuantize(bool on)
-{
-    quantizeButton.setToggleState(on, juce::dontSendNotification);
 }
 
 // Identity stays (name, place); the state is the face: idle plain, armed half lit, running in the
@@ -376,7 +364,7 @@ ShotKeys::~ShotKeys()
 
 std::vector<juce::TextButton*> ShotKeys::keys()
 {
-    return {&pads[0], &pads[1], &pads[2], &pads[3], &shorterButton, &longerButton, &quantizeButton, &speedButton};
+    return {&pads[0], &pads[1], &pads[2], &pads[3], &shorterButton, &longerButton, &speedButton};
 }
 
 void ShotKeys::touched()
@@ -398,7 +386,6 @@ void ShotKeys::setDeckRow(bool deck)
     if (isDeckRow == deck)
         return;
     isDeckRow = deck;
-    quantizeButton.setButtonText(deck ? "QUANT" : "QUANTIZE"); // the mockup's word where the row is narrow
     showCaption();
     resized();
 }
@@ -439,6 +426,12 @@ juce::Rectangle<int> ShotKeys::stepperArea() const
     return {tileGap, top, 2 * tileKeyWidth + tileGap, tileKeyHeight};
 }
 
+// SPEED: the third row over both columns (QUANTIZE, which stood beside it, is the header's).
+juce::Rectangle<int> ShotKeys::speedArea() const
+{
+    return stepperArea().translated(0, -(tileKeyHeight + tileGap));
+}
+
 // Two columns of four rows of the one key size (see setTileGrid); the letters shrink to fit the narrowest word.
 void ShotKeys::layoutTile()
 {
@@ -450,8 +443,7 @@ void ShotKeys::layoutTile()
     pads[(size_t)motionlite::Shape::scat].setBounds(cell(1, 0));
     pads[(size_t)motionlite::Shape::orbit].setBounds(cell(0, 1));
     pads[(size_t)motionlite::Shape::rise].setBounds(cell(1, 1));
-    quantizeButton.setBounds(cell(0, 2));
-    speedButton.setBounds(cell(1, 2));
+    speedButton.setBounds(speedArea());
     const auto stepper = stepperArea();
     auto row = stepper;
     shorterButton.setBounds(row.removeFromLeft(tileKeyHeight));
@@ -461,12 +453,12 @@ void ShotKeys::layoutTile()
     captionLabel.setBounds({});
     // The letters: as large as the widest word allows in a key (SPEED with its value is the longest).
     keyLook->letterHeight = 0.0f;
-    const auto own = keyLook->getTextButtonFont(quantizeButton, tileKeyHeight);
+    const auto own = keyLook->getTextButtonFont(speedButton, tileKeyHeight);
     const auto widest = (float)juce::GlyphArrangement::getStringWidthInt(own, "SPEED " + speedName(0.25))
                         + own.getHeight() * keyIndentShare;
     if (widest > (float)tileKeyWidth)
         keyLook->letterHeight = own.getHeight() * (float)tileKeyWidth / widest;
-    const auto font = keyLook->getTextButtonFont(quantizeButton, tileKeyHeight);
+    const auto font = keyLook->getTextButtonFont(speedButton, tileKeyHeight);
     for (auto* label : {&lengthLabel, &noteLabel})
         label->setFont(font);
     for (auto* key : keys())
@@ -495,8 +487,6 @@ void ShotKeys::resized()
     area.removeFromLeft(gap);
     tempoLabel.setBounds(area.removeFromLeft(width(labelShare)));
     area.removeFromLeft(gap);
-    quantizeButton.setBounds(area.removeFromLeft(width(quantizeShare)));
-    area.removeFromLeft(gap);
     noteLabel.setBounds(area);
     const auto font = juce::FontOptions((float)area.getHeight() * 0.55f);
     for (auto* label : {&lengthLabel, &tempoLabel, &noteLabel})
@@ -511,7 +501,7 @@ void ShotKeys::layoutDeckRow()
     auto area = getLocalBounds();
     const auto gap = std::max(1, juce::roundToInt((float)getHeight() * deckGapShare));
     area.reduce(gap, gap);
-    // Deck B mirrored: its caption at the right end, its keys QUANT first.
+    // Deck B mirrored: its caption at the right end, its keys the tempo first.
     const auto captionWidth = juce::roundToInt((float)getWidth() * captionShare);
     const auto captionArea = mirrored ? area.removeFromRight(captionWidth) : area.removeFromLeft(captionWidth);
     for (auto* label : {&captionLabel, &noteLabel})
@@ -536,11 +526,11 @@ void ShotKeys::layoutDeckRow()
     }
     const auto room = (float)(area.getWidth() - gap * ((int)parts.size() - 1));
     keyLook->letterHeight = 0.0f;
-    const auto own = keyLook->getTextButtonFont(quantizeButton, area.getHeight());
+    const auto own = keyLook->getTextButtonFont(pads[0], area.getHeight());
     const auto wide = deckRowWidth(parts, own);
     if (wide > room) // width grows with the letters: this height fits
         keyLook->letterHeight = own.getHeight() * room / wide;
-    const auto font = keyLook->getTextButtonFont(quantizeButton, area.getHeight());
+    const auto font = keyLook->getTextButtonFont(pads[0], area.getHeight());
     for (auto* label : {&lengthLabel, &tempoLabel})
         label->setFont(font);
     const auto scale = room / std::max(1.0f, deckRowWidth(parts, font));
@@ -561,7 +551,6 @@ std::vector<ShotKeys::RowPart> ShotKeys::deckRowParts()
     parts.push_back({&lengthLabel, lengthName(16.0), false});
     parts.push_back({&longerButton, longerButton.getButtonText(), true});
     parts.push_back({&tempoLabel, speedName(0.5), false});
-    parts.push_back({&quantizeButton, quantizeButton.getButtonText(), true});
     return parts;
 }
 

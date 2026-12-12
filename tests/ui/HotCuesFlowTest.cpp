@@ -7,6 +7,7 @@
 #include "ui/HotCuePads.h"
 #include "ui/HotCues.h"
 #include "ui/MainWindow.h"
+#include "ui/Quantize.h"
 #include "ui/DeckOverview.h"
 #include "ui/ShiftKey.h"
 #include "ui/TabBar.h"
@@ -114,7 +115,7 @@ TEST_F(HotCuesFlow, AnEmptyPadSetsACueAtThePlayheadAndTheStripShowsIt)
 {
     ASSERT_TRUE(loads(0, four));
     player(0).setPosition(1.25);
-    window->shotKeys().setQuantize(false);
+    window->quantize().setOn(false);
     pad(0, 2);
     EXPECT_TRUE(window->hotCues(0).isSet(2));
     EXPECT_NEAR(window->hotCues(0).timeOf(2), 1.25, 1e-3);
@@ -129,7 +130,7 @@ TEST_F(HotCuesFlow, AnEmptyPadSetsACueAtThePlayheadAndTheStripShowsIt)
 TEST_F(HotCuesFlow, ASetPadJumpsAndPlaysAtOnceEvenWhenStopped)
 {
     ASSERT_TRUE(loads(0, four));
-    window->shotKeys().setQuantize(false);
+    window->quantize().setOn(false);
     player(0).setPosition(2.0);
     pad(0, 0);                      // set at 2.0
     player(0).setPosition(4.5);
@@ -147,7 +148,7 @@ TEST_F(HotCuesFlow, ASetPadJumpsAndPlaysAtOnceEvenWhenStopped)
 TEST_F(HotCuesFlow, TheJumpLandsOnTheCuesFrame)
 {
     ASSERT_TRUE(loads(0, four));
-    window->shotKeys().setQuantize(true);
+    window->quantize().setOn(true);
     player(0).setPosition(1.02); // 120 BPM, first beat 0.5: the nearest beat is 1.0
     pad(0, 1);
     EXPECT_DOUBLE_EQ(window->hotCues(0).timeOf(1), 1.0);
@@ -159,7 +160,7 @@ TEST_F(HotCuesFlow, TheJumpLandsOnTheCuesFrame)
 TEST_F(HotCuesFlow, QuantizeOffSetsExactlyAtThePlayhead)
 {
     ASSERT_TRUE(loads(0, four));
-    window->shotKeys().setQuantize(false);
+    window->quantize().setOn(false);
     player(0).setPosition(1.02);
     pad(0, 0);
     EXPECT_NEAR(window->hotCues(0).timeOf(0), 1.02, 1e-3);
@@ -168,7 +169,7 @@ TEST_F(HotCuesFlow, QuantizeOffSetsExactlyAtThePlayhead)
 TEST_F(HotCuesFlow, AGridlessTrackStillTakesPadsUnquantised)
 {
     ASSERT_TRUE(loads(0, gridless));
-    window->shotKeys().setQuantize(true);
+    window->quantize().setOn(true);
     player(0).setPosition(1.02);
     pad(0, 0);
     EXPECT_NEAR(window->hotCues(0).timeOf(0), 1.02, 1e-3);
@@ -181,7 +182,7 @@ TEST_F(HotCuesFlow, AGridlessTrackStillTakesPadsUnquantised)
 TEST_F(HotCuesFlow, ACueAtTheStartAndOneBeyondTheEnd)
 {
     ASSERT_TRUE(loads(0, four));
-    window->shotKeys().setQuantize(false);
+    window->quantize().setOn(false);
     player(0).setPosition(0.0);
     pad(0, 0);
     EXPECT_TRUE(window->hotCues(0).isSet(0));
@@ -198,7 +199,7 @@ TEST_F(HotCuesFlow, APadOnTheStoppedDeckStartsOnlyThatDeck)
     ASSERT_TRUE(loads(0, four));
     ASSERT_TRUE(loads(1, two));
     window->selectDeck(0);
-    window->shotKeys().setQuantize(false);
+    window->quantize().setOn(false);
     player(1).setPosition(2.0);
     pad(1, 4);
     player(1).pause();
@@ -220,7 +221,7 @@ TEST_F(HotCuesFlow, OnEditDeleteIsAVisibleToggleThenThePad)
 {
     ASSERT_TRUE(loads(0, four));
     window->tabBar().select(tabs::Tab::edit);
-    window->shotKeys().setQuantize(false);
+    window->quantize().setOn(false);
     player(0).setPosition(1.0);
     pad(0, 3);
     window->hotCuePads(0).pressDelete();
@@ -241,7 +242,7 @@ TEST_F(HotCuesFlow, OnEditDeleteIsAVisibleToggleThenThePad)
 TEST_F(HotCuesFlow, ShiftThenAPadDeletesThatCueAndLetsGo)
 {
     ASSERT_TRUE(loads(0, four));
-    window->shotKeys().setQuantize(false);
+    window->quantize().setOn(false);
     player(0).setPosition(1.0);
     pad(0, 3);
     ASSERT_TRUE(window->hotCues(0).isSet(3));
@@ -259,7 +260,7 @@ TEST_F(HotCuesFlow, TheOneShiftServesEitherDecksPad)
 {
     ASSERT_TRUE(loads(0, four));
     ASSERT_TRUE(loads(1, four));
-    window->shotKeys().setQuantize(false);
+    window->quantize().setOn(false);
     player(1).setPosition(1.0);
     pad(1, 2);
     ASSERT_TRUE(window->hotCues(1).isSet(2));
@@ -271,7 +272,7 @@ TEST_F(HotCuesFlow, TheOneShiftServesEitherDecksPad)
 TEST_F(HotCuesFlow, ReleasingAPadDoesNothing)
 {
     ASSERT_TRUE(loads(0, four));
-    window->shotKeys().setQuantize(false);
+    window->quantize().setOn(false);
     player(0).setPosition(2.0);
     pad(0, 0);
     pad(0, 0);
@@ -295,7 +296,7 @@ TEST_F(HotCuesFlow, TheFilesHotCuesLoadWithTheTrack)
 TEST_F(HotCuesFlow, SaveWritesHotCuesAndKeepsTheOtherCues)
 {
     ASSERT_TRUE(loads(0, withCues));
-    window->shotKeys().setQuantize(false);
+    window->quantize().setOn(false);
     const auto before = a3t::openTrack(withCues).data;
     player(0).setPosition(3.0);
     pad(0, 5);                                   // new
@@ -331,7 +332,7 @@ TEST_F(HotCuesFlow, ASaveWithoutAnEditWritesNothing)
 TEST_F(HotCuesFlow, LoadingAnotherTrackAsksAboutUnsavedCues)
 {
     ASSERT_TRUE(loads(0, four));
-    window->shotKeys().setQuantize(false);
+    window->quantize().setOn(false);
     pad(0, 0);
     int asked = 0;
     window->askAboutUnsaved = [&](std::function<void(MainWindow::UnsavedChoice)> reply) {
@@ -347,7 +348,7 @@ TEST_F(HotCuesFlow, LoadingAnotherTrackAsksAboutUnsavedCues)
 TEST_F(HotCuesFlow, SavingFromThePromptWritesTheCues)
 {
     ASSERT_TRUE(loads(0, four));
-    window->shotKeys().setQuantize(false);
+    window->quantize().setOn(false);
     player(0).setPosition(2.0);
     pad(0, 0);
     window->askAboutUnsaved = [&](std::function<void(MainWindow::UnsavedChoice)> reply) {
@@ -363,7 +364,7 @@ TEST_F(HotCuesFlow, CuesOfADeckNotShownKeepTheirEditsAndAskOnClose)
 {
     ASSERT_TRUE(loads(0, four));
     ASSERT_TRUE(loads(1, two));
-    window->shotKeys().setQuantize(false);
+    window->quantize().setOn(false);
     window->selectDeck(0);
     pad(0, 0);
     window->selectDeck(1);
@@ -378,7 +379,7 @@ TEST_F(HotCuesFlow, AltDigitsPressThePadsOfTheSelectedDeckAndShotKeysAreLeftAlon
 {
     ASSERT_TRUE(loads(0, four));
     ASSERT_TRUE(loads(1, two));
-    window->shotKeys().setQuantize(false);
+    window->quantize().setOn(false);
     window->selectDeck(1);
     const auto alt = juce::ModifierKeys::altModifier;
     EXPECT_TRUE(window->keyPressedInContent(juce::KeyPress('3', alt, '3')));
@@ -416,7 +417,7 @@ TEST_F(HotCuesFlow, PicturesWhenAsked)
     const auto set = juce::File(juce::SystemStats::getEnvironmentVariable("A3TUNES_TEST_SET_A", four.getFullPathName()));
     window->setSize(1440, 900);
     ASSERT_TRUE(loads(0, set));
-    window->shotKeys().setQuantize(true);
+    window->quantize().setOn(true);
     const auto length = player(0).getLength();
     for (int pad = 0; pad < 5; ++pad)
     {

@@ -39,6 +39,8 @@ class LibraryList;
 class MixerPanel;
 class OutputLevels;
 class OriginalOnlyBar;
+class Quantize;
+class QuantizeKeys;
 class SeparationQueue;
 class ShotKeys;
 class StemLanes;
@@ -151,6 +153,9 @@ public:
     // A deck's hot cue pads (A-H, DELETE) and the cues behind them, shown deck or not.
     HotCuePads& hotCuePads(int deck);
     ShiftKey& shiftKey();
+    // The header's QUANTIZE (after SHIFT): the window's one switch and step, and its keys.
+    Quantize& quantize();
+    QuantizeKeys& quantizeKeys();
     const HotCues& hotCues(int deck) const;
 
     // What the 30 Hz timer does: playhead, position text, Play/Pause.

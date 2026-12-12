@@ -19,7 +19,7 @@ class DeckMotion;
 class EventDocument;
 
 // A3 Tunes' one-shot keys (plan 11, Stage 7.3) for the editor's stem: ORBIT, CROSS, RISE, SCAT, the
-// stem's length, direction and tempo, and QUANTIZE, as a row of on-screen keys with the deck's
+// stem's length, direction and tempo, as a row of on-screen keys with the deck's
 // faces (StemDeck's OneShotKeys) and on the keyboard:
 //   O C R S          ORBIT CROSS RISE SCAT (the deck's pad names); with SHIFT: now, not at the next bar
 //   - +              shorter, longer (the deck's length keys)
@@ -29,8 +29,9 @@ class EventDocument;
 // A press goes into the deck's shot engine (DeckMotion, the preview's), so it is heard as on the
 // deck. With 3D REC armed it is also recorded, as the deck records (StemDeck's DeckHost::recordPress,
 // through a3-analysis' ShotRecorder): while playing, a press that starts or arms a shot becomes an
-// event where it will start (the next bar's first beat; SHIFT: the beat now, snapped by QUANTIZE);
-// while paused it only places one at the playhead (the nearest beat with QUANTIZE) and plays
+// event where it will start (the next bar's first beat; SHIFT: the beat now, snapped by QUANTIZE, the
+// window's one switch in the header: Host::quantize); while paused it only places one at the playhead (the
+// nearest beat with QUANTIZE) and plays
 // nothing. In the editor (Host::editing) a paused deck places so without REC too: the editor is
 // where events are set, so a press there never just arms a shot nobody hears. A placed event is
 // selected, as the deck selects it. One press is one undo step of the document. Refused: SLOT TAKEN, LIST FULL, NO GRID, as
@@ -54,6 +55,8 @@ public:
         // Whether this press is a SHIFT press, given the keyboard's Shift: the deck's SHIFT latch, taken
         // (PLAY's SHIFT tile). Unset: the keyboard's Shift alone.
         std::function<bool(bool keyboardShift)> shift;
+        // The window's QUANTIZE (Quantize::shotsOnBeat): a recorded or placed shot on the beat. Unset: on.
+        std::function<bool()> quantize;
     };
 
     explicit ShotKeys(Host);
@@ -82,9 +85,8 @@ public:
     void setReversed(bool);
     void faster();
     void slower();
-    bool quantize() const { return quantizeButton.getToggleState(); }
-    juce::Rectangle<int> quantizeKeyArea() const { return quantizeButton.getBounds(); }
-    // A deck row of deck B: A's mirror image (the caption at the right end, QUANT first).
+    bool quantize() const { return host.quantize ? host.quantize() : true; }
+    // A deck row of deck B: A's mirror image (the caption at the right end, the tempo first).
     void setMirrored(bool);
     // The row the keyboard works on (the selected deck's): outlined in the selection's colour.
     bool active() const { return isActive; }
@@ -93,16 +95,14 @@ public:
     // narrower width; off, the EDIT page's row across the page.
     void setDeckRow(bool);
     bool deckRow() const { return isDeckRow; }
-    // PLAY's 3D tile (as a deck row, no caption): the keys in two columns of four rows, each keyWidth x
-    // keyHeight with a gap between and around them, from the top CROSS SCAT / ORBIT RISE / QUANT SPEED / the
-    // length stepper over two cells. 0: not a tile.
+    // LIVE's 3D tile (as a deck row, no caption): the keys in two columns of four rows, each keyWidth x
+    // keyHeight with a gap between and around them, from the top CROSS SCAT / ORBIT RISE / SPEED over two
+    // cells / the length stepper over two cells (QUANTIZE is the header's). 0: not a tile.
     void setTileGrid(int keyWidth, int keyHeight, int gap);
     // SPEED: a tap is faster, SHIFT and a tap slower.
     juce::TextButton& speedKey() { return speedButton; }
-    juce::TextButton& quantizeKey() { return quantizeButton; }
     juce::TextButton& shorterKey() { return shorterButton; }
     juce::TextButton& longerKey() { return longerButton; }
-    void setQuantize(bool);
 
     // The last refusal (SLOT TAKEN, LIST FULL, NO GRID); empty after a press that went through.
     juce::String note() const { return noteLabel.getText(); }
@@ -151,11 +151,12 @@ private:
     Host host;
     std::unique_ptr<KeyLook> keyLook; // before the keys that use it: it goes last
     std::array<juce::TextButton, 4> pads;
-    juce::TextButton shorterButton, longerButton, quantizeButton{"QUANTIZE"}, speedButton{"SPEED"};
+    juce::TextButton shorterButton, longerButton, speedButton{"SPEED"};
     int tileKeyWidth = 0, tileKeyHeight = 0, tileGap = 0; // 0: not a tile
     bool tiled() const { return tileKeyWidth > 0; }
     void layoutTile();
     juce::Rectangle<int> stepperArea() const;
+    juce::Rectangle<int> speedArea() const;
     bool shifted(bool keyboardShift) const;
     bool mirrored = false;
     juce::Label lengthLabel, tempoLabel, noteLabel, captionLabel{{}, "3D EVENTS"};

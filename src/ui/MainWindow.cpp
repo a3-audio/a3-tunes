@@ -18,6 +18,8 @@
 #include "MixerPanel.h"
 #include "OutputLevels.h"
 #include "OriginalOnlyBar.h"
+#include "Quantize.h"
+#include "QuantizeKeys.h"
 #include "Palette.h"
 #include "SaveEvents.h"
 #include "SeparationQueue.h"
@@ -95,7 +97,8 @@ int shiftKeyWidthFor(int rowHeight)
 class MainWindow::Content : public juce::Component,
                             public juce::FileDragAndDropTarget,
                             public juce::DragAndDropTarget,
-                            private juce::Timer
+                            private juce::Timer,
+                            private Quantize::Listener
 {
 public:
     // The editor of a deck not shown, kept as it was (the shown deck's slot is empty).
@@ -135,6 +138,8 @@ public:
         for (auto* row : tempoRows)
             addChildComponent(row);
         addAndMakeVisible(shiftKey);
+        addAndMakeVisible(quantizeKeys);
+        quantize.addListener(this);
         addChildComponent(originalOnly);
         addAndMakeVisible(strip);
         addAndMakeVisible(panel);
@@ -158,6 +163,7 @@ public:
         addAndMakeVisible(status);
         addAndMakeVisible(problem);
         wire();
+        quantizeChanged(); // the panel's SNAP from the start
         outputLevels.setMix(store.get().phonesMix);
         applyTempoDefaults();
         showPage();
@@ -191,6 +197,7 @@ public:
 
     ~Content() override
     {
+        quantize.removeListener(this);
         settingsWindow.reset();
         syncTicker.stopTimer();
         stopTimer();
@@ -476,7 +483,7 @@ public:
             return refuseReadOnly();
         auto& player = session.decks().deck(deck).player();
         const auto grid = player.getBeatGrid();
-        const auto at = hotcues::cueTime(player.getPosition(), {grid.bpm, grid.firstBeat}, deckShots[(size_t)deck]->quantize());
+        const auto at = hotcues::cueTime(player.getPosition(), {grid.bpm, grid.firstBeat}, quantize.shotsOnBeat());
         // SHIFT (the header's SHIFT key or the keyboard's Shift) and a pad deletes that cue: the DELETE key's job.
         if (shiftKey.state().take(juce::ModifierKeys::currentModifiers.isShiftDown()))
             hotCues[(size_t)deck].setDeleteArmed(true);
@@ -580,7 +587,7 @@ public:
         // at the timer), as the track's events: none of the last track's shots fires on this one.
         publisher = publisherFor(session.transport().deck(), *document);
         rec = std::make_unique<SphereRec>(*document);
-        rec->setSnap(panel.snapDivision());
+        rec->setSnap(quantize.pathSnap());
         stemCount = track.stemCount();
         const auto& data = track.open.data;
         panel.setDocument(document.get(), beatToSeconds(data, 0.0).has_value());
@@ -990,6 +997,8 @@ public:
         tabBar.setBounds(keyRow.removeFromLeft(std::min(keyRow.getWidth(), TabBar::widthFor(keyRow.getHeight()))));
         keyRow.removeFromLeft(layout.gap);
         shiftKey.setBounds(keyRow.removeFromLeft(std::min(keyRow.getWidth(), shiftKeyWidthFor(keyRow.getHeight()))));
+        keyRow.removeFromLeft(layout.gap);
+        quantizeKeys.setBounds(keyRow.removeFromLeft(std::min(keyRow.getWidth(), QuantizeKeys::widthFor(keyRow.getHeight()))));
         const auto page = area.withTrimmedTop(layout.header.getBottom() - area.getY() + layout.gap);
         library.setBounds(dualPage() ? layout.library : page);
 
@@ -1443,6 +1452,8 @@ public:
     HotCuePads padsA{"A"}, padsB{"B"};
     std::array<HotCuePads*, DeckEngine::decks> padRows{&padsA, &padsB};
     ShiftKey shiftKey; // the header's one SHIFT, for both decks and both pages
+    Quantize quantize; // the header's one QUANTIZE and its step, for the shot keys, the hot cues and REC
+    QuantizeKeys quantizeKeys{quantize};
     std::array<HotCues, DeckEngine::decks> hotCues; // each deck's pads, whether its deck is shown or not
     std::optional<double> playheadBeat;
     const EditorStyle editorStyle = editorStyleFromPalette(); // before the widgets that read it
@@ -1510,6 +1521,7 @@ private:
         };
         host.stem = [this, deck] { return stemOf(deck); };
         host.shift = [this](bool keyboardShift) { return shiftKey.state().take(keyboardShift); };
+        host.quantize = [this] { return quantize.shotsOnBeat(); };
         host.playing = [this, deck] { return session.decks().deck(deck).player().isPlaying(); };
         host.beatNow = [this, deck] {
             const auto track = session.trackOf(deck);
@@ -1639,9 +1651,11 @@ private:
                 rec->release();
             sphere.setRecArmed(armed);
         };
+        // The panel's SNAP is QUANTIZE too: one switch, one step.
         panel.onSnapChanged = [this](std::optional<double> division) {
-            if (rec != nullptr)
-                rec->setSnap(division);
+            quantize.setOn(division.has_value());
+            if (division)
+                quantize.setStep(*division);
         };
         sphere.onBlob = [this](SphereView::Blob phase, SphereView::Direction direction) {
             SphereRec::Value value;
@@ -1680,6 +1694,15 @@ private:
     }
 
     void timerCallback() override { refreshTransport(); }
+
+    // QUANTIZE or its step changed: REC records paths on the new step, the panel's SNAP shows it.
+    void quantizeChanged() override
+    {
+        if (rec != nullptr)
+            rec->setSnap(quantize.pathSnap());
+        if (panel.snapDivision() != quantize.pathSnap())
+            panel.chooseSnap(quantize.pathSnap());
+    }
 
     // Ctrl+S, Ctrl+Z, Ctrl+Shift+Z (and Ctrl+Y, as many editors take it), Ctrl+R: 3D REC (R alone is
     // the shot keys' RISE).
@@ -2111,6 +2134,16 @@ ShotKeys& MainWindow::shotKeys(int deck)
 EditorSession& MainWindow::session()
 {
     return content->session;
+}
+
+Quantize& MainWindow::quantize()
+{
+    return content->quantize;
+}
+
+QuantizeKeys& MainWindow::quantizeKeys()
+{
+    return content->quantizeKeys;
 }
 
 ShiftKey& MainWindow::shiftKey()
