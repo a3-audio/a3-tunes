@@ -28,17 +28,22 @@ struct SettingsPlace
 
 class DeckHeader;
 class DeckOverview;
+class EditToolbar;
+class ShotSettings;
+class ViewKeys;
 class DeckTempoRow;
 class EditorSession;
 class EventDocument;
 class EventPanel;
 class HotCuePads;
-class ShiftTile;
+class ShiftKey;
 class HotCues;
 class LibraryList;
 class MixerPanel;
 class OutputLevels;
 class OriginalOnlyBar;
+class Quantize;
+class QuantizeKeys;
 class SeparationQueue;
 class ShotKeys;
 class StemLanes;
@@ -50,16 +55,17 @@ class LibraryDivider;
 class TransportBar;
 class WaveformStrip;
 
-// The one window of a3tunes-gui, in pages as the mockups of 2026-12-06 draw it: a row of tabs
-// (TabBar: SOURCE · BROWSE · TAGS · PLAYLIST · SEARCH · MENU | PLAY · EDIT > STEM · 3D · GRID) over
-// the page, the separation bar under the tabs and a status line at the bottom on every page. The
-// library page (SOURCE, BROWSE) is the library list; the PLAY page, with EDIT > 3D in the same
-// window, is the transport, the shot keys, the sphere left of the waveform strip and under both the
-// event editor's panel. MENU opens the Settings window. It starts on BROWSE; a track that is shown
+// The one window of a3tunes-gui, in pages: a header (LIVE | STEM 3D GRID CUE | SHIFT QUANTIZE step | the output
+// pots | gear) over the page, the separation bar and a slim status line at the very bottom on every page (it
+// reports actions; the loaded file is named by the decks). LIVE is the two decks over the library; EDIT > 3D
+// (mockup tunes-edit-3d, 2026-12-12) is the polar view over its view bar left of the selected deck's stem lanes,
+// the toolbar (EditToolbar), the settings box (ShotSettings) with the HOTCUE tile, and the deck select bar;
+// 3D is armed whenever it is shown. The event editor's logic is EventPanel's, its controls hidden. The gear
+// opens the Settings window. It starts on BROWSE; a track that is shown
 // brings the PLAY page up unless it is up already. A shown track's events
 // go into an EventDocument the panel edits; selecting a marker selects its event. Ctrl+S saves the
 // events into the file (SaveEvents) unless the rig has a sidecar beside it (then "Fold sidecar into
-// file" first; the status line says the rig's edits are shown), Ctrl+Z and Ctrl+Shift+Z undo and redo, Ctrl+R arms 3D REC.
+// file" first; the status line says the rig's edits are shown), Ctrl+Z and Ctrl+Shift+Z undo and redo.
 // Under the transport the shot keys (ShotKeys) fire the deck's shots on the editor's stem, heard
 // through the preview, and with 3D REC record them into the document, one undo step a press. Opening
 // another track or closing with unsaved edits asks first: save, discard or cancel. In stems mode the
@@ -136,7 +142,12 @@ public:
     // A deck's tempo row (SYNC, MASTER, KEY, range, fader, RESET, BPM) under its event keys on PLAY, DECKS.
     DeckTempoRow& tempoRow(int deck);
     EditorSession& session();
+    // The editor's logic (its controls hidden: EDIT's bars are its face).
     EventPanel& eventPanel();
+    // EDIT's bars: the toolbar, the settings box, the polar view's Top | Side | 3D tilt.
+    EditToolbar& editToolbar();
+    ShotSettings& shotSettings();
+    ViewKeys& viewKeys();
     // The EDIT page's sphere (the editor's: its tabs, REC).
     SphereView& sphere();
     // A deck's own sphere on the PLAY page, and what is laid over it (its blobs' rings and pairs).
@@ -150,7 +161,10 @@ public:
     DeckHeader& deckHeader(int deck);
     // A deck's hot cue pads (A-H, DELETE) and the cues behind them, shown deck or not.
     HotCuePads& hotCuePads(int deck);
-    ShiftTile& shiftTile(int deck);
+    ShiftKey& shiftKey();
+    // The header's QUANTIZE (after SHIFT): the window's one switch and step, and its keys.
+    Quantize& quantize();
+    QuantizeKeys& quantizeKeys();
     const HotCues& hotCues(int deck) const;
 
     // What the 30 Hz timer does: playhead, position text, Play/Pause.

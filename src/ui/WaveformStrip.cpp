@@ -13,6 +13,8 @@ namespace
 {
 // Shares of the strip's own size.
 constexpr float labelShare = 0.11f;     // of the width: the name column
+// Without the name column: a lane's edge mark, of the width (the editor's stem's wider), and its alpha unlit.
+constexpr float edgeShare = 0.0022f, litEdgeShare = 0.0045f, edgeAlpha = 0.6f;
 constexpr float playheadShare = 0.5f;   // of the wave area's width
 constexpr float peakHeightShare = 0.92f;
 constexpr float textHeightShare = 0.28f; // of a row
@@ -357,7 +359,7 @@ juce::String WaveformStrip::rowLabel(int row) const
 juce::Rectangle<int> WaveformStrip::waveArea() const
 {
     auto area = getLocalBounds();
-    area.removeFromLeft(juce::roundToInt((float)getWidth() * labelShare));
+    area.removeFromLeft(withNames ? juce::roundToInt((float)getWidth() * labelShare) : 0);
     return area;
 }
 
@@ -584,8 +586,36 @@ void WaveformStrip::paintCueLines(juce::Graphics& g) const
     }
 }
 
+void WaveformStrip::setNameColumn(bool on)
+{
+    if (withNames == on)
+        return;
+    withNames = on;
+    resized();
+    repaint();
+}
+
+juce::Rectangle<int> WaveformStrip::laneEdge(int row) const
+{
+    if (withNames || stripMode != StripMode::stems || row < 0 || row >= rowCount())
+        return {};
+    const auto lit = rows[(size_t)row] - 1 == highlightedStem;
+    const auto width = std::max(2, juce::roundToInt((float)getWidth() * (lit ? litEdgeShare : edgeShare)));
+    return rowArea(row).withWidth(width).withTrimmedBottom(1);
+}
+
 void WaveformStrip::paintLabels(juce::Graphics& g) const
 {
+    if (!withNames)
+    {
+        for (int row = 0; row < rowCount(); ++row)
+        {
+            const auto lit = rows[(size_t)row] - 1 == highlightedStem;
+            g.setColour(rowColour(row).withAlpha(lit ? 1.0f : edgeAlpha));
+            g.fillRect(laneEdge(row));
+        }
+        return;
+    }
     for (int row = 0; row < rowCount(); ++row)
     {
         const auto area = rowArea(row).withRight(waveArea().getX());

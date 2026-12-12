@@ -148,7 +148,7 @@ TEST_F(EditorEvents, DeckBsEditorSetsIntoDeckB)
     EXPECT_TRUE(window->document()->events().empty()) << "deck A untouched";
 }
 
-// With 3D REC armed it places too (as the deck while it stands).
+// 3D is armed whenever the 3D editor is shown (no REC key): it places too (as the deck while it stands).
 TEST_F(EditorEvents, WithRecArmedAStandingDeckPlacesAsWell)
 {
     ASSERT_TRUE(loads(0, fileA));
@@ -157,8 +157,7 @@ TEST_F(EditorEvents, WithRecArmedAStandingDeckPlacesAsWell)
     window->refreshTransport();
     clickLane(1);
     window->refreshTransport();
-    window->eventPanel().pressRec();
-    ASSERT_TRUE(window->eventPanel().recArmed());
+    ASSERT_TRUE(window->eventPanel().recArmed()) << "armed on EDIT";
     pressPad(motionlite::Shape::rise);
     ASSERT_EQ(window->document()->events().size(), 1u) << window->shotKeys().note();
     EXPECT_EQ(window->document()->events()[0].shape, a3t::Shape::rise);

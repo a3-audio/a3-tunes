@@ -7,8 +7,9 @@
 #include "ui/HotCuePads.h"
 #include "ui/HotCues.h"
 #include "ui/MainWindow.h"
+#include "ui/Quantize.h"
 #include "ui/DeckOverview.h"
-#include "ui/ShiftTile.h"
+#include "ui/ShiftKey.h"
 #include "ui/TabBar.h"
 #include "ui/ShotKeys.h"
 #include "ui/WaveformStrip.h"
@@ -114,7 +115,7 @@ TEST_F(HotCuesFlow, AnEmptyPadSetsACueAtThePlayheadAndTheStripShowsIt)
 {
     ASSERT_TRUE(loads(0, four));
     player(0).setPosition(1.25);
-    window->shotKeys().setQuantize(false);
+    window->quantize().setOn(false);
     pad(0, 2);
     EXPECT_TRUE(window->hotCues(0).isSet(2));
     EXPECT_NEAR(window->hotCues(0).timeOf(2), 1.25, 1e-3);
@@ -129,7 +130,7 @@ TEST_F(HotCuesFlow, AnEmptyPadSetsACueAtThePlayheadAndTheStripShowsIt)
 TEST_F(HotCuesFlow, ASetPadJumpsAndPlaysAtOnceEvenWhenStopped)
 {
     ASSERT_TRUE(loads(0, four));
-    window->shotKeys().setQuantize(false);
+    window->quantize().setOn(false);
     player(0).setPosition(2.0);
     pad(0, 0);                      // set at 2.0
     player(0).setPosition(4.5);
@@ -147,7 +148,7 @@ TEST_F(HotCuesFlow, ASetPadJumpsAndPlaysAtOnceEvenWhenStopped)
 TEST_F(HotCuesFlow, TheJumpLandsOnTheCuesFrame)
 {
     ASSERT_TRUE(loads(0, four));
-    window->shotKeys().setQuantize(true);
+    window->quantize().setOn(true);
     player(0).setPosition(1.02); // 120 BPM, first beat 0.5: the nearest beat is 1.0
     pad(0, 1);
     EXPECT_DOUBLE_EQ(window->hotCues(0).timeOf(1), 1.0);
@@ -159,7 +160,7 @@ TEST_F(HotCuesFlow, TheJumpLandsOnTheCuesFrame)
 TEST_F(HotCuesFlow, QuantizeOffSetsExactlyAtThePlayhead)
 {
     ASSERT_TRUE(loads(0, four));
-    window->shotKeys().setQuantize(false);
+    window->quantize().setOn(false);
     player(0).setPosition(1.02);
     pad(0, 0);
     EXPECT_NEAR(window->hotCues(0).timeOf(0), 1.02, 1e-3);
@@ -168,7 +169,7 @@ TEST_F(HotCuesFlow, QuantizeOffSetsExactlyAtThePlayhead)
 TEST_F(HotCuesFlow, AGridlessTrackStillTakesPadsUnquantised)
 {
     ASSERT_TRUE(loads(0, gridless));
-    window->shotKeys().setQuantize(true);
+    window->quantize().setOn(true);
     player(0).setPosition(1.02);
     pad(0, 0);
     EXPECT_NEAR(window->hotCues(0).timeOf(0), 1.02, 1e-3);
@@ -181,7 +182,7 @@ TEST_F(HotCuesFlow, AGridlessTrackStillTakesPadsUnquantised)
 TEST_F(HotCuesFlow, ACueAtTheStartAndOneBeyondTheEnd)
 {
     ASSERT_TRUE(loads(0, four));
-    window->shotKeys().setQuantize(false);
+    window->quantize().setOn(false);
     player(0).setPosition(0.0);
     pad(0, 0);
     EXPECT_TRUE(window->hotCues(0).isSet(0));
@@ -198,7 +199,7 @@ TEST_F(HotCuesFlow, APadOnTheStoppedDeckStartsOnlyThatDeck)
     ASSERT_TRUE(loads(0, four));
     ASSERT_TRUE(loads(1, two));
     window->selectDeck(0);
-    window->shotKeys().setQuantize(false);
+    window->quantize().setOn(false);
     player(1).setPosition(2.0);
     pad(1, 4);
     player(1).pause();
@@ -215,52 +216,61 @@ TEST_F(HotCuesFlow, APadOnTheStoppedDeckStartsOnlyThatDeck)
     EXPECT_FALSE(window->hotCues(0).isSet(4));
 }
 
-// EDIT keeps the DELETE key (PLAY's tile has none: SHIFT and a pad).
-TEST_F(HotCuesFlow, OnEditDeleteIsAVisibleToggleThenThePad)
+// EDIT's HOTCUE tile has no DELETE key either (mockup tunes-edit-3d): SHIFT and a pad deletes, as on LIVE.
+TEST_F(HotCuesFlow, OnEditShiftAndAPadDeletes)
 {
     ASSERT_TRUE(loads(0, four));
     window->tabBar().select(tabs::Tab::edit);
-    window->shotKeys().setQuantize(false);
+    window->quantize().setOn(false);
     player(0).setPosition(1.0);
     pad(0, 3);
+    ASSERT_TRUE(window->hotCues(0).isSet(3));
+    EXPECT_TRUE(window->hotCuePads(0).deleteArea().isEmpty()) << "no DELETE key on EDIT";
     window->hotCuePads(0).pressDelete();
-    EXPECT_TRUE(window->hotCuePads(0).deleteLit());
+    EXPECT_FALSE(window->hotCuePads(0).deleteLit()) << "nothing to arm";
+    window->shiftKey().state().toggle();
     pad(0, 3);
     EXPECT_FALSE(window->hotCues(0).isSet(3));
-    EXPECT_FALSE(window->hotCuePads(0).deleteLit());
     EXPECT_EQ(window->strip().flagCount(), 0);
     EXPECT_FALSE(player(0).isPlaying()) << "a delete does not play";
-    // Armed, then toggled off again: the pad jumps as usual.
-    pad(0, 3);
-    window->hotCuePads(0).pressDelete();
-    window->hotCuePads(0).pressDelete();
-    EXPECT_FALSE(window->hotCuePads(0).deleteLit());
+    EXPECT_FALSE(window->shiftKey().state().latched()) << "the press used SHIFT up";
 }
 
 // PLAY has no DELETE key: SHIFT (a tap, a latch) and then a pad deletes that cue, and the latch is used up.
 TEST_F(HotCuesFlow, ShiftThenAPadDeletesThatCueAndLetsGo)
 {
     ASSERT_TRUE(loads(0, four));
-    window->shotKeys().setQuantize(false);
+    window->quantize().setOn(false);
     player(0).setPosition(1.0);
     pad(0, 3);
     ASSERT_TRUE(window->hotCues(0).isSet(3));
-    window->shiftTile(0).state().toggle();
+    window->shiftKey().state().toggle();
     pad(0, 3);
     EXPECT_FALSE(window->hotCues(0).isSet(3)) << "deleted";
-    EXPECT_FALSE(window->shiftTile(0).state().latched()) << "SHIFT let go";
+    EXPECT_FALSE(window->shiftKey().state().latched()) << "SHIFT let go";
     EXPECT_FALSE(player(0).isPlaying()) << "a delete does not play";
     pad(0, 3);
     EXPECT_TRUE(window->hotCues(0).isSet(3)) << "the next press is a plain one again";
-    window->shiftTile(1).state().toggle();
-    pad(0, 3);
-    EXPECT_TRUE(window->hotCues(0).isSet(3)) << "deck B's SHIFT is deck B's";
+}
+
+// One SHIFT for the window (mockup tunes-edit-3d): armed once, it serves whichever deck's pad is pressed next.
+TEST_F(HotCuesFlow, TheOneShiftServesEitherDecksPad)
+{
+    ASSERT_TRUE(loads(0, four));
+    ASSERT_TRUE(loads(1, four));
+    window->quantize().setOn(false);
+    player(1).setPosition(1.0);
+    pad(1, 2);
+    ASSERT_TRUE(window->hotCues(1).isSet(2));
+    window->shiftKey().state().toggle();
+    pad(1, 2);
+    EXPECT_FALSE(window->hotCues(1).isSet(2)) << "deck B's cue went with the global SHIFT";
 }
 
 TEST_F(HotCuesFlow, ReleasingAPadDoesNothing)
 {
     ASSERT_TRUE(loads(0, four));
-    window->shotKeys().setQuantize(false);
+    window->quantize().setOn(false);
     player(0).setPosition(2.0);
     pad(0, 0);
     pad(0, 0);
@@ -284,11 +294,11 @@ TEST_F(HotCuesFlow, TheFilesHotCuesLoadWithTheTrack)
 TEST_F(HotCuesFlow, SaveWritesHotCuesAndKeepsTheOtherCues)
 {
     ASSERT_TRUE(loads(0, withCues));
-    window->shotKeys().setQuantize(false);
+    window->quantize().setOn(false);
     const auto before = a3t::openTrack(withCues).data;
     player(0).setPosition(3.0);
     pad(0, 5);                                   // new
-    window->shiftTile(0).state().toggle();       // SHIFT, then the pad: deleted
+    window->shiftKey().state().toggle();       // SHIFT, then the pad: deleted
     pad(0, 3);                                   // slot 3 gone
     ASSERT_TRUE(window->hasUnsavedEdits());
     EXPECT_TRUE(window->keyPressedInContent(juce::KeyPress('s', juce::ModifierKeys::commandModifier, 0)));
@@ -320,7 +330,7 @@ TEST_F(HotCuesFlow, ASaveWithoutAnEditWritesNothing)
 TEST_F(HotCuesFlow, LoadingAnotherTrackAsksAboutUnsavedCues)
 {
     ASSERT_TRUE(loads(0, four));
-    window->shotKeys().setQuantize(false);
+    window->quantize().setOn(false);
     pad(0, 0);
     int asked = 0;
     window->askAboutUnsaved = [&](std::function<void(MainWindow::UnsavedChoice)> reply) {
@@ -336,7 +346,7 @@ TEST_F(HotCuesFlow, LoadingAnotherTrackAsksAboutUnsavedCues)
 TEST_F(HotCuesFlow, SavingFromThePromptWritesTheCues)
 {
     ASSERT_TRUE(loads(0, four));
-    window->shotKeys().setQuantize(false);
+    window->quantize().setOn(false);
     player(0).setPosition(2.0);
     pad(0, 0);
     window->askAboutUnsaved = [&](std::function<void(MainWindow::UnsavedChoice)> reply) {
@@ -352,7 +362,7 @@ TEST_F(HotCuesFlow, CuesOfADeckNotShownKeepTheirEditsAndAskOnClose)
 {
     ASSERT_TRUE(loads(0, four));
     ASSERT_TRUE(loads(1, two));
-    window->shotKeys().setQuantize(false);
+    window->quantize().setOn(false);
     window->selectDeck(0);
     pad(0, 0);
     window->selectDeck(1);
@@ -367,7 +377,7 @@ TEST_F(HotCuesFlow, AltDigitsPressThePadsOfTheSelectedDeckAndShotKeysAreLeftAlon
 {
     ASSERT_TRUE(loads(0, four));
     ASSERT_TRUE(loads(1, two));
-    window->shotKeys().setQuantize(false);
+    window->quantize().setOn(false);
     window->selectDeck(1);
     const auto alt = juce::ModifierKeys::altModifier;
     EXPECT_TRUE(window->keyPressedInContent(juce::KeyPress('3', alt, '3')));
@@ -405,14 +415,14 @@ TEST_F(HotCuesFlow, PicturesWhenAsked)
     const auto set = juce::File(juce::SystemStats::getEnvironmentVariable("A3TUNES_TEST_SET_A", four.getFullPathName()));
     window->setSize(1440, 900);
     ASSERT_TRUE(loads(0, set));
-    window->shotKeys().setQuantize(true);
+    window->quantize().setOn(true);
     const auto length = player(0).getLength();
     for (int pad = 0; pad < 5; ++pad)
     {
         player(0).setPosition(length * (0.08 + 0.15 * pad));
         window->hotCuePads(0).pressPad(pad);
     }
-    window->shiftTile(0).state().toggle();
+    window->shiftKey().state().toggle();
     player(0).setPosition(length * 0.2);
     window->refreshTransport();
 
@@ -426,7 +436,7 @@ TEST_F(HotCuesFlow, PicturesWhenAsked)
         EXPECT_TRUE(juce::PNGImageFormat().writeImageToStream(image, stream));
     };
     picture("hot-cues-shift-armed.png");
-    window->shiftTile(0).state().toggle();
+    window->shiftKey().state().toggle();
     player(0).setPosition(length * 0.5);
     window->refreshTransport();
     picture("hot-cues-set.png");

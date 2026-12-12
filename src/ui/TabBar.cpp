@@ -11,20 +11,18 @@ namespace
 // Shares of the bar's height (the mockup play-mirrored: a 46 unit row of keys about 1.6 of it wide).
 constexpr float keyWidthShare = 1.6f;  // a page key
 constexpr float subWidthShare = 1.3f;  // a sub-tab key
-constexpr float arrowShare = 0.4f;     // the "›" between EDIT and its sub-tabs
+constexpr float dividerShare = 0.3f;   // the room between LIVE and the editor's keys
 constexpr float gapShare = 0.17f;      // between the keys
-constexpr float arrowTextShare = 0.5f; // of a key's height
-
-const juce::String arrow = juce::String::fromUTF8("\xe2\x80\xba");
 
 const char* const tabTips[tabs::tabCount] = {
-    "The decks over the library: play, mix and load",
-    "Edit the selected deck's track; 3D is the event editor",
+    "LIVE: the decks over the library: play, mix and load",
+    "The editor (its keys are STEM, 3D, GRID and CUE)",
 };
 const char* const subTips[tabs::subCount] = {
     "Not built yet: the file's stems and their metadata",
     "The 3D event editor",
     "Not built yet: the beat grid editor",
+    "Not built yet: the cue editor",
 };
 
 void styleKey(juce::TextButton& key)
@@ -36,6 +34,14 @@ void styleKey(juce::TextButton& key)
     key.setColour(juce::ComboBox::outlineColourId, palette::outline);
 }
 } // namespace
+
+int TabBar::widthFor(int barHeight)
+{
+    const auto height = (float)barHeight;
+    const auto gap = juce::roundToInt(height * gapShare);
+    return juce::roundToInt(height * (keyWidthShare + dividerShare + subWidthShare * (float)tabs::subCount))
+           + gap * (1 + tabs::subCount);
+}
 
 TabBar::TabBar()
 {
@@ -58,8 +64,9 @@ TabBar::TabBar()
         key.setEnabled(tabs::TabModel::enabled(sub));
         key.onClick = [this, sub] { select(sub); };
         styleKey(key);
-        addChildComponent(key);
+        addAndMakeVisible(key);
     }
+    keys[(size_t)tabs::Tab::edit].setVisible(false); // the sub-keys are the way in
     showState();
 }
 
@@ -99,7 +106,6 @@ void TabBar::showState()
     for (int i = 0; i < tabs::subCount; ++i)
     {
         subKeys[(size_t)i].setToggleState(tabModel.lit(tabs::subAt(i)), juce::dontSendNotification);
-        subKeys[(size_t)i].setVisible(tabModel.subTabsShown());
     }
     resized();
     repaint();
@@ -108,13 +114,6 @@ void TabBar::showState()
 void TabBar::paint(juce::Graphics& g)
 {
     g.fillAll(palette::background);
-    if (!tabModel.subTabsShown())
-        return;
-    const auto edit = key(tabs::Tab::edit).getBounds();
-    const auto firstSub = key(tabs::Sub::stem).getBounds();
-    g.setColour(palette::textDim);
-    g.setFont(juce::FontOptions((float)edit.getHeight() * arrowTextShare));
-    g.drawText(arrow, edit.withLeft(edit.getRight()).withRight(firstSub.getX()), juce::Justification::centred);
 }
 
 // The keys fill the bar's height, from its left; narrower together when the bar is narrower than they need
@@ -124,20 +123,14 @@ void TabBar::resized()
     auto area = getLocalBounds();
     const auto height = (float)getHeight();
     const auto gap = juce::roundToInt(height * gapShare);
-    const auto subs = tabModel.subTabsShown() ? tabs::subCount : 0;
-    const auto wanted = height * (keyWidthShare * tabs::tabCount + arrowShare + subWidthShare * (float)subs);
-    const auto gaps = (float)(gap * (tabs::tabCount + subs));
+    const auto wanted = height * (keyWidthShare + dividerShare + subWidthShare * (float)tabs::subCount);
+    const auto gaps = (float)(gap * (1 + tabs::subCount));
     const auto fit = std::min(1.0f, std::max(0.0f, (float)area.getWidth() - gaps) / wanted);
     const auto width = [&](float share) { return juce::roundToInt(height * share * fit); };
 
-    for (auto& key : keys)
-    {
-        key.setBounds(area.removeFromLeft(width(keyWidthShare)));
-        area.removeFromLeft(gap);
-    }
-    if (subs == 0)
-        return;
-    area.removeFromLeft(width(arrowShare));
+    auto& live = keys[(size_t)tabs::Tab::play];
+    live.setBounds(area.removeFromLeft(width(keyWidthShare)));
+    area.removeFromLeft(gap + width(dividerShare));
     for (auto& key : subKeys)
     {
         key.setBounds(area.removeFromLeft(width(subWidthShare)));

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Raphael Eismann
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The window's page keys (mockup play-mirrored, 2026-12-09): PLAY · EDIT, and on the EDIT page its
-// STEM · 3D · GRID. Pure (no JUCE), so it can move to a3-library as the shared tab model later.
+// The window's page keys (mockup tunes-edit-3d, 2026-12-12): LIVE (the old PLAY page), then the editor's
+// STEM · 3D · GRID · CUE; no EDIT key, a sub-tab is the way in. Pure (no JUCE), so it can move to a3-library as the shared tab model later.
 //
 // PLAY is the decks over the library (the library is always PLAY's lower part); EDIT is the editor, its
 // sub-tabs on it. The library's own keys (SOURCE, BROWSE, TAGS, PLAYLIST, SEARCH) moved into the
@@ -21,7 +21,8 @@ enum class Sub
 {
     stem,
     threeD,
-    grid
+    grid,
+    cue
 };
 
 // What a key asks of the window: nothing; only the lit sub-tab moves (the page stays); show page().
@@ -32,7 +33,7 @@ enum class Effect
     showPage
 };
 
-constexpr int tabCount = 2, subCount = 3;
+constexpr int tabCount = 2, subCount = 4;
 // The keys left to right; tabAt(i) for 0 <= i < tabCount, subAt(i) for 0 <= i < subCount.
 Tab tabAt(int index);
 Sub subAt(int index);
@@ -49,8 +50,6 @@ public:
 
     bool lit(Tab) const;
     bool lit(Sub) const;
-    // The sub-tabs belong to the EDIT page: shown there only.
-    bool subTabsShown() const;
 
     Effect select(Tab);
     // A sub-tab selects EDIT with it.

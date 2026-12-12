@@ -72,6 +72,13 @@ public:
     // The PLAY page's deck lanes (mockup play-mirrored): an event's block fills its stem's lane, the track's
     // loops lie over every stem as a translucent blue. Off (EDIT): the blocks keep their rows, no loops.
     void setDeckLanes(bool);
+    // The name column at the left (on by default). Off (EDIT, mockup tunes-edit-3d): the waves take the whole
+    // width, a lane is chosen by a tap on it, and each lane's left edge carries its stem's colour, lit on the
+    // editor's stem.
+    void setNameColumn(bool);
+    bool nameColumn() const { return withNames; }
+    // The edge mark of a lane's row (no name column), in the strip's coordinates; empty with the names.
+    juce::Rectangle<int> laneEdge(int row) const;
     // Where each of the track's loops is drawn (deck lanes only), clipped to the waves.
     std::vector<juce::Rectangle<float>> loopAreas() const;
     // The bars still to come that event `index`'s label shows at the playhead (the label stays with the playhead
@@ -126,6 +133,7 @@ private:
     int selected = -1;
     int highlightedStem = -1;
     bool deckLanes = false;
+    bool withNames = true;
 
     // Built when the track or mode changes, so paint allocates nothing of its own.
     std::vector<int> rows;              // audio track per row

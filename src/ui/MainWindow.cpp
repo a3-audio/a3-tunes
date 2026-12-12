@@ -18,11 +18,13 @@
 #include "MixerPanel.h"
 #include "OutputLevels.h"
 #include "OriginalOnlyBar.h"
+#include "Quantize.h"
+#include "QuantizeKeys.h"
 #include "Palette.h"
 #include "SaveEvents.h"
 #include "SeparationQueue.h"
 #include "SeparationSettings.h"
-#include "ShiftTile.h"
+#include "ShiftKey.h"
 #include "ShotKeys.h"
 #include "DeckTempoRow.h"
 #include "DeckSync.h"
@@ -37,6 +39,11 @@
 #include "WaveformStrip.h"
 #include "DeckOverview.h"
 #include "DualView.h"
+#include "EditPage.h"
+#include "EditToolbar.h"
+#include "ShotDefaults.h"
+#include "ShotSettings.h"
+#include "ViewKeys.h"
 #include "SphereBlobs.h"
 
 #include <SeparationServer.h>
@@ -54,18 +61,10 @@ namespace
 constexpr int minimumWidth = 900, minimumHeight = 560;
 constexpr int refreshHz = 30;
 constexpr int syncHz = 60;
-// Shares of the content's own size (the PLAY page, mockup tunes-play-edit3d).
-constexpr float laneHeightShare = 0.5f;    // EDIT, of what the bars leave: the sphere and the strip; the panel below
-constexpr float mixerWidthShare = 0.24f;  // of the page under the bars: the desk at its right
-constexpr float sphereWidthShare = 0.3f;   // of the page at most; else as wide as the strip is tall
 constexpr float lineHeightPerFont = 1.7f;  // of the default font's height
 const char* const deckAnalysisCacheName = "deck-analysis-cache.xml"; // the decks' grids and sections
-// EDIT: the decks' headers and their hot cue pads across the top, in line heights; the gap is the PLAY page's.
-constexpr float deckHeaderLines = 2.0f, hotCuePadLines = 1.7f;
-constexpr float pageGapLines = dualview::gapLines;
-constexpr float transportLines = 2.2f;     // in line heights
-constexpr float shotKeyLines = 1.8f;       // the shot keys' row, in line heights
-constexpr float editLaneControlsShare = 0.07f; // EDIT: the selected deck's stem controls, of the strip's room
+constexpr float statusLines = 0.85f;      // the slim status line at the very bottom, in line heights
+constexpr float deckBarBorderOfGap = 0.25f; // EDIT's deck select bar: the selected deck's border, of the key gap
 constexpr float originalOnlyLines = 1.4f;  // the original-only bar, in line heights
 constexpr float dropEdgeLines = 0.2f;      // the drop highlight's frame, in line heights
 constexpr float dropTintAlpha = 0.1f;      // the highlight's wash over the window
@@ -83,12 +82,20 @@ juce::Rectangle<int> initialBounds()
     return area.withSizeKeepingCentre(std::max(minimumWidth, area.getWidth() * 4 / 5),
                                       std::max(minimumHeight, area.getHeight() * 4 / 5));
 }
+
+// The header's SHIFT key: a page key's width, a share of the row's height.
+constexpr float shiftKeyWidthShare = 1.6f;
+int shiftKeyWidthFor(int rowHeight)
+{
+    return juce::roundToInt((float)rowHeight * shiftKeyWidthShare);
+}
 } // namespace
 
 class MainWindow::Content : public juce::Component,
                             public juce::FileDragAndDropTarget,
                             public juce::DragAndDropTarget,
-                            private juce::Timer
+                            private juce::Timer,
+                            private Quantize::Listener
 {
 public:
     // The editor of a deck not shown, kept as it was (the shown deck's slot is empty).
@@ -127,12 +134,17 @@ public:
             addChildComponent(row);
         for (auto* row : tempoRows)
             addChildComponent(row);
-        for (auto* tile : shiftTiles)
-            addChildComponent(tile);
+        addAndMakeVisible(shiftKey);
+        addAndMakeVisible(quantizeKeys);
+        quantize.addListener(this);
         addChildComponent(originalOnly);
         addAndMakeVisible(strip);
-        addAndMakeVisible(panel);
+        strip.setNameColumn(false); // EDIT: a lane is chosen by a tap on it (mockup tunes-edit-3d)
+        addChildComponent(panel);   // the editor's logic; its controls are EDIT's bars now
         addAndMakeVisible(sphere);
+        sphere.setTabsShown(false); // its view keys are the bar under it
+        for (auto* bar : std::initializer_list<juce::Component*>{&toolbar, &shotSettings, &viewKeys})
+            addChildComponent(bar);
         for (int d = 0; d < DeckEngine::decks; ++d)
         {
             auto& own = *deckSpheres[(size_t)d];
@@ -152,6 +164,7 @@ public:
         addAndMakeVisible(status);
         addAndMakeVisible(problem);
         wire();
+        quantizeChanged(); // the panel's SNAP from the start
         outputLevels.setMix(store.get().phonesMix);
         applyTempoDefaults();
         showPage();
@@ -185,6 +198,7 @@ public:
 
     ~Content() override
     {
+        quantize.removeListener(this);
         settingsWindow.reset();
         syncTicker.stopTimer();
         stopTimer();
@@ -332,9 +346,12 @@ public:
             if (track.originalOnly())
                 return showStatus("Original only: " + track.file.getFileName() + " (no stems, grid or events; read-only)"
                                   + (track.separable ? juce::String() : "; not separable: " + track.notSeparable));
-            showStatus("Ready: " + track.file.getFileName()
-                       + (track.open.status == a3t::Status::damaged ? " (damaged: a3t.json unreadable)" : juce::String())
-                       + (track.waveform ? juce::String() : " (no waveform)"));
+            // The deck bar names the file; the status line only reports actions (mockup tunes-edit-3d).
+            showStatus({});
+            if (track.open.status == a3t::Status::damaged || !track.waveform)
+                showProblem(juce::String(track.open.status == a3t::Status::damaged ? "a3t.json unreadable (damaged)" : "")
+                            + (track.open.status == a3t::Status::damaged && !track.waveform ? "; " : "")
+                            + (track.waveform ? "" : "no waveform"));
         });
     }
 
@@ -372,6 +389,7 @@ public:
         const auto& data = track->open.data;
         panel.setDocument(document.get(), beatToSeconds(data, 0.0).has_value());
         panel.setBeatsPerBar(data.analysis.grid ? data.analysis.grid->beatsPerBar : 4);
+        armRecForPage();
         if (document != nullptr)
         {
             strip.setEvents(document->events());
@@ -470,9 +488,9 @@ public:
             return refuseReadOnly();
         auto& player = session.decks().deck(deck).player();
         const auto grid = player.getBeatGrid();
-        const auto at = hotcues::cueTime(player.getPosition(), {grid.bpm, grid.firstBeat}, deckShots[(size_t)deck]->quantize());
-        // SHIFT (the deck's SHIFT key or the keyboard's Shift) and a pad deletes that cue: the DELETE key's job.
-        if (shiftTiles[(size_t)deck]->state().take(juce::ModifierKeys::currentModifiers.isShiftDown()))
+        const auto at = hotcues::cueTime(player.getPosition(), {grid.bpm, grid.firstBeat}, quantize.shotsOnBeat());
+        // SHIFT (the header's SHIFT key or the keyboard's Shift) and a pad deletes that cue: the DELETE key's job.
+        if (shiftKey.state().take(juce::ModifierKeys::currentModifiers.isShiftDown()))
             hotCues[(size_t)deck].setDeleteArmed(true);
         const auto press = hotCues[(size_t)deck].press(pad, at, player.getLength());
         if (press.action == HotCues::Action::jump)
@@ -574,11 +592,12 @@ public:
         // at the timer), as the track's events: none of the last track's shots fires on this one.
         publisher = publisherFor(session.transport().deck(), *document);
         rec = std::make_unique<SphereRec>(*document);
-        rec->setSnap(panel.snapDivision());
+        rec->setSnap(quantize.pathSnap());
         stemCount = track.stemCount();
         const auto& data = track.open.data;
         panel.setDocument(document.get(), beatToSeconds(data, 0.0).has_value());
         panel.setBeatsPerBar(data.analysis.grid ? data.analysis.grid->beatsPerBar : 4);
+        armRecForPage();
         strip.setEvents(document->events());
         refreshEditor();
     }
@@ -599,6 +618,181 @@ public:
         sphere.setSelectedStem(stem);
         strip.setSelectedStem(stem);
         sphere.setTrails(trailsOfSelection(stem));
+        showEditBars();
+    }
+
+    // ---- the EDIT page's bars (mockup tunes-edit-3d) ----------------------------------------------
+
+    // 3D is armed whenever the 3D editor is shown (no REC key): the sphere and the stems' W record.
+    void armRecForPage()
+    {
+        panel.setRecArmed(!dualPage() && !readOnly());
+    }
+
+    const a3t::Event* selectedEvent() const
+    {
+        if (document == nullptr || document->selected() < 0)
+            return nullptr;
+        return &document->events()[(size_t)document->selected()];
+    }
+
+    // The toolbar and the settings box from the document and its selection.
+    void showEditBars()
+    {
+        EditToolbar::Shown bar;
+        const auto* event = selectedEvent();
+        const auto writable = document != nullptr && !readOnly();
+        if (event != nullptr)
+        {
+            bar.title = panel.shownText(EventPanel::Field::header);
+            bar.stem = palette::stem(event->stem);
+        }
+        bar.canAdd = writable && panel.canAdd();
+        bar.canEdit = writable && panel.canEdit();
+        bar.canUndo = bar.canAdd && document->canUndo();
+        bar.canRedo = bar.canAdd && document->canRedo();
+        toolbar.show(bar);
+        shotSettings.show(settingsShown(bar.canEdit, bar.canAdd));
+    }
+
+    // The selected event when it is a shot: what the settings box edits; null: it edits the defaults.
+    const a3t::Event* selectedShot() const
+    {
+        const auto* event = selectedEvent();
+        return event != nullptr && event->type == a3t::EventType::shot ? event : nullptr;
+    }
+
+    // The settings box: the selected shot's values, else the defaults for the next new shot (NEW).
+    ShotSettings::Shown settingsShown(bool canEdit, bool canAdd) const
+    {
+        ShotSettings::Shown shown;
+        const auto* shot = selectedShot();
+        const auto values = shot != nullptr ? *shot : shotDefaults.appliedTo({});
+        shown.shape = values.shape;
+        shown.bars = values.bars;
+        shown.speed = values.speed;
+        shown.reversed = values.reversed;
+        if (shot != nullptr)
+            shown.seed = shot->seed;
+        shown.isNew = shot == nullptr;
+        shown.enabled = shot != nullptr ? canEdit : canAdd;
+        return shown;
+    }
+
+    // A settings key: the selected shot changes (one undo step), or the defaults do (no edit).
+    void settingsKey(stemevents::ShotKey key)
+    {
+        if (selectedShot() != nullptr)
+            return panel.pressShotKey(key);
+        shotDefaults.press(key);
+        showEditBars();
+    }
+
+    void settingsShape(a3t::Shape shape)
+    {
+        if (selectedShot() != nullptr)
+            return panel.chooseShape(shape);
+        shotDefaults.shape = shape;
+        showEditBars();
+    }
+
+    // A toolbar or settings press went through the panel: a refusal goes to the status line, else what it did.
+    void reportEdit(const juce::String& done)
+    {
+        if (panel.notice().isNotEmpty())
+            return showProblem(panel.notice());
+        showProblem({});
+        showStatus(done);
+    }
+
+    // ADD: an event of `type` on the editor's stem at the playhead (on the beat while QUANTIZE is on), at the
+    // pose the stem has there; a shot with the defaults. Selected, as the deck selects what it places.
+    void addEvent(a3t::EventType type)
+    {
+        if (readOnly())
+            return refuseReadOnly();
+        if (document == nullptr || !panel.canAdd())
+            return;
+        if (!playheadBeat)
+            return showProblem("No playhead beat to add at");
+        a3t::Event event;
+        event.type = type;
+        event.stem = panel.selectedStem();
+        event.beat = quantize.placeBeat(*playheadBeat);
+        event.origin = a3t::Origin::hand;
+        const auto pose = a3t::poseAt(document->events(), event.stem, event.beat, {});
+        event.azimuth = pose.azimuth;
+        event.elevation = pose.elevation;
+        event.width = pose.width;
+        event.seed = (std::uint64_t)juce::Random::getSystemRandom().nextInt64();
+        if (type == a3t::EventType::shot)
+            event = shotDefaults.appliedTo(event);
+        const auto result = document->insertEvent(event);
+        if (!result.ok())
+            return showProblem(juce::String(result.error));
+        document->select(result.index);
+        panel.refresh();
+        if (panel.onEdited)
+            panel.onEdited();
+        reportEdit(panel.shownText(EventPanel::Field::header) + " added");
+    }
+
+    void moveEvent(EditToolbar::Move move)
+    {
+        const auto perBar = (double)beatsPerBarShown();
+        const auto beats = move == EditToolbar::Move::barBack      ? -perBar
+                           : move == EditToolbar::Move::barForward ? perBar
+                           : move == EditToolbar::Move::beatBack   ? -1.0
+                                                                   : 1.0;
+        panel.nudge(beats);
+        reportEdit(selectedEvent() != nullptr ? "Moved to " + panel.shownText(EventPanel::Field::bar) : juce::String());
+    }
+
+    int beatsPerBarShown() const
+    {
+        const auto track = session.track();
+        if (track == nullptr || !track->open.data.analysis.grid)
+            return 4;
+        return track->open.data.analysis.grid->beatsPerBar;
+    }
+
+    void deleteSelectedEvent()
+    {
+        if (selectedEvent() == nullptr)
+            return;
+        const auto title = panel.shownText(EventPanel::Field::header);
+        panel.pressDeleteEvent();
+        reportEdit(title + " deleted");
+    }
+
+    void undoOrRedo(bool redo)
+    {
+        if (readOnly())
+            return refuseReadOnly();
+        if (rec != nullptr)
+            rec->release();
+        redo ? panel.pressRedo() : panel.pressUndo();
+        reportEdit(redo ? "Redone" : "Undone");
+    }
+
+    void wireEditBars()
+    {
+        toolbar.onAdd = [this](a3t::EventType type) { addEvent(type); };
+        toolbar.onMove = [this](EditToolbar::Move move) { moveEvent(move); };
+        toolbar.onDelete = [this] { deleteSelectedEvent(); };
+        toolbar.onUndo = [this] { undoOrRedo(false); };
+        toolbar.onRedo = [this] { undoOrRedo(true); };
+        shotSettings.shift = [this](bool keyboardShift) { return shiftKey.state().take(keyboardShift); };
+        shotSettings.onShape = [this](a3t::Shape shape) { settingsShape(shape); };
+        shotSettings.onSpeed = [this](bool slower) {
+            settingsKey(slower ? stemevents::ShotKey::slower : stemevents::ShotKey::faster);
+        };
+        shotSettings.onShorter = [this] { settingsKey(stemevents::ShotKey::shorter); };
+        shotSettings.onLonger = [this] { settingsKey(stemevents::ShotKey::longer); };
+        shotSettings.onDirection = [this](bool reversed) {
+            settingsKey(reversed ? stemevents::ShotKey::reverse : stemevents::ShotKey::forward);
+        };
+        shotSettings.onNewSeed = [this] { panel.pressNewSeed(); };
     }
 
     // One path per stem, the selected event's on the editor's stem.
@@ -822,7 +1016,7 @@ public:
     {
         g.fillAll(palette::background);
         if (!dualPage())
-            return;
+            return paintDeckBar(g);
         const auto border = (float)dualLayout.border;
         const auto corner = (float)dualLayout.gap;
         const auto frame = [&g, border, corner](juce::Rectangle<int> area, juce::Colour colour) {
@@ -835,6 +1029,22 @@ public:
         frame(dualLayout.deck[0].frame, palette::deckA);
         frame(dualLayout.deck[1].frame, palette::deckB);
         frame(dualLayout.library, palette::outline);
+    }
+
+    // EDIT's deck select bar: a box a deck, the selected one edged in its colour.
+    void paintDeckBar(juce::Graphics& g) const
+    {
+        const auto selected = session.transport().selected();
+        const auto border = std::max(1.0f, (float)editLayout.keys.gap * deckBarBorderOfGap);
+        for (int d = 0; d < DeckEngine::decks; ++d)
+        {
+            const auto box = editLayout.deckBar[d];
+            editpage::paintBox(g, box, editLayout.keys, palette::outline);
+            if (d != selected)
+                continue;
+            g.setColour(d == 0 ? palette::deckA : palette::deckB);
+            g.drawRoundedRectangle(box.toFloat().reduced(border * 0.5f), (float)editLayout.keys.gap, border * 2.0f);
+        }
     }
 
     // Over the children: the drop highlight covers the whole window, as the whole window takes it.
@@ -936,10 +1146,12 @@ public:
     {
         const auto dual = dualPage();
         const auto edit = !dual;
-        transport.setVisible(edit); // PLAY's keys are the decks' own (mockup play-mirrored)
-        mixer.setVisible(true);
-        for (auto* c : std::initializer_list<juce::Component*>{&strip, &panel, &sphere})
-            c->setVisible(edit); // the editor's sphere (tabs, REC) is EDIT's; PLAY has a sphere a deck
+        // LIVE's keys are the decks' own (mockup play-mirrored); EDIT has no transport, LISTEN or mixer
+        // (mockup tunes-edit-3d): the decks' PLAY and CUE are in its deck select bar.
+        transport.setVisible(false);
+        mixer.setVisible(dual);
+        for (auto* c : std::initializer_list<juce::Component*>{&strip, &sphere, &toolbar, &shotSettings, &viewKeys})
+            c->setVisible(edit); // the editor's sphere is EDIT's; LIVE has a sphere a deck
         for (int d = 0; d < DeckEngine::decks; ++d)
         {
             deckSpheres[(size_t)d]->setVisible(dual);
@@ -951,13 +1163,14 @@ public:
             dualStrips[(size_t)d].setVisible(dual);
             overviews[(size_t)d].setVisible(dual);
             headers[(size_t)d]->setVisible(true);
-            padRows[(size_t)d]->setVisible(true);
+            headers[(size_t)d]->setMirrored(dual && d == 1); // EDIT's deck bar: the letter at the left in both
         }
         library.setVisible(dual);
         divider.setVisible(dual);
         library.setPlayBrowser(dual);
         for (auto* header : headers)
             header->setTitleBar(dual);
+        armRecForPage();
         resized();
         repaint();
         refreshEditor();
@@ -967,7 +1180,7 @@ public:
     {
         auto area = getLocalBounds();
         const auto line = lineHeight();
-        auto statusArea = area.removeFromBottom(line);
+        auto statusArea = area.removeFromBottom(juce::roundToInt((float)line * statusLines));
         problem.setBounds(statusArea.removeFromRight(problem.getText().isEmpty() ? 0 : statusArea.getWidth() / 2));
         status.setBounds(statusArea);
         if (originalOnly.isVisible())
@@ -981,52 +1194,50 @@ public:
         gear.setBounds(layout.gear);
         keyRow.removeFromRight(layout.gear.getWidth() + layout.gap);
         outputLevels.setBounds(keyRow.removeFromRight(OutputLevels::widthFor(keyRow.getHeight())));
-        tabBar.setBounds(keyRow);
+        tabBar.setBounds(keyRow.removeFromLeft(std::min(keyRow.getWidth(), TabBar::widthFor(keyRow.getHeight()))));
+        keyRow.removeFromLeft(layout.gap);
+        shiftKey.setBounds(keyRow.removeFromLeft(std::min(keyRow.getWidth(), shiftKeyWidthFor(keyRow.getHeight()))));
+        keyRow.removeFromLeft(layout.gap);
+        quantizeKeys.setBounds(keyRow.removeFromLeft(std::min(keyRow.getWidth(), QuantizeKeys::widthFor(keyRow.getHeight()))));
         const auto page = area.withTrimmedTop(layout.header.getBottom() - area.getY() + layout.gap);
         library.setBounds(dualPage() ? layout.library : page);
 
         layoutEditPage(page, line);
         if (dualPage())
             layoutDualPage(layout);
-        else
-            mixer.clearTiles();
-        placeListenKeys();
         refreshStemLanes();
     }
 
-    // The EDIT tab's page: headers and pads across the top, the transport and the shot keys, the sphere
-    // left of the strip with the panel under both and the desk at the right. Also done for the PLAY tab
-    // (it sets the bounds the strip and the panel keep while hidden); layoutDualPage then moves the
-    // shared parts.
+    // The EDIT page (editpage::layoutFor, mockup tunes-edit-3d): the polar view over its view bar left of the
+    // selected deck's lanes, the toolbar, the settings box and the HOTCUE tile, the deck select bar last. Also
+    // done for LIVE (it sets the bounds the editor's parts keep while hidden); layoutDualPage then moves the
+    // shared ones.
     void layoutEditPage(juce::Rectangle<int> area, int line)
     {
-        auto heads = area.removeFromTop(juce::roundToInt((float)line * deckHeaderLines));
-        const auto headWidth = heads.getWidth() / DeckEngine::decks;
-        for (auto* header : headers)
-            header->setBounds(heads.removeFromLeft(headWidth).reduced(juce::roundToInt((float)line * pageGapLines) / 2));
-        auto padArea = area.removeFromTop(juce::roundToInt((float)line * hotCuePadLines));
-        for (auto* row : padRows)
-            row->setTileGrid(0, 0, 0); // EDIT keeps the row, DELETE included
-        for (auto* row : padRows)
-            row->setBounds(padArea.removeFromLeft(headWidth).reduced(juce::roundToInt((float)line * pageGapLines) / 2));
-        transport.setBounds(area.removeFromTop(juce::roundToInt((float)line * transportLines)));
-        const auto shotRow = area.removeFromTop(juce::roundToInt((float)line * shotKeyLines));
-        for (auto* row : deckShots)
-        {
-            row->setTileGrid(0, 0, 0); // PLAY's tile is a tile there only
-            row->setBounds(shotRow);   // the selected deck's is shown
-        }
-        const auto gap = juce::roundToInt((float)line * pageGapLines);
-        mixer.setBounds(area.removeFromRight(juce::roundToInt((float)area.getWidth() * mixerWidthShare)).withTrimmedLeft(gap));
-        auto lanes = area.removeFromTop(juce::roundToInt((float)area.getHeight() * laneHeightShare));
-        sphere.setBounds(lanes.removeFromLeft(
-            std::min(lanes.getHeight(), juce::roundToInt((float)lanes.getWidth() * sphereWidthShare))));
-        auto stripArea = lanes.withTrimmedLeft(gap);
-        const auto controls = stripArea.removeFromLeft(juce::roundToInt((float)stripArea.getWidth() * editLaneControlsShare));
+        editLayout = editpage::layoutFor(area, line);
+        const auto& l = editLayout;
+        sphere.setBounds(l.sphere);
+        viewKeys.setBounds(l.viewBar);
+        viewKeys.setKeys(l.keys);
         for (auto* stemControls : stemLanes)
-            stemControls->setBounds(controls);
-        strip.setBounds(stripArea);
-        panel.setBounds(area.withTrimmedTop(gap));
+            stemControls->setBounds(l.laneControls);
+        strip.setBounds(l.strip);
+        toolbar.setBounds(l.toolbar);
+        toolbar.setKeys(l.keys);
+        shotSettings.setBounds(l.settings);
+        shotSettings.setKeys(l.keys);
+        panel.setBounds(l.settings); // hidden: the editor's logic, its controls are the bars
+        const auto border = std::max(1, juce::roundToInt((float)l.keys.gap * deckBarBorderOfGap));
+        for (int d = 0; d < DeckEngine::decks; ++d)
+        {
+            headers[(size_t)d]->setBounds(l.deckBar[d].reduced(border * 2));
+            padRows[(size_t)d]->setBounds(l.hotcue);
+            padRows[(size_t)d]->setEditTile(l.keys);
+            deckShots[(size_t)d]->setTileGrid(0, 0, 0);
+            deckShots[(size_t)d]->setBounds({});
+        }
+        transport.setBounds({});
+        mixer.clearTiles();
     }
 
     // The PLAY tab's page (dualview::layoutFor): each deck's parts in its frame, the library under them.
@@ -1039,8 +1250,6 @@ public:
             headers[(size_t)d]->setBounds(deck.title);
             padRows[(size_t)d]->setBounds(deck.hotTile);
             padRows[(size_t)d]->setTileGrid(layout.keyWidth, layout.keyHeight, layout.gap);
-            shiftTiles[(size_t)d]->setBounds(deck.shift);
-            shiftTiles[(size_t)d]->setKeySize(layout.keyWidth, layout.keyHeight);
             dualStrips[(size_t)d].setBounds(deck.strip);
             stemLanes[(size_t)d]->setBounds(deck.laneControls);
             overviews[(size_t)d].setBounds(deck.overview);
@@ -1076,9 +1285,9 @@ public:
             auto& row = *deckShots[(size_t)d];
             row.setDeckRow(dual);
             row.setActive(deckRows && d == selected);
-            row.setVisible(deckRows || (!dual && d == selected));
+            row.setVisible(deckRows); // EDIT: no row of 3D keys (the keyboard's keys still work)
             tempoRows[(size_t)d]->setVisible(deckRows); // EDIT: none (the editor)
-            shiftTiles[(size_t)d]->setVisible(dual);
+            padRows[(size_t)d]->setVisible(dual || d == selected); // EDIT: the selected deck's HOTCUE tile
         }
     }
 
@@ -1170,20 +1379,6 @@ public:
             lanes.setEnabled(track != nullptr && track->hasStems());
             lanes.refresh();
             placeLaneRows(lanes, dualPage() || d != selected ? dualStrips[(size_t)d] : strip);
-        }
-    }
-
-    // LISTEN: in the editor's tile when it lays out in tiles (the mockup), else in the transport.
-    void placeListenKeys()
-    {
-        auto& keys = transport.listenKeys();
-        const auto inPanel = !dualPage() && panel.tiled(); // the panel is the EDIT tab's: hidden on PLAY
-        if (inPanel && keys.getParentComponent() != &panel)
-            panel.setHostTile("LISTEN", &keys);
-        else if (!inPanel && keys.getParentComponent() != &transport)
-        {
-            panel.setHostTile({}, nullptr);
-            transport.keepListenKeys();
         }
     }
 
@@ -1437,13 +1632,19 @@ public:
     std::array<DeckHeader*, DeckEngine::decks> headers{&deckA, &deckB};
     HotCuePads padsA{"A"}, padsB{"B"};
     std::array<HotCuePads*, DeckEngine::decks> padRows{&padsA, &padsB};
-    ShiftTile shiftTileA, shiftTileB; // PLAY: each deck's SHIFT under its filter
-    std::array<ShiftTile*, DeckEngine::decks> shiftTiles{&shiftTileA, &shiftTileB};
+    ShiftKey shiftKey; // the header's one SHIFT, for both decks and both pages
+    Quantize quantize; // the header's one QUANTIZE and its step, for the shot keys, the hot cues and REC
+    QuantizeKeys quantizeKeys{quantize};
     std::array<HotCues, DeckEngine::decks> hotCues; // each deck's pads, whether its deck is shown or not
     std::optional<double> playheadBeat;
     const EditorStyle editorStyle = editorStyleFromPalette(); // before the widgets that read it
     EventPanel panel{editorStyle};
     SphereView sphere{editorStyle}; // the editor's (EDIT)
+    ViewKeys viewKeys{sphere};      // its Top | Side | 3D tilt bar under it
+    EditToolbar toolbar;            // EDIT: title, ADD, MOVE, DELETE UNDO REDO
+    ShotSettings shotSettings;      // EDIT: SHAPE | LENGTH / SPEED | DIRECTION
+    ShotDefaults shotDefaults;      // what the next new shot gets, while no shot is selected
+    editpage::Layout editLayout;    // EDIT's rects as last laid out
     SphereView sphereA{editorStyle}, sphereB{editorStyle};
     std::array<SphereView*, DeckEngine::decks> deckSpheres{&sphereA, &sphereB};
     SphereBlobs blobsA{sphereA, 0}, blobsB{sphereB, 1};
@@ -1505,7 +1706,8 @@ private:
             return isSelected() ? document.get() : parked[(size_t)deck].document.get();
         };
         host.stem = [this, deck] { return stemOf(deck); };
-        host.shift = [this, deck](bool keyboardShift) { return shiftTiles[(size_t)deck]->state().take(keyboardShift); };
+        host.shift = [this](bool keyboardShift) { return shiftKey.state().take(keyboardShift); };
+        host.quantize = [this] { return quantize.shotsOnBeat(); };
         host.playing = [this, deck] { return session.decks().deck(deck).player().isPlaying(); };
         host.beatNow = [this, deck] {
             const auto track = session.trackOf(deck);
@@ -1606,18 +1808,22 @@ private:
             refreshTransport();
         };
         wireDualView();
+        wireEditBars();
         session.onProgress = [this](const juce::String& text) { showStatus(text); };
         // A mode switch reloads the deck, which takes its own events with the set: the edited ones go again.
         session.onDeckReloaded = [this](int deck) {
             if (publisher != nullptr && deck == session.transport().selected())
                 republishInto(session.decks().deck(deck), *publisher);
         };
+        // A tap selects the event; SHIFT and a tap deletes it (one undo step).
         strip.onSelectEvent = [this](int index) {
             if (document == nullptr)
                 return;
             document->select(index);
             panel.refresh();
             refreshEditor();
+            if (shiftKey.state().take(juce::ModifierKeys::currentModifiers.isShiftDown()))
+                deleteSelectedEvent();
         };
         panel.onStemSelected = [this](int) {
             if (document == nullptr)
@@ -1635,9 +1841,11 @@ private:
                 rec->release();
             sphere.setRecArmed(armed);
         };
+        // The panel's SNAP is QUANTIZE too: one switch, one step.
         panel.onSnapChanged = [this](std::optional<double> division) {
-            if (rec != nullptr)
-                rec->setSnap(division);
+            quantize.setOn(division.has_value());
+            if (division)
+                quantize.setStep(*division);
         };
         sphere.onBlob = [this](SphereView::Blob phase, SphereView::Direction direction) {
             SphereRec::Value value;
@@ -1677,8 +1885,17 @@ private:
 
     void timerCallback() override { refreshTransport(); }
 
-    // Ctrl+S, Ctrl+Z, Ctrl+Shift+Z (and Ctrl+Y, as many editors take it), Ctrl+R: 3D REC (R alone is
-    // the shot keys' RISE).
+    // QUANTIZE or its step changed: REC records paths on the new step, the panel's SNAP shows it.
+    void quantizeChanged() override
+    {
+        if (rec != nullptr)
+            rec->setSnap(quantize.pathSnap());
+        if (panel.snapDivision() != quantize.pathSnap())
+            panel.chooseSnap(quantize.pathSnap());
+    }
+
+    // Ctrl+S, Ctrl+Z, Ctrl+Shift+Z (and Ctrl+Y, as many editors take it). No Ctrl+R: 3D is armed whenever
+    // the 3D editor is shown.
     bool commandKey(const juce::KeyPress& key)
     {
         const auto code = juce::CharacterFunctions::toLowerCase((juce::juce_wchar)key.getKeyCode());
@@ -1692,14 +1909,9 @@ private:
             saveEdits();
             return true;
         }
-        if (readOnly() && (code == 'r' || code == 'z' || code == 'y'))
+        if (readOnly() && (code == 'z' || code == 'y'))
         {
             refuseReadOnly();
-            return true;
-        }
-        if (code == 'r')
-        {
-            panel.pressRec();
             return true;
         }
         const auto redo = code == 'y' || (code == 'z' && key.getModifiers().isShiftDown());
@@ -2044,6 +2256,21 @@ WaveformStrip& MainWindow::strip()
     return content->strip;
 }
 
+EditToolbar& MainWindow::editToolbar()
+{
+    return content->toolbar;
+}
+
+ShotSettings& MainWindow::shotSettings()
+{
+    return content->shotSettings;
+}
+
+ViewKeys& MainWindow::viewKeys()
+{
+    return content->viewKeys;
+}
+
 EventPanel& MainWindow::eventPanel()
 {
     return content->panel;
@@ -2109,9 +2336,19 @@ EditorSession& MainWindow::session()
     return content->session;
 }
 
-ShiftTile& MainWindow::shiftTile(int deck)
+Quantize& MainWindow::quantize()
 {
-    return *content->shiftTiles[(size_t)deck];
+    return content->quantize;
+}
+
+QuantizeKeys& MainWindow::quantizeKeys()
+{
+    return content->quantizeKeys;
+}
+
+ShiftKey& MainWindow::shiftKey()
+{
+    return content->shiftKey;
 }
 
 HotCuePads& MainWindow::hotCuePads(int deck)

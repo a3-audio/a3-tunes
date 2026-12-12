@@ -9,15 +9,18 @@
 #include <array>
 #include <functional>
 
-// The page keys at the left of the window's key row (TabModel): PLAY · EDIT and, on the EDIT page, its
-// STEM · 3D · GRID after a "›". Drawn in the palette as the mockup play-mirrored draws them: the lit key
-// raised, a sub-tab without a page dimmed and inert, never hidden while EDIT shows. A key asks the model;
+// The page keys at the left of the window's key row (TabModel): LIVE, then the editor's
+// STEM · 3D · GRID · CUE (no EDIT key). Drawn in the palette as the mockup draws them: the lit key
+// raised, a sub-tab without a page dimmed and inert, always shown. A key asks the model;
 // the window hears what to do (onEffect) and shows the page. The pots and the gear key beside it are the
 // window's.
 class TabBar : public juce::Component
 {
 public:
     TabBar();
+
+    // The width the keys want in a bar of this height (the bar fits them in less).
+    static int widthFor(int barHeight);
 
     // What a press does, callable from the window and a test: the model's answer goes to onEffect,
     // unless it is nothing.

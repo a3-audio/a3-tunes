@@ -35,22 +35,29 @@ int distance(juce::Colour a, juce::Colour b)
 }
 } // namespace
 
-TEST(TabBar, ShowsPlayAndEditOnly)
+TEST(TabBar, ShowsLiveThenTheEditorsSubKeysAndNoEditKey)
 {
     TabBar bar;
     paint(bar);
-    EXPECT_EQ(bar.key(Tab::play).getButtonText(), "PLAY");
-    EXPECT_EQ(bar.key(Tab::edit).getButtonText(), "EDIT");
-    for (const auto tab : {Tab::play, Tab::edit})
+    const auto& live = bar.key(Tab::play);
+    EXPECT_EQ(live.getButtonText(), "LIVE");
+    EXPECT_TRUE(live.isVisible());
+    EXPECT_TRUE(live.isEnabled());
+    EXPECT_EQ(live.getHeight(), barHeight) << "the key row's height";
+    EXPECT_TRUE(const_cast<juce::TextButton&>(live).getTooltip().isNotEmpty());
+    EXPECT_FALSE(bar.key(Tab::edit).isVisible()) << "no EDIT key: its sub-keys are the way in";
+    int x = live.getRight();
+    for (const auto sub : {Sub::stem, Sub::threeD, Sub::grid, Sub::cue})
     {
-        const auto& key = bar.key(tab);
-        EXPECT_TRUE(key.isVisible());
-        EXPECT_TRUE(key.isEnabled());
-        EXPECT_FALSE(key.getBounds().isEmpty());
-        EXPECT_EQ(key.getHeight(), barHeight) << "the key row's height";
-        EXPECT_TRUE(const_cast<juce::TextButton&>(key).getTooltip().isNotEmpty());
+        const auto& key = bar.key(sub);
+        EXPECT_TRUE(key.isVisible()) << tabs::TabModel::name(sub) << " on every page";
+        EXPECT_GT(key.getX(), x) << "left to right";
+        EXPECT_EQ(key.getHeight(), barHeight);
+        EXPECT_EQ(key.isEnabled(), tabs::TabModel::enabled(sub));
+        x = key.getRight();
     }
-    EXPECT_GT(bar.key(Tab::edit).getX(), bar.key(Tab::play).getRight());
+    EXPECT_FALSE(bar.key(Sub::threeD).getToggleState()) << "nothing lit on the LIVE page but LIVE";
+    EXPECT_TRUE(live.getToggleState());
     EXPECT_EQ(bar.getNumChildComponents(), tabs::tabCount + tabs::subCount) << "no hint line, no other keys";
 }
 
@@ -75,28 +82,10 @@ TEST(TabBar, AClickOnAKeySelectsIt)
     paint(bar);
     std::vector<Effect> heard;
     bar.onEffect = [&heard](Effect effect) { heard.push_back(effect); };
-    const_cast<juce::TextButton&>(bar.key(Tab::edit)).triggerClick();
+    const_cast<juce::TextButton&>(bar.key(Sub::threeD)).triggerClick();
     juce::MessageManager::getInstance()->runDispatchLoopUntil(50);
     EXPECT_EQ(bar.model().active(), Tab::edit);
     EXPECT_EQ(heard, std::vector<Effect>{Effect::showPage});
-}
-
-// EDIT's sub-tabs moved onto the EDIT page: hidden on PLAY.
-TEST(TabBar, TheSubKeysShowOnTheEditPageOnly)
-{
-    TabBar bar;
-    paint(bar);
-    for (auto sub : {Sub::stem, Sub::threeD, Sub::grid})
-        EXPECT_FALSE(bar.key(sub).isVisible()) << "PLAY has no sub-tabs";
-    bar.select(Tab::edit);
-    paint(bar);
-    for (auto sub : {Sub::stem, Sub::threeD, Sub::grid})
-    {
-        EXPECT_TRUE(bar.key(sub).isVisible()) << tabs::TabModel::name(sub);
-        EXPECT_FALSE(bar.key(sub).getBounds().isEmpty());
-        EXPECT_EQ(bar.key(sub).isEnabled(), tabs::TabModel::enabled(sub));
-        EXPECT_GT(bar.key(sub).getX(), bar.key(Tab::edit).getRight()) << "right of EDIT";
-    }
 }
 
 TEST(TabBar, PaintsTheLitKeyApartFromTheOther)
@@ -104,7 +93,7 @@ TEST(TabBar, PaintsTheLitKeyApartFromTheOther)
     TabBar bar;
     bar.select(Tab::edit);
     const auto image = paint(bar);
-    const auto lit = faceOf(image, bar.key(Tab::edit).getBounds());
+    const auto lit = faceOf(image, bar.key(Sub::threeD).getBounds());
     const auto other = faceOf(image, bar.key(Tab::play).getBounds());
     EXPECT_LT(distance(lit, palette::outline), 20) << lit.toDisplayString(false);
     EXPECT_LT(distance(other, palette::panel), 20) << other.toDisplayString(false);
@@ -115,9 +104,8 @@ TEST(TabBar, FitsTheSmallestWindow)
     TabBar bar;
     bar.select(Tab::edit);
     bar.setBounds(0, 0, 300, 40);
-    for (int i = 0; i < tabs::tabCount; ++i)
-        EXPECT_TRUE(bar.getLocalBounds().contains(bar.key(tabs::tabAt(i)).getBounds())) << i;
-    EXPECT_TRUE(bar.getLocalBounds().contains(bar.key(Sub::grid).getBounds()));
+    EXPECT_TRUE(bar.getLocalBounds().contains(bar.key(Tab::play).getBounds()));
+    EXPECT_TRUE(bar.getLocalBounds().contains(bar.key(Sub::cue).getBounds()));
 }
 
 // The gear key (MENU's successor): square, a drawn gear (no font glyph), a press tells the window.
