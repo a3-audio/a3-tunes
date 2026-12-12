@@ -158,7 +158,7 @@ if(A3TUNES_GUI)
         src/ui/OriginalOnlyBar.cpp src/ui/LibraryPlacement.cpp src/ui/SeparationQueue.cpp
         src/ui/SpeakerLayouts.cpp src/ui/SpeakerDecoder.cpp src/ui/ZoneOutputs.cpp src/ui/ZoneClients.cpp src/ui/ZoneRender.cpp
         src/ui/ZoneChapter.cpp src/ui/PhonesEq.cpp
-        src/ui/LayoutEditor.cpp src/ui/TabBar.cpp src/ui/TrackPageBar.cpp src/ui/StemPage.cpp src/ui/GridView.cpp src/ui/GridPage.cpp src/ui/GearKey.cpp src/ui/LibraryDivider.cpp src/ui/DeckSets.cpp src/ui/DeckEngine.cpp src/ui/DeckTransport.cpp src/ui/DeckHeader.cpp
+        src/ui/LayoutEditor.cpp src/ui/TabBar.cpp src/ui/TrackPageBar.cpp src/ui/StemPage.cpp src/ui/GridView.cpp src/ui/GridPage.cpp src/ui/TrackPages.cpp src/ui/GearKey.cpp src/ui/LibraryDivider.cpp src/ui/DeckSets.cpp src/ui/DeckEngine.cpp src/ui/DeckTransport.cpp src/ui/DeckHeader.cpp
         src/ui/HotCues.cpp src/ui/HotCuePads.cpp src/ui/Mixer.cpp src/ui/MixerPanel.cpp src/ui/DeskMeter.cpp src/ui/ModeSwitch.cpp src/ui/DeskLook.cpp src/ui/OutputLevels.cpp src/ui/AudioBlock.cpp src/ui/DualView.cpp src/ui/SphereBlobs.cpp src/ui/DeckOverview.cpp
         src/ui/DeckLoads.cpp src/ui/PlayLayoutSwitch.cpp src/ui/StemLanes.cpp src/ui/ShiftKey.cpp src/ui/TempoModel.cpp src/ui/DeckTempoRow.cpp src/ui/SyncFollower.cpp src/ui/DeckSync.cpp src/ui/MasterState.cpp)
     target_include_directories(a3tunes-ui PUBLIC src)
@@ -189,7 +189,7 @@ if(A3TUNES_GUI)
         tests/ui/LibraryIndexTest.cpp tests/ui/LibraryListTest.cpp
         tests/ui/EditorSessionTest.cpp tests/ui/TransportBarTest.cpp tests/ui/MainWindowFlowTest.cpp
         tests/ui/EditorStyleFromPaletteTest.cpp
-        tests/ui/SphereRecTest.cpp tests/ui/SaveEventsTest.cpp tests/ui/SaveTrackEditTest.cpp tests/ui/StemPageTest.cpp tests/ui/GridPageTest.cpp tests/ui/SidecarFoldTest.cpp
+        tests/ui/SphereRecTest.cpp tests/ui/SaveEventsTest.cpp tests/ui/SaveTrackEditTest.cpp tests/ui/StemPageTest.cpp tests/ui/GridPageTest.cpp tests/ui/TrackPagesTest.cpp tests/ui/SidecarFoldTest.cpp
         tests/ui/AllocationCounter.cpp tests/ui/SpatialPreviewTest.cpp tests/ui/ShotKeysTest.cpp
         tests/ui/DroppedFileTest.cpp tests/ui/SettingsTest.cpp tests/ui/HeadphoneEqTest.cpp tests/ui/SettingsWindowTest.cpp
         tests/ui/DropDecisionTest.cpp tests/ui/DropTest.cpp tests/ui/SeparationSettingsTest.cpp

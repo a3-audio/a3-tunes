@@ -319,3 +319,28 @@ TEST(EditorSession, TheEndStopsTheDeck)
     EXPECT_FALSE(session.transport().playing()) << "it stops by itself";
     EXPECT_EQ(session.transport().positionFrames(), 2 * 44100);
 }
+
+// After a save of the track's fields or grid the deck takes the file's new data without loading the audio again.
+TEST(EditorSession, UpdateTrackTakesTheSameFileOnly)
+{
+    tiny::TempDir temp;
+    const auto file = tiny::write(temp.dir, "update");
+    const auto other = tiny::write(temp.dir, "other");
+    EditorSession session;
+    Outcome outcome;
+    session.open(file, recordInto(outcome));
+    ASSERT_TRUE(uitest::pumpUntil([&] { return outcome.done; }));
+    const auto generation = session.decks().deck(0).loadGeneration();
+
+    auto updated = std::make_shared<LoadedTrack>(*session.track());
+    updated->open.data.track.title = "Saved";
+    EXPECT_TRUE(session.updateTrack(0, updated));
+    EXPECT_EQ(session.track()->open.data.track.title, "Saved");
+    EXPECT_EQ(session.decks().deck(0).loadGeneration(), generation) << "nothing loaded again";
+
+    auto stranger = std::make_shared<LoadedTrack>(*session.track());
+    stranger->file = other;
+    EXPECT_FALSE(session.updateTrack(0, stranger));
+    EXPECT_FALSE(session.updateTrack(1, updated)) << "deck B holds nothing";
+    EXPECT_EQ(session.track()->file, file);
+}

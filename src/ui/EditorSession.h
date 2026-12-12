@@ -50,6 +50,9 @@ public:
     // The selected deck's track, or a deck's.
     std::shared_ptr<const LoadedTrack> track() const { return trackOf(transport().selected()); }
     std::shared_ptr<const LoadedTrack> trackOf(int deck) const { return slots[(size_t)deck].track; }
+    // The deck's track as its file now holds it (after a save of its fields or grid): taken only for the file the
+    // deck holds; the deck plays on, nothing is loaded again.
+    bool updateTrack(int deck, std::shared_ptr<const LoadedTrack>);
 
     // What the worker is doing, for the status line.
     std::function<void(const juce::String&)> onProgress;

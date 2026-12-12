@@ -10,7 +10,7 @@ namespace
 {
 // Shares of the bar's height (the mockup play-mirrored: a 46 unit row of keys about 1.6 of it wide).
 constexpr float keyWidthShare = 1.6f;  // a page key
-constexpr float subWidthShare = 1.3f;  // a sub-tab key
+constexpr float subWidthShare = 1.5f;  // a sub-tab key (STEM fits)
 constexpr float dividerShare = 0.3f;   // the room between LIVE and the editor's keys
 constexpr float gapShare = 0.17f;      // between the keys
 
@@ -19,9 +19,9 @@ const char* const tabTips[tabs::tabCount] = {
     "The editor (its keys are STEM, 3D, GRID and CUE)",
 };
 const char* const subTips[tabs::subCount] = {
-    "Not built yet: the file's stems and their metadata",
+    "The file's stems, its track fields and the original's tags",
     "The 3D event editor",
-    "Not built yet: the beat grid editor",
+    "The beat grid editor",
     "Not built yet: the cue editor",
 };
 

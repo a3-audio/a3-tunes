@@ -1,0 +1,139 @@
+// SPDX-FileCopyrightText: 2026 Raphael Eismann
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The editor's STEM and GRID pages in the window: the keys show them, they paint, SAVE writes through the window.
+#include "TrackPagesFixture.h"
+#include "MessagePump.h"
+#include "ui/DeckHeader.h"
+#include "ui/EditorSession.h"
+#include "ui/MixerPanel.h"
+#include "ui/WaveformStrip.h"
+#include "ui/MainWindow.h"
+#include "ui/Palette.h"
+#include "ui/TabBar.h"
+#include "ui/TrackPages.h"
+
+#include <gtest/gtest.h>
+
+using namespace pagetest;
+using trackedit::Field;
+
+// ---- in the window ------------------------------------------------------------------------------------------
+
+namespace
+{
+struct WindowFixture
+{
+    Track t;
+    std::unique_ptr<MainWindow> window;
+
+    WindowFixture()
+    {
+        window = std::make_unique<MainWindow>(juce::File(), t.temp.dir.getChildFile("state/library.json"));
+        window->setSize(width, 1080);
+        window->askAboutUnsaved = [](std::function<void(MainWindow::UnsavedChoice)> reply) {
+            reply(MainWindow::UnsavedChoice::discard);
+        };
+    }
+
+    bool open()
+    {
+        window->openFile(t.file);
+        return uitest::pumpUntil([&] {
+            return window->session().track() != nullptr && window->session().track()->file == t.file
+                   && !window->session().loading();
+        });
+    }
+
+    juce::Image snapshot()
+    {
+        auto* content = window->getContentComponent();
+        return content->createComponentSnapshot(content->getLocalBounds());
+    }
+};
+} // namespace
+
+TEST(TrackPages, TheStemKeyShowsTheStemPageAndItPaints)
+{
+    WindowFixture w;
+    ASSERT_TRUE(w.open());
+    w.window->tabBar().select(tabs::Sub::stem);
+    auto& pages = w.window->trackPages();
+    EXPECT_TRUE(pages.isVisible());
+    EXPECT_EQ(pages.page(), TrackPages::Page::stem);
+    EXPECT_FALSE(w.window->strip().isVisible()) << "the 3D page's parts are gone";
+    EXPECT_FALSE(w.window->mixerPanel().isVisible());
+    EXPECT_TRUE(w.window->deckHeader(0).isVisible()) << "the decks' headers stay for choosing the deck";
+    EXPECT_TRUE(w.window->status().contains("a3-stem-separator, model set space4")) << w.window->status();
+    const auto image = w.snapshot();
+    const auto area = pages.getBounds();
+    EXPECT_GT(uitest::distinctColours(image, area), 10);
+    EXPECT_GT(pixelsLike(image, area, palette::stem(0)), 100) << "the first stem's waveform in its colour";
+
+    w.window->tabBar().select(tabs::Sub::threeD);
+    EXPECT_FALSE(pages.isVisible());
+    EXPECT_TRUE(w.window->strip().isVisible());
+}
+
+TEST(TrackPages, TheGridKeyShowsTheGridPageAndItPaints)
+{
+    WindowFixture w;
+    ASSERT_TRUE(w.open());
+    w.window->tabBar().select(tabs::Sub::grid);
+    auto& pages = w.window->trackPages();
+    ASSERT_TRUE(pages.isVisible());
+    EXPECT_EQ(pages.page(), TrackPages::Page::grid);
+    const auto image = w.snapshot();
+    const auto view = pages.gridPage().view().getBounds() + pages.getPosition();
+    EXPECT_GT(uitest::pixelsUnlike(image, view, palette::background), 100);
+}
+
+TEST(TrackPages, SaveWritesTheFieldsAndTheGridAndTheDeckFollows)
+{
+    WindowFixture w;
+    ASSERT_TRUE(w.open());
+    w.window->tabBar().select(tabs::Sub::stem);
+    auto& pages = w.window->trackPages();
+    pages.stemPage().typeInto(Field::genre, "Techno");
+    EXPECT_TRUE(w.window->hasUnsavedEdits());
+
+    w.window->tabBar().select(tabs::Sub::grid);
+    pages.gridPage().press(GridPage::Action::beatLater);
+    const auto grid = w.window->session().decks().deck(0).player().getBeatGrid();
+    EXPECT_NEAR(grid.firstBeat, 1.0, 1e-9) << "the deck plays to the edited grid at once";
+
+    const auto ctrl = juce::ModifierKeys::commandModifier;
+    EXPECT_TRUE(w.window->keyPressedInContent(juce::KeyPress('z', ctrl, 0))) << "Ctrl+Z undoes the grid edit here";
+    EXPECT_NEAR(pages.edit()->grid().grid()->firstBeat, 0.5, 1e-9);
+    EXPECT_TRUE(w.window->keyPressedInContent(juce::KeyPress('z', ctrl | juce::ModifierKeys::shiftModifier, 0)));
+    EXPECT_NEAR(pages.edit()->grid().grid()->firstBeat, 1.0, 1e-9);
+
+    pages.gridPage().press(GridPage::Action::save);
+    EXPECT_FALSE(w.window->hasUnsavedEdits()) << w.window->status();
+    const auto saved = a3t::openTrack(w.t.file).data;
+    EXPECT_EQ(saved.track.genre, "Techno");
+    ASSERT_TRUE(saved.analysis.grid.has_value());
+    EXPECT_NEAR(saved.analysis.grid->firstBeat, 1.0, 1e-9);
+    EXPECT_TRUE(saved.analysis.grid->corrected);
+    EXPECT_EQ(saved.track.tags.size(), 3u);
+    EXPECT_EQ(w.window->session().track()->open.data.track.genre, "Techno") << "the deck's track is the file's now";
+    EXPECT_TRUE(w.window->status().contains("Saved")) << w.window->status();
+
+    // A second save after another edit uses the new stamp.
+    pages.gridPage().press(GridPage::Action::msLater);
+    EXPECT_TRUE(w.window->saveEdits()) << w.window->status();
+    EXPECT_NEAR(a3t::openTrack(w.t.file).data.analysis.grid->firstBeat, 1.01, 1e-9);
+}
+
+TEST(TrackPages, RevertGoesBackToTheFile)
+{
+    WindowFixture w;
+    ASSERT_TRUE(w.open());
+    w.window->tabBar().select(tabs::Sub::grid);
+    auto& pages = w.window->trackPages();
+    pages.gridPage().press(GridPage::Action::beatLater);
+    pages.gridPage().press(GridPage::Action::revert);
+    EXPECT_FALSE(w.window->hasUnsavedEdits());
+    EXPECT_NEAR(w.window->session().decks().deck(0).player().getBeatGrid().firstBeat, 0.5, 1e-9)
+        << "the deck's grid goes back too";
+}
+

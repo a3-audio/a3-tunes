@@ -33,6 +33,7 @@
 #include "GearKey.h"
 #include "LibraryDivider.h"
 #include "TabBar.h"
+#include "TrackPages.h"
 #include "TransportBar.h"
 #include "WaveformStrip.h"
 #include "DeckOverview.h"
@@ -218,7 +219,8 @@ public:
     bool hasUnsavedEdits() const { return liveUnsaved() || parkedUnsaved() >= 0; }
     bool liveUnsaved() const
     {
-        return (document != nullptr && document->dirty()) || hotCues[(size_t)session.transport().selected()].dirty();
+        return (document != nullptr && document->dirty()) || hotCues[(size_t)session.transport().selected()].dirty()
+               || trackPages.dirty(session.transport().selected());
     }
     // A deck not shown whose edits are not saved; -1: none.
     int parkedUnsaved() const
@@ -226,7 +228,8 @@ public:
         for (int deck = 0; deck < DeckEngine::decks; ++deck)
         {
             const auto& doc = parked[(size_t)deck].document;
-            if (deck != session.transport().selected() && ((doc != nullptr && doc->dirty()) || hotCues[(size_t)deck].dirty()))
+            if (deck != session.transport().selected()
+                && ((doc != nullptr && doc->dirty()) || hotCues[(size_t)deck].dirty() || trackPages.dirty(deck)))
                 return deck;
         }
         return -1;
@@ -257,6 +260,7 @@ public:
 
     void refuseReadOnly() { showStatus(readOnlyText); }
 
+    // Every unsaved edit of the shown track: the events and hot cues, then the STEM and GRID pages' (TrackPages).
     bool saveEdits()
     {
         if (readOnly())
@@ -264,9 +268,17 @@ public:
             refuseReadOnly();
             return false;
         }
-        auto& hot = hotCues[(size_t)session.transport().selected()];
-        if (document == nullptr || !(document->dirty() || hot.dirty()))
+        const auto& hot = hotCues[(size_t)session.transport().selected()];
+        const auto events = document != nullptr && (document->dirty() || hot.dirty());
+        const auto fields = trackPages.dirty();
+        if (!events && !fields)
             return false;
+        return (!events || saveEventEdits()) && (!fields || saveTrackEdits());
+    }
+
+    bool saveEventEdits()
+    {
+        auto& hot = hotCues[(size_t)session.transport().selected()];
         if (rec != nullptr)
             rec->release();
         const auto saved = saveEvents(saveBase, document->events(), hot.dirty() ? &hot : nullptr);
@@ -404,6 +416,7 @@ public:
         session.transport().select(deck);
         unpark(parked[(size_t)deck]);
         panel.setSelectedStem(deckStem[(size_t)deck]);
+        trackPages.selectDeck(deck);
         for (int d = 0; d < DeckEngine::decks; ++d)
             headers[(size_t)d]->setSelected(d == deck);
         showDeckViews(session.track());
@@ -586,6 +599,7 @@ public:
         panel.setDocument(document.get(), beatToSeconds(data, 0.0).has_value());
         panel.setBeatsPerBar(data.analysis.grid ? data.analysis.grid->beatsPerBar : 4);
         strip.setEvents(document->events());
+        trackPages.setTrack(session.transport().selected(), session.track());
         refreshEditor();
     }
 
@@ -768,6 +782,7 @@ public:
                                 ? (double)track->open.layout.lengthFrames / track->open.layout.sampleRate
                                 : 0.0;
         strip.setPlayheadSeconds(seconds);
+        trackPages.setPlayheadSeconds(seconds);
         playheadBeat = track != nullptr ? secondsToBeat(track->open.data, seconds) : std::nullopt;
         panel.setPlayheadBeat(playheadBeat);
         if (rec != nullptr && rec->pressed() && engine.playing() && playheadBeat)
@@ -941,9 +956,10 @@ public:
     void showPage()
     {
         const auto dual = dualPage();
-        const auto edit = !dual;
+        const auto edit = threeDPage(); // STEM and GRID are TrackPages'
         transport.setVisible(edit); // PLAY's keys are the decks' own (mockup play-mirrored)
-        mixer.setVisible(true);
+        mixer.setVisible(!trackPage());
+        showTrackPage();
         for (auto* c : std::initializer_list<juce::Component*>{&strip, &panel, &sphere})
             c->setVisible(edit); // the editor's sphere (tabs, REC) is EDIT's; PLAY has a sphere a deck
         for (int d = 0; d < DeckEngine::decks; ++d)
@@ -994,6 +1010,7 @@ public:
         library.setBounds(dualPage() ? layout.library : page);
 
         layoutEditPage(page, line);
+        layoutTrackPage(page, line);
         if (dualPage())
             layoutDualPage(layout);
         else
@@ -1078,11 +1095,11 @@ public:
         const auto deckRows = dual;
         for (int d = 0; d < DeckEngine::decks; ++d)
         {
-            stemLanes[(size_t)d]->setVisible(lanes || (!dual && d == selected));
+            stemLanes[(size_t)d]->setVisible(lanes || (threeDPage() && d == selected));
             auto& row = *deckShots[(size_t)d];
             row.setDeckRow(dual);
             row.setActive(deckRows && d == selected);
-            row.setVisible(deckRows || (!dual && d == selected));
+            row.setVisible(deckRows || (threeDPage() && d == selected));
             tempoRows[(size_t)d]->setVisible(deckRows); // EDIT: none (the editor)
         }
     }
@@ -1238,6 +1255,103 @@ public:
         outputLevels.setAvailable(Mixer::Output::main, output->portsOf(OutputZone::main).size() > 0);
         outputLevels.setAvailable(Mixer::Output::booth, output->portsOf(OutputZone::booth).size() > 0);
         outputLevels.setAvailable(Mixer::Output::phones, true);
+    }
+
+    // ---- the editor's STEM and GRID pages (TrackPages) -----------------------------------------------
+
+    // The STEM or GRID page when one is shown; none on LIVE and on 3D.
+    std::optional<TrackPages::Page> trackPage() const
+    {
+        if (dualPage())
+            return std::nullopt;
+        switch (tabBar.model().activeSub())
+        {
+            case tabs::Sub::stem: return TrackPages::Page::stem;
+            case tabs::Sub::grid: return TrackPages::Page::grid;
+            default: return std::nullopt;
+        }
+    }
+
+    bool threeDPage() const { return !dualPage() && !trackPage(); }
+
+    void showTrackPage()
+    {
+        const auto page = trackPage();
+        if (page && (!trackPages.isVisible() || trackPages.page() != *page))
+            trackPages.showPage(*page);
+        trackPages.setVisible(page.has_value());
+    }
+
+    // Under the decks' headers and hot cue rows, which stay for choosing the deck.
+    void layoutTrackPage(juce::Rectangle<int> page, int line)
+    {
+        trackPages.setLineHeight(line);
+        trackPages.setBounds(page.withTrimmedTop(juce::roundToInt((float)line * deckHeaderLines)
+                                                 + juce::roundToInt((float)line * hotCuePadLines)));
+    }
+
+    void wireTrackPages()
+    {
+        addChildComponent(trackPages);
+        trackPages.onSave = [this] {
+            if (!readOnly() && !liveUnsaved())
+                return showStatus("Nothing to save");
+            saveEdits();
+        };
+        trackPages.onStatus = [this](const juce::String& text) { showStatus(text); };
+        trackPages.onSeek = [this](double seconds) {
+            session.transport().seekFrames((juce::int64)(seconds * editorSampleRate));
+            refreshTransport();
+        };
+        trackPages.onGridEdited = [this](int deck) { giveDeckTheGrid(deck); };
+    }
+
+    // The deck plays to the edited grid at once (sync, quantize, the beat shown); the file only at SAVE.
+    void giveDeckTheGrid(int deck)
+    {
+        const auto* edit = trackPages.editOf(deck);
+        if (edit == nullptr || !edit->grid().grid())
+            return;
+        const auto& grid = *edit->grid().grid();
+        session.decks().deck(deck).player().setBeatGrid(BeatGrid{grid.bpm, grid.firstBeat});
+    }
+
+    bool undoTrackPage(bool redo)
+    {
+        auto* edit = trackPages.edit();
+        if (edit == nullptr)
+        {
+            refuseReadOnly();
+            return true;
+        }
+        trackPages.gridPage().press(redo ? GridPage::Action::redo : GridPage::Action::undo);
+        return true;
+    }
+
+    // The pages' edits into the file, then the deck's track is the file as it now is (no reload: it plays on).
+    bool saveTrackEdits()
+    {
+        const auto saved = trackPages.save(saveBase);
+        if (!saved.ok())
+        {
+            showProblem(saved.error);
+            return false;
+        }
+        saveBase.stamp = saved.stamp;
+        const auto deck = session.transport().selected();
+        if (const auto track = session.track())
+        {
+            auto updated = std::make_shared<LoadedTrack>(*track);
+            updated->open.data = a3t::openTrack(track->file).data;
+            updated->stamp = saved.stamp;
+            session.updateTrack(deck, updated);
+            trackPages.trackSaved(deck, updated);
+            showDeckViews(session.track());
+        }
+        showProblem({});
+        showStatus("Saved " + saveBase.file.getFileName()
+                   + ": track fields, stems and grid written, audio and attachments copied unchanged");
+        return true;
     }
 
     // ---- separation (Plan 15.3) ----------------------------------------------------------------
@@ -1458,6 +1572,7 @@ public:
     // The frames' share of the PLAY page (the divider), for this run.
     float deckShare = dualview::defaultDeckShare;
     OriginalOnlyBar originalOnly;
+    TrackPages trackPages; // the editor's STEM and GRID pages
     // After the bar: it goes first, so a job's last report never reaches a bar that is gone.
     SeparationQueue separation{
         prepareRunner({tokenPlace.home, tokenPlace.environment, tokenPlace.makeClient, workRoot})};
@@ -1610,6 +1725,7 @@ private:
             refreshTransport();
         };
         wireDualView();
+        wireTrackPages();
         session.onProgress = [this](const juce::String& text) { showStatus(text); };
         // A mode switch reloads the deck, which takes its own events with the set: the edited ones go again.
         session.onDeckReloaded = [this](int deck) {
@@ -1696,6 +1812,8 @@ private:
             saveEdits();
             return true;
         }
+        if (trackPage() && (code == 'z' || code == 'y'))
+            return undoTrackPage(code == 'y' || key.getModifiers().isShiftDown());
         if (readOnly() && (code == 'r' || code == 'z' || code == 'y'))
         {
             refuseReadOnly();
@@ -1931,7 +2049,7 @@ MainWindow::MainWindow(const juce::File& libraryRoot, const juce::File& indexFil
     askAboutUnsaved = [this](std::function<void(UnsavedChoice)> reply) {
         auto options = juce::MessageBoxOptions::makeOptionsYesNoCancel(
             juce::MessageBoxIconType::QuestionIcon, "Unsaved edits",
-            "The events of this track were edited and not saved.", "Save", "Discard", "Cancel", this);
+            "This track has edits that are not saved.", "Save", "Discard", "Cancel", this);
         // JUCE's results: 1 the first button, 2 the second, 0 the last (cancel, or the dialog closed).
         juce::AlertWindow::showAsync(options, [reply](int result) {
             reply(result == 1 ? UnsavedChoice::save : result == 2 ? UnsavedChoice::discard : UnsavedChoice::cancel);
@@ -1983,6 +2101,11 @@ void MainWindow::showOnDesktop()
     setVisible(true);
     toFront(true);
     content->grabKeyboardFocus();
+}
+
+TrackPages& MainWindow::trackPages()
+{
+    return content->trackPages;
 }
 
 void MainWindow::openFile(const juce::File& file)

@@ -45,6 +45,7 @@ class StemLanes;
 class SphereBlobs;
 class SphereView;
 class TabBar;
+class TrackPages;
 class GearKey;
 class LibraryDivider;
 class TransportBar;
@@ -69,6 +70,8 @@ class WaveformStrip;
 // original-only track (loadPlainAudio): Original mode, the Stems key grey, and read-only: Ctrl+S,
 // REC, undo and the shot keys do nothing but say so on the status line; a bar over the strip says
 // so and holds "Separate stems..." (OriginalOnlyBar) with the cost estimate beside it.
+// EDIT > STEM and GRID are TrackPages: the file's stems, track fields and original tags, and its beat grid, edited
+// per deck; their SAVE is Ctrl+S's (every unsaved edit of the track), a grid edit reaches the deck at once.
 // Separate stems: the server address and token are checked here first (nothing to acknowledge
 // before the server is usable), then the one-time notice is asked for (once, remembered in the
 // settings), then, when the name is taken in the first library folder, whether to replace it, keep
@@ -117,6 +120,8 @@ public:
     bool scanning() const;
 
     TabBar& tabBar();
+    // The editor's STEM and GRID pages.
+    TrackPages& trackPages();
     // The key row's gear: it opens the Settings window.
     GearKey& gearKey();
     // The PLAY page's divider between the decks and the library.

@@ -1,0 +1,169 @@
+// SPDX-FileCopyrightText: 2026 Raphael Eismann
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "TrackPages.h"
+
+namespace
+{
+// A file whose a3t.json can be edited: an .a3mkv that read as ok.
+bool editable(const LoadedTrack* track)
+{
+    return track != nullptr && !track->originalOnly() && track->open.status == a3t::Status::ok;
+}
+} // namespace
+
+TrackPages::TrackPages()
+{
+    const auto say = [this](const juce::String& text) {
+        if (onStatus)
+            onStatus(text);
+    };
+    const auto save = [this] {
+        if (onSave)
+            onSave();
+    };
+    stems.onStatus = say;
+    grids.onStatus = say;
+    stems.onSave = save;
+    grids.onSave = save;
+    stems.onRevert = [this] { revert(); };
+    grids.onRevert = [this] { revert(); };
+    stems.onEdited = [this] { edited(); };
+    grids.onGridEdited = [this] {
+        edited();
+        if (onGridEdited)
+            onGridEdited(selected);
+    };
+    grids.onSeek = [this](double seconds) {
+        if (onSeek)
+            onSeek(seconds);
+    };
+    addAndMakeVisible(stems);
+    addChildComponent(grids);
+}
+
+void TrackPages::showPage(Page page)
+{
+    shown = page;
+    stems.setVisible(page == Page::stem);
+    grids.setVisible(page == Page::grid);
+    stems.refresh();
+    grids.refresh();
+    // The status line reports actions; on STEM it says how the stems were made.
+    if (!onStatus)
+        return;
+    const auto& track = tracks[(size_t)selected];
+    onStatus(page == Page::stem && track != nullptr ? trackedit::stemSourceText(track->open.data.stemSource)
+                                                    : juce::String());
+}
+
+void TrackPages::setLineHeight(int line)
+{
+    stems.setLineHeight(line);
+    grids.setLineHeight(line);
+}
+
+void TrackPages::setTrack(int deck, std::shared_ptr<const LoadedTrack> track)
+{
+    if (deck < 0 || deck >= decks)
+        return;
+    tracks[(size_t)deck] = track;
+    edits[(size_t)deck].reset();
+    if (editable(track.get()))
+        edits[(size_t)deck].emplace(track->open.data);
+    if (deck == selected)
+        showDeck();
+}
+
+void TrackPages::trackSaved(int deck, std::shared_ptr<const LoadedTrack> track)
+{
+    if (deck < 0 || deck >= decks)
+        return;
+    tracks[(size_t)deck] = std::move(track);
+    if (deck == selected)
+        showDeck();
+}
+
+void TrackPages::selectDeck(int deck)
+{
+    if (deck < 0 || deck >= decks || deck == selected)
+        return;
+    selected = deck;
+    showDeck();
+}
+
+void TrackPages::showDeck()
+{
+    auto* shownEdit = edit();
+    const auto& track = tracks[(size_t)selected];
+    stems.setTrack(track, shownEdit);
+    grids.setTrack(track, shownEdit);
+    if (shown == Page::stem && isVisible() && onStatus && track != nullptr)
+        onStatus(trackedit::stemSourceText(track->open.data.stemSource));
+}
+
+void TrackPages::setPlayheadSeconds(double seconds)
+{
+    grids.setPlayheadSeconds(seconds);
+}
+
+bool TrackPages::dirty(int deck) const
+{
+    const auto* e = editOf(deck);
+    return e != nullptr && e->dirty();
+}
+
+TrackEdit* TrackPages::edit()
+{
+    auto& e = edits[(size_t)selected];
+    return e ? &*e : nullptr;
+}
+
+const TrackEdit* TrackPages::editOf(int deck) const
+{
+    if (deck < 0 || deck >= decks)
+        return nullptr;
+    const auto& e = edits[(size_t)deck];
+    return e ? &*e : nullptr;
+}
+
+SaveResult TrackPages::save(const SaveBase& base)
+{
+    auto* e = edit();
+    if (e == nullptr)
+        return {"Not saved: this track is read-only", {}, {}};
+    auto saved = saveTrackEdit(base, *e);
+    if (saved.ok())
+    {
+        e->markSaved();
+        stems.refresh();
+        grids.refresh();
+    }
+    return saved;
+}
+
+void TrackPages::revert()
+{
+    auto* e = edit();
+    if (e == nullptr || !e->dirty())
+        return;
+    const auto gridChanged = e->grid().dirty();
+    e->revert();
+    stems.refresh();
+    grids.refresh();
+    if (onStatus)
+        onStatus("Reverted to the values the file holds");
+    if (gridChanged && onGridEdited)
+        onGridEdited(selected);
+}
+
+void TrackPages::edited()
+{
+    stems.refresh();
+    grids.refresh();
+}
+
+void TrackPages::resized()
+{
+    stems.setBounds(getLocalBounds());
+    grids.setBounds(getLocalBounds());
+}
