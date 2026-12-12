@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Raphael Eismann
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ShotSettings.h"
+#include "StepperCells.h"
 
 #include "Palette.h"
 #include "ShotKeys.h"
@@ -11,7 +12,6 @@ const std::array<const char*, 4> shapeWords{"ORBIT", "CROSS", "RISE", "SCAT"}; /
 const std::array<const char*, 3> sectionWords{"SHAPE", "LENGTH / SPEED", "DIRECTION"};
 constexpr float separatorShare = 1.4f; // a separator's slot, of the key gap
 constexpr float seedFontShare = 0.3f;  // of a key's height
-constexpr float readoutShare = 0.22f;  // a stepper's readout, of its width: small between two big keys
 constexpr int keyRows = 2;             // each section's keys: two rows, centred in the box
 } // namespace
 
@@ -192,12 +192,10 @@ void ShotSettings::resized()
     // LENGTH / SPEED: the SPEED stepper over the LENGTH stepper, alike.
     const auto stepper = [this](juce::Rectangle<int> row, juce::TextButton& left, juce::TextButton& right,
                                 juce::Label& readout) {
-        const auto readoutWidth = juce::roundToInt((float)row.getWidth() * readoutShare);
-        const auto keyWidth = (row.getWidth() - readoutWidth - 2 * keys.gap) / 2;
-        left.setBounds(row.removeFromLeft(keyWidth));
-        right.setBounds(row.removeFromRight(keyWidth));
-        row.reduce(keys.gap, 0);
-        readout.setBounds(row);
+        const auto cells = steppercells::cellsFor(row, keys.gap);
+        left.setBounds(cells.less);
+        right.setBounds(cells.more);
+        readout.setBounds(cells.readout);
     };
     stepper(rows[1][0], slowerButton, fasterButton, speedLabel);
     stepper(rows[1][1], shorterButton, longerButton, lengthLabel);

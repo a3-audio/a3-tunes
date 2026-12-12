@@ -96,11 +96,15 @@ public:
     void setDeckRow(bool);
     bool deckRow() const { return isDeckRow; }
     // LIVE's 3D tile (as a deck row, no caption): the keys in two columns of four rows, each keyWidth x
-    // keyHeight with a gap between and around them, from the top CROSS SCAT / ORBIT RISE / SPEED over two
-    // cells / the length stepper over two cells (QUANTIZE is the header's). 0: not a tile.
+    // keyHeight with a gap between and around them, from the top CROSS SCAT / ORBIT RISE / the SPEED stepper over
+    // two cells / the length stepper over two cells (QUANTIZE is the header's). 0: not a tile.
     void setTileGrid(int keyWidth, int keyHeight, int gap);
-    // SPEED: a tap is faster, SHIFT and a tap slower.
-    juce::TextButton& speedKey() { return speedButton; }
+    // SPEED is a stepper like the length: the key right faster, left slower, the readout between.
+    juce::TextButton& slowerKey() { return slowerButton; }
+    juce::TextButton& fasterKey() { return fasterButton; }
+    juce::String speedText() const { return tempoLabel.getText(); }
+    juce::Rectangle<int> speedReadoutBounds() const { return tempoLabel.getBounds(); }
+    juce::Rectangle<int> lengthReadoutBounds() const { return lengthLabel.getBounds(); }
     juce::TextButton& shorterKey() { return shorterButton; }
     juce::TextButton& longerKey() { return longerButton; }
 
@@ -151,7 +155,7 @@ private:
     Host host;
     std::unique_ptr<KeyLook> keyLook; // before the keys that use it: it goes last
     std::array<juce::TextButton, 4> pads;
-    juce::TextButton shorterButton, longerButton, speedButton{"SPEED"};
+    juce::TextButton shorterButton, longerButton, slowerButton, fasterButton;
     int tileKeyWidth = 0, tileKeyHeight = 0, tileGap = 0; // 0: not a tile
     bool tiled() const { return tileKeyWidth > 0; }
     void layoutTile();

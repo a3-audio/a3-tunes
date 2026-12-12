@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Raphael Eismann
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ShotKeys.h"
+#include "StepperCells.h"
 
 #include <algorithm>
 
@@ -88,16 +89,23 @@ ShotKeys::ShotKeys(Host newHost) : host(std::move(newHost)), keyLook(std::make_u
         key->setWantsKeyboardFocus(false);
         addAndMakeVisible(key);
     }
-    speedButton.setTooltip("SPEED of the stem's shots: tap faster, SHIFT and tap slower (Up, Down)");
-    speedButton.onClick = [this] {
+    slowerButton.setButtonText(juce::String::fromUTF8("\xe2\x97\x82"));
+    fasterButton.setButtonText(juce::String::fromUTF8("\xe2\x96\xb8"));
+    slowerButton.setTooltip("Slower (Down)");
+    fasterButton.setTooltip("Faster (Up)");
+    slowerButton.onClick = [this] {
         touched();
-        if (shifted(juce::ModifierKeys::currentModifiers.isShiftDown()))
-            slower();
-        else
-            faster();
+        slower();
     };
-    speedButton.setWantsKeyboardFocus(false);
-    addChildComponent(speedButton);
+    fasterButton.onClick = [this] {
+        touched();
+        faster();
+    };
+    for (auto* key : {&slowerButton, &fasterButton})
+    {
+        key->setWantsKeyboardFocus(false);
+        addChildComponent(*key);
+    }
     tempoLabel.setTooltip("The stem's tempo: Up faster, Down slower; Left reversed, Right forward");
     for (auto* label : {&lengthLabel, &tempoLabel, &noteLabel})
     {
@@ -308,8 +316,8 @@ void ShotKeys::setTileGrid(int keyWidth, int keyHeight, int gap)
     tileKeyWidth = keyWidth;
     tileKeyHeight = keyHeight;
     tileGap = gap;
-    speedButton.setVisible(tiled());
-    tempoLabel.setVisible(!tiled()); // the SPEED key shows the value
+    slowerButton.setVisible(tiled());
+    fasterButton.setVisible(tiled());
     showCaption();
     resized();
     repaint();
@@ -322,7 +330,7 @@ void ShotKeys::refresh()
     auto* motion = host.motion ? host.motion() : nullptr;
     const auto stem = stemNow();
     const bool usable = motion != nullptr && stem >= 0;
-    for (auto* key : {&pads[0], &pads[1], &pads[2], &pads[3], &shorterButton, &longerButton, &speedButton})
+    for (auto* key : {&pads[0], &pads[1], &pads[2], &pads[3], &shorterButton, &longerButton, &slowerButton, &fasterButton})
         key->setEnabled(usable);
     if (!usable)
         return;
@@ -353,7 +361,6 @@ void ShotKeys::refresh()
     }
     lengthLabel.setText(lengthName(motion->lengthBars(stem)), juce::dontSendNotification);
     tempoLabel.setText(speedName(motion->speed(stem)), juce::dontSendNotification);
-    speedButton.setButtonText("SPEED " + speedName(motion->speed(stem)));
 }
 
 ShotKeys::~ShotKeys()
@@ -364,7 +371,7 @@ ShotKeys::~ShotKeys()
 
 std::vector<juce::TextButton*> ShotKeys::keys()
 {
-    return {&pads[0], &pads[1], &pads[2], &pads[3], &shorterButton, &longerButton, &speedButton};
+    return {&pads[0], &pads[1], &pads[2], &pads[3], &shorterButton, &longerButton, &slowerButton, &fasterButton};
 }
 
 void ShotKeys::touched()
@@ -426,7 +433,7 @@ juce::Rectangle<int> ShotKeys::stepperArea() const
     return {tileGap, top, 2 * tileKeyWidth + tileGap, tileKeyHeight};
 }
 
-// SPEED: the third row over both columns (QUANTIZE, which stood beside it, is the header's).
+// SPEED's stepper: the third row over both columns (QUANTIZE, which stood beside it, is the header's).
 juce::Rectangle<int> ShotKeys::speedArea() const
 {
     return stepperArea().translated(0, -(tileKeyHeight + tileGap));
@@ -443,23 +450,26 @@ void ShotKeys::layoutTile()
     pads[(size_t)motionlite::Shape::scat].setBounds(cell(1, 0));
     pads[(size_t)motionlite::Shape::orbit].setBounds(cell(0, 1));
     pads[(size_t)motionlite::Shape::rise].setBounds(cell(1, 1));
-    speedButton.setBounds(speedArea());
+    const auto speed = steppercells::cellsFor(speedArea(), tileGap);
+    slowerButton.setBounds(speed.less);
+    fasterButton.setBounds(speed.more);
+    tempoLabel.setBounds(speed.readout);
     const auto stepper = stepperArea();
-    auto row = stepper;
-    shorterButton.setBounds(row.removeFromLeft(tileKeyHeight));
-    longerButton.setBounds(row.removeFromRight(tileKeyHeight));
-    lengthLabel.setBounds(row);
+    const auto length = steppercells::cellsFor(stepper, tileGap);
+    shorterButton.setBounds(length.less);
+    longerButton.setBounds(length.more);
+    lengthLabel.setBounds(length.readout);
     noteLabel.setBounds(stepper);
     captionLabel.setBounds({});
-    // The letters: as large as the widest word allows in a key (SPEED with its value is the longest).
+    // The letters: as large as the widest word allows in a key (a shape's name is the longest).
     keyLook->letterHeight = 0.0f;
-    const auto own = keyLook->getTextButtonFont(speedButton, tileKeyHeight);
-    const auto widest = (float)juce::GlyphArrangement::getStringWidthInt(own, "SPEED " + speedName(0.25))
+    const auto own = keyLook->getTextButtonFont(pads[0], tileKeyHeight);
+    const auto widest = (float)juce::GlyphArrangement::getStringWidthInt(own, "CROSS")
                         + own.getHeight() * keyIndentShare;
     if (widest > (float)tileKeyWidth)
         keyLook->letterHeight = own.getHeight() * (float)tileKeyWidth / widest;
-    const auto font = keyLook->getTextButtonFont(speedButton, tileKeyHeight);
-    for (auto* label : {&lengthLabel, &noteLabel})
+    const auto font = keyLook->getTextButtonFont(pads[0], tileKeyHeight);
+    for (auto* label : {&lengthLabel, &tempoLabel, &noteLabel})
         label->setFont(font);
     for (auto* key : keys())
         key->repaint();
