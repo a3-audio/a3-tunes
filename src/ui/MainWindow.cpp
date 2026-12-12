@@ -797,7 +797,6 @@ public:
         toolbar.onDelete = [this] { deleteSelectedEvent(); };
         toolbar.onUndo = [this] { undoOrRedo(false); };
         toolbar.onRedo = [this] { undoOrRedo(true); };
-        shotSettings.shift = [this](bool keyboardShift) { return shiftKey.state().take(keyboardShift); };
         shotSettings.onShape = [this](a3t::Shape shape) { settingsShape(shape); };
         shotSettings.onSpeed = [this](bool slower) {
             settingsKey(slower ? stemevents::ShotKey::slower : stemevents::ShotKey::faster);

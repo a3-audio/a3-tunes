@@ -11,6 +11,7 @@ const std::array<const char*, 4> shapeWords{"ORBIT", "CROSS", "RISE", "SCAT"}; /
 const std::array<const char*, 3> sectionWords{"SHAPE", "LENGTH / SPEED", "DIRECTION"};
 constexpr float separatorShare = 1.4f; // a separator's slot, of the key gap
 constexpr float seedFontShare = 0.3f;  // of a key's height
+constexpr float readoutShare = 0.22f;  // a stepper's readout, of its width: small between two big keys
 constexpr int keyRows = 2;             // each section's keys: two rows, centred in the box
 } // namespace
 
@@ -28,12 +29,17 @@ ShotSettings::ShotSettings()
                 onShape((a3t::Shape)i);
         };
     }
-    speedButton.setTooltip("SPEED: a tap faster, SHIFT and a tap slower");
-    speedButton.onClick = [this] {
-        const auto keyboard = juce::ModifierKeys::currentModifiers.isShiftDown();
-        const auto slower = shift ? shift(keyboard) : keyboard;
+    slowerButton.setButtonText(juce::String::fromUTF8("\xe2\x97\x82"));
+    fasterButton.setButtonText(juce::String::fromUTF8("\xe2\x96\xb8"));
+    slowerButton.setTooltip("Slower");
+    fasterButton.setTooltip("Faster");
+    slowerButton.onClick = [this] {
         if (onSpeed)
-            onSpeed(slower);
+            onSpeed(true);
+    };
+    fasterButton.onClick = [this] {
+        if (onSpeed)
+            onSpeed(false);
     };
     shorterButton.setButtonText(juce::String::fromUTF8("\xe2\x97\x82"));
     longerButton.setButtonText(juce::String::fromUTF8("\xe2\x96\xb8"));
@@ -72,7 +78,7 @@ ShotSettings::ShotSettings()
         key->setLookAndFeel(&keyLook);
         addAndMakeVisible(key);
     }
-    for (auto* label : {&lengthLabel, &seedLabel})
+    for (auto* label : {&speedLabel, &lengthLabel, &seedLabel})
     {
         label->setJustificationType(juce::Justification::centred);
         label->setColour(juce::Label::textColourId, palette::text);
@@ -82,6 +88,7 @@ ShotSettings::ShotSettings()
     seedLabel.setColour(juce::Label::textColourId, palette::textDim);
     seedLabel.setJustificationType(juce::Justification::centredLeft);
     lengthLabel.setColour(juce::Label::backgroundColourId, palette::key);
+    speedLabel.setColour(juce::Label::backgroundColourId, palette::key);
     show({});
 }
 
@@ -96,7 +103,7 @@ std::vector<juce::TextButton*> ShotSettings::allKeys()
     std::vector<juce::TextButton*> out;
     for (auto& key : shapeButtons)
         out.push_back(&key);
-    out.insert(out.end(), {&speedButton, &shorterButton, &longerButton, &forwardButton, &reverseButton, &newSeedButton});
+    out.insert(out.end(), {&slowerButton, &fasterButton, &shorterButton, &longerButton, &forwardButton, &reverseButton, &newSeedButton});
     return out;
 }
 
@@ -120,7 +127,7 @@ void ShotSettings::show(const Shown& shown)
     last = shown;
     for (size_t i = 0; i < shapeButtons.size(); ++i)
         shapeButtons[i].setToggleState(shown.enabled && (size_t)shown.shape == i, juce::dontSendNotification);
-    speedButton.setButtonText("SPEED " + ShotKeys::speedName(shown.speed));
+    speedLabel.setText(ShotKeys::speedName(shown.speed), juce::dontSendNotification);
     lengthLabel.setText(ShotKeys::lengthName(shown.bars), juce::dontSendNotification);
     forwardButton.setToggleState(shown.enabled && !shown.reversed, juce::dontSendNotification);
     reverseButton.setToggleState(shown.enabled && shown.reversed, juce::dontSendNotification);
@@ -130,6 +137,7 @@ void ShotSettings::show(const Shown& shown)
     // A new shot's seed is drawn when it is added: nothing to renew before.
     newSeedButton.setEnabled(shown.enabled && !shown.isNew);
     lengthLabel.setAlpha(shown.enabled ? 1.0f : 0.5f);
+    speedLabel.setAlpha(shown.enabled ? 1.0f : 0.5f);
     repaint();
 }
 
@@ -181,13 +189,18 @@ void ShotSettings::resized()
     shapeKey(a3t::Shape::scat).setBounds(scat);
     shapeKey(a3t::Shape::orbit).setBounds(orbit);
     shapeKey(a3t::Shape::rise).setBounds(rise);
-    // LENGTH / SPEED: SPEED over the stepper.
-    speedButton.setBounds(rows[1][0]);
-    auto stepper = rows[1][1];
-    shorterButton.setBounds(stepper.removeFromLeft(keys.height));
-    longerButton.setBounds(stepper.removeFromRight(keys.height));
-    stepper.reduce(keys.gap, 0);
-    lengthLabel.setBounds(stepper);
+    // LENGTH / SPEED: the SPEED stepper over the LENGTH stepper, alike.
+    const auto stepper = [this](juce::Rectangle<int> row, juce::TextButton& left, juce::TextButton& right,
+                                juce::Label& readout) {
+        const auto readoutWidth = juce::roundToInt((float)row.getWidth() * readoutShare);
+        const auto keyWidth = (row.getWidth() - readoutWidth - 2 * keys.gap) / 2;
+        left.setBounds(row.removeFromLeft(keyWidth));
+        right.setBounds(row.removeFromRight(keyWidth));
+        row.reduce(keys.gap, 0);
+        readout.setBounds(row);
+    };
+    stepper(rows[1][0], slowerButton, fasterButton, speedLabel);
+    stepper(rows[1][1], shorterButton, longerButton, lengthLabel);
     // DIRECTION: FORWARD REVERSE over NEW SEED and the seed.
     const auto [forward, reverse] = halves(rows[2][0]);
     const auto [renew, seed] = halves(rows[2][1]);
@@ -197,6 +210,7 @@ void ShotSettings::resized()
     seedLabel.setBounds(seed);
     keyLook.letterHeight = editpage::keyFont(keys, "NEW SEED", forward.getWidth()).getHeight();
     lengthLabel.setFont(juce::FontOptions(keyLook.letterHeight));
+    speedLabel.setFont(juce::FontOptions(keyLook.letterHeight));
     seedLabel.setFont(juce::FontOptions((float)keys.height * seedFontShare));
     for (auto* key : allKeys())
         key->repaint();
