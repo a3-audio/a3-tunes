@@ -16,9 +16,10 @@ struct Overview : ::testing::Test
 
     Overview() { overview.setSize(600, 60); }
 
-    std::shared_ptr<const LoadedTrack> track(bool waveform = true)
+    std::shared_ptr<const LoadedTrack> track(bool waveform = true, bool flat = false)
     {
         tiny::Spec spec;
+        spec.flatWaveform = flat;
         spec.seconds = 8.0;
         spec.waveform = waveform;
         const auto loaded = loadTrack(tiny::write(temp.dir, waveform ? "wave" : "bare", spec));
@@ -84,6 +85,15 @@ TEST_F(Overview, DrawsThePeaksAndThePlayheadOnTheirOwnColours)
     const auto image = picture();
     EXPECT_GT(uitest::pixelsUnlike(image, overview.getLocalBounds(), palette::panel), 100) << "the track's wave";
     EXPECT_GT(near(image, {298, 0, 5, 60}, palette::playhead), 20) << "the playhead line at the middle";
+}
+
+TEST_F(Overview, SilenceStillDrawsTheZeroLine)
+{
+    overview.setTrack(track(true, true));
+    const auto image = picture();
+    const auto line = near(image, {0, 28, 600, 4}, palette::original);
+    EXPECT_GT(line, 500) << "a silent track is a line along the middle, not a gap";
+    EXPECT_LT(line, 4 * 600 / 2) << "and only a line";
 }
 
 TEST_F(Overview, TheDoneHalfIsDimmerThanTheToCome)
