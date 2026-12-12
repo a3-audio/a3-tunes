@@ -53,7 +53,7 @@ DeckTempoRow::DeckTempoRow(int deckIndex)
     : deck(deckIndex), keyLook(std::make_unique<KeyLook>()), potLook(std::make_unique<desk::KnobLook>())
 {
     const auto letter = deckLetter(deck);
-    for (auto* key : {&play, &cue, &sync, &master, &keyLock, &range, &reset})
+    for (auto* key : {&play, &cue, &sync, &master, &keyLock, &range, &reset, &load})
     {
         key->setWantsKeyboardFocus(false);
         key->setLookAndFeel(keyLook.get());
@@ -73,6 +73,13 @@ DeckTempoRow::DeckTempoRow(int deckIndex)
             onCue();
     };
     reset.setVisible(false);
+    load.setVisible(false); // a tile's key
+    load.setName(letter + " LOAD");
+    load.setTooltip("LOAD: the library's highlighted track onto deck " + letter);
+    load.onClick = [this] {
+        if (onLoad)
+            onLoad();
+    };
     sync.setName(letter + " SYNC");
     master.setName(letter + " MASTER");
     sync.setColour(juce::TextButton::buttonOnColourId, deckColour(deck));
@@ -135,7 +142,7 @@ DeckTempoRow::DeckTempoRow(int deckIndex)
 
 DeckTempoRow::~DeckTempoRow()
 {
-    for (auto* key : {&play, &cue, &sync, &master, &keyLock, &range, &reset})
+    for (auto* key : {&play, &cue, &sync, &master, &keyLock, &range, &reset, &load})
         key->setLookAndFeel(nullptr);
     tempoFader.setLookAndFeel(nullptr);
 }
@@ -145,6 +152,16 @@ void DeckTempoRow::setMirrored(bool shouldMirror)
     if (mirrored == shouldMirror)
         return;
     mirrored = shouldMirror;
+    resized();
+    repaint();
+}
+
+void DeckTempoRow::setTileGrid(int keyWidth, int keyHeight, int gap)
+{
+    tileKeyWidth = keyWidth;
+    tileKeyHeight = keyHeight;
+    tileGap = gap;
+    load.setVisible(tiled());
     resized();
     repaint();
 }
@@ -249,19 +266,33 @@ juce::Font DeckTempoRow::readoutFont(bool bpmLine) const
 
 void DeckTempoRow::paint(juce::Graphics& g)
 {
-    g.fillAll(palette::panel);
+    if (tiled())
+    {
+        for (const auto playTile : {false, true})
+        {
+            const auto tile = tileArea(playTile).toFloat();
+            g.setColour(palette::panel);
+            g.fillRoundedRectangle(tile, (float)tileGap);
+            g.setColour(palette::outline);
+            g.drawRoundedRectangle(tile.reduced(0.5f), (float)tileGap, 1.0f);
+        }
+    }
+    else
+        g.fillAll(palette::panel);
 
     auto area = readout;
     const auto bpmFont = readoutFont(true), percentFont = readoutFont(false);
     const auto top = area.removeFromTop(area.getHeight() / 2);
     g.setColour(palette::text);
     g.setFont(bpmFont);
-    g.drawSingleLineText(bpmReadout(), top.getRight(), top.getBottom() - juce::roundToInt(bpmFont.getDescent()),
-                         juce::Justification::right);
+    g.drawSingleLineText(bpmReadout(), tiled() ? top.getCentreX() : top.getRight(),
+                         top.getBottom() - juce::roundToInt(bpmFont.getDescent()),
+                         tiled() ? juce::Justification::horizontallyCentred : juce::Justification::right);
     g.setColour(palette::textDim);
     g.setFont(percentFont);
-    g.drawSingleLineText(percentReadout(), area.getRight(), area.getY() + juce::roundToInt(percentFont.getAscent()),
-                         juce::Justification::right);
+    g.drawSingleLineText(percentReadout(), tiled() ? area.getCentreX() : area.getRight(),
+                         area.getY() + juce::roundToInt(percentFont.getAscent()),
+                         tiled() ? juce::Justification::horizontallyCentred : juce::Justification::right);
 }
 
 float DeckTempoRow::keyWidth(const juce::TextButton&, const juce::String& word, const juce::Font& font) const
@@ -281,12 +312,53 @@ float DeckTempoRow::readoutWidth() const
 
 int DeckTempoRow::keyLineHeight() const
 {
-    return getHeight();
+    return tiled() ? tileKeyHeight : getHeight();
+}
+
+// A tile's rectangle: PLAY's is the inner one (the right on deck A), PITCH's the outer.
+juce::Rectangle<int> DeckTempoRow::tileArea(bool playTile) const
+{
+    const auto width = 2 * tileKeyWidth + 3 * tileGap;
+    const auto atRight = playTile != mirrored;
+    return {atRight ? getWidth() - width : 0, 0, width, 4 * tileKeyHeight + 5 * tileGap};
+}
+
+void DeckTempoRow::layoutTiles()
+{
+    const auto cell = [this](juce::Rectangle<int> tile, int column, int row, int columns = 1, int rows = 1) {
+        return juce::Rectangle<int>(tile.getX() + tileGap + column * (tileKeyWidth + tileGap),
+                                    tile.getY() + tileGap + row * (tileKeyHeight + tileGap),
+                                    columns * tileKeyWidth + (columns - 1) * tileGap,
+                                    rows * tileKeyHeight + (rows - 1) * tileGap);
+    };
+    const auto playTile = tileArea(true), pitchTile = tileArea(false);
+    sync.setBounds(cell(playTile, 0, 0));
+    master.setBounds(cell(playTile, 1, 0));
+    cue.setBounds(cell(playTile, 0, 1, 2));
+    play.setBounds(cell(playTile, 0, 2, 2));
+    load.setBounds(cell(playTile, 0, 3, 2));
+    readout = cell(pitchTile, 0, 0, 2);
+    const auto potRows = cell(pitchTile, 0, 1, 2, 2);
+    const auto side = std::min(potRows.getWidth(), potRows.getHeight());
+    tempoFader.setBounds(potRows.withSizeKeepingCentre(side, side));
+    range.setBounds(cell(pitchTile, 0, 3));
+    keyLock.setBounds(cell(pitchTile, 1, 3));
+    // The letters: the widest key word (MASTER, PAUSE, a range) must fit one key's width.
+    keyLook->letterScale = 1.0f;
+    const auto font = keyLook->getTextButtonFont(play, tileKeyHeight);
+    auto widest = 0.0f;
+    for (const auto& word : {juce::String("MASTER"), juce::String("PAUSE"), tempo::rangeWord(tempo::Range::wide)})
+        if (word != "PAUSE")
+            widest = std::max(widest, (float)widthOf(font, word) + font.getHeight() * keyIndentShare);
+    if (widest > (float)tileKeyWidth)
+        keyLook->letterScale = (float)tileKeyWidth / widest;
 }
 
 // One line: the readout and the pot at the outer end, the keys from the inner end (the mixer's side) outwards.
 void DeckTempoRow::resized()
 {
+    if (tiled())
+        return layoutTiles();
     auto line = getLocalBounds();
     const auto gap = std::max(1, juce::roundToInt((float)line.getHeight() * gapShare));
     line.reduce(gap, gap);

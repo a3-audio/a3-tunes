@@ -146,3 +146,58 @@ TEST(HotCuePads, MirroredDeleteIsAtTheRightAndThePadsStillRunAToH)
     EXPECT_EQ(b.deleteArea().getWidth(), a.deleteArea().getWidth());
     EXPECT_EQ(b.deleteArea().getX(), 900 - a.deleteArea().getRight()) << "the mirror image";
 }
+
+// PLAY's HOTCUE tile (mockup play-tiles, 2026-12-12): the eight pads in two columns of four rows, each the one key
+// size of every tile, with the gap between and around them; no DELETE key (SHIFT and a pad deletes).
+TEST(HotCuePads, InATileTheEightPadsFillTwoColumnsOfFourRowsAndThereIsNoDeleteKey)
+{
+    HotCuePads pads("A");
+    constexpr int keyW = 68, keyH = 38, gap = 6;
+    pads.setSize(2 * keyW + 3 * gap, 4 * keyH + 5 * gap);
+    pads.setTileGrid(keyW, keyH, gap);
+    EXPECT_TRUE(pads.deleteArea().isEmpty());
+    for (int pad = 0; pad < HotCues::pads; ++pad)
+    {
+        const auto area = pads.padArea(pad);
+        EXPECT_EQ(area.getWidth(), keyW) << pad;
+        EXPECT_EQ(area.getHeight(), keyH) << pad;
+        EXPECT_EQ(area.getX(), gap + (pad % 2) * (keyW + gap)) << "A B / C D / E F / G H, " << pad;
+        EXPECT_EQ(area.getY(), gap + (pad / 2) * (keyH + gap)) << pad;
+        EXPECT_TRUE(pads.getLocalBounds().contains(area)) << pad;
+    }
+}
+
+TEST(HotCuePads, InATileAPressIsAPadAndTheGapIsNothing)
+{
+    HotCuePads pads("A");
+    pads.setSize(154, 188);
+    pads.setTileGrid(68, 38, 6);
+    pads.show({}, true);
+    std::vector<int> pressed;
+    int deletes = 0;
+    pads.onPad = [&](int pad) { pressed.push_back(pad); };
+    pads.onDelete = [&] { ++deletes; };
+    pads.clickAt(pads.padArea(5).getCentre().toFloat());
+    pads.clickAt({3.0f, 3.0f}); // the tile's padding
+    pads.pressDelete();         // no DELETE key: nothing
+    EXPECT_EQ(pressed, std::vector<int>({5}));
+    EXPECT_EQ(deletes, 0);
+}
+
+TEST(HotCuePads, InATileASetPadIsFilledAndAnEmptyOneIsAKey)
+{
+    HotCuePads pads("A");
+    pads.setSize(154, 188);
+    pads.setTileGrid(68, 38, 6);
+    a3t::Cue cue;
+    cue.kind = a3t::Cue::Kind::hot;
+    cue.slot = 3;
+    cue.time = 1.0;
+    cue.colour = "#2040ff";
+    pads.show(HotCues({cue}), true);
+    const auto image = pads.createComponentSnapshot(pads.getLocalBounds());
+    const auto set = image.getPixelAt(pads.padArea(3).getRight() - 6, pads.padArea(3).getBottom() - 6);
+    EXPECT_GT(set.getBlue(), set.getRed() + 60);
+    const auto empty = image.getPixelAt(pads.padArea(2).getRight() - 6, pads.padArea(2).getBottom() - 6);
+    EXPECT_LT(empty.getBlue(), 80);
+}

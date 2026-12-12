@@ -22,6 +22,7 @@
 #include "SaveEvents.h"
 #include "SeparationQueue.h"
 #include "SeparationSettings.h"
+#include "ShiftTile.h"
 #include "ShotKeys.h"
 #include "DeckTempoRow.h"
 #include "DeckSync.h"
@@ -126,6 +127,8 @@ public:
             addChildComponent(row);
         for (auto* row : tempoRows)
             addChildComponent(row);
+        for (auto* tile : shiftTiles)
+            addChildComponent(tile);
         addChildComponent(originalOnly);
         addAndMakeVisible(strip);
         addAndMakeVisible(panel);
@@ -468,6 +471,9 @@ public:
         auto& player = session.decks().deck(deck).player();
         const auto grid = player.getBeatGrid();
         const auto at = hotcues::cueTime(player.getPosition(), {grid.bpm, grid.firstBeat}, deckShots[(size_t)deck]->quantize());
+        // SHIFT (the deck's SHIFT key or the keyboard's Shift) and a pad deletes that cue: the DELETE key's job.
+        if (shiftTiles[(size_t)deck]->state().take(juce::ModifierKeys::currentModifiers.isShiftDown()))
+            hotCues[(size_t)deck].setDeleteArmed(true);
         const auto press = hotCues[(size_t)deck].press(pad, at, player.getLength());
         if (press.action == HotCues::Action::jump)
         {
@@ -1000,11 +1006,16 @@ public:
             header->setBounds(heads.removeFromLeft(headWidth).reduced(juce::roundToInt((float)line * pageGapLines) / 2));
         auto padArea = area.removeFromTop(juce::roundToInt((float)line * hotCuePadLines));
         for (auto* row : padRows)
+            row->setTileGrid(0, 0, 0); // EDIT keeps the row, DELETE included
+        for (auto* row : padRows)
             row->setBounds(padArea.removeFromLeft(headWidth).reduced(juce::roundToInt((float)line * pageGapLines) / 2));
         transport.setBounds(area.removeFromTop(juce::roundToInt((float)line * transportLines)));
         const auto shotRow = area.removeFromTop(juce::roundToInt((float)line * shotKeyLines));
         for (auto* row : deckShots)
-            row->setBounds(shotRow); // the selected deck's is shown
+        {
+            row->setTileGrid(0, 0, 0); // PLAY's tile is a tile there only
+            row->setBounds(shotRow);   // the selected deck's is shown
+        }
         const auto gap = juce::roundToInt((float)line * pageGapLines);
         mixer.setBounds(area.removeFromRight(juce::roundToInt((float)area.getWidth() * mixerWidthShare)).withTrimmedLeft(gap));
         auto lanes = area.removeFromTop(juce::roundToInt((float)area.getHeight() * laneHeightShare));
@@ -1026,12 +1037,17 @@ public:
         {
             const auto& deck = layout.deck[d];
             headers[(size_t)d]->setBounds(deck.title);
-            padRows[(size_t)d]->setBounds(deck.transport);
+            padRows[(size_t)d]->setBounds(deck.hotTile);
+            padRows[(size_t)d]->setTileGrid(layout.keyWidth, layout.keyHeight, layout.gap);
+            shiftTiles[(size_t)d]->setBounds(deck.shift);
+            shiftTiles[(size_t)d]->setKeySize(layout.keyWidth, layout.keyHeight);
             dualStrips[(size_t)d].setBounds(deck.strip);
             stemLanes[(size_t)d]->setBounds(deck.laneControls);
             overviews[(size_t)d].setBounds(deck.overview);
-            deckShots[(size_t)d]->setBounds(deck.shots);
-            tempoRows[(size_t)d]->setBounds(deck.tempo);
+            deckShots[(size_t)d]->setBounds(deck.shotTile);
+            deckShots[(size_t)d]->setTileGrid(layout.keyWidth, layout.keyHeight, layout.gap);
+            tempoRows[(size_t)d]->setBounds(deck.playTile.getUnion(deck.pitchTile));
+            tempoRows[(size_t)d]->setTileGrid(layout.keyWidth, layout.keyHeight, layout.gap);
             deckSpheres[(size_t)d]->setBounds(deck.sphere);
             deckBlobs[(size_t)d]->setBounds(deck.sphere);
             for (const auto& tile : {deck.volume, deck.eq, deck.modes, deck.filter})
@@ -1062,6 +1078,7 @@ public:
             row.setActive(deckRows && d == selected);
             row.setVisible(deckRows || (!dual && d == selected));
             tempoRows[(size_t)d]->setVisible(deckRows); // EDIT: none (the editor)
+            shiftTiles[(size_t)d]->setVisible(dual);
         }
     }
 
@@ -1420,6 +1437,8 @@ public:
     std::array<DeckHeader*, DeckEngine::decks> headers{&deckA, &deckB};
     HotCuePads padsA{"A"}, padsB{"B"};
     std::array<HotCuePads*, DeckEngine::decks> padRows{&padsA, &padsB};
+    ShiftTile shiftTileA, shiftTileB; // PLAY: each deck's SHIFT under its filter
+    std::array<ShiftTile*, DeckEngine::decks> shiftTiles{&shiftTileA, &shiftTileB};
     std::array<HotCues, DeckEngine::decks> hotCues; // each deck's pads, whether its deck is shown or not
     std::optional<double> playheadBeat;
     const EditorStyle editorStyle = editorStyleFromPalette(); // before the widgets that read it
@@ -1486,6 +1505,7 @@ private:
             return isSelected() ? document.get() : parked[(size_t)deck].document.get();
         };
         host.stem = [this, deck] { return stemOf(deck); };
+        host.shift = [this, deck](bool keyboardShift) { return shiftTiles[(size_t)deck]->state().take(keyboardShift); };
         host.playing = [this, deck] { return session.decks().deck(deck).player().isPlaying(); };
         host.beatNow = [this, deck] {
             const auto track = session.trackOf(deck);
@@ -1529,6 +1549,7 @@ private:
             // PLAY and CUE are the tempo row's on the PLAY page (mockup play-mirrored), innermost by the mixer.
             tempoRows[(size_t)d]->onPlay = [this, d] { togglePlay(d); };
             tempoRows[(size_t)d]->onCue = [this, d] { cue(d); };
+            tempoRows[(size_t)d]->onLoad = [this, d] { library.pressLoad(d); };
             // Deck B is deck A mirrored about the page's centre line.
             const auto mirrored = d == 1;
             headers[(size_t)d]->setMirrored(mirrored);
@@ -1634,7 +1655,6 @@ private:
         };
         // The mixer's S|O and each stem's WIDTH on PLAY work on their own deck: chosen first, as a header press
         // does; a stem's width pot chooses its stem too and records for it.
-        mixer.onLoad = [this](int deck) { library.pressLoad(deck); };
         for (int d = 0; d < DeckEngine::decks; ++d)
             stemLanes[(size_t)d]->onWidth = [this, d](int stem, StemLanes::Drag drag, double width) {
                 if (drag == StemLanes::Drag::begin)
@@ -2087,6 +2107,11 @@ ShotKeys& MainWindow::shotKeys(int deck)
 EditorSession& MainWindow::session()
 {
     return content->session;
+}
+
+ShiftTile& MainWindow::shiftTile(int deck)
+{
+    return *content->shiftTiles[(size_t)deck];
 }
 
 HotCuePads& MainWindow::hotCuePads(int deck)

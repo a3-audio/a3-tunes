@@ -102,8 +102,8 @@ struct TempoFlow : ::testing::Test
 };
 } // namespace
 
-// PLAY: each deck's tempo row right under its overview, as wide (mockup play-mirrored); EDIT shows none (the
-// editor takes the room, as for the event keys).
+// PLAY: each deck's PITCH and PLAY tiles under its overview, the inner half of its column (mockup play-tiles);
+// EDIT shows none (the editor takes the room, as for the event keys).
 TEST_F(TempoFlow, TheRowsStandUnderTheOverviewsOnPlayOnly)
 {
     for (const auto size : {juce::Point<int>{1366, 768}, juce::Point<int>{1920, 1080}})
@@ -113,8 +113,10 @@ TEST_F(TempoFlow, TheRowsStandUnderTheOverviewsOnPlayOnly)
         {
             ASSERT_TRUE(row(d).isVisible()) << size.x;
             EXPECT_GT(row(d).getY(), window->deckOverview(d).getBottom()) << size.x;
-            EXPECT_EQ(row(d).getX(), window->deckOverview(d).getX()) << size.x;
-            EXPECT_EQ(row(d).getWidth(), window->deckOverview(d).getWidth()) << size.x;
+            const auto overview = window->deckOverview(d).getBounds();
+            EXPECT_TRUE(overview.getHorizontalRange().contains(row(d).getBounds().getHorizontalRange())) << "in the deck's column, " << size.x;
+            EXPECT_GT(row(d).getHeight(), row(d).getWidth() / 4) << "four rows of keys, " << size.x;
+            EXPECT_TRUE(row(d).loadKey().isVisible()) << size.x;
         }
     }
     window->tabBar().select(tabs::Tab::edit);

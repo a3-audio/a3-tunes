@@ -51,6 +51,9 @@ public:
         std::function<bool()> recArmed;           // 3D REC
         std::function<bool()> editing;            // the editor is shown: a standing deck places without REC
         std::function<bool()> typing;             // a text field has the keyboard
+        // Whether this press is a SHIFT press, given the keyboard's Shift: the deck's SHIFT latch, taken
+        // (PLAY's SHIFT tile). Unset: the keyboard's Shift alone.
+        std::function<bool(bool keyboardShift)> shift;
     };
 
     explicit ShotKeys(Host);
@@ -79,8 +82,8 @@ public:
     void setReversed(bool);
     void faster();
     void slower();
-    bool quantize() const { return quantizeKey.getToggleState(); }
-    juce::Rectangle<int> quantizeKeyArea() const { return quantizeKey.getBounds(); }
+    bool quantize() const { return quantizeButton.getToggleState(); }
+    juce::Rectangle<int> quantizeKeyArea() const { return quantizeButton.getBounds(); }
     // A deck row of deck B: A's mirror image (the caption at the right end, QUANT first).
     void setMirrored(bool);
     // The row the keyboard works on (the selected deck's): outlined in the selection's colour.
@@ -90,6 +93,15 @@ public:
     // narrower width; off, the EDIT page's row across the page.
     void setDeckRow(bool);
     bool deckRow() const { return isDeckRow; }
+    // PLAY's 3D tile (as a deck row, no caption): the keys in two columns of four rows, each keyWidth x
+    // keyHeight with a gap between and around them, from the top CROSS SCAT / ORBIT RISE / QUANT SPEED / the
+    // length stepper over two cells. 0: not a tile.
+    void setTileGrid(int keyWidth, int keyHeight, int gap);
+    // SPEED: a tap is faster, SHIFT and a tap slower.
+    juce::TextButton& speedKey() { return speedButton; }
+    juce::TextButton& quantizeKey() { return quantizeButton; }
+    juce::TextButton& shorterKey() { return shorterButton; }
+    juce::TextButton& longerKey() { return longerButton; }
     void setQuantize(bool);
 
     // The last refusal (SLOT TAKEN, LIST FULL, NO GRID); empty after a press that went through.
@@ -139,7 +151,12 @@ private:
     Host host;
     std::unique_ptr<KeyLook> keyLook; // before the keys that use it: it goes last
     std::array<juce::TextButton, 4> pads;
-    juce::TextButton shorterKey, longerKey, quantizeKey{"QUANTIZE"};
+    juce::TextButton shorterButton, longerButton, quantizeButton{"QUANTIZE"}, speedButton{"SPEED"};
+    int tileKeyWidth = 0, tileKeyHeight = 0, tileGap = 0; // 0: not a tile
+    bool tiled() const { return tileKeyWidth > 0; }
+    void layoutTile();
+    juce::Rectangle<int> stepperArea() const;
+    bool shifted(bool keyboardShift) const;
     bool mirrored = false;
     juce::Label lengthLabel, tempoLabel, noteLabel, captionLabel{{}, "3D EVENTS"};
     bool isActive = false;

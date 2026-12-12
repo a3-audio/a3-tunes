@@ -60,9 +60,17 @@ void HotCuePads::pressPad(int pad)
         onPad(pad);
 }
 
+void HotCuePads::setTileGrid(int keyWidth, int keyHeight, int gap)
+{
+    tileKeyWidth = keyWidth;
+    tileKeyHeight = keyHeight;
+    tileGap = gap;
+    repaint();
+}
+
 void HotCuePads::pressDelete()
 {
-    if (usable && onDelete)
+    if (usable && onDelete && !tiled())
         onDelete();
 }
 
@@ -84,6 +92,8 @@ void HotCuePads::mouseDown(const juce::MouseEvent& event)
 // DELETE first, then the pads, all of the row's width: the pad is `padWidth` and DELETE a share more.
 juce::Rectangle<int> HotCuePads::deleteArea() const
 {
+    if (tiled())
+        return {};
     const auto gap = (float)getHeight() * gapShare;
     const auto unit = ((float)getWidth() - gap * (float)(HotCues::pads + 1)) / ((float)HotCues::pads + deleteWidthShare);
     const auto width = juce::roundToInt(unit * deleteWidthShare);
@@ -92,6 +102,9 @@ juce::Rectangle<int> HotCuePads::deleteArea() const
 
 juce::Rectangle<int> HotCuePads::padArea(int pad) const
 {
+    if (tiled())
+        return {tileGap + (pad % 2) * (tileKeyWidth + tileGap), tileGap + (pad / 2) * (tileKeyHeight + tileGap),
+                tileKeyWidth, tileKeyHeight};
     const auto gap = (float)getHeight() * gapShare;
     const auto unit = ((float)getWidth() - gap * (float)(HotCues::pads + 1)) / ((float)HotCues::pads + deleteWidthShare);
     // DELETE is outermost: at the left on deck A, at the right on B (mirrored); the pads run A to H either way.
@@ -121,12 +134,21 @@ juce::Rectangle<int> HotCuePads::timeArea(int pad) const
 
 void HotCuePads::paint(juce::Graphics& g)
 {
-    const auto height = (float)getHeight();
+    const auto height = tiled() ? (float)tileKeyHeight : (float)getHeight();
+    if (tiled())
+    {
+        g.setColour(palette::panel);
+        g.fillRoundedRectangle(getLocalBounds().toFloat(), (float)tileGap);
+        g.setColour(palette::outline);
+        g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(0.5f), (float)tileGap, 1.0f);
+    }
     const auto corner = height * cornerShare;
     const auto outline = std::max(1.0f, height * outlineShare);
     const auto alpha = usable ? 1.0f : dimAlpha;
 
     const auto del = deleteArea().toFloat();
+    if (!tiled())
+    {
     g.setColour((deleteIsArmed ? palette::rec : palette::panel).withMultipliedAlpha(alpha));
     g.fillRoundedRectangle(del, corner);
     g.setColour((deleteIsArmed ? palette::rec : palette::outline).withMultipliedAlpha(alpha));
@@ -134,6 +156,7 @@ void HotCuePads::paint(juce::Graphics& g)
     g.setColour((deleteIsArmed ? palette::background : palette::textDim).withMultipliedAlpha(alpha));
     g.setFont(deleteFont());
     g.drawText("DELETE", del, juce::Justification::centred, false);
+    }
 
     for (int pad = 0; pad < HotCues::pads; ++pad)
     {
@@ -146,7 +169,7 @@ void HotCuePads::paint(juce::Graphics& g)
         }
         else
         {
-            g.setColour(palette::panel.withMultipliedAlpha(alpha));
+            g.setColour((tiled() ? palette::key : palette::panel).withMultipliedAlpha(alpha));
             g.fillRoundedRectangle(area, corner);
             g.setColour(palette::outline.withMultipliedAlpha(alpha));
             g.drawRoundedRectangle(area.reduced(outline * 0.5f), corner, outline);

@@ -71,9 +71,43 @@ TEST_F(TempoRow, OneLineFromTheMixerOutwards)
     }
 }
 
-// At the real deck columns (dualview::layoutFor at the 1366x768 and 1920x1080 pages, MainWindow's line):
-// the keys at least a line tall, the pot as tall as the keys, nothing overlapping.
-TEST_F(TempoRow, AtTheRealColumnsTheKeysKeepALine)
+// PLAY's two tiles (mockup play-tiles, 2026-12-12), each two key columns and four rows of the one key size, the
+// gap between and around them. PLAY: SYNC MASTER / CUE / PLAY / LOAD. PITCH: the readout / the pot over two rows /
+// the range and KEY. Deck A: PITCH at the left, PLAY at the right (next to the mixer); deck B the mirror image.
+TEST_F(TempoRow, InTilesPitchAndPlayStandInTwoTilesOfFourRows)
+{
+    constexpr int keyW = 68, keyH = 38, gap = 6;
+    constexpr int tileW = 2 * keyW + 3 * gap, tileH = 4 * keyH + 5 * gap;
+    for (const auto mirrored : {false, true})
+    {
+        row.setMirrored(mirrored);
+        row.setSize(2 * tileW + gap, tileH);
+        row.setTileGrid(keyW, keyH, gap);
+        const auto pitchX = mirrored ? tileW + gap : 0, playX = mirrored ? 0 : tileW + gap;
+        const auto cell = [&](int tileX, int column, int r) {
+            return juce::Rectangle<int>(tileX + gap + column * (keyW + gap), gap + r * (keyH + gap), keyW, keyH);
+        };
+        const auto where = mirrored ? "B" : "A";
+        EXPECT_EQ(row.syncKey().getBounds(), cell(playX, 0, 0)) << where;
+        EXPECT_EQ(row.masterKey().getBounds(), cell(playX, 1, 0)) << where;
+        EXPECT_EQ(row.cueKey().getBounds(), cell(playX, 0, 1).getUnion(cell(playX, 1, 1))) << where;
+        EXPECT_EQ(row.playKey().getBounds(), cell(playX, 0, 2).getUnion(cell(playX, 1, 2))) << where;
+        EXPECT_EQ(row.loadKey().getBounds(), cell(playX, 0, 3).getUnion(cell(playX, 1, 3))) << where;
+        EXPECT_EQ(row.rangeKey().getBounds(), cell(pitchX, 0, 3)) << where;
+        EXPECT_EQ(row.keyLockKey().getBounds(), cell(pitchX, 1, 3)) << where;
+        EXPECT_EQ(row.readoutArea(), cell(pitchX, 0, 0).getUnion(cell(pitchX, 1, 0))) << where;
+        const auto potRows = cell(pitchX, 0, 1).getUnion(cell(pitchX, 1, 2));
+        EXPECT_TRUE(potRows.contains(row.fader().getBounds())) << where;
+        EXPECT_EQ(row.fader().getWidth(), row.fader().getHeight()) << "a pot, " << where;
+        EXPECT_EQ(row.fader().getHeight(), potRows.getHeight()) << "as tall as its two rows, " << where;
+        EXPECT_TRUE(row.loadKey().isVisible());
+        EXPECT_FALSE(row.resetKey().isVisible());
+    }
+}
+
+// At the real deck columns (dualview::layoutFor at the 1366x768 and 1920x1080 pages, MainWindow's line): every
+// key the layout's key size, every word fits its key, nothing overlapping.
+TEST_F(TempoRow, AtTheRealColumnsTheKeysAreTheLayoutsAndHoldTheirWords)
 {
     const auto line = juce::roundToInt(juce::FontOptions().getHeight() * 1.7f);
     for (const auto page : {juce::Rectangle<int>{0, 0, 1366, 742}, juce::Rectangle<int>{0, 0, 1920, 1054}})
@@ -82,22 +116,37 @@ TEST_F(TempoRow, AtTheRealColumnsTheKeysKeepALine)
         for (int d = 0; d < dualview::decks; ++d)
         {
             const auto where = juce::String(page.getWidth()) + " deck " + juce::String(d);
+            const auto& deck = layout.deck[d];
+            const auto tiles = deck.playTile.getUnion(deck.pitchTile);
             row.setMirrored(d == 1);
-            row.setSize(layout.deck[d].tempo.getWidth(), layout.deck[d].tempo.getHeight());
+            row.setSize(tiles.getWidth(), tiles.getHeight());
+            row.setTileGrid(layout.keyWidth, layout.keyHeight, layout.gap);
             std::vector<juce::Rectangle<int>> parts{row.fader().getBounds(), row.readoutArea()};
             for (auto* key : {&row.playKey(), &row.cueKey(), &row.syncKey(), &row.masterKey(), &row.keyLockKey(),
-                              &row.rangeKey()})
+                              &row.rangeKey(), &row.loadKey()})
             {
                 parts.push_back(key->getBounds());
+                EXPECT_EQ(key->getHeight(), layout.keyHeight) << key->getButtonText() << ", " << where;
                 EXPECT_GE(roomFor(*key), 0) << key->getButtonText() << ", " << where;
-                EXPECT_GE(key->getHeight(), line) << key->getButtonText() << ", " << where;
             }
-            EXPECT_GE(row.fader().getHeight(), line) << where;
+            EXPECT_TRUE(row.getLocalBounds().contains(row.readoutArea())) << where;
             for (size_t i = 0; i < parts.size(); ++i)
+            {
+                EXPECT_TRUE(row.getLocalBounds().contains(parts[i])) << i << ", " << where;
                 for (size_t j = i + 1; j < parts.size(); ++j)
                     EXPECT_FALSE(parts[i].intersects(parts[j])) << i << " and " << j << ", " << where;
+            }
         }
     }
+}
+
+// LOAD: the PLAY tile's last key asks for the library's highlighted track on this deck.
+TEST_F(TempoRow, TheLoadKeyAsksForTheHighlightedTrack)
+{
+    int loads = 0;
+    row.onLoad = [&loads] { ++loads; };
+    row.loadKey().onClick();
+    EXPECT_EQ(loads, 1);
 }
 
 // PLAY and CUE: what the deck does is the window's; the row shows PAUSE while it plays and dims both when

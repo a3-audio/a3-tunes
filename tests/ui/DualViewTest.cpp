@@ -24,8 +24,8 @@ constexpr int line = 26;
 
 std::vector<Rect> deckParts(const dualview::Deck& d)
 {
-    return {d.title, d.modes, d.laneControls, d.strip, d.overview, d.tempo, d.transport, d.sphere, d.shots, d.volume, d.eq,
-            d.filter};
+    return {d.title, d.modes, d.laneControls, d.strip, d.overview, d.shotTile, d.hotTile, d.pitchTile, d.playTile, d.shift, d.sphere,
+            d.volume, d.eq, d.filter};
 }
 
 // Every tile of the page that holds something: the header's, the decks' and the library's.
@@ -100,7 +100,7 @@ TEST(DualView, TheInnerSideFacesTheOtherDeck)
     EXPECT_EQ(a.modes.getX(), a.filter.getX());
     EXPECT_EQ(a.modes.getWidth(), a.filter.getWidth());
     EXPECT_LT(a.modes.getBottom(), a.filter.getY());
-    EXPECT_EQ(a.filter.getBottom(), a.volume.getBottom());
+    EXPECT_EQ(a.shift.getBottom(), a.volume.getBottom());
     EXPECT_EQ(a.eq.getBottom(), a.volume.getBottom());
     EXPECT_EQ(a.eq.getY(), a.volume.getY());
     EXPECT_EQ(a.modes.getY(), a.volume.getY()) << "the outer column starts at the mixer's top: no WIDTH tile";
@@ -135,18 +135,27 @@ TEST(DualView, OneGapEverywhere)
         EXPECT_EQ(a.title.getY() - a.frame.getY(), inset);
         EXPECT_EQ(a.title.getX() - a.frame.getX(), inset);
         EXPECT_EQ(a.frame.getRight() - a.volume.getRight(), inset);
-        EXPECT_EQ(a.frame.getBottom() - a.shots.getBottom(), inset);
+        EXPECT_EQ(a.frame.getBottom() - a.shotTile.getBottom(), inset);
         EXPECT_EQ(a.frame.getBottom() - a.volume.getBottom(), inset);
         EXPECT_EQ(a.middle.getY() - a.frame.getY(), inset);
 
         // The column, top to bottom.
         EXPECT_EQ(a.strip.getY() - a.title.getBottom(), g) << "no mode bar between them";
         EXPECT_EQ(a.overview.getY() - a.strip.getBottom(), g);
-        EXPECT_EQ(a.tempo.getY() - a.overview.getBottom(), g);
-        EXPECT_EQ(a.transport.getY() - a.tempo.getBottom(), g);
-        EXPECT_EQ(a.shots.getY() - a.transport.getBottom(), g) << "the 3D event keys under the hot cues";
-        EXPECT_EQ(a.shots.getX(), a.column.getX());
-        EXPECT_EQ(a.shots.getWidth(), a.column.getWidth());
+        EXPECT_GE(a.shotTile.getY() - a.overview.getBottom(), g) << "the tiles under the overview";
+        // Four tiles side by side, outer to inner: 3D, HOTCUE, PITCH, PLAY; one gap between them.
+        EXPECT_EQ(a.shotTile.getX(), a.column.getX());
+        EXPECT_EQ(a.hotTile.getX() - a.shotTile.getRight(), g);
+        EXPECT_EQ(a.pitchTile.getX() - a.hotTile.getRight(), g);
+        EXPECT_EQ(a.playTile.getX() - a.pitchTile.getRight(), g);
+        EXPECT_LE(a.playTile.getRight(), a.column.getRight());
+        EXPECT_GE(a.playTile.getRight(), a.column.getRight() - 2 * g) << "the tiles fill the column";
+        for (const auto* tile : {&a.shotTile, &a.hotTile, &a.pitchTile, &a.playTile})
+        {
+            EXPECT_EQ(tile->getBottom(), a.shotTile.getBottom()) << "bottom aligned";
+            EXPECT_EQ(tile->getHeight(), a.shotTile.getHeight()) << "all four rows high";
+            EXPECT_EQ(tile->getWidth(), a.shotTile.getWidth()) << "alike";
+        }
         // The column beside the middle; the polar tile over the mixer's; the mixer's three side by side.
         EXPECT_EQ(a.middle.getX() - a.column.getRight(), g);
         EXPECT_EQ(a.eq.getY() - a.polar.getBottom(), g);
@@ -172,10 +181,8 @@ TEST(DualView, TextRowsAreLinesTallAndTheLanesTakeTheRest)
     EXPECT_EQ(l.gear.getRight(), l.header.getRight());
     EXPECT_EQ(a.title.getHeight(), juce::roundToInt(dualview::titleLines * line));
     EXPECT_EQ(a.modes.getHeight(), juce::roundToInt(dualview::modeSwitchLines * line));
-    EXPECT_EQ(a.tempo.getHeight(), juce::roundToInt(dualview::tempoLines * line));
-    EXPECT_EQ(a.transport.getHeight(), juce::roundToInt(dualview::transportLines * line));
     EXPECT_EQ(a.overview.getHeight(), juce::roundToInt(dualview::overviewLines * line));
-    EXPECT_EQ(a.shots.getHeight(), juce::roundToInt(dualview::shotKeyLines * line));
+    EXPECT_EQ(a.shotTile.getHeight(), dualview::tileHeight(l, 4)) << "four key rows";
     EXPECT_GT(a.strip.getHeight(), 4 * a.overview.getHeight()) << "four lanes, each taller than the overview";
     EXPECT_EQ(a.sphere.getWidth(), a.sphere.getHeight());
     EXPECT_EQ(a.sphere.getCentreX(), a.polar.getCentreX());
@@ -273,7 +280,8 @@ TEST(DualView, TheDividerStopsAtItsLimits)
         EXPECT_GE(t.filter.getHeight(), juce::roundToInt(dualview::minFilterLines * line) - 1) << size.width;
         const auto laneBound = std::abs(t.strip.getHeight() - dualview::minLaneLines * line) <= 1;
         const auto leastMixer = juce::roundToInt(dualview::modeSwitchLines * line)
-                                + juce::roundToInt(dualview::minFilterLines * line) + top.gap;
+                                + juce::roundToInt(dualview::minFilterLines * line) + top.keyHeight + 2 * top.gap
+                                + 2 * top.gap;
         const auto middleBound = std::abs(t.volume.getHeight() - leastMixer) <= 1;
         EXPECT_TRUE(laneBound || middleBound) << "no lower than either allows, " << size.width;
         EXPECT_NEAR(bottom.library.getHeight(), dualview::minLibraryLines * line, 1) << size.width;
@@ -401,7 +409,7 @@ TEST(DualView, ThePairSitsAHalfWidthEitherSideOfTheCentre)
 // ---- the deck columns (mockup play-deck-columns, 2026-12-08) ----------------------------------------
 
 // DECKS: per deck the stems' controls at the left of its lanes, as tall as the lanes, a share of the
-// column wide; the deck's own row of 3D event keys under its overview, lines tall.
+// column wide; under its overview the deck's four tiles of keys.
 
 TEST(DualView, EachDecksBlobsAreItsOwn)
 {
@@ -428,4 +436,40 @@ TEST(DualView, EachDecksBlobsAreItsOwn)
     }
     EXPECT_FLOAT_EQ(dualview::blobsFor(inputs[1], 1)[1].direction.azimuth, -45.0f);
     EXPECT_TRUE(dualview::blobsFor(dualview::DeckInput{}, 0).empty()) << "an empty deck: none";
+}
+
+// One key size for every tile (mockup play-tiles, 2026-12-12): a tile holds two key columns and its rows of
+// keys, with the one gap between them and as padding; the key's size is the layout's, a share of the line and
+// of the column, never a pixel value.
+TEST(DualView, EveryTileHoldsTwoKeyColumnsOfOneKeySize)
+{
+    for (const auto size : sizes)
+    {
+        const Rect page(0, 0, size.width, size.height);
+        const auto l = dualview::layoutFor(page, line);
+        EXPECT_GT(l.keyWidth, 0) << size.width;
+        EXPECT_EQ(l.keyHeight, juce::roundToInt(dualview::keyLines * line)) << size.width;
+        for (int d = 0; d < dualview::decks; ++d)
+        {
+            const auto& deck = l.deck[(size_t)d];
+            for (const auto* tile : {&deck.shotTile, &deck.hotTile, &deck.pitchTile, &deck.playTile})
+            {
+                EXPECT_EQ(tile->getWidth(), 2 * l.keyWidth + 3 * l.gap) << "two keys, the gap between and each side";
+                EXPECT_EQ(tile->getHeight(), 4 * l.keyHeight + 5 * l.gap) << "four rows";
+            }
+            EXPECT_EQ(deck.shift.getHeight(), l.keyHeight + 2 * l.gap) << "one key row";
+            EXPECT_GE(deck.shift.getWidth(), l.keyWidth + 2 * l.gap) << size.width;
+        }
+    }
+}
+
+// The outer mixer column ends in the SHIFT tile, under FILTER (FX, HP) with the one gap between.
+TEST(DualView, ShiftHasItsOwnTileUnderTheFilter)
+{
+    const auto l = dualview::layoutFor({0, 0, 1920, 1054}, line);
+    const auto& a = l.deck[0];
+    EXPECT_EQ(a.shift.getX(), a.filter.getX());
+    EXPECT_EQ(a.shift.getWidth(), a.filter.getWidth());
+    EXPECT_EQ(a.shift.getY() - a.filter.getBottom(), l.gap);
+    EXPECT_EQ(a.shift.getBottom(), a.volume.getBottom());
 }

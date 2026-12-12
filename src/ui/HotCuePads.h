@@ -35,6 +35,9 @@ public:
     juce::Rectangle<int> deleteArea() const;
     // The DELETE label's font: a key label's size, smaller where the key is narrow so the word fits.
     juce::FontOptions deleteFont() const;
+    // PLAY's HOTCUE tile: the pads in two columns of four rows, each keyWidth x keyHeight, a gap between and around
+    // them; no DELETE key (SHIFT and a pad deletes). EDIT keeps the row.
+    void setTileGrid(int keyWidth, int keyHeight, int gap);
     // Deck B: DELETE at the right end (outermost), the pads still A to H left to right.
     void setMirrored(bool);
     bool padSet(int pad) const { return pad >= 0 && pad < HotCues::pads && shown[(size_t)pad].set; }
@@ -51,6 +54,8 @@ public:
 
 private:
     bool mirrored = false;
+    int tileKeyWidth = 0, tileKeyHeight = 0, tileGap = 0; // 0: the row
+    bool tiled() const { return tileKeyWidth > 0; }
     struct Pad
     {
         bool set = false;

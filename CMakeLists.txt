@@ -155,7 +155,7 @@ if(A3TUNES_GUI)
         src/ui/ZoneChapter.cpp src/ui/PhonesEq.cpp
         src/ui/LayoutEditor.cpp src/ui/TabBar.cpp src/ui/GearKey.cpp src/ui/LibraryDivider.cpp src/ui/DeckSets.cpp src/ui/DeckEngine.cpp src/ui/DeckTransport.cpp src/ui/DeckHeader.cpp
         src/ui/HotCues.cpp src/ui/HotCuePads.cpp src/ui/Mixer.cpp src/ui/MixerPanel.cpp src/ui/DeskMeter.cpp src/ui/ModeSwitch.cpp src/ui/DeskLook.cpp src/ui/OutputLevels.cpp src/ui/AudioBlock.cpp src/ui/DualView.cpp src/ui/SphereBlobs.cpp src/ui/DeckOverview.cpp
-        src/ui/DeckLoads.cpp src/ui/PlayLayoutSwitch.cpp src/ui/StemLanes.cpp src/ui/TempoModel.cpp src/ui/DeckTempoRow.cpp src/ui/SyncFollower.cpp src/ui/DeckSync.cpp src/ui/MasterState.cpp)
+        src/ui/DeckLoads.cpp src/ui/PlayLayoutSwitch.cpp src/ui/StemLanes.cpp src/ui/ShiftTile.cpp src/ui/TempoModel.cpp src/ui/DeckTempoRow.cpp src/ui/SyncFollower.cpp src/ui/DeckSync.cpp src/ui/MasterState.cpp)
     target_include_directories(a3tunes-ui PUBLIC src)
     # a3-analysis: the event editing core (EventDocument, PathRecorder, SphereRec) and the editor's panel
     # (a3-analysis-ui); a3t: the writer, for saving the events (SaveEvents); a3-library: the sphere views
@@ -197,7 +197,7 @@ if(A3TUNES_GUI)
         tests/ui/DeckHeaderTest.cpp tests/ui/TwoDecksFlowTest.cpp
         tests/ui/HotCuesTest.cpp tests/ui/HotCuePadsTest.cpp tests/ui/HotCuesFlowTest.cpp
         tests/ui/MixerTest.cpp tests/ui/MixerPanelTest.cpp tests/ui/DeskMeterTest.cpp tests/ui/OutputLevelsTest.cpp tests/ui/AudioBlockTest.cpp tests/ui/DualViewTest.cpp tests/ui/SphereBlobsTest.cpp tests/ui/DeckOverviewTest.cpp
-        tests/ui/EditorEventsTest.cpp tests/ui/DeckLoadsTest.cpp tests/ui/PlayBrowserTest.cpp tests/ui/LibraryDividerTest.cpp tests/ui/StemLanesTest.cpp tests/ui/TempoModelTest.cpp tests/ui/DeckTempoRowTest.cpp tests/ui/TempoFlowTest.cpp tests/ui/SyncFollowerTest.cpp tests/ui/DeckSyncTest.cpp tests/ui/MasterStateTest.cpp)
+        tests/ui/EditorEventsTest.cpp tests/ui/DeckLoadsTest.cpp tests/ui/PlayBrowserTest.cpp tests/ui/LibraryDividerTest.cpp tests/ui/StemLanesTest.cpp tests/ui/TempoModelTest.cpp tests/ui/DeckTempoRowTest.cpp tests/ui/TempoFlowTest.cpp tests/ui/SyncFollowerTest.cpp tests/ui/DeckSyncTest.cpp tests/ui/MasterStateTest.cpp tests/ui/ShiftStateTest.cpp tests/ui/ShiftTileTest.cpp)
     # PrivateJackServer.h (a private jackd for the JACK client's tests) from a3-library's tests, last,
     # so none of its other headers stands in for one of ours.
     target_include_directories(a3tunes-gui-tests PRIVATE tests/ui tests)

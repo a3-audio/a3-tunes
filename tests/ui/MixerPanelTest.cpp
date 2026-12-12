@@ -95,7 +95,7 @@ TEST(MixerPanel, HoldsTheChannelsOnlyNoMasterColumn)
         EXPECT_FALSE(child->getName().startsWith("MAIN")) << child->getName();
         EXPECT_FALSE(child->getName().startsWith("BOOTH")) << child->getName();
     }
-    EXPECT_EQ(panel.getNumChildComponents(), 2 * (6 + 5 + 2 + 1 + 1 + 1)) << "and per channel the S|O switch, the LOAD key (no WIDTH: a pot per stem)";
+    EXPECT_EQ(panel.getNumChildComponents(), 2 * (6 + 5 + 2 + 1 + 1)) << "and per channel the S|O switch (no WIDTH, no LOAD: a pot per stem, LOAD in the PLAY tile)";
     const auto a = panel.slider(Control::volume, 0).getBounds(), b = panel.slider(Control::volume, 1).getBounds();
     EXPECT_GT(panel.meterArea(1).getRight(), panel.getWidth() * 9 / 10) << "deck B reaches the panel's right edge";
     EXPECT_NEAR(a.getWidth(), b.getWidth(), 1);
@@ -316,46 +316,3 @@ TEST(MixerPanel, TiledTheSwitchTellsTheWindowStemsOrOriginal)
     EXPECT_FALSE(t.panel.modeSwitch(0).isEnabled()) << "an original-only track has no stems to switch to";
 }
 
-// Each deck's LOAD key sits at the foot of its volume tile, under the volume fader and clear of it; a click
-// asks for the highlighted track on that deck.
-TEST(MixerPanel, LoadKeyStandsUnderTheVolumeFader)
-{
-    Tiled t;
-    std::vector<int> asked;
-    t.panel.onLoad = [&](int deck) { asked.push_back(deck); };
-    for (int d = 0; d < dualview::decks; ++d)
-    {
-        const auto volume = t.tile(d, &dualview::Deck::volume);
-        const auto key = t.panel.loadKey(d).getBounds();
-        EXPECT_EQ(t.panel.loadKey(d).getButtonText(), "LOAD");
-        EXPECT_TRUE(volume.contains(key)) << d;
-        EXPECT_GE(key.getY(), t.panel.slider(Control::volume, d).getBottom()) << "under the fader, " << d;
-        EXPECT_GT(key.getWidth(), volume.getWidth() / 2) << "a key as wide as the tile allows, " << d;
-        EXPECT_GE(key.getHeight(), 8) << d;
-    }
-    t.panel.loadKey(1).triggerClick();
-    uitest::pumpFor(20);
-    t.panel.loadKey(0).triggerClick();
-    uitest::pumpFor(20);
-    EXPECT_EQ(asked, (std::vector<int>{1, 0}));
-}
-
-// LOAD is a press, not a switch: its face is the same before and after a click, and grey only while it is
-// held down.
-TEST(MixerPanel, LoadKeyIsGreyOnlyWhilePressed)
-{
-    Tiled t;
-    auto& key = t.panel.loadKey(0);
-    const auto face = [&] { return key.findColour(juce::TextButton::buttonColourId); };
-    const auto normal = face();
-    EXPECT_FALSE(key.getClickingTogglesState());
-    key.setState(juce::Button::buttonDown);
-    EXPECT_NE(face(), normal) << "grey while down";
-    key.setState(juce::Button::buttonNormal);
-    EXPECT_EQ(face(), normal) << "normal again";
-    key.triggerClick();
-    uitest::pumpFor(20);
-    key.setState(juce::Button::buttonNormal); // the mouse's release
-    EXPECT_EQ(face(), normal) << "a click leaves it as it was";
-    EXPECT_FALSE(key.getToggleState());
-}

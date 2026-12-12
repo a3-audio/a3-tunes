@@ -26,10 +26,22 @@ int linesOf(int line, float lines)
 
 // The rows of a deck's column that do not stretch, with the gaps between them and the lanes: what the frame
 // needs besides its lanes.
+int tileHeightOf(int keyHeight, int gap, int rows)
+{
+    return rows * keyHeight + (rows + 1) * gap;
+}
+
 int fixedColumnHeight(int line, int gap)
 {
-    return linesOf(line, titleLines) + linesOf(line, overviewLines) + linesOf(line, tempoLines)
-           + linesOf(line, transportLines) + linesOf(line, shotKeyLines) + 5 * gap;
+    return linesOf(line, titleLines) + linesOf(line, overviewLines)
+           + tileHeightOf(linesOf(line, keyLines), gap, tileRows) + 3 * gap;
+}
+
+// A key's width: four tiles and the gaps between them fill the column, a tile holds two keys and its gaps.
+int keyWidthOf(int columnWidth, int gap)
+{
+    const auto tile = (columnWidth - 3 * gap) / 4;
+    return std::max(1, (tile - 3 * gap) / tileKeyColumns);
 }
 
 // The area under the header and its gap, less the window's gap at the bottom: the frames, the divider and
@@ -51,7 +63,8 @@ int middleWidth(int framesWidth, int gap, int border)
 int middleLeastHeight(int width, int line, int gap)
 {
     const auto polar = std::max(0, width - 2 * gap) + 2 * gap;
-    const auto mixer = linesOf(line, modeSwitchLines) + linesOf(line, minFilterLines) + gap;
+    const auto shift = linesOf(line, keyLines) + 2 * gap;
+    const auto mixer = linesOf(line, modeSwitchLines) + linesOf(line, minFilterLines) + shift + 2 * gap;
     return polar + gap + mixer;
 }
 
@@ -68,17 +81,20 @@ int framesHeight(Rect body, int line, int gap, int border, float share)
 }
 
 // Deck A's column, top to bottom: title, lanes (the stem controls at their inner side, the right), overview,
-// tempo row, hot cue row, the 3D event keys.
-void layColumn(Deck& d, int line, int gap)
+// the four tiles of keys (3D, HOTCUE, PITCH, PLAY, from the outside in).
+void layColumn(Deck& d, int line, int gap, int keyWidth)
 {
     auto column = d.column;
     d.title = column.removeFromTop(linesOf(line, titleLines));
     column.removeFromTop(gap);
-    d.shots = column.removeFromBottom(linesOf(line, shotKeyLines));
-    column.removeFromBottom(gap);
-    d.transport = column.removeFromBottom(linesOf(line, transportLines));
-    column.removeFromBottom(gap);
-    d.tempo = column.removeFromBottom(linesOf(line, tempoLines));
+    auto tiles = column.removeFromBottom(tileHeightOf(linesOf(line, keyLines), gap, tileRows));
+    const auto tileWidth = tileKeyColumns * keyWidth + 3 * gap;
+    juce::Rectangle<int>* const order[] = {&d.shotTile, &d.hotTile, &d.pitchTile, &d.playTile};
+    for (auto* tile : order)
+    {
+        *tile = tiles.removeFromLeft(tileWidth);
+        tiles.removeFromLeft(gap);
+    }
     column.removeFromBottom(gap);
     d.overview = column.removeFromBottom(linesOf(line, overviewLines));
     column.removeFromBottom(gap);
@@ -108,6 +124,8 @@ void layMiddle(Deck& d, int line, int gap)
     const auto switchHeight = linesOf(line, modeSwitchLines);
     d.modes = column.removeFromTop(switchHeight);
     column.removeFromTop(gap);
+    d.shift = column.removeFromBottom(linesOf(line, keyLines) + 2 * gap);
+    column.removeFromBottom(gap);
     d.filter = column;
 }
 
@@ -120,9 +138,10 @@ Deck mirror(const Deck& a, Rect page)
 {
     Deck b;
     Rect Deck::*const parts[] = {&Deck::frame,     &Deck::column,       &Deck::middle,    &Deck::title,     &Deck::modes,
-                                 &Deck::strip,     &Deck::laneControls, &Deck::overview,  &Deck::tempo,
-                                 &Deck::transport, &Deck::polar,        &Deck::sphere,    &Deck::shots,
-                                 &Deck::volume,    &Deck::eq,           &Deck::filter};
+                                 &Deck::strip,     &Deck::laneControls, &Deck::overview,  &Deck::shotTile,
+                                 &Deck::hotTile,   &Deck::pitchTile,    &Deck::playTile,  &Deck::polar,
+                                 &Deck::sphere,    &Deck::volume,       &Deck::eq,        &Deck::filter,
+                                 &Deck::shift};
     for (const auto part : parts)
         b.*part = mirror(a.*part, page);
     return b;
@@ -158,10 +177,17 @@ Layout layoutFor(Rect page, int lineHeight, float deckShare)
     a.middle = inner.removeFromRight(shareOf(inner.getWidth(), middleShare));
     inner.removeFromRight(gap);
     a.column = inner;
-    layColumn(a, line, gap);
+    l.keyHeight = linesOf(line, keyLines);
+    l.keyWidth = keyWidthOf(a.column.getWidth(), gap);
+    layColumn(a, line, gap, l.keyWidth);
     layMiddle(a, line, gap);
     l.deck[1] = mirror(a, page);
     return l;
+}
+
+int tileHeight(const Layout& l, int rows)
+{
+    return tileHeightOf(l.keyHeight, l.gap, rows);
 }
 
 float deckShareFor(Rect page, int lineHeight, int dividerY)

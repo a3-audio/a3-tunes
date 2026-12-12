@@ -503,3 +503,73 @@ TEST_F(KeysOnly, TheActiveRowHasNoOutline)
                              juce::Point<int>(320, 0), juce::Point<int>(320, 45)})
         EXPECT_EQ(idle.getPixelAt(edge.x, edge.y), active.getPixelAt(edge.x, edge.y)) << edge.x << "," << edge.y;
 }
+
+// PLAY's 3D tile (mockup play-tiles, 2026-12-12): two columns of four rows of the one key size, from the top
+// CROSS SCAT / ORBIT RISE / QUANT SPEED / the length stepper over two cells; no caption.
+TEST_F(KeysOnly, InATileTheKeysStandInTwoColumnsOfFourRowsWithoutACaption)
+{
+    constexpr int keyW = 68, keyH = 38, gap = 6;
+    keys.setDeckRow(true);
+    keys.setSize(2 * keyW + 3 * gap, 4 * keyH + 5 * gap);
+    keys.setTileGrid(keyW, keyH, gap);
+    const auto cell = [&](int column, int row) {
+        return juce::Rectangle<int>(gap + column * (keyW + gap), gap + row * (keyH + gap), keyW, keyH);
+    };
+    EXPECT_EQ(keys.pad(motionlite::Shape::ping).getBounds(), cell(0, 0)) << "CROSS";
+    EXPECT_EQ(keys.pad(motionlite::Shape::scat).getBounds(), cell(1, 0)) << "SCAT";
+    EXPECT_EQ(keys.pad(motionlite::Shape::orbit).getBounds(), cell(0, 1)) << "ORBIT";
+    EXPECT_EQ(keys.pad(motionlite::Shape::rise).getBounds(), cell(1, 1)) << "RISE";
+    EXPECT_EQ(keys.quantizeKeyArea(), cell(0, 2)) << "QUANT";
+    EXPECT_EQ(keys.speedKey().getBounds(), cell(1, 2)) << "SPEED";
+    EXPECT_EQ(keys.quantizeKey().getButtonText(), "QUANT");
+    const auto stepper = cell(0, 3).getUnion(cell(1, 3));
+    EXPECT_TRUE(stepper.contains(keys.shorterKey().getBounds()));
+    EXPECT_TRUE(stepper.contains(keys.longerKey().getBounds()));
+    EXPECT_LT(keys.shorterKey().getRight(), keys.longerKey().getX());
+    EXPECT_FALSE(allTextOf(keys).containsIgnoreCase("3D EVENTS")) << "no caption";
+}
+
+// SPEED: a tap is faster, SHIFT and a tap slower (the arrow keys' job, as the deck's swipes).
+TEST_F(KeysOnly, InATileSpeedIsFasterAndWithShiftSlower)
+{
+    keys.setDeckRow(true);
+    keys.setSize(154, 188);
+    keys.setTileGrid(68, 38, 6);
+    EXPECT_DOUBLE_EQ(motion->speed(0), 1.0);
+    keys.speedKey().onClick();
+    EXPECT_DOUBLE_EQ(motion->speed(0), 2.0);
+    bool latched = true;
+    auto h = host();
+    h.shift = [&latched](bool keyboard) {
+        const auto was = latched || keyboard;
+        latched = false;
+        return was;
+    };
+    ShotKeys shifting(h);
+    shifting.setDeckRow(true);
+    shifting.setSize(154, 188);
+    shifting.setTileGrid(68, 38, 6);
+    shifting.speedKey().onClick();
+    EXPECT_DOUBLE_EQ(motion->speed(0), 1.0) << "SHIFT: slower";
+    EXPECT_FALSE(latched) << "the latch was used up";
+    EXPECT_TRUE(shifting.speedKey().getButtonText().containsIgnoreCase("SPEED"));
+}
+
+// The SHIFT key's latch counts for a shape key's click too: now, not at the next bar.
+TEST_F(KeysOnly, InATileAShapeKeyTakesTheLatchedShift)
+{
+    keys.setDeckRow(true);
+    rec = false;
+    bool latched = true;
+    auto h = host();
+    h.shift = [&latched](bool keyboard) {
+        const auto was = latched || keyboard;
+        latched = false;
+        return was;
+    };
+    ShotKeys shifting(h);
+    shifting.setSize(154, 188);
+    shifting.setTileGrid(68, 38, 6);
+    shifting.pad(motionlite::Shape::scat).onClick();
+    EXPECT_FALSE(latched) << "the click took the latch";
+}

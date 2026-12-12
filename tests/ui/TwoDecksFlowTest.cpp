@@ -441,8 +441,10 @@ TEST_F(TwoDecksFlow, ThePlayPageIsTheDualView)
         EXPECT_LE(window->deckHeader(0).getBottom(), window->dualStrip(0).getY());
         EXPECT_LE(window->dualStrip(0).getBottom(), window->deckOverview(0).getY());
         EXPECT_LE(window->deckOverview(0).getBottom(), window->tempoRow(0).getY());
-        EXPECT_LE(window->tempoRow(0).getBottom(), window->hotCuePads(0).getY());
-        EXPECT_LE(window->hotCuePads(0).getBottom(), window->shotKeys(0).getY());
+        EXPECT_GE(window->hotCuePads(0).getY(), window->deckOverview(0).getBottom()) << "the tiles stand in a row under it";
+        EXPECT_GE(window->shotKeys(0).getY(), window->deckOverview(0).getBottom());
+        EXPECT_TRUE(window->hotCuePads(0).getBounds().getHorizontalRange().getIntersectionWith(
+                        window->shotKeys(0).getBounds().getHorizontalRange()).isEmpty()) << "side by side, " << where;
         EXPECT_GE(window->dualStrip(0).getHeight(), 4 * 20) << "a strip stays readable, " << where;
         EXPECT_GE(window->mixerPanel().getHeight(), page.getHeight() / 5) << where;
         for (int deck = 0; deck < DeckEngine::decks; ++deck)
@@ -679,9 +681,10 @@ TEST_F(TwoDecksFlow, EachDeckHasItsOwnRowOfEventKeysUnderItsOverview)
             const auto& row = window->shotKeys(d);
             ASSERT_TRUE(row.isVisible()) << where;
             EXPECT_GE(row.getY(), window->deckOverview(d).getBottom()) << "under its overview, " << where;
-            EXPECT_GE(row.getY(), window->hotCuePads(d).getBottom()) << "the column's last row, " << where;
-            EXPECT_EQ(row.getX(), window->deckHeader(d).getX()) << where;
-            EXPECT_EQ(row.getRight(), window->deckHeader(d).getRight()) << "across its column, " << where;
+            EXPECT_EQ(row.getY(), window->hotCuePads(d).getY()) << "a tile in the row of tiles, " << where;
+            EXPECT_TRUE(window->deckHeader(d).getBounds().getHorizontalRange().contains(row.getBounds().getHorizontalRange()))
+                << "within its column, " << where;
+            EXPECT_GT(row.getHeight(), row.getWidth()) << "a tile: taller than wide, " << where;
             EXPECT_TRUE(window->getContentComponent()->getLocalBounds().contains(row.getBounds())) << where;
             EXPECT_EQ(row.active(), d == 0) << "the selected deck's row is lit, " << where;
         }

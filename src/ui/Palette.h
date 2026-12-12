@@ -10,6 +10,7 @@ namespace palette
 {
 inline const juce::Colour background{0xff121315};
 inline const juce::Colour panel{0xff1c1d20};
+inline const juce::Colour key{0xff26282c}; // a key's face on a tile of panel colour
 inline const juce::Colour outline{0xff34363b};
 inline const juce::Colour text{0xffdcdcdc};
 inline const juce::Colour textDim{0xff8b8e94};

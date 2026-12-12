@@ -8,6 +8,8 @@
 #include "ui/HotCues.h"
 #include "ui/MainWindow.h"
 #include "ui/DeckOverview.h"
+#include "ui/ShiftTile.h"
+#include "ui/TabBar.h"
 #include "ui/ShotKeys.h"
 #include "ui/WaveformStrip.h"
 #include "DeckPlay.h"
@@ -99,10 +101,11 @@ TEST_F(HotCuesFlow, EachDeckHasARowOfPadsInItsColumn)
         const auto header = window->deckHeader(d).getBounds();
         const auto row = window->hotCuePads(d).getBounds();
         EXPECT_TRUE(window->hotCuePads(d).isVisible());
-        EXPECT_EQ(row.getX(), header.getX());
+        EXPECT_GE(row.getX(), header.getX()) << "in the deck's column";
+        EXPECT_LE(row.getRight(), header.getRight());
         EXPECT_GE(row.getY(), header.getBottom());
-        EXPECT_GE(row.getY(), window->deckOverview(d).getBottom()) << "under the deck's overview";
-        EXPECT_GT(row.getHeight(), 10);
+        EXPECT_GE(row.getY(), window->deckOverview(d).getBottom()) << "under the deck's overview: the HOTCUE tile";
+        EXPECT_GT(row.getHeight(), row.getWidth()) << "a tile of four rows of two pads, taller than wide";
     }
     EXPECT_LT(window->hotCuePads(0).getRight(), window->hotCuePads(1).getX() + 1);
 }
@@ -212,9 +215,11 @@ TEST_F(HotCuesFlow, APadOnTheStoppedDeckStartsOnlyThatDeck)
     EXPECT_FALSE(window->hotCues(0).isSet(4));
 }
 
-TEST_F(HotCuesFlow, DeleteIsAVisibleToggleThenThePad)
+// EDIT keeps the DELETE key (PLAY's tile has none: SHIFT and a pad).
+TEST_F(HotCuesFlow, OnEditDeleteIsAVisibleToggleThenThePad)
 {
     ASSERT_TRUE(loads(0, four));
+    window->tabBar().select(tabs::Tab::edit);
     window->shotKeys().setQuantize(false);
     player(0).setPosition(1.0);
     pad(0, 3);
@@ -230,6 +235,26 @@ TEST_F(HotCuesFlow, DeleteIsAVisibleToggleThenThePad)
     window->hotCuePads(0).pressDelete();
     window->hotCuePads(0).pressDelete();
     EXPECT_FALSE(window->hotCuePads(0).deleteLit());
+}
+
+// PLAY has no DELETE key: SHIFT (a tap, a latch) and then a pad deletes that cue, and the latch is used up.
+TEST_F(HotCuesFlow, ShiftThenAPadDeletesThatCueAndLetsGo)
+{
+    ASSERT_TRUE(loads(0, four));
+    window->shotKeys().setQuantize(false);
+    player(0).setPosition(1.0);
+    pad(0, 3);
+    ASSERT_TRUE(window->hotCues(0).isSet(3));
+    window->shiftTile(0).state().toggle();
+    pad(0, 3);
+    EXPECT_FALSE(window->hotCues(0).isSet(3)) << "deleted";
+    EXPECT_FALSE(window->shiftTile(0).state().latched()) << "SHIFT let go";
+    EXPECT_FALSE(player(0).isPlaying()) << "a delete does not play";
+    pad(0, 3);
+    EXPECT_TRUE(window->hotCues(0).isSet(3)) << "the next press is a plain one again";
+    window->shiftTile(1).state().toggle();
+    pad(0, 3);
+    EXPECT_TRUE(window->hotCues(0).isSet(3)) << "deck B's SHIFT is deck B's";
 }
 
 TEST_F(HotCuesFlow, ReleasingAPadDoesNothing)
@@ -263,7 +288,7 @@ TEST_F(HotCuesFlow, SaveWritesHotCuesAndKeepsTheOtherCues)
     const auto before = a3t::openTrack(withCues).data;
     player(0).setPosition(3.0);
     pad(0, 5);                                   // new
-    window->hotCuePads(0).pressDelete();
+    window->shiftTile(0).state().toggle();       // SHIFT, then the pad: deleted
     pad(0, 3);                                   // slot 3 gone
     ASSERT_TRUE(window->hasUnsavedEdits());
     EXPECT_TRUE(window->keyPressedInContent(juce::KeyPress('s', juce::ModifierKeys::commandModifier, 0)));
@@ -387,7 +412,7 @@ TEST_F(HotCuesFlow, PicturesWhenAsked)
         player(0).setPosition(length * (0.08 + 0.15 * pad));
         window->hotCuePads(0).pressPad(pad);
     }
-    window->hotCuePads(0).pressDelete();
+    window->shiftTile(0).state().toggle();
     player(0).setPosition(length * 0.2);
     window->refreshTransport();
 
@@ -400,8 +425,8 @@ TEST_F(HotCuesFlow, PicturesWhenAsked)
         ASSERT_TRUE(stream.openedOk());
         EXPECT_TRUE(juce::PNGImageFormat().writeImageToStream(image, stream));
     };
-    picture("hot-cues-delete-armed.png");
-    window->hotCuePads(0).pressDelete();
+    picture("hot-cues-shift-armed.png");
+    window->shiftTile(0).state().toggle();
     player(0).setPosition(length * 0.5);
     window->refreshTransport();
     picture("hot-cues-set.png");

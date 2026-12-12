@@ -25,11 +25,12 @@ constexpr int decks = 2;
 
 // The one gap (the mockup's 8 units at 1080p), and a frame's border of it.
 constexpr float gapLines = 0.3f, borderOfGap = 0.25f;
-// Rows that hold text, in font lines: the key row; a deck's title; its S|O switch's tile in the mixer; its tempo row (PLAY, CUE, SYNC, MASTER,
-// KEY, range, the pitch pot, the readout) and its hot cue row (DELETE, A to H); the overview; the polar
-// row of 3D event keys under the hot cues (ORBIT, CROSS, RISE, SCAT, length, QUANT).
-constexpr float headerLines = 1.8f, titleLines = 1.6f, modeSwitchLines = 1.5f, tempoLines = 2.2f, transportLines = 2.2f,
-                overviewLines = 2.0f, shotKeyLines = 2.0f;
+// Rows that hold text, in font lines: the key row; a deck's title; its S|O switch's tile in the mixer; the
+// overview; and one key (every key of every tile is this high; its width is a share of the column).
+constexpr float headerLines = 1.8f, titleLines = 1.6f, modeSwitchLines = 1.5f, overviewLines = 2.0f, keyLines = 1.46f;
+// A tile of keys: two key columns, each side and between them the one gap, so a tile of `rows` key rows is
+// rows * key + (rows + 1) gaps high.
+constexpr int tileKeyColumns = 2, tileRows = 4;
 // Shares: the middle of a frame's inner width; the stem controls of the deck's column (the inner side of
 // its lanes); the volume
 // tile's and the outer column's each of the mixer's width less its gaps (the EQ tile takes the rest); the
@@ -53,25 +54,30 @@ struct Deck
     juce::Rectangle<int> strip;        // the stems' waveforms, the outer part of the stem tile
     juce::Rectangle<int> laneControls; // the stems' pot, M and S, the inner part of the stem tile
     juce::Rectangle<int> overview;
-    juce::Rectangle<int> tempo;
-    juce::Rectangle<int> transport;    // the hot cues and DELETE
+    // The four tiles of keys under the overview, outer to inner (deck A: left to right): 3D events, HOTCUE,
+    // PITCH, PLAY; bottom aligned, tileRows key rows high, alike.
+    juce::Rectangle<int> shotTile, hotTile, pitchTile, playTile;
     juce::Rectangle<int> polar;        // the polar viewer's tile, the sphere alone
     juce::Rectangle<int> sphere;       // square, centred in the polar tile
-    juce::Rectangle<int> shots;        // the 3D event keys, the column's last row
     juce::Rectangle<int> volume;       // the mixer's inner tile: the volume fader over one wide meter
     juce::Rectangle<int> eq;           // GAIN, HI, MID, LOW
     juce::Rectangle<int> filter;       // FILTER over FX and HP, under the S|O tile
+    juce::Rectangle<int> shift;        // the SHIFT key's tile, the outer column's last
 };
 
 struct Layout
 {
     int gap = 0, border = 0;
+    int keyWidth = 0, keyHeight = 0; // the one key size of every tile
     juce::Rectangle<int> header; // PLAY, EDIT | MAIN, BOOTH, PHONES, MIX | the gear key
     juce::Rectangle<int> gear;   // square, at the header's right end
     Deck deck[decks];
     juce::Rectangle<int> divider; // the gap between the frames and the library, its grip in the middle
     juce::Rectangle<int> library;
 };
+
+// A tile of `rows` key rows: its height (the keys, and the gap between and around them).
+int tileHeight(const Layout&, int rows);
 
 // `page`: what the window gives the page; `lineHeight`: the font's line, the text rows' unit; `deckShare`:
 // where the divider sits (clampDeckShare'd, then held inside the panes' limits).
