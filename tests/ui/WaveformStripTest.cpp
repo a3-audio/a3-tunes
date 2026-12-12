@@ -304,7 +304,8 @@ TEST_F(Strip, ABlockIsDrawnInItsStemColourWithAChip)
     EXPECT_GT(uitest::pixelsUnlike(image, block, palette::background), block.getWidth() * block.getHeight() * 7 / 10)
         << "a translucent fill the waveform reads through";
     EXPECT_GT(uitest::pixelsUnlike(image, block.withHeight(3), palette::background), block.getWidth() / 2) << "outlined";
-    EXPECT_GT(chipPixels(image, block.reduced(0, 2)), 8) << "the chip's text";
+    EXPECT_GT(pixelsNearColour(image, block.withWidth(juce::roundToInt(block.getHeight() * 3.0f)).reduced(0, 2), palette::stem(0)), 0)
+        << "the chip's icon in the stem's colour";
 }
 
 TEST_F(Strip, ATickCarriesNoChipText)
@@ -531,7 +532,7 @@ TEST_F(Strip, OnlyTheTopBlockAtThePlayheadCarriesNow)
 // The label stays with the playhead while the event runs under it: the glyph in the stem's colour and the bars
 // still to come, from the playhead on, on a dark pill of its own (over the lane's densest peaks it stays
 // readable); the chip at the block's start is not drawn then.
-TEST_F(Strip, TheLabelStaysAtThePlayheadWithTheBarsStillToCome)
+TEST_F(Strip, TheLabelTravelsLeftOfThePlayheadWithTheBarsStillToCome)
 {
     strip.setTrack(five());
     strip.setPlayheadSeconds(1.0);
@@ -543,12 +544,12 @@ TEST_F(Strip, TheLabelStaysAtThePlayheadWithTheBarsStillToCome)
     const auto playheadX = (float)strip.waveArea().getX() + (float)strip.waveArea().getWidth() * 0.5f;
     ASSERT_LT(block.getX(), playheadX) << "the block began before the playhead";
     const auto y = juce::roundToInt(block.getCentreY());
-    const auto inside = brightnessAt(image, juce::roundToInt(playheadX + block.getHeight() * 0.1f), y);
-    const auto outside = brightnessAt(image, juce::roundToInt(playheadX - block.getHeight() * 0.5f), y);
-    EXPECT_LT(inside + 0.02f, outside) << "the pill is dark where the label stands, not left of the playhead";
-    const auto glyphArea = juce::Rectangle<int>(juce::roundToInt(playheadX), juce::roundToInt(block.getY()),
+    const auto inside = brightnessAt(image, juce::roundToInt(playheadX - block.getHeight() * 0.5f), y);
+    const auto outside = brightnessAt(image, juce::roundToInt(playheadX + block.getHeight() * 0.5f), y);
+    EXPECT_LT(inside + 0.02f, outside) << "the pill is dark where the label stands, left of the playhead";
+    const auto glyphArea = juce::Rectangle<int>(juce::roundToInt(playheadX - block.getHeight() * 3.0f), juce::roundToInt(block.getY()),
                                                 juce::roundToInt(block.getHeight() * 3.0f), juce::roundToInt(block.getHeight()));
-    EXPECT_GT(pixelsNearColour(image, glyphArea, palette::stem(1)), 0) << "the glyph in the stem's colour, at the playhead";
+    EXPECT_GT(pixelsNearColour(image, glyphArea, palette::stem(1)), 0) << "the icon in the stem's colour, left of the playhead";
 }
 
 TEST_F(Strip, AClickOnAPosOrWidthMarkerSelectsIt)
@@ -843,4 +844,17 @@ TEST_F(Strip, OnTheDeckLanesALoopIsABlueOverlayOverEveryStem)
     const auto inside = image.getPixelAt(juce::roundToInt(area.getX() + 3.0f), strip.rowArea(0).getY() + 2);
     const auto outside = image.getPixelAt(juce::roundToInt(area.getX() - 30.0f), strip.rowArea(0).getY() + 2);
     EXPECT_GT(inside.getBlue(), outside.getBlue() + 10) << "blue over the lane";
+}
+
+// A chip is the icon alone: no event name, no length (the pinned label adds the counter).
+TEST_F(Strip, AChipIsTheIconAloneWithoutTheEventName)
+{
+    strip.setTrack(five());
+    strip.setPlayheadSeconds(0.3);
+    strip.setSpanSeconds(4.0);
+    strip.setEvents(longPosOnStem0());
+    const auto image = paint(strip);
+    const auto block = strip.blockBounds(0).toNearestInt();
+    const auto beyondIcon = block.withTrimmedLeft(juce::roundToInt(block.getHeight() * 2.0f)).reduced(0, 2);
+    EXPECT_EQ(chipPixels(image, beyondIcon), 0) << "nothing spelled out after the icon";
 }

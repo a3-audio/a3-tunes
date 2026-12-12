@@ -75,7 +75,7 @@ ChipLayout layoutChip(const StripMarker& m, double bars, const juce::Rectangle<f
     const auto text = juce::String::fromUTF8(eventmarkers::chipText(m.marker.kind, bars).c_str());
     const auto space = text.indexOfChar(' ');
     layout.glyph = text.substring(0, space);
-    layout.rest = text.substring(space);
+    layout.rest = {}; // the icon alone: the event's name and length are too much to read on a strip
     const auto fontHeight = chipFontHeight(block.getHeight());
     layout.bold = juce::FontOptions(fontHeight, juce::Font::bold);
     layout.plain = juce::FontOptions(fontHeight);
@@ -108,8 +108,8 @@ void paintChip(juce::Graphics& g, const StripMarker& m, const ChipLayout& layout
     g.drawText(layout.rest, area(x + layout.glyphWidth, right), juce::Justification::centredLeft, false);
 }
 
-// Under the playhead the label stays with it: the event's glyph in the stem's colour and the bars still to come,
-// on the chip's dark pill, from the playhead on (the chip at the block's start has scrolled away by then).
+// Under the playhead the label stays with it, left of it: the event's icon in the stem's colour and the bars still
+// to come, on the chip's dark pill, ending at the playhead (the chip at the block's start has scrolled away by then).
 void paintPinnedLabel(juce::Graphics& g, const StripMarker& m, const juce::Rectangle<float>& block, float playheadX,
                       int barsLeft)
 {
@@ -120,11 +120,12 @@ void paintPinnedLabel(juce::Graphics& g, const StripMarker& m, const juce::Recta
     const juce::FontOptions bold(fontHeight, juce::Font::bold), plain(fontHeight);
     const auto padding = block.getHeight() * chipPadShare;
     const auto glyphWidth = textWidth(bold, glyph), numberWidth = textWidth(plain, number);
-    const auto from = block.withLeft(playheadX);
-    const auto fit = chipFit(glyphWidth + numberWidth, glyphWidth, from.getWidth(), padding);
+    const auto room = block.withRight(playheadX);
+    const auto fit = chipFit(glyphWidth + numberWidth, glyphWidth, room.getWidth(), padding);
     if (fit == ChipFit::none)
         return;
     const auto reach = padding + glyphWidth + (fit == ChipFit::full ? numberWidth : 0.0f);
+    const auto from = room.withLeft(playheadX - (reach + padding * 0.6f)).withRight(playheadX);
     const auto stem = palette::stem(m.marker.stem);
     g.setColour(palette::background.withAlpha(chipBackingAlpha));
     g.fillRoundedRectangle(chipBackingRect(from, reach - padding, padding), block.getHeight() * cornerShare);
