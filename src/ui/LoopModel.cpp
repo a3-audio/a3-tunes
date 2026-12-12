@@ -265,6 +265,25 @@ Press press(HotCues& cues, LoopModel& loops, int pad, double seconds, double len
     return result;
 }
 
+juce::String beatsText(double beats)
+{
+    const auto whole = [](double value) { return std::abs(value - std::round(value)) < 1e-6; };
+    if (beats >= 4.0 && whole(beats / 4.0))
+    {
+        const auto bars = (int)std::round(beats / 4.0);
+        return juce::String(bars) + (bars == 1 ? " BAR" : " BARS");
+    }
+    if (beats >= 1.0 && whole(beats))
+    {
+        const auto count = (int)std::round(beats);
+        return juce::String(count) + (count == 1 ? " BEAT" : " BEATS");
+    }
+    for (const auto denominator : {2, 4, 8, 16})
+        if (whole(beats * denominator) && std::round(beats * denominator) == 1.0)
+            return "1/" + juce::String(denominator) + " BEAT";
+    return juce::String(beats, 2) + " BEATS";
+}
+
 void adoptLoopStarts(HotCues& cues, const LoopModel& loops)
 {
     for (int pad = 0; pad < HotCues::pads; ++pad)

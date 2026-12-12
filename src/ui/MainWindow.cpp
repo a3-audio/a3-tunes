@@ -13,6 +13,7 @@
 #include "EventPublisher.h"
 #include "HotCuePads.h"
 #include "HotCues.h"
+#include "LoopModel.h"
 #include "LibraryIndex.h"
 #include "LibraryList.h"
 #include "MixerPanel.h"
@@ -227,7 +228,8 @@ public:
     bool hasUnsavedEdits() const { return liveUnsaved() || parkedUnsaved() >= 0; }
     bool liveUnsaved() const
     {
-        return (document != nullptr && document->dirty()) || hotCues[(size_t)session.transport().selected()].dirty()
+        const auto deck = (size_t)session.transport().selected();
+        return (document != nullptr && document->dirty()) || hotCues[deck].dirty() || loops[deck].dirty()
                || trackPages.dirty(session.transport().selected());
     }
     // A deck not shown whose edits are not saved; -1: none.
@@ -237,7 +239,8 @@ public:
         {
             const auto& doc = parked[(size_t)deck].document;
             if (deck != session.transport().selected()
-                && ((doc != nullptr && doc->dirty()) || hotCues[(size_t)deck].dirty() || trackPages.dirty(deck)))
+                && ((doc != nullptr && doc->dirty()) || hotCues[(size_t)deck].dirty() || loops[(size_t)deck].dirty()
+                    || trackPages.dirty(deck)))
                 return deck;
         }
         return -1;
@@ -506,18 +509,116 @@ public:
         // SHIFT (the header's SHIFT key or the keyboard's Shift) and a pad deletes that cue: the DELETE key's job.
         if (shiftKey.state().take(juce::ModifierKeys::currentModifiers.isShiftDown()))
             hotCues[(size_t)deck].setDeleteArmed(true);
-        const auto press = hotCues[(size_t)deck].press(pad, at, player.getLength());
+        const auto press = cueloops::press(hotCues[(size_t)deck], loops[(size_t)deck], pad, at, player.getLength());
+        const auto letter = HotCues::letter(pad);
         if (press.action == HotCues::Action::jump)
         {
-            DeckTransport::seekPlayerToSeconds(player, press.seconds);
+            if (press.loopStarted)
+                putLoopIntoPlayer(deck, true);
+            else
+            {
+                if (press.loopEnded)
+                    player.clearLoop();
+                DeckTransport::seekPlayerToSeconds(player, press.seconds);
+            }
             player.play();
         }
         if (press.action == HotCues::Action::set)
-            showStatus("Hot cue " + HotCues::letter(pad) + " set at " + DeckHeader::clock(press.seconds));
+            showStatus(press.loopStored ? "Loop stored on hot cue " + letter + " (in at " + DeckHeader::clock(press.seconds) + ")"
+                                        : "Hot cue " + letter + " set at " + DeckHeader::clock(press.seconds));
         if (press.action == HotCues::Action::deleted)
-            showStatus("Hot cue " + HotCues::letter(pad) + " deleted");
+            showStatus("Hot cue " + letter + " deleted");
         showHotCues(deck);
         refreshTransport();
+    }
+
+    // A deck whose loops can be played: loaded, with stems.
+    bool loopable(int deck) const
+    {
+        const auto track = session.trackOf(deck);
+        return track != nullptr && !track->originalOnly();
+    }
+
+    static hotcues::Grid gridOf(const StemDeckPlayer& player)
+    {
+        const auto grid = player.getBeatGrid();
+        return grid.isValid() ? hotcues::Grid{grid.bpm, grid.firstBeat} : hotcues::Grid{};
+    }
+
+    // The deck's loop model into its player, by restoreLoop only: the model has quantised it already, and the
+    // player's own QUANTIZE (setLoop's) could put it elsewhere. `fromIn`: the playhead goes to the loop's in (a
+    // start, a reloop); else it stays where it is when it lies inside the loop (an edit of the running loop).
+    void putLoopIntoPlayer(int deck, bool fromIn)
+    {
+        auto& player = session.decks().deck(deck).player();
+        const auto& model = loops[(size_t)deck];
+        if (!model.running() || !model.current())
+        {
+            if (player.hasLoop())
+                player.clearLoop();
+            return;
+        }
+        const auto range = *model.current();
+        const auto at = player.getPosition();
+        player.restoreLoop(range.in, range.out);
+        if (!fromIn && at >= range.in && at < range.out)
+            player.setPosition(at);
+    }
+
+    // LIVE's IN: the next loop's start at the playhead, on the grid's nearest beat with QUANTIZE.
+    void pressLoopIn(int deck)
+    {
+        if (!loopable(deck))
+            return;
+        const auto& player = session.decks().deck(deck).player();
+        const auto at = hotcues::cueTime(player.getPosition(), gridOf(player), quantize.shotsOnBeat());
+        loops[(size_t)deck].markIn(at);
+        showStatus("Loop in at " + DeckHeader::clock(at));
+        showLoops(deck);
+    }
+
+    // LIVE's OUT: the loop's end at the playhead; the loop runs from its in.
+    void pressLoopOut(int deck)
+    {
+        if (!loopable(deck))
+            return;
+        const auto& player = session.decks().deck(deck).player();
+        auto& model = loops[(size_t)deck];
+        const auto result = model.markOut(player.getPosition(), gridOf(player), quantize.shotsOnBeat(), player.getLength());
+        if (result == LoopModel::Out::noIn)
+            return showStatus("OUT: press IN first");
+        if (result == LoopModel::Out::tooShort)
+            return showStatus("OUT not taken: it lies before IN");
+        putLoopIntoPlayer(deck, true);
+        showStatus("Loop " + loopLengthText(deck, *model.current()) + " from " + DeckHeader::clock(model.current()->in));
+        showLoops(deck);
+    }
+
+    // LIVE's LOOP: a running loop ends (the playhead goes on), a stored one runs again from its in (reloop).
+    void pressLoop(int deck)
+    {
+        if (!loopable(deck))
+            return;
+        const auto toggled = loops[(size_t)deck].toggle();
+        if (toggled == LoopModel::Toggle::none)
+            return showStatus("LOOP: no loop yet (IN, then OUT)");
+        putLoopIntoPlayer(deck, true);
+        showStatus(toggled == LoopModel::Toggle::ended ? juce::String("Loop off") : juce::String("Reloop"));
+        showLoops(deck);
+    }
+
+    juce::String loopLengthText(int deck, LoopModel::Range range)
+    {
+        const auto grid = gridOf(session.decks().deck(deck).player());
+        if (grid.bpm <= 0.0)
+            return juce::String(range.length(), 2) + " s";
+        return cueloops::beatsText(range.length() * grid.bpm / 60.0);
+    }
+
+    // What shows the deck's loops: its pads and strips (the cues), its LOOP, IN and OUT.
+    void showLoops(int deck)
+    {
+        showHotCues(deck);
     }
 
     void toggleHotCueDelete(int deck)
@@ -586,6 +687,9 @@ public:
                 shown.beat = secondsToBeat(track->open.data, shown.seconds);
             headers[(size_t)d]->show(shown);
             tempoRows[(size_t)d]->showTransport(shown.loaded, shown.playing);
+            // The player let the loop go on its own (a new set by CONTINUE, a load): the model follows it.
+            if (loops[(size_t)d].running() && !player.hasLoop() && loops[(size_t)d].end())
+                showLoops(d);
             padRows[(size_t)d]->show(hotCues[(size_t)d], track != nullptr && !track->originalOnly());
         }
         library.setDeckLoads(loads);
@@ -601,7 +705,11 @@ public:
         transport.setFoldShown(track.sidecar.state == RigSidecar::State::applied);
         showProblem({});
         document = std::make_unique<EventDocument>(track.events);
-        hotCues[(size_t)session.transport().selected()] = HotCues(track.open.data.cues); // the old track's are dropped with its edits
+        const auto selectedDeck = session.transport().selected();
+        hotCues[(size_t)selectedDeck] = HotCues(track.open.data.cues); // the old track's are dropped with its edits
+        loops[(size_t)selectedDeck] = LoopModel(track.open.data.loops);
+        cueloops::adoptLoopStarts(hotCues[(size_t)selectedDeck], loops[(size_t)selectedDeck]);
+        session.decks().deck(selectedDeck).player().clearLoop(); // the last track's loop is not this one's
         // Every edit, undo and redo of the document reaches the deck's one-shot engine (a REC gesture
         // at the timer), as the track's events: none of the last track's shots fires on this one.
         publisher = publisherFor(session.transport().deck(), *document);
@@ -1753,6 +1861,7 @@ public:
     Quantize quantize; // the header's one QUANTIZE and its step, for the shot keys, the hot cues and REC
     QuantizeKeys quantizeKeys{quantize};
     std::array<HotCues, DeckEngine::decks> hotCues; // each deck's pads, whether its deck is shown or not
+    std::array<LoopModel, DeckEngine::decks> loops;  // each deck's loops, likewise
     std::optional<double> playheadBeat;
     const EditorStyle editorStyle = editorStyleFromPalette(); // before the widgets that read it
     EventPanel panel{editorStyle};
@@ -2485,6 +2594,26 @@ HotCuePads& MainWindow::hotCuePads(int deck)
 const HotCues& MainWindow::hotCues(int deck) const
 {
     return content->hotCues[(size_t)deck];
+}
+
+const LoopModel& MainWindow::loops(int deck) const
+{
+    return content->loops[(size_t)deck];
+}
+
+void MainWindow::pressLoopIn(int deck)
+{
+    content->pressLoopIn(deck);
+}
+
+void MainWindow::pressLoopOut(int deck)
+{
+    content->pressLoopOut(deck);
+}
+
+void MainWindow::pressLoop(int deck)
+{
+    content->pressLoop(deck);
 }
 
 DeckHeader& MainWindow::deckHeader(int deck)

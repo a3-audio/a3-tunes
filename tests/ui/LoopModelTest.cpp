@@ -299,3 +299,14 @@ TEST(HotCuesLook, NameColourPutAndRemoveMarkDirty)
     cues.remove(0);
     EXPECT_FALSE(cues.isSet(0));
 }
+
+TEST(CueLoops, LengthsReadAsBarsBeatsOrFractions)
+{
+    EXPECT_EQ(cueloops::beatsText(16.0), "4 BARS");
+    EXPECT_EQ(cueloops::beatsText(4.0), "1 BAR");
+    EXPECT_EQ(cueloops::beatsText(2.0), "2 BEATS");
+    EXPECT_EQ(cueloops::beatsText(1.0), "1 BEAT");
+    EXPECT_EQ(cueloops::beatsText(0.5), "1/2 BEAT");
+    EXPECT_EQ(cueloops::beatsText(0.25), "1/4 BEAT");
+    EXPECT_EQ(cueloops::beatsText(1.5), "1.50 BEATS");
+}

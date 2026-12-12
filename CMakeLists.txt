@@ -200,7 +200,7 @@ if(A3TUNES_GUI)
         tests/ui/PhonesEqTest.cpp tests/ui/LayoutEditorTest.cpp
         tests/ui/TabBarTest.cpp tests/ui/DeckLinkTest.cpp tests/ui/DeckSetsTest.cpp tests/ui/DeckEngineTest.cpp tests/ui/DeckTransportTest.cpp tests/ui/DeckEditorTest.cpp
         tests/ui/DeckHeaderTest.cpp tests/ui/TwoDecksFlowTest.cpp
-        tests/ui/HotCuesTest.cpp tests/ui/LoopModelTest.cpp tests/ui/HotCuePadsTest.cpp tests/ui/HotCuesFlowTest.cpp
+        tests/ui/HotCuesTest.cpp tests/ui/LoopModelTest.cpp tests/ui/LoopFlowTest.cpp tests/ui/HotCuePadsTest.cpp tests/ui/HotCuesFlowTest.cpp
         tests/ui/MixerTest.cpp tests/ui/MixerPanelTest.cpp tests/ui/DeskMeterTest.cpp tests/ui/OutputLevelsTest.cpp tests/ui/AudioBlockTest.cpp tests/ui/DualViewTest.cpp tests/ui/SphereBlobsTest.cpp tests/ui/DeckOverviewTest.cpp
         tests/ui/EditorEventsTest.cpp tests/ui/DeckLoadsTest.cpp tests/ui/PlayBrowserTest.cpp tests/ui/LibraryDividerTest.cpp tests/ui/StemLanesTest.cpp tests/ui/TempoModelTest.cpp tests/ui/DeckTempoRowTest.cpp tests/ui/TempoFlowTest.cpp tests/ui/SyncFollowerTest.cpp tests/ui/DeckSyncTest.cpp tests/ui/MasterStateTest.cpp tests/ui/ShiftStateTest.cpp tests/ui/ShiftKeyTest.cpp tests/ui/QuantizeTest.cpp tests/ui/QuantizeKeysTest.cpp tests/ui/EditPageTest.cpp tests/ui/ShotDefaultsTest.cpp)
     # PrivateJackServer.h (a private jackd for the JACK client's tests) from a3-library's tests, last,

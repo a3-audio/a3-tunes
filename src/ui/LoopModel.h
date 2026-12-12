@@ -120,6 +120,10 @@ struct Press
 };
 Press press(HotCues&, LoopModel&, int pad, double seconds, double lengthSeconds);
 
+// A loop's length as a DJ reads it: whole bars of four beats as BARS, else BEATS, under a beat as a fraction
+// ("4 BARS", "1 BAR", "2 BEATS", "1/2 BEAT"); anything else in beats with two decimals.
+juce::String beatsText(double beats);
+
 // A pad loop the file holds without its hot cue gets one at its in (as read, so the track is not edited).
 void adoptLoopStarts(HotCues&, const LoopModel&);
 } // namespace cueloops

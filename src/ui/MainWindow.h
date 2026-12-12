@@ -38,6 +38,7 @@ class EventPanel;
 class HotCuePads;
 class ShiftKey;
 class HotCues;
+class LoopModel;
 class LibraryList;
 class MixerPanel;
 class OutputLevels;
@@ -171,6 +172,12 @@ public:
     Quantize& quantize();
     QuantizeKeys& quantizeKeys();
     const HotCues& hotCues(int deck) const;
+    // A deck's loops (the pads' and the current one), shown deck or not.
+    const LoopModel& loops(int deck) const;
+    // LIVE's IN, OUT and LOOP of `deck` (the PITCH tile's keys).
+    void pressLoopIn(int deck);
+    void pressLoopOut(int deck);
+    void pressLoop(int deck);
 
     // What the 30 Hz timer does: playhead, position text, Play/Pause.
     void refreshTransport();

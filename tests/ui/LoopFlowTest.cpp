@@ -1,0 +1,214 @@
+// SPDX-FileCopyrightText: 2026 Raphael Eismann
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Loops slice 2: the deck's loops in the window with the real player. The window puts a loop into the player
+// with restoreLoop only (never setLoop, whose own quantize could disagree with the model's): the position
+// wraps, loopWraps rises, and a shot inside the loop fires on every pass.
+#include "ui/DeckEngine.h"
+#include "ui/HotCuePads.h"
+#include "ui/HotCues.h"
+#include "ui/LoopModel.h"
+#include "ui/MainWindow.h"
+#include "ui/Quantize.h"
+#include "DeckPlay.h"
+#include "MessagePump.h"
+#include "TinyA3mkv.h"
+
+#include <gtest/gtest.h>
+
+namespace
+{
+constexpr int blockSize = 256;
+
+a3t::Cue hotCue(int slot, double time)
+{
+    a3t::Cue c;
+    c.kind = a3t::Cue::Kind::hot;
+    c.slot = slot;
+    c.time = time;
+    return c;
+}
+
+a3t::Loop padLoop(int slot, double in, double out)
+{
+    a3t::Loop l;
+    l.slot = slot;
+    l.in = in;
+    l.out = out;
+    return l;
+}
+
+struct LoopFlow : ::testing::Test
+{
+    tiny::TempDir temp;
+    juce::File music = temp.dir.getChildFile("music");
+    juce::File plain, looped;
+    std::unique_ptr<MainWindow> window;
+
+    LoopFlow()
+    {
+        music.createDirectory();
+        tiny::Spec a;
+        a.title = "Plain";
+        a.seconds = 6.0;
+        plain = tiny::write(music, "plain", a);
+        tiny::Spec b;
+        b.title = "Looped";
+        b.seconds = 6.0;
+        b.cues = {hotCue(0, 3.0)};
+        b.loops = {padLoop(1, 0.75, 1.75)}; // pad B: a loop without its cue in the file
+        b.events = {tiny::shot(0, 1.0)};    // beat 1: 1.0 s, inside B's loop; four bars long
+        looped = tiny::write(music, "looped", b);
+        window = std::make_unique<MainWindow>(music, temp.dir.getChildFile("library.json"));
+        deckplay::prepare(session(), blockSize);
+    }
+
+    ~LoopFlow() override
+    {
+        for (int d = 0; d < DeckEngine::decks; ++d)
+            session().decks().deck(d).player().pause();
+    }
+
+    EditorSession& session() { return window->session(); }
+    StemDeckPlayer& player(int deck) { return session().decks().deck(deck).player(); }
+
+    bool loads(int deck, const juce::File& file)
+    {
+        window->openFileInto(deck, file);
+        return uitest::pumpUntil([&] {
+            const auto track = session().trackOf(deck);
+            return track != nullptr && track->file == file && !session().loading() && player(deck).isReady();
+        });
+    }
+
+    void blocks(int count)
+    {
+        juce::AudioBuffer<float> buffer(2, blockSize);
+        for (int b = 0; b < count; ++b)
+            session().decks().getNextAudioBlock(juce::AudioSourceChannelInfo(buffer));
+    }
+
+    static int blocksFor(double seconds) { return (int)std::ceil(seconds * tiny::rate / blockSize); }
+};
+} // namespace
+
+TEST_F(LoopFlow, APadThatHoldsALoopStartsItAndThePositionWraps)
+{
+    ASSERT_TRUE(loads(0, looped));
+    EXPECT_TRUE(window->hotCues(0).isSet(1)) << "the loop's pad shows a cue at its in";
+    EXPECT_DOUBLE_EQ(window->hotCues(0).timeOf(1), 0.75);
+    EXPECT_FALSE(window->hasUnsavedEdits()) << "reading the file is not an edit";
+    window->hotCuePads(0).pressPad(1);
+    ASSERT_TRUE(player(0).hasLoop());
+    EXPECT_NEAR(player(0).getLoop().getStart(), 0.75, 1e-3);
+    EXPECT_NEAR(player(0).getLoop().getEnd(), 1.75, 1e-3);
+    EXPECT_TRUE(player(0).isPlaying());
+    EXPECT_TRUE(window->loops(0).running());
+    const auto wraps = player(0).loopWraps();
+    blocks(blocksFor(2.5));
+    EXPECT_GE(player(0).loopWraps(), wraps + 2) << "two passes and more";
+    EXPECT_GE(player(0).getPosition(), 0.75 - 1e-3);
+    EXPECT_LT(player(0).getPosition(), 1.75);
+}
+
+TEST_F(LoopFlow, InAndOutMakeALoopThatLoopEndsAndStartsAgain)
+{
+    ASSERT_TRUE(loads(0, plain));
+    window->quantize().setOn(false);
+    player(0).setPosition(1.0);
+    window->pressLoopIn(0);
+    EXPECT_FALSE(player(0).hasLoop()) << "IN alone loops nothing";
+    player(0).setPosition(1.6);
+    window->pressLoopOut(0);
+    ASSERT_TRUE(player(0).hasLoop());
+    EXPECT_NEAR(player(0).getLoop().getStart(), 1.0, 1e-3);
+    EXPECT_NEAR(player(0).getLoop().getEnd(), 1.6, 1e-3);
+    EXPECT_FALSE(window->hasUnsavedEdits()) << "a memory loop is not saved";
+
+    player(0).play();
+    window->pressLoop(0);
+    EXPECT_FALSE(player(0).hasLoop()) << "LOOP ends it";
+    EXPECT_FALSE(window->loops(0).running());
+    player(0).setPosition(4.0);
+    window->pressLoop(0);
+    EXPECT_TRUE(player(0).hasLoop()) << "and starts it again";
+    EXPECT_NEAR(player(0).getPosition(), 1.0, 1e-3) << "reloop: from its in";
+}
+
+TEST_F(LoopFlow, QuantisedInAndOutLandOnTheBeats)
+{
+    ASSERT_TRUE(loads(0, plain));
+    window->quantize().setOn(true);
+    player(0).setPosition(1.02); // 120 BPM from 0.5 s: the beat is 1.0
+    window->pressLoopIn(0);
+    player(0).setPosition(1.93);
+    window->pressLoopOut(0);
+    ASSERT_TRUE(player(0).hasLoop());
+    EXPECT_NEAR(player(0).getLoop().getStart(), 1.0, 1e-4);
+    EXPECT_NEAR(player(0).getLoop().getEnd(), 2.0, 1e-4);
+}
+
+TEST_F(LoopFlow, APlainCueJumpsOutOfARunningLoop)
+{
+    ASSERT_TRUE(loads(0, looped));
+    window->hotCuePads(0).pressPad(1);
+    ASSERT_TRUE(player(0).hasLoop());
+    window->hotCuePads(0).pressPad(0); // a plain cue at 3.0
+    EXPECT_FALSE(player(0).hasLoop());
+    EXPECT_NEAR(player(0).getPosition(), 3.0, 1e-3);
+    EXPECT_FALSE(window->loops(0).running());
+}
+
+TEST_F(LoopFlow, AnEmptyPadStoresTheRunningLoop)
+{
+    ASSERT_TRUE(loads(0, plain));
+    window->quantize().setOn(false);
+    player(0).setPosition(2.0);
+    window->pressLoopIn(0);
+    player(0).setPosition(3.0);
+    window->pressLoopOut(0);
+    window->hotCuePads(0).pressPad(4);
+    EXPECT_TRUE(window->loops(0).hasLoop(4));
+    EXPECT_DOUBLE_EQ(window->hotCues(0).timeOf(4), 2.0);
+    EXPECT_TRUE(player(0).hasLoop()) << "it plays on";
+    EXPECT_TRUE(window->hasUnsavedEdits());
+    EXPECT_TRUE(window->status().contains("E")) << window->status();
+}
+
+TEST_F(LoopFlow, AShotInsideTheLoopFiresOnEveryPass)
+{
+    ASSERT_TRUE(loads(0, looped));
+    window->hotCuePads(0).pressPad(1); // 0.75 .. 1.75, the shot at 1.0
+    const auto& motion = session().decks().deck(0).spatialPorts().motion();
+    const auto wraps = player(0).loopWraps();
+    int furthest = -1;
+    int restarts = 0;
+    int last = -1;
+    for (int b = 0; b < blocksFor(4.5); ++b)
+    {
+        blocks(1);
+        if (const auto progress = motion.progress(0))
+        {
+            furthest = std::max(furthest, progress->first);
+            if (progress->first < last)
+                ++restarts;
+            last = progress->first;
+        }
+    }
+    EXPECT_GE(player(0).loopWraps(), wraps + 3);
+    EXPECT_GE(furthest, 0) << "the shot fired";
+    // Progress counts beats from 1; a pass is two beats, so a shot started again each pass never reads past 3 of
+    // its sixteen.
+    EXPECT_LE(furthest, 3) << "it starts again each pass";
+    EXPECT_GE(restarts, 2);
+}
+
+TEST_F(LoopFlow, ANewTrackEndsTheLoop)
+{
+    ASSERT_TRUE(loads(0, looped));
+    window->hotCuePads(0).pressPad(1);
+    ASSERT_TRUE(player(0).hasLoop());
+    ASSERT_TRUE(loads(0, plain));
+    EXPECT_FALSE(player(0).hasLoop());
+    EXPECT_FALSE(window->loops(0).running());
+    EXPECT_FALSE(window->loops(0).current().has_value());
+}
