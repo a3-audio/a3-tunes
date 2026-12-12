@@ -33,7 +33,7 @@ class EditorSession;
 class EventDocument;
 class EventPanel;
 class HotCuePads;
-class ShiftTile;
+class ShiftKey;
 class HotCues;
 class LibraryList;
 class MixerPanel;
@@ -150,7 +150,7 @@ public:
     DeckHeader& deckHeader(int deck);
     // A deck's hot cue pads (A-H, DELETE) and the cues behind them, shown deck or not.
     HotCuePads& hotCuePads(int deck);
-    ShiftTile& shiftTile(int deck);
+    ShiftKey& shiftKey();
     const HotCues& hotCues(int deck) const;
 
     // What the 30 Hz timer does: playhead, position text, Play/Pause.

@@ -8,7 +8,7 @@
 #include "ui/HotCues.h"
 #include "ui/MainWindow.h"
 #include "ui/DeckOverview.h"
-#include "ui/ShiftTile.h"
+#include "ui/ShiftKey.h"
 #include "ui/TabBar.h"
 #include "ui/ShotKeys.h"
 #include "ui/WaveformStrip.h"
@@ -245,16 +245,27 @@ TEST_F(HotCuesFlow, ShiftThenAPadDeletesThatCueAndLetsGo)
     player(0).setPosition(1.0);
     pad(0, 3);
     ASSERT_TRUE(window->hotCues(0).isSet(3));
-    window->shiftTile(0).state().toggle();
+    window->shiftKey().state().toggle();
     pad(0, 3);
     EXPECT_FALSE(window->hotCues(0).isSet(3)) << "deleted";
-    EXPECT_FALSE(window->shiftTile(0).state().latched()) << "SHIFT let go";
+    EXPECT_FALSE(window->shiftKey().state().latched()) << "SHIFT let go";
     EXPECT_FALSE(player(0).isPlaying()) << "a delete does not play";
     pad(0, 3);
     EXPECT_TRUE(window->hotCues(0).isSet(3)) << "the next press is a plain one again";
-    window->shiftTile(1).state().toggle();
-    pad(0, 3);
-    EXPECT_TRUE(window->hotCues(0).isSet(3)) << "deck B's SHIFT is deck B's";
+}
+
+// One SHIFT for the window (mockup tunes-edit-3d): armed once, it serves whichever deck's pad is pressed next.
+TEST_F(HotCuesFlow, TheOneShiftServesEitherDecksPad)
+{
+    ASSERT_TRUE(loads(0, four));
+    ASSERT_TRUE(loads(1, four));
+    window->shotKeys().setQuantize(false);
+    player(1).setPosition(1.0);
+    pad(1, 2);
+    ASSERT_TRUE(window->hotCues(1).isSet(2));
+    window->shiftKey().state().toggle();
+    pad(1, 2);
+    EXPECT_FALSE(window->hotCues(1).isSet(2)) << "deck B's cue went with the global SHIFT";
 }
 
 TEST_F(HotCuesFlow, ReleasingAPadDoesNothing)
@@ -288,7 +299,7 @@ TEST_F(HotCuesFlow, SaveWritesHotCuesAndKeepsTheOtherCues)
     const auto before = a3t::openTrack(withCues).data;
     player(0).setPosition(3.0);
     pad(0, 5);                                   // new
-    window->shiftTile(0).state().toggle();       // SHIFT, then the pad: deleted
+    window->shiftKey().state().toggle();       // SHIFT, then the pad: deleted
     pad(0, 3);                                   // slot 3 gone
     ASSERT_TRUE(window->hasUnsavedEdits());
     EXPECT_TRUE(window->keyPressedInContent(juce::KeyPress('s', juce::ModifierKeys::commandModifier, 0)));
@@ -412,7 +423,7 @@ TEST_F(HotCuesFlow, PicturesWhenAsked)
         player(0).setPosition(length * (0.08 + 0.15 * pad));
         window->hotCuePads(0).pressPad(pad);
     }
-    window->shiftTile(0).state().toggle();
+    window->shiftKey().state().toggle();
     player(0).setPosition(length * 0.2);
     window->refreshTransport();
 
@@ -426,7 +437,7 @@ TEST_F(HotCuesFlow, PicturesWhenAsked)
         EXPECT_TRUE(juce::PNGImageFormat().writeImageToStream(image, stream));
     };
     picture("hot-cues-shift-armed.png");
-    window->shiftTile(0).state().toggle();
+    window->shiftKey().state().toggle();
     player(0).setPosition(length * 0.5);
     window->refreshTransport();
     picture("hot-cues-set.png");

@@ -24,7 +24,7 @@ constexpr int line = 26;
 
 std::vector<Rect> deckParts(const dualview::Deck& d)
 {
-    return {d.title, d.modes, d.laneControls, d.strip, d.overview, d.shotTile, d.hotTile, d.pitchTile, d.playTile, d.shift, d.sphere,
+    return {d.title, d.modes, d.laneControls, d.strip, d.overview, d.shotTile, d.hotTile, d.pitchTile, d.playTile, d.sphere,
             d.volume, d.eq, d.filter};
 }
 
@@ -100,7 +100,7 @@ TEST(DualView, TheInnerSideFacesTheOtherDeck)
     EXPECT_EQ(a.modes.getX(), a.filter.getX());
     EXPECT_EQ(a.modes.getWidth(), a.filter.getWidth());
     EXPECT_LT(a.modes.getBottom(), a.filter.getY());
-    EXPECT_EQ(a.shift.getBottom(), a.volume.getBottom());
+    EXPECT_EQ(a.filter.getBottom(), a.volume.getBottom()) << "no SHIFT tile under the filter: SHIFT is the header's";
     EXPECT_EQ(a.eq.getBottom(), a.volume.getBottom());
     EXPECT_EQ(a.eq.getY(), a.volume.getY());
     EXPECT_EQ(a.modes.getY(), a.volume.getY()) << "the outer column starts at the mixer's top: no WIDTH tile";
@@ -458,19 +458,7 @@ TEST(DualView, EveryTileHoldsTwoKeyColumnsOfOneKeySize)
                 EXPECT_EQ(tile->getWidth(), 2 * l.keyWidth + 3 * l.gap) << "two keys, the gap between and each side";
                 EXPECT_EQ(tile->getHeight(), 4 * l.keyHeight + 5 * l.gap) << "four rows";
             }
-            EXPECT_EQ(deck.shift.getHeight(), l.keyHeight + 2 * l.gap) << "one key row";
-            EXPECT_GE(deck.shift.getWidth(), l.keyWidth + 2 * l.gap) << size.width;
         }
     }
 }
 
-// The outer mixer column ends in the SHIFT tile, under FILTER (FX, HP) with the one gap between.
-TEST(DualView, ShiftHasItsOwnTileUnderTheFilter)
-{
-    const auto l = dualview::layoutFor({0, 0, 1920, 1054}, line);
-    const auto& a = l.deck[0];
-    EXPECT_EQ(a.shift.getX(), a.filter.getX());
-    EXPECT_EQ(a.shift.getWidth(), a.filter.getWidth());
-    EXPECT_EQ(a.shift.getY() - a.filter.getBottom(), l.gap);
-    EXPECT_EQ(a.shift.getBottom(), a.volume.getBottom());
-}

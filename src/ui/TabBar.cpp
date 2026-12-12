@@ -35,6 +35,14 @@ void styleKey(juce::TextButton& key)
 }
 } // namespace
 
+int TabBar::widthFor(int barHeight)
+{
+    const auto height = (float)barHeight;
+    const auto gap = juce::roundToInt(height * gapShare);
+    return juce::roundToInt(height * (keyWidthShare + dividerShare + subWidthShare * (float)tabs::subCount))
+           + gap * (1 + tabs::subCount);
+}
+
 TabBar::TabBar()
 {
     for (int i = 0; i < tabs::tabCount; ++i)

@@ -4,6 +4,7 @@
 #include "ui/EditorSession.h"
 #include "ui/GearKey.h"
 #include "ui/MainWindow.h"
+#include "ui/ShiftKey.h"
 #include "ui/DeckEngine.h"
 #include "ui/HotCuePads.h"
 #include "ui/MixerPanel.h"
@@ -193,6 +194,12 @@ TEST(MainWindow, TheOutputPotsStandInTheHeaderRow)
             EXPECT_LT(box.getRight(), gear.getX()) << "at the right end, left of the gear";
             EXPECT_LE(gear.getX() - box.getRight(), gear.getY()) << "one gap (the window's) between them";
             EXPECT_LE(row.getRight(), box.getX()) << "the tabs left of it";
+            const auto shift = window.shiftKey().getBounds();
+            EXPECT_TRUE(window.shiftKey().isVisible()) << "the one SHIFT, on every page";
+            EXPECT_EQ(shift.getY(), row.getY());
+            EXPECT_EQ(shift.getHeight(), row.getHeight());
+            EXPECT_GE(shift.getX(), row.getRight()) << "right of the page keys";
+            EXPECT_LE(shift.getRight(), box.getX()) << "left of the pots";
             EXPECT_GE(box.getWidth(), OutputLevels::widthFor(row.getHeight()) - 1) << size.x << "x" << size.y;
             EXPECT_GE(window.tabBar().key(tabs::Tab::play).getWidth(), row.getHeight()) << "the tabs keep their room";
         }

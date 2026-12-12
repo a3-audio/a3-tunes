@@ -22,7 +22,7 @@
 #include "SaveEvents.h"
 #include "SeparationQueue.h"
 #include "SeparationSettings.h"
-#include "ShiftTile.h"
+#include "ShiftKey.h"
 #include "ShotKeys.h"
 #include "DeckTempoRow.h"
 #include "DeckSync.h"
@@ -83,6 +83,13 @@ juce::Rectangle<int> initialBounds()
     return area.withSizeKeepingCentre(std::max(minimumWidth, area.getWidth() * 4 / 5),
                                       std::max(minimumHeight, area.getHeight() * 4 / 5));
 }
+
+// The header's SHIFT key: a page key's width, a share of the row's height.
+constexpr float shiftKeyWidthShare = 1.6f;
+int shiftKeyWidthFor(int rowHeight)
+{
+    return juce::roundToInt((float)rowHeight * shiftKeyWidthShare);
+}
 } // namespace
 
 class MainWindow::Content : public juce::Component,
@@ -127,8 +134,7 @@ public:
             addChildComponent(row);
         for (auto* row : tempoRows)
             addChildComponent(row);
-        for (auto* tile : shiftTiles)
-            addChildComponent(tile);
+        addAndMakeVisible(shiftKey);
         addChildComponent(originalOnly);
         addAndMakeVisible(strip);
         addAndMakeVisible(panel);
@@ -471,8 +477,8 @@ public:
         auto& player = session.decks().deck(deck).player();
         const auto grid = player.getBeatGrid();
         const auto at = hotcues::cueTime(player.getPosition(), {grid.bpm, grid.firstBeat}, deckShots[(size_t)deck]->quantize());
-        // SHIFT (the deck's SHIFT key or the keyboard's Shift) and a pad deletes that cue: the DELETE key's job.
-        if (shiftTiles[(size_t)deck]->state().take(juce::ModifierKeys::currentModifiers.isShiftDown()))
+        // SHIFT (the header's SHIFT key or the keyboard's Shift) and a pad deletes that cue: the DELETE key's job.
+        if (shiftKey.state().take(juce::ModifierKeys::currentModifiers.isShiftDown()))
             hotCues[(size_t)deck].setDeleteArmed(true);
         const auto press = hotCues[(size_t)deck].press(pad, at, player.getLength());
         if (press.action == HotCues::Action::jump)
@@ -981,7 +987,9 @@ public:
         gear.setBounds(layout.gear);
         keyRow.removeFromRight(layout.gear.getWidth() + layout.gap);
         outputLevels.setBounds(keyRow.removeFromRight(OutputLevels::widthFor(keyRow.getHeight())));
-        tabBar.setBounds(keyRow);
+        tabBar.setBounds(keyRow.removeFromLeft(std::min(keyRow.getWidth(), TabBar::widthFor(keyRow.getHeight()))));
+        keyRow.removeFromLeft(layout.gap);
+        shiftKey.setBounds(keyRow.removeFromLeft(std::min(keyRow.getWidth(), shiftKeyWidthFor(keyRow.getHeight()))));
         const auto page = area.withTrimmedTop(layout.header.getBottom() - area.getY() + layout.gap);
         library.setBounds(dualPage() ? layout.library : page);
 
@@ -1039,8 +1047,6 @@ public:
             headers[(size_t)d]->setBounds(deck.title);
             padRows[(size_t)d]->setBounds(deck.hotTile);
             padRows[(size_t)d]->setTileGrid(layout.keyWidth, layout.keyHeight, layout.gap);
-            shiftTiles[(size_t)d]->setBounds(deck.shift);
-            shiftTiles[(size_t)d]->setKeySize(layout.keyWidth, layout.keyHeight);
             dualStrips[(size_t)d].setBounds(deck.strip);
             stemLanes[(size_t)d]->setBounds(deck.laneControls);
             overviews[(size_t)d].setBounds(deck.overview);
@@ -1078,7 +1084,6 @@ public:
             row.setActive(deckRows && d == selected);
             row.setVisible(deckRows || (!dual && d == selected));
             tempoRows[(size_t)d]->setVisible(deckRows); // EDIT: none (the editor)
-            shiftTiles[(size_t)d]->setVisible(dual);
         }
     }
 
@@ -1437,8 +1442,7 @@ public:
     std::array<DeckHeader*, DeckEngine::decks> headers{&deckA, &deckB};
     HotCuePads padsA{"A"}, padsB{"B"};
     std::array<HotCuePads*, DeckEngine::decks> padRows{&padsA, &padsB};
-    ShiftTile shiftTileA, shiftTileB; // PLAY: each deck's SHIFT under its filter
-    std::array<ShiftTile*, DeckEngine::decks> shiftTiles{&shiftTileA, &shiftTileB};
+    ShiftKey shiftKey; // the header's one SHIFT, for both decks and both pages
     std::array<HotCues, DeckEngine::decks> hotCues; // each deck's pads, whether its deck is shown or not
     std::optional<double> playheadBeat;
     const EditorStyle editorStyle = editorStyleFromPalette(); // before the widgets that read it
@@ -1505,7 +1509,7 @@ private:
             return isSelected() ? document.get() : parked[(size_t)deck].document.get();
         };
         host.stem = [this, deck] { return stemOf(deck); };
-        host.shift = [this, deck](bool keyboardShift) { return shiftTiles[(size_t)deck]->state().take(keyboardShift); };
+        host.shift = [this](bool keyboardShift) { return shiftKey.state().take(keyboardShift); };
         host.playing = [this, deck] { return session.decks().deck(deck).player().isPlaying(); };
         host.beatNow = [this, deck] {
             const auto track = session.trackOf(deck);
@@ -2109,9 +2113,9 @@ EditorSession& MainWindow::session()
     return content->session;
 }
 
-ShiftTile& MainWindow::shiftTile(int deck)
+ShiftKey& MainWindow::shiftKey()
 {
-    return *content->shiftTiles[(size_t)deck];
+    return content->shiftKey;
 }
 
 HotCuePads& MainWindow::hotCuePads(int deck)

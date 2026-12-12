@@ -19,6 +19,9 @@ class TabBar : public juce::Component
 public:
     TabBar();
 
+    // The width the keys want in a bar of this height (the bar fits them in less).
+    static int widthFor(int barHeight);
+
     // What a press does, callable from the window and a test: the model's answer goes to onEffect,
     // unless it is nothing.
     void select(tabs::Tab);

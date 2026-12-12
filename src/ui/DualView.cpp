@@ -63,8 +63,7 @@ int middleWidth(int framesWidth, int gap, int border)
 int middleLeastHeight(int width, int line, int gap)
 {
     const auto polar = std::max(0, width - 2 * gap) + 2 * gap;
-    const auto shift = linesOf(line, keyLines) + 2 * gap;
-    const auto mixer = linesOf(line, modeSwitchLines) + linesOf(line, minFilterLines) + shift + 2 * gap;
+    const auto mixer = linesOf(line, modeSwitchLines) + linesOf(line, minFilterLines) + 2 * gap;
     return polar + gap + mixer;
 }
 
@@ -124,8 +123,6 @@ void layMiddle(Deck& d, int line, int gap)
     const auto switchHeight = linesOf(line, modeSwitchLines);
     d.modes = column.removeFromTop(switchHeight);
     column.removeFromTop(gap);
-    d.shift = column.removeFromBottom(linesOf(line, keyLines) + 2 * gap);
-    column.removeFromBottom(gap);
     d.filter = column;
 }
 
@@ -140,8 +137,7 @@ Deck mirror(const Deck& a, Rect page)
     Rect Deck::*const parts[] = {&Deck::frame,     &Deck::column,       &Deck::middle,    &Deck::title,     &Deck::modes,
                                  &Deck::strip,     &Deck::laneControls, &Deck::overview,  &Deck::shotTile,
                                  &Deck::hotTile,   &Deck::pitchTile,    &Deck::playTile,  &Deck::polar,
-                                 &Deck::sphere,    &Deck::volume,       &Deck::eq,        &Deck::filter,
-                                 &Deck::shift};
+                                 &Deck::sphere,    &Deck::volume,       &Deck::eq,        &Deck::filter};
     for (const auto part : parts)
         b.*part = mirror(a.*part, page);
     return b;

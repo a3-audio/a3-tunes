@@ -63,7 +63,6 @@ struct Deck
     juce::Rectangle<int> volume;       // the mixer's inner tile: the volume fader over one wide meter
     juce::Rectangle<int> eq;           // GAIN, HI, MID, LOW
     juce::Rectangle<int> filter;       // FILTER over FX and HP, under the S|O tile
-    juce::Rectangle<int> shift;        // the SHIFT key's tile, the outer column's last
 };
 
 struct Layout
