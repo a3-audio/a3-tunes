@@ -114,6 +114,19 @@ std::optional<double> LoopModel::lengthBeats(int p, hotcues::Grid grid) const
     return range->length() / beatSeconds(grid);
 }
 
+void LoopModel::takePads(const LoopModel& from)
+{
+    slots = from.slots;
+    if (pad >= 0)
+    {
+        if (const auto range = rangeOf(pad))
+            currentRange = range;
+        else
+            pad = -1;
+    }
+    changed = true;
+}
+
 void LoopModel::markIn(double seconds)
 {
     marked = std::max(0.0, seconds);

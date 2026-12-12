@@ -30,7 +30,7 @@ TEST(TabModel, OnlyTheSubPagesThatExistAreEnabled)
     EXPECT_TRUE(TabModel::enabled(Sub::threeD));
     EXPECT_TRUE(TabModel::enabled(Sub::stem));
     EXPECT_TRUE(TabModel::enabled(Sub::grid));
-    EXPECT_FALSE(TabModel::enabled(Sub::cue)) << "the cue editor comes later";
+    EXPECT_TRUE(TabModel::enabled(Sub::cue)) << "the CUE page (loops slice 6)";
 }
 
 // The library is PLAY's lower part: the window starts on PLAY.
@@ -58,12 +58,13 @@ TEST(TabModel, TheSameTabTwiceDoesNothing)
     EXPECT_EQ(model.select(Tab::edit), Effect::nothing);
 }
 
-TEST(TabModel, ADisabledSubTabDoesNothing)
+TEST(TabModel, CueIsASubPageOfTheEditor)
 {
     TabModel model;
     model.select(Tab::edit);
-    EXPECT_EQ(model.select(Sub::cue), Effect::nothing);
-    EXPECT_EQ(model.activeSub(), Sub::threeD);
+    EXPECT_EQ(model.select(Sub::cue), Effect::mark);
+    EXPECT_EQ(model.activeSub(), Sub::cue);
+    EXPECT_EQ(model.select(Sub::cue), Effect::nothing) << "the lit key again";
 }
 
 TEST(TabModel, StemAndGridAreSubPagesOfTheEditor)

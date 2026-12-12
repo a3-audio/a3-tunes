@@ -126,6 +126,12 @@ void HotCues::remove(int pad)
     changed = true;
 }
 
+void HotCues::takePads(const HotCues& from)
+{
+    slots = from.slots;
+    changed = true;
+}
+
 void HotCues::adopt(int pad, double seconds)
 {
     if (pad < 0 || pad >= pads || slots[(size_t)pad])

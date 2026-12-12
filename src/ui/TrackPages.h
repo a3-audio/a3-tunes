@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "CuePage.h"
 #include "GridPage.h"
 #include "LoadedTrack.h"
 #include "SaveEvents.h"
@@ -15,7 +16,7 @@
 #include <memory>
 #include <optional>
 
-// The editor's STEM and GRID pages in one place for the window: each deck's TrackEdit (the fields, stems and grid
+// The editor's STEM, GRID and CUE pages in one place for the window: each deck's TrackEdit (the fields, stems and grid
 // of the track it holds, kept while the other deck is shown) and the page shown for the selected deck. A new track
 // in a deck starts a new edit; an original-only or damaged file has none (shown read-only). The pages' SAVE asks
 // the window (onSave: it saves every unsaved edit of the track, the 3D events included), which calls save() with
@@ -27,7 +28,8 @@ public:
     enum class Page
     {
         stem,
-        grid
+        grid,
+        cue
     };
     static constexpr int decks = 2;
 
@@ -44,6 +46,11 @@ public:
     void selectDeck(int deck);
     int selectedDeck() const { return selected; }
     void setPlayheadSeconds(double);
+    // The CUE page's: each deck's pads and loops (the window's, they outlive the pages) and QUANTIZE.
+    void setPads(int deck, HotCues*, LoopModel*);
+    void setQuantize(bool);
+    // A pad was pressed or saved elsewhere: the CUE page shows it.
+    void padsChanged();
 
     // What is typed in a field and not yet taken goes into the edit (before a save).
     void commitTyping();
@@ -58,11 +65,14 @@ public:
 
     StemPage& stemPage() { return stems; }
     GridPage& gridPage() { return grids; }
+    CuePage& cuePage() { return cuesPage; }
 
     std::function<void()> onSave;
     std::function<void(const juce::String&)> onStatus;
     std::function<void(double seconds)> onSeek;
     std::function<void(int deck)> onGridEdited;
+    // The CUE page edited `deck`'s pads.
+    std::function<void(int deck)> onPadsEdited;
 
     void resized() override;
 
@@ -72,10 +82,13 @@ private:
 
     std::array<std::shared_ptr<const LoadedTrack>, decks> tracks;
     std::array<std::optional<TrackEdit>, decks> edits;
+    std::array<HotCues*, decks> padCues{};
+    std::array<LoopModel*, decks> padLoops{};
     int selected = 0;
     Page shown = Page::stem;
     StemPage stems;
     GridPage grids;
+    CuePage cuesPage;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(TrackPages)
 };

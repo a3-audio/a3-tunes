@@ -54,6 +54,8 @@ public:
     // A cue on `pad` at `seconds` (held inside the track), set or moved; a moved cue keeps its name and colour.
     void put(int pad, double seconds, double lengthSeconds);
     void remove(int pad);
+    // The pads of `from` (the CUE page's undo): an edit of this model; DELETE stays as it is.
+    void takePads(const HotCues& from);
     // A cue as the file implies it (a pad loop without its hot cue, cueloops::adoptLoopStarts): not an edit.
     void adopt(int pad, double seconds);
 

@@ -668,6 +668,7 @@ public:
         const auto track = session.trackOf(deck);
         padRows[(size_t)deck]->show(hotCues[(size_t)deck], track != nullptr && !track->originalOnly());
         showLoopKeys(deck);
+        trackPages.padsChanged();
         if (track == nullptr)
             return;
         const auto cues = hotCues[(size_t)deck].mergedInto(track->open.data.cues);
@@ -1103,6 +1104,7 @@ public:
                                 : 0.0;
         strip.setPlayheadSeconds(seconds);
         trackPages.setPlayheadSeconds(seconds);
+        trackPages.setQuantize(quantize.shotsOnBeat());
         playheadBeat = track != nullptr ? secondsToBeat(track->open.data, seconds) : std::nullopt;
         panel.setPlayheadBeat(playheadBeat);
         if (rec != nullptr && rec->pressed() && engine.playing() && playheadBeat)
@@ -1590,6 +1592,7 @@ public:
         {
             case tabs::Sub::stem: return TrackPages::Page::stem;
             case tabs::Sub::grid: return TrackPages::Page::grid;
+            case tabs::Sub::cue: return TrackPages::Page::cue;
             default: return std::nullopt;
         }
     }
@@ -1628,6 +1631,12 @@ public:
             refreshTransport();
         };
         trackPages.onGridEdited = [this](int deck) { giveDeckTheGrid(deck); };
+        for (int d = 0; d < DeckEngine::decks; ++d)
+            trackPages.setPads(d, &hotCues[(size_t)d], &loops[(size_t)d]);
+        trackPages.onPadsEdited = [this](int deck) {
+            putLoopIntoPlayer(deck, false); // the running loop as edited, the playhead kept inside it
+            showLoops(deck);
+        };
     }
 
     // The deck plays to the edited grid at once (sync, quantize, the beat shown); the file only at SAVE.
@@ -1904,7 +1913,7 @@ public:
     // The frames' share of the PLAY page (the divider), for this run.
     float deckShare = dualview::defaultDeckShare;
     OriginalOnlyBar originalOnly;
-    TrackPages trackPages; // the editor's STEM and GRID pages
+    TrackPages trackPages; // the editor's STEM, GRID and CUE pages
     // After the bar: it goes first, so a job's last report never reaches a bar that is gone.
     SeparationQueue separation{
         prepareRunner({tokenPlace.home, tokenPlace.environment, tokenPlace.makeClient, workRoot})};

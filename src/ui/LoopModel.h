@@ -81,6 +81,10 @@ public:
     // The running (or current) loop onto a pad that holds none; that pad's loop is current then.
     bool assignCurrentToPad(int pad);
 
+    // The pads' loops of `from` (the CUE page's undo), an edit; the current loop follows its pad's, or runs on as a
+    // memory loop when its pad has none any more.
+    void takePads(const LoopModel& from);
+
     bool dirty() const { return changed; }
     void markSaved() { changed = false; }
 

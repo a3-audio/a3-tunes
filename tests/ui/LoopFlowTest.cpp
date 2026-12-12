@@ -3,6 +3,7 @@
 // Loops slice 2: the deck's loops in the window with the real player. The window puts a loop into the player
 // with restoreLoop only (never setLoop, whose own quantize could disagree with the model's): the position
 // wraps, loopWraps rises, and a shot inside the loop fires on every pass.
+#include "ui/CuePage.h"
 #include "ui/DeckEngine.h"
 #include "ui/DeckOverview.h"
 #include "ui/WaveformStrip.h"
@@ -12,6 +13,8 @@
 #include "ui/DeckTempoRow.h"
 #include "ui/MainWindow.h"
 #include "ui/Quantize.h"
+#include "ui/TabBar.h"
+#include "ui/TrackPages.h"
 #include "DeckPlay.h"
 #include "MessagePump.h"
 #include "TinyA3mkv.h"
@@ -256,4 +259,81 @@ TEST_F(LoopFlow, TheStripsShowThePadLoopsAndTheRunningOne)
     }
     window->pressLoop(0);
     EXPECT_FALSE(window->deckOverview(0).loopsShown()[0].running);
+}
+
+// The CUE key shows the CUE page for the selected deck's pads; an edit there is the deck's at once: its pads, its
+// unsaved state, and a running loop moved in the player.
+TEST_F(LoopFlow, TheCuePageEditsTheSelectedDecksPads)
+{
+    ASSERT_TRUE(loads(0, looped));
+    window->tabBar().select(tabs::Sub::cue);
+    auto& page = window->trackPages().cuePage();
+    ASSERT_TRUE(page.isVisible() && window->trackPages().isVisible()) << "the CUE page is up";
+    EXPECT_FALSE(window->trackPages().gridPage().isVisible());
+    window->hotCuePads(0).pressPad(1); // B's loop runs
+    ASSERT_TRUE(player(0).hasLoop());
+    page.select(1);
+    page.press(CuePage::Action::doubleLoop);
+    EXPECT_NEAR(window->loops(0).rangeOf(1)->out, 2.75, 1e-9);
+    EXPECT_NEAR(player(0).getLoop().getEnd(), 2.75, 1e-3) << "the running loop is the edited one";
+    EXPECT_TRUE(window->hasUnsavedEdits());
+    page.typeName(1, "Drop");
+    EXPECT_EQ(window->hotCues(0).nameOf(1), "Drop");
+    page.select(2);
+    page.press(CuePage::Action::setAtPlayhead);
+    EXPECT_TRUE(window->hotCuePads(0).padSet(2)) << "the pad shows the new cue";
+    EXPECT_FALSE(window->status().isEmpty());
+}
+
+// Pictures for the smoke test and the report when A3TUNES_TEST_PICTURES names a folder: LIVE with a loop running
+// (its PITCH tile lit) and the CUE page, at 1920x1080 and 1366x768. A3TUNES_TEST_SET_A (a COPY of a real set) takes
+// the fixture's place.
+TEST_F(LoopFlow, PicturesWhenAsked)
+{
+    const auto folder = juce::SystemStats::getEnvironmentVariable("A3TUNES_TEST_PICTURES", {});
+    if (folder.isEmpty())
+        GTEST_SKIP() << "A3TUNES_TEST_PICTURES is not set";
+    const auto set = juce::File(juce::SystemStats::getEnvironmentVariable("A3TUNES_TEST_SET_A", looped.getFullPathName()));
+    ASSERT_TRUE(loads(0, set));
+    window->quantize().setOn(true);
+    const auto length = player(0).getLength();
+    for (int pad = 0; pad < 3; ++pad)
+    {
+        player(0).setPosition(length * (0.1 + 0.12 * pad));
+        window->hotCuePads(0).pressPad(pad);
+    }
+    window->trackPages(); // the window's pages exist before the first picture
+    const auto picture = [&](const juce::String& name) {
+        auto* content = window->getContentComponent();
+        const auto image = content->createComponentSnapshot(content->getLocalBounds());
+        const auto out = juce::File(folder).getChildFile(name);
+        out.deleteFile();
+        juce::FileOutputStream stream(out);
+        ASSERT_TRUE(stream.openedOk());
+        EXPECT_TRUE(juce::PNGImageFormat().writeImageToStream(image, stream));
+    };
+    for (const auto size : {juce::Point<int>{1920, 1080}, juce::Point<int>{1366, 768}})
+    {
+        const auto tag = juce::String(size.x) + "x" + juce::String(size.y);
+        window->setSize(size.x, size.y);
+        window->tabBar().select(tabs::Tab::play);
+        player(0).setPosition(length * 0.5);
+        window->pressLoopIn(0);
+        player(0).setPosition(length * 0.5 + 4.0);
+        window->pressLoopOut(0);
+        window->hotCuePads(0).pressPad(3); // stores the running loop on D
+        window->refreshTransport();
+        picture("loops-live-" + tag + ".png");
+        window->tabBar().select(tabs::Sub::cue);
+        auto& page = window->trackPages().cuePage();
+        page.select(0);
+        page.typeName(0, "Intro");
+        page.select(3);
+        page.typeName(3, "Drop");
+        page.pickColour(1);
+        window->refreshTransport();
+        picture("loops-cue-page-" + tag + ".png");
+        window->hotCuePads(0).show(window->hotCues(0), true);
+        window->pressLoop(0);
+    }
 }

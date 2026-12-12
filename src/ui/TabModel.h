@@ -5,8 +5,8 @@
 //
 // PLAY is the decks over the library (the library is always PLAY's lower part); EDIT is the editor, its
 // sub-tabs on it. The library's own keys (SOURCE, BROWSE, TAGS, PLAYLIST, SEARCH) moved into the
-// library's strip, MENU became the gear key at the key row's right end. CUE has no page yet:
-// its key is shown dimmed and does nothing. Selecting the lit key again does nothing, so a key pressed
+// library's strip, MENU became the gear key at the key row's right end. Every sub-tab has its page (CUE since the
+// loops, 2026-12-12); a disabled one would be shown dimmed and do nothing. Selecting the lit key again does nothing, so a key pressed
 // twice is one change.
 #pragma once
 

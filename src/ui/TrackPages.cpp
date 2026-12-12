@@ -37,8 +37,16 @@ TrackPages::TrackPages()
         if (onSeek)
             onSeek(seconds);
     };
+    cuesPage.onStatus = say;
+    cuesPage.onSave = save;
+    cuesPage.onSeek = grids.onSeek;
+    cuesPage.onEdited = [this] {
+        if (onPadsEdited)
+            onPadsEdited(selected);
+    };
     addAndMakeVisible(stems);
     addChildComponent(grids);
+    addChildComponent(cuesPage);
 }
 
 void TrackPages::showPage(Page page)
@@ -46,8 +54,10 @@ void TrackPages::showPage(Page page)
     shown = page;
     stems.setVisible(page == Page::stem);
     grids.setVisible(page == Page::grid);
+    cuesPage.setVisible(page == Page::cue);
     stems.refresh();
     grids.refresh();
+    cuesPage.refresh();
     // The status line reports actions; on STEM it says how the stems were made.
     if (!onStatus)
         return;
@@ -60,6 +70,7 @@ void TrackPages::setLineHeight(int line)
 {
     stems.setLineHeight(line);
     grids.setLineHeight(line);
+    cuesPage.setLineHeight(line);
 }
 
 void TrackPages::setTrack(int deck, std::shared_ptr<const LoadedTrack> track)
@@ -97,6 +108,8 @@ void TrackPages::showDeck()
     const auto& track = tracks[(size_t)selected];
     stems.setTrack(track, shownEdit);
     grids.setTrack(track, shownEdit);
+    cuesPage.setTrack(track, shownEdit, shownEdit != nullptr ? padCues[(size_t)selected] : nullptr,
+                      shownEdit != nullptr ? padLoops[(size_t)selected] : nullptr);
     if (shown == Page::stem && isVisible() && onStatus && track != nullptr)
         onStatus(trackedit::stemSourceText(track->open.data.stemSource));
 }
@@ -104,6 +117,27 @@ void TrackPages::showDeck()
 void TrackPages::setPlayheadSeconds(double seconds)
 {
     grids.setPlayheadSeconds(seconds);
+    cuesPage.setPlayheadSeconds(seconds);
+}
+
+void TrackPages::setPads(int deck, HotCues* cues, LoopModel* loops)
+{
+    if (deck < 0 || deck >= decks)
+        return;
+    padCues[(size_t)deck] = cues;
+    padLoops[(size_t)deck] = loops;
+    if (deck == selected)
+        showDeck();
+}
+
+void TrackPages::setQuantize(bool on)
+{
+    cuesPage.setQuantize(on);
+}
+
+void TrackPages::padsChanged()
+{
+    cuesPage.refresh();
 }
 
 void TrackPages::commitTyping()
@@ -112,6 +146,7 @@ void TrackPages::commitTyping()
         return;
     stems.commitTyping();
     grids.commitTyping();
+    cuesPage.commitTyping();
 }
 
 bool TrackPages::dirty(int deck) const
@@ -145,6 +180,7 @@ SaveResult TrackPages::save(const SaveBase& base)
         e->markSaved();
         stems.refresh();
         grids.refresh();
+        cuesPage.refresh();
     }
     return saved;
 }
@@ -168,10 +204,12 @@ void TrackPages::edited()
 {
     stems.refresh();
     grids.refresh();
+    cuesPage.refresh(); // a grid edit moves the bars and beats the cues are counted in
 }
 
 void TrackPages::resized()
 {
     stems.setBounds(getLocalBounds());
     grids.setBounds(getLocalBounds());
+    cuesPage.setBounds(getLocalBounds());
 }

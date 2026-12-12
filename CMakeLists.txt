@@ -158,7 +158,7 @@ if(A3TUNES_GUI)
         src/ui/OriginalOnlyBar.cpp src/ui/LibraryPlacement.cpp src/ui/SeparationQueue.cpp
         src/ui/SpeakerLayouts.cpp src/ui/SpeakerDecoder.cpp src/ui/ZoneOutputs.cpp src/ui/ZoneClients.cpp src/ui/ZoneRender.cpp
         src/ui/ZoneChapter.cpp src/ui/PhonesEq.cpp
-        src/ui/LayoutEditor.cpp src/ui/TabBar.cpp src/ui/TrackPageBar.cpp src/ui/StemPage.cpp src/ui/GridView.cpp src/ui/GridPage.cpp src/ui/TrackPages.cpp src/ui/GearKey.cpp src/ui/LibraryDivider.cpp src/ui/DeckSets.cpp src/ui/DeckEngine.cpp src/ui/DeckTransport.cpp src/ui/DeckHeader.cpp
+        src/ui/LayoutEditor.cpp src/ui/TabBar.cpp src/ui/TrackPageBar.cpp src/ui/StemPage.cpp src/ui/GridView.cpp src/ui/GridPage.cpp src/ui/CuePage.cpp src/ui/TrackPages.cpp src/ui/GearKey.cpp src/ui/LibraryDivider.cpp src/ui/DeckSets.cpp src/ui/DeckEngine.cpp src/ui/DeckTransport.cpp src/ui/DeckHeader.cpp
         src/ui/HotCues.cpp src/ui/LoopModel.cpp src/ui/LoopBand.cpp src/ui/HotCuePads.cpp src/ui/Mixer.cpp src/ui/MixerPanel.cpp src/ui/DeskMeter.cpp src/ui/ModeSwitch.cpp src/ui/DeskLook.cpp src/ui/OutputLevels.cpp src/ui/AudioBlock.cpp src/ui/DualView.cpp src/ui/SphereBlobs.cpp src/ui/DeckOverview.cpp
         src/ui/DeckLoads.cpp src/ui/PlayLayoutSwitch.cpp src/ui/StemLanes.cpp src/ui/ShiftKey.cpp src/ui/Quantize.cpp src/ui/QuantizeKeys.cpp src/ui/EditPage.cpp src/ui/EditToolbar.cpp src/ui/ShotSettings.cpp src/ui/ViewKeys.cpp src/ui/ShotDefaults.cpp src/ui/TempoModel.cpp src/ui/DeckTempoRow.cpp src/ui/SyncFollower.cpp src/ui/DeckSync.cpp src/ui/MasterState.cpp)
     target_include_directories(a3tunes-ui PUBLIC src)
@@ -200,7 +200,7 @@ if(A3TUNES_GUI)
         tests/ui/PhonesEqTest.cpp tests/ui/LayoutEditorTest.cpp
         tests/ui/TabBarTest.cpp tests/ui/DeckLinkTest.cpp tests/ui/DeckSetsTest.cpp tests/ui/DeckEngineTest.cpp tests/ui/DeckTransportTest.cpp tests/ui/DeckEditorTest.cpp
         tests/ui/DeckHeaderTest.cpp tests/ui/TwoDecksFlowTest.cpp
-        tests/ui/HotCuesTest.cpp tests/ui/LoopModelTest.cpp tests/ui/LoopFlowTest.cpp tests/ui/HotCuePadsTest.cpp tests/ui/HotCuesFlowTest.cpp
+        tests/ui/HotCuesTest.cpp tests/ui/LoopModelTest.cpp tests/ui/LoopFlowTest.cpp tests/ui/CuePageTest.cpp tests/ui/HotCuePadsTest.cpp tests/ui/HotCuesFlowTest.cpp
         tests/ui/MixerTest.cpp tests/ui/MixerPanelTest.cpp tests/ui/DeskMeterTest.cpp tests/ui/OutputLevelsTest.cpp tests/ui/AudioBlockTest.cpp tests/ui/DualViewTest.cpp tests/ui/SphereBlobsTest.cpp tests/ui/DeckOverviewTest.cpp
         tests/ui/EditorEventsTest.cpp tests/ui/DeckLoadsTest.cpp tests/ui/PlayBrowserTest.cpp tests/ui/LibraryDividerTest.cpp tests/ui/StemLanesTest.cpp tests/ui/TempoModelTest.cpp tests/ui/DeckTempoRowTest.cpp tests/ui/TempoFlowTest.cpp tests/ui/SyncFollowerTest.cpp tests/ui/DeckSyncTest.cpp tests/ui/MasterStateTest.cpp tests/ui/ShiftStateTest.cpp tests/ui/ShiftKeyTest.cpp tests/ui/QuantizeTest.cpp tests/ui/QuantizeKeysTest.cpp tests/ui/EditPageTest.cpp tests/ui/ShotDefaultsTest.cpp)
     # PrivateJackServer.h (a private jackd for the JACK client's tests) from a3-library's tests, last,
