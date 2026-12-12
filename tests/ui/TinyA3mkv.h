@@ -29,6 +29,7 @@ struct Spec
     int stems = 4;
     double seconds = 2.0;
     bool waveform = true;
+    bool flatWaveform = false; // the stored peaks all 0: a silent track's picture
     int columnsPerSecond = 50;
     bool grid = true; // at `bpm`, first beat at 0.5 s
     double bpm = 120.0;
@@ -54,7 +55,7 @@ inline a3t::Waveform waveformFor(const Spec& spec)
     for (int t = 0; t < w.tracks; ++t)
         for (int c = 0; c < columns; ++c)
         {
-            const auto peak = (std::int8_t)std::min(127, 20 + 20 * t);
+            const auto peak = spec.flatWaveform ? (std::int8_t)0 : (std::int8_t)std::min(127, 20 + 20 * t);
             w.peaks.push_back((std::int8_t)-peak);
             w.peaks.push_back(peak);
         }
