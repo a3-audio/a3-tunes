@@ -184,36 +184,19 @@ TEST(DualView, TextRowsAreLinesTallAndTheLanesTakeTheRest)
     EXPECT_EQ(a.modes.getHeight(), juce::roundToInt(dualview::modeSwitchLines * line));
     EXPECT_EQ(a.overview.getHeight(), juce::roundToInt(dualview::overviewLines * line));
     EXPECT_EQ(a.shotTile.getHeight(), dualview::tileHeight(l, 4)) << "four key rows";
-    EXPECT_GE(a.strip.getHeight(), juce::roundToInt(dualview::minLaneLines * line)) << "a line a stem lane at least";
+    EXPECT_GT(a.strip.getHeight(), 4 * a.overview.getHeight()) << "four lanes, each taller than the overview";
     EXPECT_EQ(a.sphere.getWidth(), a.sphere.getHeight());
     EXPECT_EQ(a.sphere.getCentreX(), a.polar.getCentreX());
 }
 
-// The stem tile is half as high as it was (2026-12-12) wherever the page leaves room for it; on the small
-// pages it already stood at its least (four lines), and stays there.
-TEST(DualView, TheStemTileIsHalfAsHighAsItWas)
-{
-    for (const auto& size : sizes)
-    {
-        const Rect page(0, 0, size.width, size.height);
-        const auto was = dualview::layoutFor(page, line, dualview::formerDeckShare).deck[0].strip.getHeight();
-        const auto now = dualview::layoutFor(page, line).deck[0].strip.getHeight();
-        const auto least = juce::roundToInt(dualview::minLaneLines * line);
-        EXPECT_LE(now, std::max(least, juce::roundToInt(0.55f * (float)was))) << size.width;
-        EXPECT_GE(now, least) << size.width;
-        if (size.width == 1920)
-            EXPECT_NEAR((double)now / was, 0.5, 0.06);
-    }
-}
-
-// The mockup at 1080p: the frames about 0.46 of the window's height, the middle about 0.29 of a frame, the
+// The mockup at 1080p: the frames about 0.6 of the window's height, the middle about 0.29 of a frame, the
 // stem controls 0.1 of the column, the volume tile and the outer column alike and wider than the EQ's.
 TEST(DualView, ProportionsFollowTheMockup)
 {
     const Rect page(0, 0, 1920, 1054);
     const auto l = dualview::layoutFor(page, line);
     const auto& a = l.deck[0];
-    EXPECT_NEAR((double)a.frame.getHeight() / page.getHeight(), 0.46, 0.03);
+    EXPECT_NEAR((double)a.frame.getHeight() / page.getHeight(), 0.6, 0.03);
     EXPECT_NEAR((double)a.middle.getWidth() / (a.column.getWidth() + l.gap + a.middle.getWidth()),
                 dualview::middleShare, 0.01);
     EXPECT_NEAR((double)a.laneControls.getWidth() / a.column.getWidth(), dualview::laneControlsShare, 0.01);

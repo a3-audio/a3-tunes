@@ -39,9 +39,8 @@ constexpr int tileKeyColumns = 2, tileRows = 4;
 constexpr float middleShare = 0.29f, laneControlsShare = 0.13f, volumeTileShare = 0.365f;
 // The divider: the frames' share of what the header leaves (less the divider's gap), at first and as
 // dragged; the frames keep at least a line a stem lane under their fixed rows, the library its strip and a
-// few rows (decided 2026-12-09: the divider stops there, no pane collapses). The stem tile at its default is
-// half as high as it was at formerDeckShare (2026-12-12); the library gets the rest.
-constexpr float defaultDeckShare = 0.49f, formerDeckShare = 0.64f, minLaneLines = 4.0f, minLibraryLines = 5.0f;
+// few rows (decided 2026-12-09: the divider stops there, no pane collapses).
+constexpr float defaultDeckShare = 0.64f, minLaneLines = 4.0f, minLibraryLines = 5.0f;
 // The filter tile keeps this many lines (its pot over FX and HP).
 constexpr float minFilterLines = 3.0f;
 

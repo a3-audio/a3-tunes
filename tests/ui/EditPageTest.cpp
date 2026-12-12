@@ -84,5 +84,10 @@ TEST(EditPage, ThePolarViewIsSquareAndAsTallAsTheLanesAllow)
     EXPECT_EQ(l.viewBar.getX(), l.gap);
     EXPECT_GE(l.sphere.getWidth(), l.viewBar.getWidth() - 2 * l.gap) << "nearly the column's width";
     EXPECT_GT(l.strip.getWidth(), 2 * l.viewBar.getWidth()) << "the lanes take most of the width";
-    EXPECT_EQ(l.strip.getBottom(), l.viewBar.getBottom()) << "lanes and polar column end together";
+    // The stem tile is half as high as the polar column (2026-12-12), at its top.
+    const auto column = l.viewBar.getBottom() - l.strip.getY();
+    EXPECT_NEAR(l.strip.getHeight(), column / 2, 2) << "the lanes: half the column";
+    EXPECT_LE(l.strip.getY(), l.sphere.getY()) << "from its top";
+    EXPECT_EQ(l.laneControls.getY(), l.strip.getY());
+    EXPECT_EQ(l.laneControls.getHeight(), l.strip.getHeight());
 }

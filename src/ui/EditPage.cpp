@@ -71,6 +71,8 @@ Layout layoutFor(Rect page, int line)
     const auto side = std::min(column.getWidth(), column.getHeight());
     l.sphere = column.withSizeKeepingCentre(side, side);
 
+    // The stem tile: the lanes and their controls, half as high as the polar column, from its top.
+    body.setHeight(std::max(1, (l.viewBar.getBottom() - body.getY()) / 2));
     l.laneControls = body.removeFromLeft(juce::roundToInt((float)body.getWidth() * laneControlsShare));
     l.strip = body;
     return l;
