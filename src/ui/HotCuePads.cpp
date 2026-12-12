@@ -47,10 +47,28 @@ void HotCuePads::showTooltip()
 void HotCuePads::show(const HotCues& hot, bool deckLoaded)
 {
     for (int pad = 0; pad < HotCues::pads; ++pad)
-        shown[(size_t)pad] = {hot.isSet(pad), hot.colourOf(pad), hot.timeOf(pad)};
+        shown[(size_t)pad] = {hot.isSet(pad), hot.colourOf(pad), hot.timeOf(pad), hot.nameOf(pad)};
     deleteIsArmed = hot.deleteArmed();
     usable = deckLoaded;
     repaint();
+}
+
+juce::String HotCuePads::padTip(int pad) const
+{
+    if (pad < 0 || pad >= HotCues::pads || !shown[(size_t)pad].set || shown[(size_t)pad].name.isEmpty())
+        return {};
+    return HotCues::letter(pad) + ": " + shown[(size_t)pad].name;
+}
+
+// Over a named pad its name, elsewhere the row's tip.
+juce::String HotCuePads::getTooltip()
+{
+    const auto at = getMouseXYRelative();
+    for (int pad = 0; pad < HotCues::pads; ++pad)
+        if (padArea(pad).contains(at))
+            if (const auto tip = padTip(pad); tip.isNotEmpty())
+                return tip;
+    return juce::SettableTooltipClient::getTooltip();
 }
 
 juce::String HotCuePads::padText(int pad) const

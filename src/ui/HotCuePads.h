@@ -48,6 +48,9 @@ public:
     bool padSet(int pad) const { return pad >= 0 && pad < HotCues::pads && shown[(size_t)pad].set; }
     juce::Colour padColour(int pad) const { return shown[(size_t)pad].colour; }
     juce::String padText(int pad) const;
+    // A named pad's own tooltip ("B: Drop"); empty for an unnamed or empty pad (the row's tip is shown).
+    juce::String padTip(int pad) const;
+    juce::String getTooltip() override;
     bool deleteLit() const { return deleteIsArmed; }
     bool enabled() const { return usable; }
 
@@ -70,6 +73,7 @@ private:
         bool set = false;
         juce::Colour colour;
         double seconds = 0.0;
+        juce::String name;
     };
 
     const juce::String letter;

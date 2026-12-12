@@ -201,3 +201,20 @@ TEST(HotCuePads, InATileASetPadIsFilledAndAnEmptyOneIsAKey)
     const auto empty = image.getPixelAt(pads.padArea(2).getRight() - 6, pads.padArea(2).getBottom() - 6);
     EXPECT_LT(empty.getBlue(), 80);
 }
+
+// A named pad says its name in its tooltip (the CUE page names it); an unnamed or empty one the row's own tip.
+TEST(HotCuePads, ANamedPadSaysItsNameInItsTooltip)
+{
+    HotCuePads pads("A");
+    pads.setSize(400, 40);
+    a3t::Cue cue;
+    cue.kind = a3t::Cue::Kind::hot;
+    cue.slot = 1;
+    cue.time = 2.0;
+    cue.name = "Drop";
+    HotCues hot({cue});
+    pads.show(hot, true);
+    EXPECT_TRUE(pads.padTip(1).contains("Drop")) << pads.padTip(1);
+    EXPECT_TRUE(pads.padTip(1).startsWith("B")) << pads.padTip(1);
+    EXPECT_TRUE(pads.padTip(0).isEmpty()) << "an empty pad: the row's tip";
+}
