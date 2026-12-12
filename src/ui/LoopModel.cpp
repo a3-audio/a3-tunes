@@ -265,6 +265,17 @@ Press press(HotCues& cues, LoopModel& loops, int pad, double seconds, double len
     return result;
 }
 
+bool same(const a3t::Loop& a, const a3t::Loop& b)
+{
+    return a.slot == b.slot && a.in == b.in && a.out == b.out && a.colour == b.colour && a.name == b.name
+           && a.active == b.active && juce::JSON::toString(a.extra) == juce::JSON::toString(b.extra);
+}
+
+bool same(const std::vector<a3t::Loop>& a, const std::vector<a3t::Loop>& b)
+{
+    return std::equal(a.begin(), a.end(), b.begin(), b.end(), [](const a3t::Loop& x, const a3t::Loop& y) { return same(x, y); });
+}
+
 juce::String beatsText(double beats)
 {
     const auto whole = [](double value) { return std::abs(value - std::round(value)) < 1e-6; };

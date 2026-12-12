@@ -5,6 +5,9 @@
 #include "EventPanel.h"
 #include "ui/MainWindow.h"
 #include "ui/HotCues.h"
+#include "ui/HotCuePads.h"
+#include "ui/LoopModel.h"
+#include "ui/Quantize.h"
 #include "ui/SaveEvents.h"
 #include "MessagePump.h"
 #include "TinyA3mkv.h"
@@ -405,4 +408,119 @@ TEST(SaveEvents, ARefusedSaveStaysDirtyAndSaysWhy)
     EXPECT_FALSE(w.window->saveEdits());
     EXPECT_TRUE(w.window->document()->dirty());
     EXPECT_TRUE(w.window->status().contains("changed")) << w.window->status();
+}
+
+// Loops (slice 5): the pads' loops go into the file with their cue's name and colour; loops of slots 8..15 and
+// memory loops stay exactly as the file holds them; a cue's name and colour are saved; reading it again gives the
+// same pads and loops.
+namespace
+{
+a3t::Loop loopAt(int slot, double in, double out, const juce::String& name = {})
+{
+    a3t::Loop l;
+    l.slot = slot;
+    l.in = in;
+    l.out = out;
+    l.name = name;
+    return l;
+}
+} // namespace
+
+TEST(SaveEvents, PadLoopsAndCueNamesGoIntoTheFileAndTheOtherLoopsStay)
+{
+    tiny::TempDir temp;
+    tiny::Spec spec;
+    spec.cues = {cueAt(a3t::Cue::Kind::hot, 0, 0.25), cueAt(a3t::Cue::Kind::hot, 1, 1.0)};
+    spec.loops = {loopAt(-1, 0.1, 0.3, "memory"), loopAt(9, 1.2, 1.6, "slot nine"), loopAt(1, 1.0, 1.5)};
+    const auto file = tiny::write(temp.dir, "loops", spec);
+    const auto track = loadTrack(file).track;
+    ASSERT_NE(track, nullptr);
+    const auto before = a3t::openTrack(file).data.loops;
+
+    HotCues hot(track->open.data.cues);
+    LoopModel loops(track->open.data.loops);
+    hot.setName(0, "Intro");
+    hot.setColour(0, juce::Colour(0xff4da3ff));
+    loops.setLoop(0, {0.25, 0.75}, 2.0);   // pad A becomes a loop
+    hot.setName(1, "Drop");
+    loops.removeLoop(1);                     // pad B a plain cue again
+    const auto saved = saveEvents(saveBaseOf(*track), track->events, &hot, &loops);
+    ASSERT_TRUE(saved.ok()) << saved.error;
+
+    const auto after = a3t::openTrack(file).data;
+    const auto loopOf = [&after](int slot) -> std::optional<a3t::Loop> {
+        for (const auto& l : after.loops)
+            if (l.slot == slot)
+                return l;
+        return std::nullopt;
+    };
+    ASSERT_TRUE(loopOf(0).has_value());
+    EXPECT_DOUBLE_EQ(loopOf(0)->in, 0.25);
+    EXPECT_DOUBLE_EQ(loopOf(0)->out, 0.75);
+    EXPECT_EQ(loopOf(0)->name, "Intro");
+    EXPECT_EQ(loopOf(0)->colour, "#4da3ff");
+    EXPECT_FALSE(loopOf(1).has_value()) << "B's loop removed";
+    ASSERT_TRUE(loopOf(9).has_value());
+    EXPECT_EQ(loopOf(9)->name, "slot nine") << "slot 9 untouched";
+    ASSERT_TRUE(loopOf(-1).has_value());
+    EXPECT_EQ(loopOf(-1)->name, "memory") << "the memory loop untouched";
+
+    // Read again: the same pads.
+    HotCues hotAgain(after.cues);
+    LoopModel loopsAgain(after.loops);
+    EXPECT_EQ(hotAgain.nameOf(0), "Intro");
+    EXPECT_EQ(hotAgain.colourOf(0), juce::Colour(0xff4da3ff));
+    EXPECT_EQ(hotAgain.nameOf(1), "Drop");
+    EXPECT_TRUE(loopsAgain.hasLoop(0));
+    EXPECT_FALSE(loopsAgain.hasLoop(1));
+    EXPECT_TRUE(a3t::verifyTrack(file).ok);
+}
+
+TEST(SaveEvents, LoopsAreRefusedLikeEventsWhileARigSidecarIsApplied)
+{
+    Fixture f;
+    ASSERT_NE(f.track, nullptr);
+    auto base = saveBaseOf(*f.track);
+    base.sidecar.state = RigSidecar::State::applied;
+    const auto bytes = bytesOf(f.file);
+    HotCues hot;
+    LoopModel loops;
+    hot.put(0, 0.5, 2.0);
+    loops.setLoop(0, {0.5, 1.0}, 2.0);
+    const auto saved = saveEvents(base, f.track->events, &hot, &loops);
+    EXPECT_FALSE(saved.ok());
+    EXPECT_EQ(bytesOf(f.file), bytes) << "the file untouched";
+}
+
+// In the window: a loop stored on a pad is an unsaved edit; Ctrl+S writes it; the track opened again has it.
+TEST(SaveEvents, TheWindowSavesAStoredLoopAndReadsItBack)
+{
+    tiny::TempDir temp;
+    tiny::Spec spec;
+    spec.seconds = 6.0;
+    const auto file = tiny::write(temp.dir, "window", spec);
+    MainWindow window({}, temp.dir.getChildFile("index.json"));
+    window.openFileInto(0, file);
+    auto& player = window.session().decks().deck(0).player();
+    ASSERT_TRUE(uitest::pumpUntil([&] { return window.session().track() != nullptr && player.isLoaded(); }));
+    window.quantize().setOn(false);
+    player.setPosition(1.0);
+    window.pressLoopIn(0);
+    player.setPosition(2.0);
+    window.pressLoopOut(0);
+    window.hotCuePads(0).pressPad(2);
+    ASSERT_TRUE(window.hasUnsavedEdits());
+    ASSERT_TRUE(window.saveEdits()) << window.status();
+    EXPECT_FALSE(window.hasUnsavedEdits());
+    const auto data = a3t::openTrack(file).data;
+    ASSERT_EQ(data.loops.size(), 1u);
+    EXPECT_EQ(data.loops[0].slot, 2);
+    EXPECT_NEAR(data.loops[0].in, 1.0, 1e-3);
+    EXPECT_NEAR(data.loops[0].out, 2.0, 1e-3);
+
+    const auto first = window.session().track();
+    window.openFileInto(0, file);
+    ASSERT_TRUE(uitest::pumpUntil([&] { return window.session().track() != first && !window.session().loading(); }));
+    EXPECT_TRUE(window.loops(0).hasLoop(2));
+    EXPECT_TRUE(window.hotCues(0).isSet(2));
 }

@@ -124,6 +124,10 @@ Press press(HotCues&, LoopModel&, int pad, double seconds, double lengthSeconds)
 // ("4 BARS", "1 BAR", "2 BEATS", "1/2 BEAT"); anything else in beats with two decimals.
 juce::String beatsText(double beats);
 
+// Field-wise, unknown keys included (a3t has no operator== for a loop).
+bool same(const a3t::Loop&, const a3t::Loop&);
+bool same(const std::vector<a3t::Loop>&, const std::vector<a3t::Loop>&);
+
 // A pad loop the file holds without its hot cue gets one at its in (as read, so the track is not edited).
 void adoptLoopStarts(HotCues&, const LoopModel&);
 } // namespace cueloops

@@ -75,8 +75,11 @@ juce::String sidecarRefusal(const SaveBase& base)
 // `data` with `events` in place of its own and its revision one above `revision`, each event as
 // the file will hold it; why not, when the events break the format (checked as given, before the
 // reader's view could quietly mend anything).
-juce::String putEvents(a3t::A3tData& data, std::vector<a3t::Event> events, int revision, const HotCues* hotCues)
+juce::String putEvents(a3t::A3tData& data, std::vector<a3t::Event> events, int revision, const HotCues* hotCues,
+                       const LoopModel* loops)
 {
+    if (loops != nullptr)
+        data.loops = loops->mergedInto(data.loops, hotCues != nullptr ? *hotCues : HotCues(data.cues));
     if (hotCues != nullptr)
         data.cues = hotCues->mergedInto(data.cues);
     a3t::sortEvents(events);
@@ -180,15 +183,18 @@ SaveResult rewriteInPlace(const SaveBase& base, const std::function<juce::String
 }
 } // namespace
 
-SaveResult saveEvents(const SaveBase& base, std::vector<a3t::Event> events, const HotCues* hotCues)
+SaveResult saveEvents(const SaveBase& base, std::vector<a3t::Event> events, const HotCues* hotCues, const LoopModel* loops)
 {
     return rewriteInPlace(
         base,
-        [&events, hotCues](a3t::A3tData& data) { return putEvents(data, std::move(events), data.revision, hotCues); },
-        [hotCues](const a3t::A3tData& readBack, const a3t::A3tData& meant) {
-            return readBack.events == meant.events && (hotCues == nullptr || hotcues::same(readBack.cues, meant.cues));
+        [&events, hotCues, loops](a3t::A3tData& data) {
+            return putEvents(data, std::move(events), data.revision, hotCues, loops);
         },
-        "events or cues");
+        [hotCues, loops](const a3t::A3tData& readBack, const a3t::A3tData& meant) {
+            return readBack.events == meant.events && (hotCues == nullptr || hotcues::same(readBack.cues, meant.cues))
+                   && (loops == nullptr || cueloops::same(readBack.loops, meant.loops));
+        },
+        "events, cues or loops");
 }
 
 SaveResult saveTrackEdit(const SaveBase& base, const TrackEdit& edit)
@@ -229,7 +235,7 @@ juce::String foldQuestion(const SaveBase& base)
 }
 
 SaveResult foldSidecar(const SaveBase& base, std::vector<a3t::Event> events, const FoldSteps& steps,
-                       const HotCues* hotCues)
+                       const HotCues* hotCues, const LoopModel* loops)
 {
     const auto refuse = [&base](const juce::String& why) {
         return SaveResult{"Not folded: " + base.file.getFileName() + " " + why
@@ -258,7 +264,7 @@ SaveResult foldSidecar(const SaveBase& base, std::vector<a3t::Event> events, con
                       + unknown.joinIntoString(", ") + ")");
 
     auto data = a3t::overlay(opened.data, loaded.sidecar);
-    if (const auto problem = putEvents(data, std::move(events), opened.data.revision, hotCues); problem.isNotEmpty())
+    if (const auto problem = putEvents(data, std::move(events), opened.data.revision, hotCues, loops); problem.isNotEmpty())
         return refuse(problem);
 
     const auto backup = keepAWayBack(base.file);

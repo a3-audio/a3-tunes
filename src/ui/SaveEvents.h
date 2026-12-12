@@ -3,6 +3,7 @@
 #pragma once
 
 #include "HotCues.h"
+#include "LoopModel.h"
 #include "LoadedTrack.h"
 #include "TrackEdit.h"
 
@@ -44,7 +45,11 @@ struct SaveResult
 // `hotCues`, when given, are the track's hot cue pads: they replace the file's hot cues of slots 0..7
 // (HotCues::mergedInto) and every other cue stays as the file holds it. Without them the file's cues
 // are not touched.
-SaveResult saveEvents(const SaveBase&, std::vector<a3t::Event> events, const HotCues* hotCues = nullptr);
+// `loops`, when given with them, are the pads' loops: they replace the file's loops of slots 0..7
+// (LoopModel::mergedInto, named and coloured as their pad's cue); slots 8..15 and memory loops stay as the file
+// holds them. Without them the file's loops are not touched.
+SaveResult saveEvents(const SaveBase&, std::vector<a3t::Event> events, const HotCues* hotCues = nullptr,
+                      const LoopModel* loops = nullptr);
 
 // The STEM and GRID pages' edits (TrackEdit: the track's fields, the stems' labels and colours, the key, tempo
 // and grid) into the file by saveEvents' route, with its refusals: a3t.json is read again from the file, only
@@ -77,6 +82,6 @@ juce::String foldQuestion(const SaveBase&);
 // rewrite) and the sidecar stays where it was. Refused, with nothing written, unless the sidecar
 // was applied at load and is still those bytes, and for every reason saveEvents refuses; also when
 // the sidecar holds keys this a3t cannot carry into the file.
-// `hotCues` as saveEvents takes them, over the cues the sidecar's overlay gives.
+// `hotCues` and `loops` as saveEvents takes them, over the cues and loops the sidecar's overlay gives.
 SaveResult foldSidecar(const SaveBase&, std::vector<a3t::Event> events, const FoldSteps& = {},
-                       const HotCues* hotCues = nullptr);
+                       const HotCues* hotCues = nullptr, const LoopModel* loops = nullptr);

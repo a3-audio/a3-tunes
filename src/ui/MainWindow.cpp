@@ -281,8 +281,8 @@ public:
             return false;
         }
         trackPages.commitTyping();
-        const auto& hot = hotCues[(size_t)session.transport().selected()];
-        const auto events = document != nullptr && (document->dirty() || hot.dirty());
+        const auto deck = (size_t)session.transport().selected();
+        const auto events = document != nullptr && (document->dirty() || hotCues[deck].dirty() || loops[deck].dirty());
         const auto fields = trackPages.dirty();
         if (!events && !fields)
             return false;
@@ -292,9 +292,12 @@ public:
     bool saveEventEdits()
     {
         auto& hot = hotCues[(size_t)session.transport().selected()];
+        auto& deckLoops = loops[(size_t)session.transport().selected()];
         if (rec != nullptr)
             rec->release();
-        const auto saved = saveEvents(saveBase, document->events(), hot.dirty() ? &hot : nullptr);
+        // The pads and their loops go together: a loop takes its cue's name and colour.
+        const auto pads = hot.dirty() || deckLoops.dirty();
+        const auto saved = saveEvents(saveBase, document->events(), pads ? &hot : nullptr, pads ? &deckLoops : nullptr);
         if (!saved.ok())
         {
             showProblem(saved.error);
@@ -303,8 +306,10 @@ public:
         saveBase.stamp = saved.stamp;
         document->markSaved();
         hot.markSaved();
+        deckLoops.markSaved();
         showProblem({});
-        showStatus("Saved " + saveBase.file.getFileName() + ": events and hot cues written, audio and attachments copied unchanged");
+        showStatus("Saved " + saveBase.file.getFileName()
+                   + ": events, hot cues and loops written, audio and attachments copied unchanged");
         return true;
     }
 
@@ -327,7 +332,9 @@ public:
         if (document == nullptr || saveBase.sidecar.state != RigSidecar::State::applied)
             return;
         auto& hot = hotCues[(size_t)session.transport().selected()];
-        const auto folded = ::foldSidecar(saveBase, document->events(), {}, hot.dirty() ? &hot : nullptr);
+        auto& deckLoops = loops[(size_t)session.transport().selected()];
+        const auto pads = hot.dirty() || deckLoops.dirty();
+        const auto folded = ::foldSidecar(saveBase, document->events(), {}, pads ? &hot : nullptr, pads ? &deckLoops : nullptr);
         if (!folded.ok())
             return showProblem(folded.error);
         // The file is the whole truth now: from here a save goes into it.
@@ -337,6 +344,7 @@ public:
         transport.setFoldShown(false);
         document->markSaved();
         hot.markSaved();
+        deckLoops.markSaved();
         showProblem({});
         showStatus("Folded the rig's sidecar into " + saveBase.file.getFileName() + "; the sidecar was set aside as "
                    + folded.setAside.getFileName() + " (nothing deleted)");
