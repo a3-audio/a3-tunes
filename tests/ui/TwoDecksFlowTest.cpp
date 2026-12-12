@@ -31,7 +31,7 @@
 #include <cstdio>
 
 // The PLAY page with two decks (S3): a header for A and B, the selected deck marked, the strip and
-// the editor on the selected one, LOAD A / LOAD B on the library page; each deck touched only by
+// the editor on the selected one, each deck's LOAD key on the library page; each deck touched only by
 // its own controls (Review Focus 3, 4, 6).
 namespace
 {

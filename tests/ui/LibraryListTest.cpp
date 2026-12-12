@@ -233,7 +233,9 @@ TEST(LibraryList, ATrackOnADeckCarriesItsBadgeAndIsDrawnDimmer)
     EXPECT_EQ(list.badgeAt(0), "");
 }
 
-TEST(LibraryList, ThePlayBrowserPutsAAndBKeysOnEachRow)
+// The list has no load keys of its own (2026-12-12): a deck's LOAD key does it (pressLoad), a click on a row only
+// selects it.
+TEST(LibraryList, TheListHasNoLoadKeysOfItsOwn)
 {
     LibraryList list;
     list.setVisible(true); // a hidden component takes no clicks (getComponentAt)
@@ -242,40 +244,22 @@ TEST(LibraryList, ThePlayBrowserPutsAAndBKeysOnEachRow)
     std::vector<std::pair<int, juce::File>> loaded;
     list.onLoad = [&loaded](int deck, const juce::File& file) { loaded.emplace_back(deck, file); };
 
-    EXPECT_TRUE(list.loadKey(0).isVisible()) << "the library page keeps LOAD A and LOAD B";
-    EXPECT_TRUE(list.rowLoadArea(0, 0).isEmpty()) << "and has no row keys";
-
-    list.setPlayBrowser(true);
-    EXPECT_FALSE(list.loadKey(0).isVisible());
-    EXPECT_FALSE(list.loadKey(1).isVisible());
-    for (int deck = 0; deck < 2; ++deck)
+    for (const auto playBrowser : {false, true})
     {
-        const auto key = list.rowLoadArea(3, deck);
-        ASSERT_FALSE(key.isEmpty()) << deck;
-        EXPECT_TRUE(list.rowBounds(3).contains(key)) << "on the row";
-        EXPECT_GE(key.getX(), list.cellBounds(3, LibraryList::status).getRight()) << "at its right";
+        list.setPlayBrowser(playBrowser);
+        for (auto* child : list.getChildren())
+            if (auto* button = dynamic_cast<juce::TextButton*>(child))
+                EXPECT_FALSE(button->getButtonText().startsWith("LOAD")) << "no LOAD A or LOAD B";
+        const auto row = list.rowBounds(3);
+        clickAt(list, {row.getRight() - 6, row.getCentreY()});
+        clickAt(list, list.cellBounds(2, LibraryList::title).getCentre());
+        EXPECT_TRUE(loaded.empty()) << "a click on a row only selects it";
     }
-    EXPECT_LE(list.rowLoadArea(3, 0).getRight(), list.rowLoadArea(3, 1).getX()) << "A left of B";
-    const auto image = list.createComponentSnapshot(list.getLocalBounds());
-    EXPECT_GT(uitest::pixelsUnlike(image, list.rowLoadArea(3, 1), palette::background), 20) << "the key is drawn";
 
-    clickAt(list, list.rowLoadArea(3, 1).getCentre());
-    ASSERT_EQ(loaded.size(), 1u);
-    EXPECT_EQ(loaded[0].first, 1);
-    EXPECT_EQ(loaded[0].second, juce::File("/lib/d.a3mkv"));
-
-    list.pressRowLoad(0, 0);
-    ASSERT_EQ(loaded.size(), 2u);
-    EXPECT_EQ(loaded[1], std::make_pair(0, juce::File("/lib/a.a3mkv")));
-    list.pressRowLoad(1, 1);
-    EXPECT_EQ(loaded.size(), 2u) << "a missing track is not loaded";
-
-    clickAt(list, list.cellBounds(2, LibraryList::title).getCentre());
-    EXPECT_EQ(loaded.size(), 2u) << "a click on the title only selects";
-
-    list.setPlayBrowser(false);
-    EXPECT_TRUE(list.loadKey(1).isVisible());
-    EXPECT_TRUE(list.rowLoadArea(0, 1).isEmpty());
+    list.selectRow(3);
+    list.pressLoad(1);
+    ASSERT_EQ(loaded.size(), 1u) << "a deck's LOAD key loads the highlighted row";
+    EXPECT_EQ(loaded[0], std::make_pair(1, juce::File("/lib/d.a3mkv")));
 }
 
 TEST(LibraryList, TheRowsGrowWithTheScaleAndTheirTextDoesNot)

@@ -15,11 +15,10 @@
 // The library as rekordbox and Traktor show one: a tree of sources on the left (All tracks, the
 // folders, the playlists), a search field, and a table with sortable columns. Tracks dragged from
 // the table onto a playlist are added to it; a playlist shows its own order until a column is
-// clicked. Double click or Return opens a track (into the selected deck); LOAD A and LOAD B load the
-// highlighted one into that deck. A track on a deck carries that deck's badge (A orange, B light grey)
+// clicked. Double click or Return opens a track (into the selected deck); a deck's LOAD key loads the
+// highlighted one into that deck, and a row dragged onto a deck loads it there. A track on a deck carries that deck's badge (A orange, B light grey)
 // and is drawn dimmed. One list serves the library page and the PLAY page's browser: there
-// (setPlayBrowser) LOAD A and LOAD B become small A and B keys at each row's right, and BROWSE makes
-// the rows taller (setRowScale); selection, search and sort are the list's own, so they stay.
+// (setPlayBrowser) BROWSE makes the rows taller (setRowScale); selection, search and sort are the list's own, so they stay.
 // Over sources and table a strip (mockup play-mirrored, 2026-12-09): BROWSE | PLAYLIST | TAGS, the search,
 // and a line saying how a row gets onto a deck. BROWSE lists every source, PLAYLIST the playlists alone
 // (the first one's tracks shown); TAGS has no page yet, its key dimmed.
@@ -33,8 +32,7 @@ public:
         title = 1,
         artist,
         length,
-        status,
-        load // the PLAY browser's A and B keys
+        status
     };
 
     LibraryList();
@@ -63,10 +61,9 @@ public:
     int selectedRow() const;
     void openSelected();
     void openRow(int row);
-    // LOAD A (0) / LOAD B (1): the highlighted track into that deck; nothing without one.
+    // A deck's LOAD key (0 = A, 1 = B): the highlighted track into that deck; nothing without one. The list has
+    // no load keys of its own (2026-12-12): a deck's tile has its LOAD.
     void pressLoad(int deck);
-    juce::Rectangle<int> loadArea(int deck) const { return loadButtons[(size_t)deck].getBounds(); }
-    const juce::TextButton& loadKey(int deck) const { return loadButtons[(size_t)deck]; }
 
     // Which track is on which deck: their rows get the badge and are drawn dimmed.
     void setDeckLoads(const DeckLoads&);
@@ -95,13 +92,9 @@ public:
     // The sources the tree lists that can be chosen, top to bottom (headers left out).
     juce::StringArray sourcesShown() const;
 
-    // The PLAY page's browser: the row's own A and B keys instead of LOAD A and LOAD B over the table.
+    // The PLAY page's browser: taller rows (BROWSE) and the hint line.
     void setPlayBrowser(bool);
     bool isPlayBrowser() const { return playBrowser; }
-    // A row's A (0) or B (1) key, in the list's coordinates; empty outside the PLAY browser.
-    juce::Rectangle<int> rowLoadArea(int row, int deck) const;
-    // A row's key pressed: the row is highlighted and its track loaded into that deck.
-    void pressRowLoad(int row, int deck);
     // Rows `scale` times the usual height (BROWSE: for the finger); the text keeps its size.
     void setRowScale(float scale);
     int rowHeight() const;
@@ -144,14 +137,12 @@ private:
     std::vector<int> trackIndicesOf(const juce::var& description) const;
     static juce::Rectangle<int> badgeSlot(int height, int line);
     static void paintBadge(juce::Graphics&, juce::Rectangle<int> slot, const juce::String& badge);
-    void paintLoadKeys(juce::Graphics&, int row, int width, int height, int line);
 
     // TableListBoxModel
     int getNumRows() override;
     void paintRowBackground(juce::Graphics&, int row, int width, int height, bool selected) override;
     void paintCell(juce::Graphics&, int row, int column, int width, int height, bool selected) override;
     void sortOrderChanged(int column, bool forwards) override;
-    void cellClicked(int row, int column, const juce::MouseEvent&) override;
     void cellDoubleClicked(int row, int column, const juce::MouseEvent&) override;
     void returnKeyPressed(int lastRowSelected) override;
     juce::var getDragSourceDescription(const juce::SparseSet<int>& rows) override;
@@ -175,7 +166,6 @@ private:
     std::unique_ptr<juce::TreeViewItem> treeRoot;
     juce::TextEditor searchField;
     juce::TextButton newPlaylistButton{"New playlist"};
-    std::array<juce::TextButton, 2> loadButtons{juce::TextButton{"LOAD A"}, juce::TextButton{"LOAD B"}};
     juce::TableListBox table;
     std::array<juce::TextButton, 3> viewKeys{juce::TextButton{"BROWSE"}, juce::TextButton{"PLAYLIST"},
                                              juce::TextButton{"TAGS"}};

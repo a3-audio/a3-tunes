@@ -258,22 +258,6 @@ TEST_F(PlayBrowser, EnterLoadsIntoTheSelectedDeckWithoutAQuestion)
     EXPECT_EQ(player(0).seeks(), seeksA);
 }
 
-TEST_F(PlayBrowser, ARowsKeyLoadsThatDeckAndSelectsIt)
-{
-    window->openFileInto(0, four);
-    ASSERT_TRUE(loaded(0, four));
-    showPlay();
-    player(0).play();
-    blocks(4);
-    const auto seeksA = player(0).seeks();
-    ASSERT_FALSE(library().rowLoadArea(rowOf("Two"), 1).isEmpty());
-    library().pressRowLoad(rowOf("Two"), 1);
-    ASSERT_TRUE(loaded(1, two));
-    EXPECT_EQ(session().transport().selected(), 1);
-    EXPECT_TRUE(player(0).isPlaying());
-    EXPECT_EQ(player(0).seeks(), seeksA);
-}
-
 TEST_F(PlayBrowser, ARowDroppedOnADeckLoadsThatDeck)
 {
     window->setSize(1440, 900);
@@ -440,7 +424,7 @@ TEST_F(PlayBrowser, PicturesWhenAsked)
         }
 }
 
-// The LOAD key of a deck's PLAY tile loads the highlighted row into that deck (the library's LOAD A and B do the
+// The LOAD key of a deck's PLAY tile loads the highlighted row into that deck (the library has no keys of its own; it does the
 // same), whichever deck is selected.
 TEST_F(PlayBrowser, ThePlayTilesLoadKeyLoadsTheHighlightedRowIntoItsDeck)
 {
