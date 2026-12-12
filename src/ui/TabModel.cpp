@@ -9,7 +9,7 @@ namespace tabs
 {
 namespace
 {
-constexpr std::array<const char*, tabCount> tabNames{"PLAY", "EDIT"};
+constexpr std::array<const char*, tabCount> tabNames{"LIVE", "EDIT"};
 
 struct SubInfo
 {
@@ -21,6 +21,7 @@ constexpr std::array<SubInfo, subCount> allSubs{{
     {"STEM", false},
     {"3D", true},
     {"GRID", false},
+    {"CUE", false},
 }};
 } // namespace
 
@@ -57,11 +58,6 @@ bool TabModel::lit(Tab tab) const
 bool TabModel::lit(Sub s) const
 {
     return activeTab == Tab::edit && s == sub;
-}
-
-bool TabModel::subTabsShown() const
-{
-    return activeTab == Tab::edit;
 }
 
 Effect TabModel::select(Tab tab)

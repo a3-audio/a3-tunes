@@ -194,7 +194,7 @@ TEST(MainWindow, TheOutputPotsStandInTheHeaderRow)
             EXPECT_LE(gear.getX() - box.getRight(), gear.getY()) << "one gap (the window's) between them";
             EXPECT_LE(row.getRight(), box.getX()) << "the tabs left of it";
             EXPECT_GE(box.getWidth(), OutputLevels::widthFor(row.getHeight()) - 1) << size.x << "x" << size.y;
-            EXPECT_GE(window.tabBar().key(tabs::Tab::edit).getWidth(), row.getHeight()) << "the tabs keep their room";
+            EXPECT_GE(window.tabBar().key(tabs::Tab::play).getWidth(), row.getHeight()) << "the tabs keep their room";
         }
     }
     window.outputLevels().pot(Mixer::Output::main).setValue(0.3, juce::sendNotificationSync);

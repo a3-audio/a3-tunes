@@ -12,16 +12,17 @@ using tabs::Sub;
 using tabs::Tab;
 using tabs::TabModel;
 
-// PLAY and EDIT only: the library's keys moved into its own strip under the decks, MENU became the gear key.
-TEST(TabModel, NamesArePlayAndEditWithEditsSubTabs)
+// LIVE (the old PLAY page) and the editor's STEM · 3D · GRID · CUE; the page behind them is still Tab::edit.
+TEST(TabModel, NamesAreLiveAndTheEditorsSubTabs)
 {
     ASSERT_EQ(tabs::tabCount, 2);
-    EXPECT_EQ(std::string(TabModel::name(Tab::play)), "PLAY");
+    EXPECT_EQ(std::string(TabModel::name(Tab::play)), "LIVE");
     EXPECT_EQ(std::string(TabModel::name(Tab::edit)), "EDIT");
-    ASSERT_EQ(tabs::subCount, 3);
+    ASSERT_EQ(tabs::subCount, 4);
     EXPECT_EQ(std::string(TabModel::name(Sub::stem)), "STEM");
     EXPECT_EQ(std::string(TabModel::name(Sub::threeD)), "3D");
     EXPECT_EQ(std::string(TabModel::name(Sub::grid)), "GRID");
+    EXPECT_EQ(std::string(TabModel::name(Sub::cue)), "CUE");
 }
 
 TEST(TabModel, OnlyTheSubPagesThatExistAreEnabled)
@@ -29,6 +30,7 @@ TEST(TabModel, OnlyTheSubPagesThatExistAreEnabled)
     EXPECT_TRUE(TabModel::enabled(Sub::threeD));
     EXPECT_FALSE(TabModel::enabled(Sub::stem));
     EXPECT_FALSE(TabModel::enabled(Sub::grid));
+    EXPECT_FALSE(TabModel::enabled(Sub::cue)) << "the cue editor comes later";
 }
 
 // The library is PLAY's lower part: the window starts on PLAY.
@@ -37,7 +39,6 @@ TEST(TabModel, StartsOnPlay)
     const TabModel model;
     EXPECT_EQ(model.active(), Tab::play);
     EXPECT_EQ(model.activeSub(), Sub::threeD);
-    EXPECT_FALSE(model.subTabsShown());
 }
 
 TEST(TabModel, PlayAndEditAreTwoPages)
@@ -63,6 +64,7 @@ TEST(TabModel, ADisabledSubTabDoesNothing)
     model.select(Tab::edit);
     EXPECT_EQ(model.select(Sub::stem), Effect::nothing);
     EXPECT_EQ(model.select(Sub::grid), Effect::nothing);
+    EXPECT_EQ(model.select(Sub::cue), Effect::nothing);
     EXPECT_EQ(model.activeSub(), Sub::threeD);
 }
 
@@ -74,18 +76,16 @@ TEST(TabModel, ASubTabSelectsEdit)
     EXPECT_EQ(model.select(Sub::threeD), Effect::nothing);
 }
 
-// The sub-tabs are EDIT's: shown on its page only, the active one lit there.
-TEST(TabModel, TheSubTabsBelongToEdit)
+// The sub-tabs are always on the bar; the active one is lit on the editor's page only.
+TEST(TabModel, TheSubTabsAreLitOnTheEditPageOnly)
 {
     TabModel model;
     EXPECT_TRUE(model.lit(Tab::play));
     EXPECT_FALSE(model.lit(Tab::edit));
-    EXPECT_FALSE(model.subTabsShown());
     EXPECT_FALSE(model.lit(Sub::threeD));
 
     model.select(Tab::edit);
     EXPECT_TRUE(model.lit(Tab::edit));
-    EXPECT_TRUE(model.subTabsShown());
     EXPECT_TRUE(model.lit(Sub::threeD));
     EXPECT_FALSE(model.lit(Sub::grid));
 }
