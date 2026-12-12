@@ -13,6 +13,7 @@
 #include "EventPublisher.h"
 #include "HotCuePads.h"
 #include "HotCues.h"
+#include "LoopBand.h"
 #include "LoopModel.h"
 #include "LibraryIndex.h"
 #include "LibraryList.h"
@@ -662,10 +663,16 @@ public:
         if (track == nullptr)
             return;
         const auto cues = hotCues[(size_t)deck].mergedInto(track->open.data.cues);
+        const auto shownLoops = cueloops::shown(hotCues[(size_t)deck], loops[(size_t)deck]);
         if (deck == session.transport().selected())
+        {
             strip.setCues(cues);
+            strip.setLoops(shownLoops);
+        }
         dualStrips[(size_t)deck].setCues(cues);
+        dualStrips[(size_t)deck].setLoops(shownLoops);
         overviews[(size_t)deck].setCues(cues);
+        overviews[(size_t)deck].setLoops(shownLoops);
     }
 
     void showHeaders()

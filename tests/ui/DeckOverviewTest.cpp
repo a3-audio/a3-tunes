@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Raphael Eismann
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/DeckOverview.h"
+#include "ui/LoopBand.h"
 #include "ui/Palette.h"
 #include "TinyA3mkv.h"
 #include "UiTestImages.h"
@@ -131,4 +132,21 @@ TEST_F(Overview, ASetWhoseOriginalHasNoStoredPeaksShowsTheStemsEnvelope)
     overview.setTrack(copy);
     overview.setPlayheadSeconds(0.0);
     EXPECT_GT(uitest::pixelsUnlike(picture(), overview.getLocalBounds(), palette::panel), 100);
+}
+
+// Loops (slice 4): a band along the overview's bottom between the loop's edges, in its colour.
+TEST_F(Overview, ALoopIsABandBetweenItsEdges)
+{
+    overview.setTrack(track());
+    const auto blue = juce::Colour(0xff4da3ff);
+    overview.setLoops({{2.0, 4.0, blue, true}});
+    const auto areas = overview.loopAreas();
+    ASSERT_EQ(areas.size(), 1u);
+    EXPECT_NEAR(areas[0].getX(), overview.xForSeconds(2.0), 1.0f);
+    EXPECT_NEAR(areas[0].getRight(), overview.xForSeconds(4.0), 1.0f);
+    const auto image = picture();
+    const auto band = loopband::bandOf(areas[0]).toNearestInt();
+    EXPECT_GT(near(image, band, blue), band.getWidth() * band.getHeight() / 2) << "the band in its colour";
+    const auto beside = band.withX(juce::roundToInt(overview.xForSeconds(6.0)));
+    EXPECT_EQ(near(image, beside, blue), 0) << "none outside the loop";
 }

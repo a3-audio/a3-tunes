@@ -31,6 +31,7 @@ void DeckOverview::setTrack(std::shared_ptr<const LoadedTrack> newTrack)
     track = std::move(newTrack);
     length = lengthOf(track.get());
     cues = track != nullptr ? track->open.data.cues : std::vector<a3t::Cue>{};
+    loops = track != nullptr ? cueloops::shown(track->open.data.loops) : std::vector<ShownLoop>{};
     repaint();
 }
 
@@ -94,6 +95,7 @@ void DeckOverview::paint(juce::Graphics& g)
     if (track == nullptr)
         return;
     paintPeaks(g);
+    paintLoops(g);
     paintCues(g);
     const auto x = xForSeconds(playhead);
     const auto width = std::max(2.0f, (float)getWidth() * lineWidthShare);
@@ -125,6 +127,47 @@ void DeckOverview::paintPeaks(juce::Graphics& g) const
             continue;
         g.setColour(x < playedX ? palette::original.withMultipliedAlpha(playedAlpha) : palette::original);
         g.fillRect((float)x, centre - (float)high * scale, 1.0f, std::max(1.0f, (float)(high - low) * scale));
+    }
+}
+
+void DeckOverview::setLoops(std::vector<ShownLoop> newLoops)
+{
+    loops = std::move(newLoops);
+    repaint();
+}
+
+std::vector<juce::Rectangle<float>> DeckOverview::loopAreas() const
+{
+    std::vector<juce::Rectangle<float>> areas;
+    if (length <= 0.0)
+        return areas;
+    for (const auto& loop : loops)
+    {
+        const auto left = xForSeconds(loop.in), right = xForSeconds(loop.out);
+        if (right > left)
+            areas.push_back({left, 0.0f, right - left, (float)getHeight()});
+    }
+    return areas;
+}
+
+// Each loop's band along the top and its edges (LoopBand's look), without the running veil: over the whole
+// track's waveform the band and its edges say enough.
+void DeckOverview::paintLoops(juce::Graphics& g) const
+{
+    if (length <= 0.0)
+        return;
+    for (const auto& loop : loops)
+    {
+        const auto left = xForSeconds(loop.in), right = xForSeconds(loop.out);
+        if (right <= left)
+            continue;
+        const auto colour = loop.running ? loop.colour : loop.colour.withMultipliedAlpha(loopband::idleAlpha);
+        const auto span = juce::Rectangle<float>(left, 0.0f, right - left, (float)getHeight());
+        g.setColour(colour);
+        g.fillRect(loopband::bandOf(span));
+        const auto edge = std::max(1.0f, (float)getWidth() * tickWidthShare);
+        g.fillRect(span.withWidth(edge));
+        g.fillRect(span.withLeft(span.getRight() - edge));
     }
 }
 

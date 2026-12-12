@@ -4,6 +4,8 @@
 // with restoreLoop only (never setLoop, whose own quantize could disagree with the model's): the position
 // wraps, loopWraps rises, and a shot inside the loop fires on every pass.
 #include "ui/DeckEngine.h"
+#include "ui/DeckOverview.h"
+#include "ui/WaveformStrip.h"
 #include "ui/HotCuePads.h"
 #include "ui/HotCues.h"
 #include "ui/LoopModel.h"
@@ -235,4 +237,23 @@ TEST_F(LoopFlow, ThePitchTilesKeysDriveTheLoopAndShowIt)
     EXPECT_FALSE(row.loopKey().getToggleState());
     EXPECT_TRUE(row.loopKey().isEnabled()) << "a loop to start again";
     EXPECT_FALSE(window->tempoRow(1).loopKey().isEnabled()) << "deck B is empty";
+}
+
+// The deck's strips draw its loops: the pad's in its colour, the running one marked; none before the loop exists.
+TEST_F(LoopFlow, TheStripsShowThePadLoopsAndTheRunningOne)
+{
+    ASSERT_TRUE(loads(0, looped));
+    window->refreshTransport();
+    ASSERT_EQ(window->deckOverview(0).loopsShown().size(), 1u);
+    EXPECT_FALSE(window->deckOverview(0).loopsShown()[0].running);
+    window->hotCuePads(0).pressPad(1);
+    for (const auto* loopsShown : {&window->deckOverview(0).loopsShown(), &window->dualStrip(0).loopsShown()})
+    {
+        ASSERT_EQ(loopsShown->size(), 1u);
+        EXPECT_TRUE((*loopsShown)[0].running);
+        EXPECT_EQ((*loopsShown)[0].colour, window->hotCues(0).colourOf(1));
+        EXPECT_DOUBLE_EQ((*loopsShown)[0].in, 0.75);
+    }
+    window->pressLoop(0);
+    EXPECT_FALSE(window->deckOverview(0).loopsShown()[0].running);
 }

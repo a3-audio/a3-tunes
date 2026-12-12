@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Raphael Eismann
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/Palette.h"
+#include "ui/LoopBand.h"
 #include "ui/WaveformStrip.h"
 #include "TinyA3mkv.h"
 #include "UiTestImages.h"
@@ -853,4 +854,37 @@ TEST_F(Strip, AChipIsTheIconAloneWithoutTheEventName)
     const auto block = strip.blockBounds(0).toNearestInt();
     const auto beyondIcon = block.withTrimmedLeft(juce::roundToInt(block.getHeight() * 2.0f)).reduced(0, 2);
     EXPECT_EQ(chipPixels(image, beyondIcon), 0) << "nothing spelled out after the icon";
+}
+
+// Loops (slice 4): the window's loops, each a filled band along the top of the lanes between two edges, in its
+// pad's colour; the running one also veils the lanes between its edges. Not the 3D event bar's look: a loop that
+// does not run leaves the lanes' middle as it is.
+TEST_F(Strip, ALoopIsABandWithEdgesAndOnlyTheRunningOneVeilsTheLanes)
+{
+    strip.setTrack(five());
+    strip.setPlayheadSeconds(1.0);
+    strip.setSpanSeconds(4.0);
+    strip.setDeckLanes(true);
+    const auto red = juce::Colour(0xffe0609c);
+    strip.setLoops({{0.4, 0.9, red, false}, {1.2, 1.8, red, true}});
+    const auto image = paint(strip);
+    const auto areas = strip.loopAreas();
+    ASSERT_EQ(areas.size(), 2u);
+    const auto lanes = strip.rowArea(0).getUnion(strip.rowArea(strip.rowCount() - 1));
+    for (const auto& area : areas)
+    {
+        const auto band = loopband::bandOf(area).toNearestInt();
+        EXPECT_LT(band.getHeight(), lanes.getHeight() / 4) << "a band, not a box";
+        const auto inBand = image.getPixelAt(band.getCentreX(), band.getCentreY());
+        EXPECT_GT(inBand.getRed(), inBand.getGreen() + 40) << "the pad's colour";
+        const auto edge = image.getPixelAt(juce::roundToInt(area.getX()), lanes.getCentreY());
+        EXPECT_GT(edge.getRed(), edge.getGreen() + 40) << "an edge down through the lanes";
+    }
+    // The lanes' middle in the idle loop against the same lane outside any loop.
+    const auto y = strip.rowArea(strip.rowCount() - 1).getBottom() - 2;
+    const auto idleMiddle = image.getPixelAt(juce::roundToInt(areas[0].getCentreX()), y);
+    const auto outside = image.getPixelAt(juce::roundToInt(strip.xForSeconds(1.05)), y);
+    EXPECT_EQ(idleMiddle, outside) << "no veil on a loop that does not run";
+    const auto runningMiddle = image.getPixelAt(juce::roundToInt(areas[1].getCentreX()), y);
+    EXPECT_NE(runningMiddle, outside) << "the running loop veils its lanes";
 }

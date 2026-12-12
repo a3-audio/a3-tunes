@@ -3,6 +3,7 @@
 #pragma once
 
 #include "LoadedTrack.h"
+#include "LoopBand.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
@@ -28,6 +29,11 @@ public:
     // Where a time is, from the left edge, and the time at an x; held inside the track.
     float xForSeconds(double seconds) const;
     double secondsAtX(float x) const;
+    // The deck's loops (LoopBand.h): a band along the top between each loop's edges.
+    void setLoops(std::vector<ShownLoop>);
+    const std::vector<ShownLoop>& loopsShown() const { return loops; }
+    // Where each loop is drawn: from its in to its out, the overview's height.
+    std::vector<juce::Rectangle<float>> loopAreas() const;
     // The x of each cue's tick.
     std::vector<float> cueTicks() const;
     // What it says instead of a waveform; empty when it draws one.
@@ -48,4 +54,6 @@ private:
     double length = 0.0;
     double playhead = 0.0;
     std::vector<a3t::Cue> cues;
+    std::vector<ShownLoop> loops;
+    void paintLoops(juce::Graphics&) const;
 };

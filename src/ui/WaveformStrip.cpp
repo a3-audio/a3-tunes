@@ -34,7 +34,6 @@ constexpr float outlineShare = 0.12f;       // the selection's outline, of a blo
 constexpr float chipPadShare = 0.3f;        // left of the chip, of a block's height
 constexpr float cueLineAlpha = 0.8f;        // a cue's line through the lanes
 constexpr float flagHeightShare = 0.55f;    // a flag, of the label strip
-constexpr float loopAlpha = 0.22f;          // a loop's veil over the deck lanes
 
 juce::Rectangle<float> toJuce(const eventmarkers::Rect& r)
 {
@@ -243,6 +242,7 @@ void WaveformStrip::setTrack(std::shared_ptr<const LoadedTrack> newTrack)
     selected = -1;
     phrases = track != nullptr ? track->open.data.phrases : std::vector<a3t::Phrase>{};
     cues = track != nullptr ? track->open.data.cues : std::vector<a3t::Cue>{};
+    loops = track != nullptr ? cueloops::shown(track->open.data.loops) : std::vector<ShownLoop>{};
     rebuildFlags();
     setEvents(track != nullptr ? track->events : std::vector<a3t::Event>{});
     rebuildRows();
@@ -809,6 +809,12 @@ std::optional<eventmarkers::Rect> WaveformStrip::laneRect(const eventmarkers::Ma
     return rect;
 }
 
+void WaveformStrip::setLoops(std::vector<ShownLoop> newLoops)
+{
+    loops = std::move(newLoops);
+    repaint();
+}
+
 std::vector<juce::Rectangle<float>> WaveformStrip::loopAreas() const
 {
     std::vector<juce::Rectangle<float>> areas;
@@ -817,7 +823,7 @@ std::vector<juce::Rectangle<float>> WaveformStrip::loopAreas() const
     const auto top = (float)rowArea(0).getY();
     const auto bottom = (float)rowArea(rowCount() - 1).getBottom();
     const auto wave = waveArea().toFloat();
-    for (const auto& loop : track->open.data.loops)
+    for (const auto& loop : loops)
     {
         const auto left = std::max(wave.getX(), xForSeconds(loop.in));
         const auto right = std::min(wave.getRight(), xForSeconds(loop.out));
@@ -827,15 +833,19 @@ std::vector<juce::Rectangle<float>> WaveformStrip::loopAreas() const
     return areas;
 }
 
-// A loop as a blue veil over the lanes, its in and out as lines.
+// Each loop as LoopBand draws it; an edge cut by the view's border is not drawn.
 void WaveformStrip::paintLoops(juce::Graphics& g) const
 {
-    for (const auto& area : loopAreas())
+    if (!deckLanes || track == nullptr || rowCount() == 0)
+        return;
+    const auto wave = waveArea().toFloat();
+    const auto top = (float)rowArea(0).getY();
+    const auto bottom = (float)rowArea(rowCount() - 1).getBottom();
+    for (const auto& loop : loops)
     {
-        g.setColour(palette::loop.withAlpha(loopAlpha));
-        g.fillRect(area);
-        g.setColour(palette::loop);
-        g.fillRect(area.withWidth(1.0f));
-        g.fillRect(area.withLeft(area.getRight() - 1.0f));
+        const auto from = xForSeconds(loop.in), to = xForSeconds(loop.out);
+        const auto left = std::max(wave.getX(), from), right = std::min(wave.getRight(), to);
+        if (right > left)
+            loopband::paint(g, {left, top, right - left, bottom - top}, loop, from >= wave.getX(), to <= wave.getRight());
     }
 }

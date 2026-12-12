@@ -3,10 +3,12 @@
 #pragma once
 
 #include "LoadedTrack.h"
+#include "LoopBand.h"
 #include "StripModel.h"
 
 #include <EventMarkers.h>
 #include <WaveformColumns.h>
+
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include <functional>
@@ -79,7 +81,10 @@ public:
     bool nameColumn() const { return withNames; }
     // The edge mark of a lane's row (no name column), in the strip's coordinates; empty with the names.
     juce::Rectangle<int> laneEdge(int row) const;
-    // Where each of the track's loops is drawn (deck lanes only), clipped to the waves.
+    // The deck's loops as the window has them (LoopBand.h), in place of the file's.
+    void setLoops(std::vector<ShownLoop>);
+    const std::vector<ShownLoop>& loopsShown() const { return loops; }
+    // Where each loop is drawn (deck lanes only), clipped to the waves.
     std::vector<juce::Rectangle<float>> loopAreas() const;
     // The bars still to come that event `index`'s label shows at the playhead (the label stays with the playhead
     // while the block runs under it); 0: no label there (not under the playhead, or covered by a block on top).
@@ -143,6 +148,7 @@ private:
     std::vector<int> drawOrder;         // shown events, the longest run first: a shorter block lies over a longer
     std::vector<a3t::Phrase> phrases;   // the track's, for the flags
     std::vector<a3t::Cue> cues;
+    std::vector<ShownLoop> loops; // the file's until the window gives its own
     std::vector<StripFlag> flags;       // the phrases and the cues
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(WaveformStrip)
