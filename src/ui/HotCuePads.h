@@ -53,6 +53,7 @@ public:
     void mouseDown(const juce::MouseEvent&) override;
 
 private:
+    void showTooltip();
     bool mirrored = false;
     int tileKeyWidth = 0, tileKeyHeight = 0, tileGap = 0; // 0: the row
     bool tiled() const { return tileKeyWidth > 0; }

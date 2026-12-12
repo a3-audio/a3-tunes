@@ -349,7 +349,7 @@ void MixerPanel::layTiles(Strip& strip, const Tiles& t)
     const auto outerSide = std::max(4, juce::roundToInt((float)t.filter.getWidth() * potOfWidth));
     strip.mode->setBounds(t.modes.reduced(outerInset, 0));
     auto filter = t.filter.reduced(outerInset);
-    const auto keyHeight = std::max(8, juce::roundToInt((float)t.filter.getWidth() * keyOfWidth));
+    const auto keyHeight = t.keyHeight > 0 ? t.keyHeight : std::max(8, juce::roundToInt((float)t.filter.getWidth() * keyOfWidth));
     strip.filterMode.setBounds(filter.removeFromBottom(keyHeight));
     filter.removeFromBottom(outerInset);
     strip.filterOn.setBounds(filter.removeFromBottom(keyHeight));

@@ -177,6 +177,7 @@ TEST(DualView, TextRowsAreLinesTallAndTheLanesTakeTheRest)
     const auto l = dualview::layoutFor({0, 0, 1920, 1054}, line);
     const auto& a = l.deck[0];
     EXPECT_EQ(l.header.getHeight(), juce::roundToInt(dualview::headerLines * line));
+    EXPECT_EQ(l.header.getHeight(), l.keyHeight) << "the header's keys (PLAY, EDIT, ...) are of the one key size";
     EXPECT_EQ(l.gear.getWidth(), l.gear.getHeight()) << "a square key, the header's height";
     EXPECT_EQ(l.gear.getRight(), l.header.getRight());
     EXPECT_EQ(a.title.getHeight(), juce::roundToInt(dualview::titleLines * line));

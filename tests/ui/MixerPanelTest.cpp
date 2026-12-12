@@ -230,7 +230,7 @@ struct Tiled
         {
             const auto& deck = layout.deck[(size_t)d];
             const auto local = [this](juce::Rectangle<int> r) { return r - desk.getPosition(); };
-            panel.setTiles(d, {local(deck.volume), local(deck.eq), local(deck.modes), local(deck.filter)});
+            panel.setTiles(d, {local(deck.volume), local(deck.eq), local(deck.modes), local(deck.filter), layout.keyHeight});
         }
     }
 
@@ -316,3 +316,14 @@ TEST(MixerPanel, TiledTheSwitchTellsTheWindowStemsOrOriginal)
     EXPECT_FALSE(t.panel.modeSwitch(0).isEnabled()) << "an original-only track has no stems to switch to";
 }
 
+
+// FX and HP are keys of the layout's one key height, like the keys of the PLAY page's tiles.
+TEST(MixerPanel, FxAndHpHaveTheLayoutsKeyHeight)
+{
+    Tiled t;
+    for (int d = 0; d < dualview::decks; ++d)
+    {
+        EXPECT_EQ(t.panel.filterKey(d).getHeight(), t.layout.keyHeight) << "FX, " << d;
+        EXPECT_EQ(t.panel.filterModeKey(d).getHeight(), t.layout.keyHeight) << "HP, " << d;
+    }
+}

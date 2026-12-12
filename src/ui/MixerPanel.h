@@ -67,6 +67,7 @@ public:
     struct Tiles
     {
         juce::Rectangle<int> volume, eq, modes, filter;
+        int keyHeight = 0; // the layout's one key height (FX, HP); 0: a share of the tile's width
     };
     void setTiles(int deck, const Tiles&);
     void clearTiles();

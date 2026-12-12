@@ -30,10 +30,18 @@ constexpr float dimAlpha = 0.4f;         // an empty deck's pads
 constexpr float fillAlpha = 0.85f;       // a set pad's fill
 } // namespace
 
+const juce::String deleteTip = "DELETE (Alt+Delete), then a pad, removes its cue";
+const juce::String shiftTip = "SHIFT, then a pad, removes its cue";
+
 HotCuePads::HotCuePads(const juce::String& deckLetter) : letter(deckLetter)
 {
+    showTooltip();
+}
+
+void HotCuePads::showTooltip()
+{
     setTooltip("Deck " + letter + " hot cues A-H (Alt+1..8): an empty pad sets a cue at the playhead, a set pad jumps "
-               "there and plays. DELETE (Alt+Delete), then a pad, removes its cue");
+               "there and plays. " + (tileKeyWidth > 0 ? shiftTip : deleteTip));
 }
 
 void HotCuePads::show(const HotCues& hot, bool deckLoaded)
@@ -65,6 +73,7 @@ void HotCuePads::setTileGrid(int keyWidth, int keyHeight, int gap)
     tileKeyWidth = keyWidth;
     tileKeyHeight = keyHeight;
     tileGap = gap;
+    showTooltip();
     repaint();
 }
 

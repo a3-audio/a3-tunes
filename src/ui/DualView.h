@@ -27,7 +27,8 @@ constexpr int decks = 2;
 constexpr float gapLines = 0.3f, borderOfGap = 0.25f;
 // Rows that hold text, in font lines: the key row; a deck's title; its S|O switch's tile in the mixer; the
 // overview; and one key (every key of every tile is this high; its width is a share of the column).
-constexpr float headerLines = 1.8f, titleLines = 1.6f, modeSwitchLines = 1.5f, overviewLines = 2.0f, keyLines = 1.46f;
+constexpr float keyLines = 1.46f; // the one key height of every key on the PLAY page
+constexpr float headerLines = keyLines, titleLines = 1.6f, modeSwitchLines = 1.5f, overviewLines = 2.0f;
 // A tile of keys: two key columns, each side and between them the one gap, so a tile of `rows` key rows is
 // rows * key + (rows + 1) gaps high.
 constexpr int tileKeyColumns = 2, tileRows = 4;

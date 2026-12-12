@@ -1058,7 +1058,7 @@ public:
         for (int d = 0; d < DeckEngine::decks; ++d)
         {
             const auto& deck = layout.deck[d];
-            mixer.setTiles(d, {local(deck.volume), local(deck.eq), local(deck.modes), local(deck.filter)});
+            mixer.setTiles(d, {local(deck.volume), local(deck.eq), local(deck.modes), local(deck.filter), layout.keyHeight});
         }
     }
 
