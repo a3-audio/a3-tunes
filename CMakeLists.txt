@@ -175,7 +175,7 @@ if(A3TUNES_GUI)
     # The desk (Mixer) is Core's channel DSP from a3-library's a3-strip (DeckStrip, ChannelStrip, the laws).
     # a3tunes-core: prepare's limits (DroppedFile), the token's store and the model sets (Settings);
     # through it libcurl, which the GUI's separation (13.6h, 15.3) talks over.
-    target_link_libraries(a3tunes-ui PUBLIC a3tunes-juce a3tunes-waveform a3tunes-core a3tunes-tabs a3-analysis a3-analysis-ui
+    target_link_libraries(a3tunes-ui PUBLIC a3tunes-juce a3tunes-waveform a3tunes-core a3tunes-tabs a3tunes-edits a3-analysis a3-analysis-ui
         a3t-read a3t a3-spatial-view a3-spatial a3-jack-output a3-deck a3-strip a3-iem-BinauralEQs)
 
     add_executable(a3tunes-gui src/gui/GuiMain.cpp)
@@ -189,7 +189,7 @@ if(A3TUNES_GUI)
         tests/ui/LibraryIndexTest.cpp tests/ui/LibraryListTest.cpp
         tests/ui/EditorSessionTest.cpp tests/ui/TransportBarTest.cpp tests/ui/MainWindowFlowTest.cpp
         tests/ui/EditorStyleFromPaletteTest.cpp
-        tests/ui/SphereRecTest.cpp tests/ui/SaveEventsTest.cpp tests/ui/SidecarFoldTest.cpp
+        tests/ui/SphereRecTest.cpp tests/ui/SaveEventsTest.cpp tests/ui/SaveTrackEditTest.cpp tests/ui/SidecarFoldTest.cpp
         tests/ui/AllocationCounter.cpp tests/ui/SpatialPreviewTest.cpp tests/ui/ShotKeysTest.cpp
         tests/ui/DroppedFileTest.cpp tests/ui/SettingsTest.cpp tests/ui/HeadphoneEqTest.cpp tests/ui/SettingsWindowTest.cpp
         tests/ui/DropDecisionTest.cpp tests/ui/DropTest.cpp tests/ui/SeparationSettingsTest.cpp
