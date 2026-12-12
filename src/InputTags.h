@@ -40,3 +40,8 @@ struct SourceTags
     int skipped = 0;
 };
 SourceTags sourceTagsOf(const InputTags& tags);
+
+// Opening a file whose fields are empty while track.tags holds the original's tags (a converted file): each
+// field that is still empty (a string with no text, a number at 0) takes what applyInputTags makes of those
+// tags. A field with a value keeps it, and track.tags is not touched. In memory only: nothing is written.
+void fillEmptyFromSourceTags(a3t::TrackInfo& track);

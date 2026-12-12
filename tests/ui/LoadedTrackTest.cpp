@@ -258,3 +258,32 @@ TEST(LoadedTrack, AHeaderThatLiesPlaysTheDecodersLength)
     EXPECT_EQ(loaded.track->open.layout.lengthFrames, audio->frames);
     EXPECT_FALSE(loaded.track->separable);
 }
+
+// A converted file has its fields empty and the original's tags in track.tags: loading fills the empty fields.
+TEST(LoadedTrack, EmptyFieldsAreFilledFromTheOriginalsTags)
+{
+    tiny::TempDir temp;
+    tiny::Spec spec;
+    spec.title = "Bec - Humanoid";
+    spec.tags = {{"title", "Humanoid", {}}, {"artist", "Bec", {}}, {"date", "2023-03-10", {}}};
+    const auto file = tiny::write(temp.dir, "converted", spec);
+
+    const auto loaded = loadTrack(file);
+    ASSERT_NE(loaded.track, nullptr) << loaded.error;
+    const auto& track = loaded.track->open.data.track;
+    EXPECT_EQ(track.artist, "Bec");
+    EXPECT_EQ(track.year, 2023);
+    EXPECT_EQ(track.title, "Bec - Humanoid");
+    EXPECT_EQ(track.tags.size(), 3u) << "the original's tags stay as they were";
+}
+
+TEST(LoadedTrack, AFieldTheFileHasIsKept)
+{
+    tiny::TempDir temp;
+    tiny::Spec spec;
+    spec.artist = "Mine";
+    spec.tags = {{"artist", "Bec", {}}};
+    const auto loaded = loadTrack(tiny::write(temp.dir, "own", spec));
+    ASSERT_NE(loaded.track, nullptr) << loaded.error;
+    EXPECT_EQ(loaded.track->open.data.track.artist, "Mine");
+}

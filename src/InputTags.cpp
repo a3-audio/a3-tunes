@@ -229,6 +229,47 @@ void applyInputTags(const InputTags& tags, a3t::TrackInfo& track)
 
 namespace
 {
+void takeIfEmpty(juce::String& field, const juce::String& tagged)
+{
+    if (field.isEmpty())
+        field = tagged;
+}
+
+void takeIfEmpty(int& field, int tagged)
+{
+    if (field == 0)
+        field = tagged;
+}
+} // namespace
+
+void fillEmptyFromSourceTags(a3t::TrackInfo& track)
+{
+    if (track.tags.empty())
+        return;
+    InputTags tags;
+    for (const auto& tag : track.tags)
+        tags.emplace_back(tag.name.toStdString(), tag.value.toStdString());
+    a3t::TrackInfo fromTags;
+    applyInputTags(tags, fromTags);
+    takeIfEmpty(track.title, fromTags.title);
+    takeIfEmpty(track.artist, fromTags.artist);
+    takeIfEmpty(track.album, fromTags.album);
+    takeIfEmpty(track.albumArtist, fromTags.albumArtist);
+    takeIfEmpty(track.genre, fromTags.genre);
+    takeIfEmpty(track.label, fromTags.label);
+    takeIfEmpty(track.composer, fromTags.composer);
+    takeIfEmpty(track.lyricist, fromTags.lyricist);
+    takeIfEmpty(track.remixer, fromTags.remixer);
+    takeIfEmpty(track.comment, fromTags.comment);
+    takeIfEmpty(track.isrc, fromTags.isrc);
+    takeIfEmpty(track.year, fromTags.year);
+    takeIfEmpty(track.trackNo, fromTags.trackNo);
+    takeIfEmpty(track.discNo, fromTags.discNo);
+    takeIfEmpty(track.rating, fromTags.rating);
+}
+
+namespace
+{
 void appendBounded(const AVDictionary* dictionary, InputTags& tags)
 {
     const AVDictionaryEntry* entry = nullptr;

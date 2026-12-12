@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "LoadedTrack.h"
 
+#include "../InputTags.h"
+
 #include "DroppedFile.h"
 
 #include <a3t/Sidecar.h>
@@ -148,6 +150,7 @@ LoadResult loadTrack(const juce::File& file)
         track->open.appliedSidecar = juce::File();
     }
 
+    fillEmptyFromSourceTags(track->open.data.track);
     track->waveform = a3t::readWaveform(file);
     track->events = track->open.data.events;
     a3t::sortEvents(track->events);

@@ -39,6 +39,8 @@ struct Spec
     std::vector<a3t::Cue> cues;
     std::vector<a3t::Loop> loops;
     juce::String title = "Tiny";
+    juce::String artist; // the track block's own field, empty as in a converted file
+    std::vector<a3t::SourceTag> tags; // the original's tags, verbatim
 };
 
 // The waveform the fixture stores: track t's columns all span -(20 + 20 t) .. 20 + 20 t (capped
@@ -91,7 +93,10 @@ inline juce::File write(const juce::File& dir, const juce::String& name, const S
 
     request.data.uuid = a3t::newUuid();
     request.data.track.title = spec.title;
-    request.data.track.artist = "Fixture";
+    request.data.track.artist = spec.artist;
+    request.data.track.tags = spec.tags;
+    if (spec.artist.isEmpty() && spec.tags.empty())
+        request.data.track.artist = "Fixture"; // the default; a spec that sets artist or tags decides itself
     for (int s = 0; s < std::min(spec.stems, a3t::numStems); ++s)
         request.data.stems[(size_t)s].label = juce::StringArray{"Drums", "Bass", "Other", "Vocals"}[s];
     if (spec.grid)

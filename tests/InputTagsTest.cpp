@@ -406,3 +406,74 @@ TEST(InputTags, ReadsTheVorbisCommentsOfAFlacAndTheInfoOfAWavAndAiff)
     }
     root.deleteRecursively();
 }
+
+// Opening a converted file: its fields are empty while the original's tags are all there. The empty ones are
+// filled from the tags (in memory; the tags themselves stay as they are), a field with a value keeps it.
+namespace
+{
+a3t::TrackInfo convertedTrack()
+{
+    a3t::TrackInfo track;
+    track.title = "Bec - Humanoid"; // the file name, as the conversion set it
+    track.tags = {{"title", "Humanoid", {}}, {"artist", "Bec", {}}, {"album", "Drumcode Presents: Elevate", {}},
+                  {"track", "8/10", {}}, {"date", "2023-03-10", {}}, {"album_artist", "Various Artists", {}},
+                  {"URL", "https://tidal.com/browse/track/277874536", {}}};
+    return track;
+}
+} // namespace
+
+TEST(FillEmptyFromSourceTags, EmptyFieldsTakeTheTags)
+{
+    auto track = convertedTrack();
+    fillEmptyFromSourceTags(track);
+    EXPECT_EQ(track.artist, "Bec");
+    EXPECT_EQ(track.album, "Drumcode Presents: Elevate");
+    EXPECT_EQ(track.albumArtist, "Various Artists");
+    EXPECT_EQ(track.year, 2023);
+    EXPECT_EQ(track.trackNo, 8);
+}
+
+TEST(FillEmptyFromSourceTags, AFieldWithAValueKeepsIt)
+{
+    auto track = convertedTrack();
+    track.artist = "Mine";
+    track.year = 1999;
+    fillEmptyFromSourceTags(track);
+    EXPECT_EQ(track.artist, "Mine");
+    EXPECT_EQ(track.year, 1999);
+    EXPECT_EQ(track.album, "Drumcode Presents: Elevate") << "the empty ones still fill";
+}
+
+TEST(FillEmptyFromSourceTags, TheTitleStaysAndAnEmptyOneTakesTheTag)
+{
+    auto track = convertedTrack();
+    fillEmptyFromSourceTags(track);
+    EXPECT_EQ(track.title, "Bec - Humanoid") << "a title is a value: it may have been set by hand";
+    auto untitled = convertedTrack();
+    untitled.title = {};
+    fillEmptyFromSourceTags(untitled);
+    EXPECT_EQ(untitled.title, "Humanoid");
+}
+
+TEST(FillEmptyFromSourceTags, TheTagsThemselvesAreNotTouched)
+{
+    auto track = convertedTrack();
+    const auto before = track.tags;
+    fillEmptyFromSourceTags(track);
+    ASSERT_EQ(track.tags.size(), before.size());
+    for (size_t i = 0; i < before.size(); ++i)
+    {
+        EXPECT_EQ(track.tags[i].name, before[i].name);
+        EXPECT_EQ(track.tags[i].value, before[i].value);
+    }
+}
+
+TEST(FillEmptyFromSourceTags, NoTagsChangeNothing)
+{
+    a3t::TrackInfo track;
+    track.title = "Only";
+    fillEmptyFromSourceTags(track);
+    EXPECT_EQ(track.title, "Only");
+    EXPECT_TRUE(track.artist.isEmpty());
+    EXPECT_EQ(track.year, 0);
+}
