@@ -145,6 +145,9 @@ std::vector<StripFlag> stripFlags(const std::vector<a3t::Phrase>&, const std::ve
 // Min and max (sample x 127) of `track` over waveform columns [firstColumn, endColumn); columns
 // outside the track count as silence, so a range wholly outside gives {0, 0}.
 std::pair<int, int> peakRange(const a3t::Waveform&, int track, long long firstColumn, long long endColumn);
+// The envelope of the columns [firstColumn, endColumn) of the whole track: the stems' together, as a stem set's
+// stored waveform has them (track 0, the original, carries no peaks there); the one track a plain file has.
+std::pair<int, int> mixedPeakRange(const a3t::Waveform&, long long firstColumn, long long endColumn);
 
 // The span after a mouse-wheel step: up (positive) zooms in. Stays within the strip's limits.
 double zoomedSpan(double spanSeconds, float wheelDelta);

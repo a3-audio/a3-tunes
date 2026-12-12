@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "SaveEvents.h"
 
+#include <a3t/Json.h>
 #include <a3t/Sidecar.h>
 #include <a3t/Writer.h>
 
@@ -142,7 +143,14 @@ bool putBack(const juce::File& backup, const juce::File& file)
 }
 } // namespace
 
-SaveResult saveEvents(const SaveBase& base, std::vector<a3t::Event> events, const HotCues* hotCues)
+namespace
+{
+// The one route of a save into the file: refused before anything is written as saveEvents says; `change` makes
+// a3t.json's new form from the file's own (an error refuses), the revision goes up by one, the file is rewritten
+// (rewriteMetadata) and read back; `holds` says whether the read-back holds what was meant.
+SaveResult rewriteInPlace(const SaveBase& base, const std::function<juce::String(a3t::A3tData&)>& change,
+                          const std::function<bool(const a3t::A3tData& readBack, const a3t::A3tData& meant)>& holds,
+                          const juce::String& what)
 {
     const auto refuse = [&base](const juce::String& why) {
         return SaveResult{"Not saved: " + base.file.getFileName() + " " + why, {}, {}};
@@ -157,18 +165,47 @@ SaveResult saveEvents(const SaveBase& base, std::vector<a3t::Event> events, cons
         return refuse(why);
 
     auto data = opened.data;
-    if (const auto problem = putEvents(data, std::move(events), opened.data.revision, hotCues); problem.isNotEmpty())
+    if (const auto problem = change(data); problem.isNotEmpty())
         return refuse(problem);
+    data.revision = opened.data.revision + 1;
 
     const auto written = a3t::rewriteMetadata(base.file, data);
     if (!written.ok)
         return refuse("(the file is unchanged): " + written.error);
 
     const auto readBack = a3t::openTrack(base.file);
-    if (readBack.status != a3t::Status::ok || readBack.data.events != data.events
-        || (hotCues != nullptr && !hotcues::same(readBack.data.cues, data.cues)))
-        return {"Saved " + base.file.getFileName() + ", but reading it back gives other events or cues: check it", {}, {}};
+    if (readBack.status != a3t::Status::ok || !holds(readBack.data, data))
+        return {"Saved " + base.file.getFileName() + ", but reading it back gives other " + what + ": check it", {}, {}};
     return {{}, stampOf(base.file), {}};
+}
+} // namespace
+
+SaveResult saveEvents(const SaveBase& base, std::vector<a3t::Event> events, const HotCues* hotCues)
+{
+    return rewriteInPlace(
+        base,
+        [&events, hotCues](a3t::A3tData& data) { return putEvents(data, std::move(events), data.revision, hotCues); },
+        [hotCues](const a3t::A3tData& readBack, const a3t::A3tData& meant) {
+            return readBack.events == meant.events && (hotCues == nullptr || hotcues::same(readBack.cues, meant.cues));
+        },
+        "events or cues");
+}
+
+SaveResult saveTrackEdit(const SaveBase& base, const TrackEdit& edit)
+{
+    return rewriteInPlace(
+        base,
+        [&edit](a3t::A3tData& data) -> juce::String {
+            edit.applyTo(data);
+            if (const auto problem = a3t::checkValues(data); problem.isNotEmpty())
+                return "because a value breaks the format: " + problem;
+            return {};
+        },
+        [](const a3t::A3tData& readBack, const a3t::A3tData& meant) {
+            // As the file holds it: every number rounded as the writer rounds it (a3t::quantised).
+            return readBack == a3t::parse(a3t::serialise(meant)).data;
+        },
+        "track fields, stems or grid");
 }
 
 bool FoldSteps::renameWithoutReplacing(const juce::File& from, const juce::File& to)

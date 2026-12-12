@@ -128,14 +128,19 @@ endif()
 add_library(a3tunes-tabs STATIC src/ui/TabModel.cpp)
 target_include_directories(a3tunes-tabs PUBLIC src)
 
+# The STEM and GRID pages' models (TrackEdit, BeatGridEdit): pure on a3t's model, so the CLI's runner tests them.
+add_library(a3tunes-edits STATIC src/ui/BeatGridEdit.cpp src/ui/TrackEdit.cpp)
+target_include_directories(a3tunes-edits PUBLIC src)
+target_link_libraries(a3tunes-edits PUBLIC a3t-read)
+
 enable_testing()
-add_executable(a3tunes-tests tests/OptionsTest.cpp tests/TabModelTest.cpp tests/AnalysisSmokeTest.cpp tests/ModalTokenTest.cpp tests/ToolRunnerTest.cpp tests/SeparatorTest.cpp
+add_executable(a3tunes-tests tests/OptionsTest.cpp tests/TabModelTest.cpp tests/BeatGridEditTest.cpp tests/TrackEditTest.cpp tests/AnalysisSmokeTest.cpp tests/ModalTokenTest.cpp tests/ToolRunnerTest.cpp tests/SeparatorTest.cpp
     tests/WaveformPeaksTest.cpp tests/AddWaveformTest.cpp tests/AnalysisTest.cpp tests/PreparedEventsTest.cpp tests/InputTagsTest.cpp tests/PrepareTest.cpp tests/EventsBatchTest.cpp tests/EndToEndTest.cpp
     tests/HttpTransportTest.cpp tests/FakeSeparationServer.cpp tests/TlsTestServer.cpp
     tests/SeparationTokenTest.cpp tests/SeparationCostTest.cpp tests/SeparationServiceTest.cpp tests/SeparationClientTest.cpp
     tests/SeparationSocketTest.cpp tests/SimSeparationService.cpp tests/SeparationServerTest.cpp)
 target_include_directories(a3tunes-tests PRIVATE tests)
-target_link_libraries(a3tunes-tests PRIVATE a3tunes-core a3tunes-tabs a3-analysis a3t-read GTest::gtest_main)
+target_link_libraries(a3tunes-tests PRIVATE a3tunes-core a3tunes-tabs a3tunes-edits a3-analysis a3t-read GTest::gtest_main)
 target_compile_definitions(a3tunes-tests PRIVATE A3T_FAKE_TOOLS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fake-tools"
     A3TUNES_PATH="$<TARGET_FILE:a3tunes>"
     A3TUNES_TEST_DISK_DIR="${CMAKE_CURRENT_BINARY_DIR}"
@@ -153,7 +158,7 @@ if(A3TUNES_GUI)
         src/ui/OriginalOnlyBar.cpp src/ui/LibraryPlacement.cpp src/ui/SeparationQueue.cpp
         src/ui/SpeakerLayouts.cpp src/ui/SpeakerDecoder.cpp src/ui/ZoneOutputs.cpp src/ui/ZoneClients.cpp src/ui/ZoneRender.cpp
         src/ui/ZoneChapter.cpp src/ui/PhonesEq.cpp
-        src/ui/LayoutEditor.cpp src/ui/TabBar.cpp src/ui/GearKey.cpp src/ui/LibraryDivider.cpp src/ui/DeckSets.cpp src/ui/DeckEngine.cpp src/ui/DeckTransport.cpp src/ui/DeckHeader.cpp
+        src/ui/LayoutEditor.cpp src/ui/TabBar.cpp src/ui/TrackPageBar.cpp src/ui/StemPage.cpp src/ui/GridView.cpp src/ui/GridPage.cpp src/ui/TrackPages.cpp src/ui/GearKey.cpp src/ui/LibraryDivider.cpp src/ui/DeckSets.cpp src/ui/DeckEngine.cpp src/ui/DeckTransport.cpp src/ui/DeckHeader.cpp
         src/ui/HotCues.cpp src/ui/HotCuePads.cpp src/ui/Mixer.cpp src/ui/MixerPanel.cpp src/ui/DeskMeter.cpp src/ui/ModeSwitch.cpp src/ui/DeskLook.cpp src/ui/OutputLevels.cpp src/ui/AudioBlock.cpp src/ui/DualView.cpp src/ui/SphereBlobs.cpp src/ui/DeckOverview.cpp
         src/ui/DeckLoads.cpp src/ui/PlayLayoutSwitch.cpp src/ui/StemLanes.cpp src/ui/ShiftKey.cpp src/ui/Quantize.cpp src/ui/QuantizeKeys.cpp src/ui/EditPage.cpp src/ui/EditToolbar.cpp src/ui/ShotSettings.cpp src/ui/ViewKeys.cpp src/ui/ShotDefaults.cpp src/ui/TempoModel.cpp src/ui/DeckTempoRow.cpp src/ui/SyncFollower.cpp src/ui/DeckSync.cpp src/ui/MasterState.cpp)
     target_include_directories(a3tunes-ui PUBLIC src)
@@ -170,7 +175,7 @@ if(A3TUNES_GUI)
     # The desk (Mixer) is Core's channel DSP from a3-library's a3-strip (DeckStrip, ChannelStrip, the laws).
     # a3tunes-core: prepare's limits (DroppedFile), the token's store and the model sets (Settings);
     # through it libcurl, which the GUI's separation (13.6h, 15.3) talks over.
-    target_link_libraries(a3tunes-ui PUBLIC a3tunes-juce a3tunes-waveform a3tunes-core a3tunes-tabs a3-analysis a3-analysis-ui
+    target_link_libraries(a3tunes-ui PUBLIC a3tunes-juce a3tunes-waveform a3tunes-core a3tunes-tabs a3tunes-edits a3-analysis a3-analysis-ui
         a3t-read a3t a3-spatial-view a3-spatial a3-jack-output a3-deck a3-strip a3-iem-BinauralEQs)
 
     add_executable(a3tunes-gui src/gui/GuiMain.cpp)
@@ -184,7 +189,7 @@ if(A3TUNES_GUI)
         tests/ui/LibraryIndexTest.cpp tests/ui/LibraryListTest.cpp
         tests/ui/EditorSessionTest.cpp tests/ui/TransportBarTest.cpp tests/ui/MainWindowFlowTest.cpp
         tests/ui/EditorStyleFromPaletteTest.cpp
-        tests/ui/SphereRecTest.cpp tests/ui/SaveEventsTest.cpp tests/ui/SidecarFoldTest.cpp
+        tests/ui/SphereRecTest.cpp tests/ui/SaveEventsTest.cpp tests/ui/SaveTrackEditTest.cpp tests/ui/StemPageTest.cpp tests/ui/GridPageTest.cpp tests/ui/TrackPagesTest.cpp tests/ui/SidecarFoldTest.cpp
         tests/ui/AllocationCounter.cpp tests/ui/SpatialPreviewTest.cpp tests/ui/ShotKeysTest.cpp
         tests/ui/DroppedFileTest.cpp tests/ui/SettingsTest.cpp tests/ui/HeadphoneEqTest.cpp tests/ui/SettingsWindowTest.cpp
         tests/ui/DropDecisionTest.cpp tests/ui/DropTest.cpp tests/ui/SeparationSettingsTest.cpp

@@ -69,7 +69,7 @@ TEST(TabBar, AKeyAsksTheModelAndTheWindowHearsTheEffect)
     bar.select(Tab::play);
     bar.select(Tab::edit);
     bar.select(Tab::edit);
-    bar.select(Sub::grid);
+    bar.select(Sub::cue);
     bar.select(Tab::play);
     EXPECT_EQ(heard, (std::vector<Effect>{Effect::showPage, Effect::showPage}))
         << "the lit key again and a sub-tab without a page say nothing";

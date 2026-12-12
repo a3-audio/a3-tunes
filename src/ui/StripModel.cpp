@@ -325,6 +325,18 @@ std::pair<int, int> peakRange(const a3t::Waveform& waveform, int track, long lon
     return {low, high};
 }
 
+std::pair<int, int> mixedPeakRange(const a3t::Waveform& waveform, long long firstColumn, long long endColumn)
+{
+    int low = 0, high = 0;
+    for (int audioTrack = waveform.tracks > 1 ? 1 : 0; audioTrack < waveform.tracks; ++audioTrack)
+    {
+        const auto [l, h] = peakRange(waveform, audioTrack, firstColumn, endColumn);
+        low = std::min(low, l);
+        high = std::max(high, h);
+    }
+    return {low, high};
+}
+
 double zoomedSpan(double spanSeconds, float wheelDelta)
 {
     constexpr double stepFactor = 1.25;

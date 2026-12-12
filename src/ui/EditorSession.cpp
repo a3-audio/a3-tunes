@@ -135,6 +135,17 @@ void EditorSession::openInto(int deck, const juce::File& file, Done done)
     });
 }
 
+bool EditorSession::updateTrack(int deck, std::shared_ptr<const LoadedTrack> track)
+{
+    if (deck < 0 || deck >= DeckEngine::decks || track == nullptr)
+        return false;
+    auto& slot = slots[(size_t)deck];
+    if (slot.track == nullptr || slot.track->file != track->file)
+        return false;
+    slot.track = std::move(track);
+    return true;
+}
+
 void EditorSession::setMode(StripMode mode, Done done)
 {
     requestedMode = mode;

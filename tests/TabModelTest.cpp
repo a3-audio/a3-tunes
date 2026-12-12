@@ -28,8 +28,8 @@ TEST(TabModel, NamesAreLiveAndTheEditorsSubTabs)
 TEST(TabModel, OnlyTheSubPagesThatExistAreEnabled)
 {
     EXPECT_TRUE(TabModel::enabled(Sub::threeD));
-    EXPECT_FALSE(TabModel::enabled(Sub::stem));
-    EXPECT_FALSE(TabModel::enabled(Sub::grid));
+    EXPECT_TRUE(TabModel::enabled(Sub::stem));
+    EXPECT_TRUE(TabModel::enabled(Sub::grid));
     EXPECT_FALSE(TabModel::enabled(Sub::cue)) << "the cue editor comes later";
 }
 
@@ -62,10 +62,19 @@ TEST(TabModel, ADisabledSubTabDoesNothing)
 {
     TabModel model;
     model.select(Tab::edit);
-    EXPECT_EQ(model.select(Sub::stem), Effect::nothing);
-    EXPECT_EQ(model.select(Sub::grid), Effect::nothing);
     EXPECT_EQ(model.select(Sub::cue), Effect::nothing);
     EXPECT_EQ(model.activeSub(), Sub::threeD);
+}
+
+TEST(TabModel, StemAndGridAreSubPagesOfTheEditor)
+{
+    TabModel model;
+    EXPECT_EQ(model.select(Sub::stem), Effect::showPage) << "from LIVE";
+    EXPECT_EQ(model.activeSub(), Sub::stem);
+    EXPECT_EQ(model.select(Sub::grid), Effect::mark) << "on the editor, only the lit sub-tab moves";
+    EXPECT_EQ(model.activeSub(), Sub::grid);
+    EXPECT_TRUE(model.lit(Sub::grid));
+    EXPECT_FALSE(model.lit(Sub::stem));
 }
 
 TEST(TabModel, ASubTabSelectsEdit)

@@ -18,20 +18,6 @@ constexpr float tickWidthShare = 0.005f; // of the width, at least one pixel eit
 constexpr float lineWidthShare = 0.003f;
 constexpr float textHeightShare = 0.4f;
 
-// The envelope of the columns [first, end): the stems' together, as a stem set's stored waveform has
-// them (track 0, the original, carries no peaks there); the one track a plain file has.
-std::pair<int, int> envelope(const a3t::Waveform& waveform, long long first, long long end)
-{
-    int low = 0, high = 0;
-    for (int audioTrack = waveform.tracks > 1 ? 1 : 0; audioTrack < waveform.tracks; ++audioTrack)
-    {
-        const auto [l, h] = peakRange(waveform, audioTrack, first, end);
-        low = std::min(low, l);
-        high = std::max(high, h);
-    }
-    return {low, high};
-}
-
 double lengthOf(const LoadedTrack* track)
 {
     if (track == nullptr || track->open.layout.sampleRate <= 0)
@@ -134,7 +120,7 @@ void DeckOverview::paintPeaks(juce::Graphics& g) const
     {
         const auto first = (long long)std::floor(secondsAtX((float)x) * columnsPerSecond);
         const auto end = std::max(first + 1, (long long)std::ceil(secondsAtX((float)(x + 1)) * columnsPerSecond));
-        const auto [low, high] = envelope(waveform, first, end);
+        const auto [low, high] = mixedPeakRange(waveform, first, end);
         if (low == 0 && high == 0)
             continue;
         g.setColour(x < playedX ? palette::original.withMultipliedAlpha(playedAlpha) : palette::original);

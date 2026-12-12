@@ -1,0 +1,81 @@
+// SPDX-FileCopyrightText: 2026 Raphael Eismann
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include "GridPage.h"
+#include "LoadedTrack.h"
+#include "SaveEvents.h"
+#include "StemPage.h"
+#include "TrackEdit.h"
+
+#include <juce_gui_basics/juce_gui_basics.h>
+
+#include <array>
+#include <functional>
+#include <memory>
+#include <optional>
+
+// The editor's STEM and GRID pages in one place for the window: each deck's TrackEdit (the fields, stems and grid
+// of the track it holds, kept while the other deck is shown) and the page shown for the selected deck. A new track
+// in a deck starts a new edit; an original-only or damaged file has none (shown read-only). The pages' SAVE asks
+// the window (onSave: it saves every unsaved edit of the track, the 3D events included), which calls save() with
+// its SaveBase; REVERT goes back to what the file holds. A grid edit tells the window (onGridEdited) so the deck
+// plays to the new grid at once.
+class TrackPages : public juce::Component
+{
+public:
+    enum class Page
+    {
+        stem,
+        grid
+    };
+    static constexpr int decks = 2;
+
+    TrackPages();
+
+    void showPage(Page);
+    Page page() const { return shown; }
+    void setLineHeight(int);
+
+    // A new track in `deck` (null: none): its edit starts from the file's values.
+    void setTrack(int deck, std::shared_ptr<const LoadedTrack>);
+    // The same track as the file now holds it, after a save: the edit stays (it is the saved state).
+    void trackSaved(int deck, std::shared_ptr<const LoadedTrack>);
+    void selectDeck(int deck);
+    int selectedDeck() const { return selected; }
+    void setPlayheadSeconds(double);
+
+    // What is typed in a field and not yet taken goes into the edit (before a save).
+    void commitTyping();
+    bool dirty(int deck) const;
+    bool dirty() const { return dirty(selected); }
+    // The selected deck's edit; null without one.
+    TrackEdit* edit();
+    const TrackEdit* editOf(int deck) const;
+    // The selected deck's edits into its file (saveTrackEdit); on success they are the saved state.
+    SaveResult save(const SaveBase&);
+    void revert();
+
+    StemPage& stemPage() { return stems; }
+    GridPage& gridPage() { return grids; }
+
+    std::function<void()> onSave;
+    std::function<void(const juce::String&)> onStatus;
+    std::function<void(double seconds)> onSeek;
+    std::function<void(int deck)> onGridEdited;
+
+    void resized() override;
+
+private:
+    void showDeck();
+    void edited();
+
+    std::array<std::shared_ptr<const LoadedTrack>, decks> tracks;
+    std::array<std::optional<TrackEdit>, decks> edits;
+    int selected = 0;
+    Page shown = Page::stem;
+    StemPage stems;
+    GridPage grids;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(TrackPages)
+};

@@ -4,6 +4,7 @@
 
 #include "HotCues.h"
 #include "LoadedTrack.h"
+#include "TrackEdit.h"
 
 #include <a3t/Reader.h>
 #include <a3t/Writer.h>
@@ -44,6 +45,13 @@ struct SaveResult
 // (HotCues::mergedInto) and every other cue stays as the file holds it. Without them the file's cues
 // are not touched.
 SaveResult saveEvents(const SaveBase&, std::vector<a3t::Event> events, const HotCues* hotCues = nullptr);
+
+// The STEM and GRID pages' edits (TrackEdit: the track's fields, the stems' labels and colours, the key, tempo
+// and grid) into the file by saveEvents' route, with its refusals: a3t.json is read again from the file, only
+// those values change (TrackEdit::applyTo; track.tags, the original's, never), the revision goes up by one, audio
+// and attachments are copied unchanged, and the result is read back and compared. Refused, with the file
+// untouched, when a value breaks the format (a3t::checkValues).
+SaveResult saveTrackEdit(const SaveBase&, const TrackEdit&);
 
 // The steps of a fold that touch the disk, replaceable so a test can make each one fail.
 struct FoldSteps
