@@ -5,6 +5,8 @@
 #include "DeskLook.h"
 #include "Palette.h"
 
+#include <a3t/Events.h>
+
 #include <algorithm>
 
 namespace
@@ -26,8 +28,10 @@ RowParts partsOf(juce::Rectangle<int> row)
     if (parts.stacked)
     {
         auto top = area.removeFromTop(area.getHeight() / 2);
-        const auto side = std::min(top.getWidth(), top.getHeight());
-        parts.pot = top.withSizeKeepingCentre(side, side);
+        const auto half = top.getWidth() / 2;
+        const auto side = std::min(half, top.getHeight());
+        parts.pot = top.removeFromLeft(half).withSizeKeepingCentre(side, side);
+        parts.width = top.withSizeKeepingCentre(side, side);
         area.removeFromTop(inset);
         const auto keyHeight = std::min(area.getHeight(), area.getWidth() / 2);
         auto keys = area.withSizeKeepingCentre(area.getWidth(), keyHeight);
@@ -35,12 +39,13 @@ RowParts partsOf(juce::Rectangle<int> row)
         parts.solo = keys.withTrimmedLeft(inset / 2 + 1);
         return parts;
     }
-    const auto third = area.getWidth() / 3;
-    auto potArea = area.removeFromLeft(third);
-    const auto side = std::min(potArea.getWidth(), potArea.getHeight());
+    const auto quarter = area.getWidth() / 4;
+    auto potArea = area.removeFromLeft(quarter);
+    const auto side = std::min(quarter, area.getHeight());
     parts.pot = potArea.withSizeKeepingCentre(side, side);
+    parts.width = area.removeFromLeft(quarter).withSizeKeepingCentre(side, side);
     const auto keyHeight = std::max(1, juce::roundToInt((float)area.getHeight() * keyHeightShare));
-    parts.mute = area.removeFromLeft(third).withSizeKeepingCentre(third - inset, keyHeight);
+    parts.mute = area.removeFromLeft(quarter).withSizeKeepingCentre(quarter - inset, keyHeight);
     parts.solo = area.withSizeKeepingCentre(area.getWidth() - inset, keyHeight);
     return parts;
 }
@@ -63,7 +68,8 @@ std::vector<juce::Rectangle<int>> rowsFor(juce::Rectangle<int> area, const std::
 
 struct StemLanes::Row
 {
-    juce::Slider pot;
+    juce::Slider pot, width;
+    bool widthDragging = false;
     juce::TextButton mute{"M"}, solo{"S"};
 };
 
@@ -99,7 +105,35 @@ StemLanes::StemLanes(Mixer& desk, int deckIndex)
         row->pot.setDoubleClickReturnValue(true, 1.0); // unity, as the desk's stem faders returned
         row->pot.setColour(juce::Slider::rotarySliderFillColourId, palette::stem(s));
         row->pot.setTooltip("Gain of stem " + juce::String(s + 1) + " of deck " + deckName + " (double click: unity)");
+        row->pot.getProperties().set(desk::centreText, "G");
         addAndMakeVisible(row->pot);
+
+        auto& width = row->width;
+        width.setLookAndFeel(knobLook.get());
+        width.setName(stemName + " width");
+        width.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
+        width.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
+        width.setRange(a3t::minWidthDegrees, a3t::maxWidthDegrees, 1.0);
+        width.setValue(a3t::defaultWidthDegrees, juce::dontSendNotification);
+        width.setDoubleClickReturnValue(true, a3t::defaultWidthDegrees);
+        width.setColour(juce::Slider::rotarySliderFillColourId, palette::stem(s));
+        width.setColour(juce::Slider::rotarySliderOutlineColourId, palette::outline);
+        width.setColour(juce::Slider::thumbColourId, palette::text);
+        width.setTooltip("Width of stem " + juce::String(s + 1) + " of deck " + deckName
+                         + " (as EDIT's WIDTH; recorded while REC is armed; double click: default)");
+        width.getProperties().set(desk::centreText, "W");
+        width.onDragStart = [this, s] {
+            rows[(size_t)s]->widthDragging = true;
+            if (onWidth)
+                onWidth(s, Drag::begin, rows[(size_t)s]->width.getValue());
+        };
+        width.onValueChange = [this, s] { widthMoved(s); };
+        width.onDragEnd = [this, s] {
+            rows[(size_t)s]->widthDragging = false;
+            if (onWidth)
+                onWidth(s, Drag::end, rows[(size_t)s]->width.getValue());
+        };
+        addAndMakeVisible(width);
 
         styleKey(row->mute, stemName + " mute", "Mute stem " + juce::String(s + 1) + " of deck " + deckName, palette::rec);
         auto* muted = &mixer.stemMute(deck, s);
@@ -120,10 +154,14 @@ StemLanes::StemLanes(Mixer& desk, int deckIndex)
 StemLanes::~StemLanes()
 {
     for (auto& row : rows)
+    {
         row->pot.setLookAndFeel(nullptr);
+        row->width.setLookAndFeel(nullptr);
+    }
 }
 
 juce::Slider& StemLanes::pot(int stem) { return rows[(size_t)stem]->pot; }
+juce::Slider& StemLanes::widthPot(int stem) { return rows[(size_t)stem]->width; }
 juce::Button& StemLanes::muteKey(int stem) { return rows[(size_t)stem]->mute; }
 juce::Button& StemLanes::soloKey(int stem) { return rows[(size_t)stem]->solo; }
 
@@ -133,6 +171,26 @@ void StemLanes::setLaneRows(std::vector<juce::Rectangle<int>> lanes)
         return;
     laneRows = std::move(lanes);
     resized();
+}
+
+void StemLanes::showWidth(int stem, double degrees)
+{
+    auto& row = *rows[(size_t)stem];
+    if (!row.widthDragging)
+        row.width.setValue(degrees, juce::dontSendNotification);
+}
+
+void StemLanes::widthMoved(int stem)
+{
+    auto& row = *rows[(size_t)stem];
+    if (onWidth == nullptr)
+        return;
+    const auto value = row.width.getValue();
+    if (row.widthDragging)
+        return onWidth(stem, Drag::move, value);
+    onWidth(stem, Drag::begin, value); // a value set without a drag (a click, a test): one whole gesture
+    onWidth(stem, Drag::move, value);
+    onWidth(stem, Drag::end, value);
 }
 
 void StemLanes::refresh()
@@ -163,12 +221,13 @@ void StemLanes::resized()
     {
         auto& row = *rows[(size_t)s];
         const bool shown = s < (int)all.size();
-        for (auto* part : std::initializer_list<juce::Component*>{&row.pot, &row.mute, &row.solo})
+        for (auto* part : std::initializer_list<juce::Component*>{&row.pot, &row.width, &row.mute, &row.solo})
             part->setVisible(shown);
         if (!shown)
             continue;
         const auto parts = stemlanes::partsOf(all[(size_t)s]);
         row.pot.setBounds(parts.pot);
+        row.width.setBounds(parts.width);
         row.mute.setBounds(parts.mute);
         row.solo.setBounds(parts.solo);
     }

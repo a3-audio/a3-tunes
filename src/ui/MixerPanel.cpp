@@ -69,10 +69,7 @@ struct MixerPanel::Strip
     juce::Label letter;
     juce::Rectangle<int> meter;
     juce::Rectangle<int> faderSlot; // the tiled volume's travel: its ticks and slot
-    juce::Slider width;
-    juce::Label widthCaption;
     std::unique_ptr<ModeSwitch> mode;
-    bool widthDragging = false;
 
     juce::Slider& control(Control c) { return controls[(size_t)c]; }
 };
@@ -171,30 +168,6 @@ MixerPanel::MixerPanel(Mixer& desk)
 
         const auto colour = d == 0 ? palette::deckA : palette::deckB;
         strip->control(Control::volume).getProperties().set("deck", d);
-        auto& width = strip->width;
-        width.setName(deckName + " WIDTH");
-        width.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
-        width.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
-        width.setRange(a3t::minWidthDegrees, a3t::maxWidthDegrees, 1.0);
-        width.setValue(a3t::defaultWidthDegrees, juce::dontSendNotification);
-        width.setColour(juce::Slider::rotarySliderFillColourId, colour);
-        width.setTooltip("WIDTH of deck " + deckName + "'s selected stem (as EDIT's WIDTH; recorded while REC is armed)");
-        width.onDragStart = [this, d] {
-            strips[(size_t)d]->widthDragging = true;
-            if (onWidth)
-                onWidth(d, Drag::begin, strips[(size_t)d]->width.getValue());
-        };
-        width.onValueChange = [this, d] { widthMoved(d); };
-        width.onDragEnd = [this, d] {
-            strips[(size_t)d]->widthDragging = false;
-            if (onWidth)
-                onWidth(d, Drag::end, strips[(size_t)d]->width.getValue());
-        };
-        addChildComponent(width);
-        styleCaption(strip->widthCaption, "WIDTH");
-        strip->widthCaption.setJustificationType(juce::Justification::centred);
-        addChildComponent(strip->widthCaption);
-
         strip->mode = std::make_unique<ModeSwitch>(colour);
         strip->mode->setName(deckName + " S|O");
         strip->mode->onClick = [this, d] {
@@ -214,29 +187,8 @@ MixerPanel::~MixerPanel()
     setLookAndFeel(nullptr);
 }
 
-juce::Slider& MixerPanel::widthPot(int deck) { return strips[(size_t)deck]->width; }
 juce::Button& MixerPanel::modeSwitch(int deck) { return *strips[(size_t)deck]->mode; }
 juce::TextButton& MixerPanel::loadKey(int deck) { return strips[(size_t)deck]->load; }
-
-void MixerPanel::showWidth(int deck, double width)
-{
-    auto& strip = *strips[(size_t)deck];
-    if (!strip.widthDragging)
-        strip.width.setValue(width, juce::dontSendNotification);
-}
-
-void MixerPanel::widthMoved(int deck)
-{
-    auto& strip = *strips[(size_t)deck];
-    if (onWidth == nullptr)
-        return;
-    const auto value = strip.width.getValue();
-    if (strip.widthDragging)
-        return onWidth(deck, Drag::move, value);
-    onWidth(deck, Drag::begin, value); // a value set without a drag (a click, a test): one whole gesture
-    onWidth(deck, Drag::move, value);
-    onWidth(deck, Drag::end, value);
-}
 
 void MixerPanel::showMode(int deck, bool loaded, bool stemsAvailable, StripMode mode)
 {
@@ -320,8 +272,6 @@ void MixerPanel::resized()
     for (size_t d = 0; d < strips.size(); ++d)
     {
         auto& strip = *strips[d];
-        strip.width.setVisible(tiled);
-        strip.widthCaption.setVisible(tiled);
         strip.mode->setVisible(tiled);
         strip.load.setVisible(tiled); // EDIT's columns have no LOAD: the library is not on that page
         strip.control(Control::volume).setLookAndFeel(tiled ? faderLook.get() : nullptr);
@@ -412,11 +362,9 @@ void MixerPanel::layTiles(Strip& strip, const Tiles& t)
     for (const auto control : column)
         layPot(strip.control(control), strip.captions[(size_t)control], eq.removeFromTop(rowHeight), side, captionHeight);
 
-    // WIDTH, the S|O switch, FILTER with FX and HP at the bottom.
-    const auto outerInset = std::max(1, juce::roundToInt((float)t.width.getWidth() * tileInset));
-    const auto outerSide = std::max(4, std::min(t.width.getHeight() - captionHeight - 2 * outerInset,
-                                                juce::roundToInt((float)t.width.getWidth() * potOfWidth)));
-    layPot(strip.width, strip.widthCaption, t.width.reduced(0, outerInset), outerSide, captionHeight);
+    // The S|O switch, FILTER with FX and HP at the bottom.
+    const auto outerInset = std::max(1, juce::roundToInt((float)t.filter.getWidth() * tileInset));
+    const auto outerSide = std::max(4, juce::roundToInt((float)t.filter.getWidth() * potOfWidth));
     strip.mode->setBounds(t.modes.reduced(outerInset, 0));
     auto filter = t.filter.reduced(outerInset);
     const auto keyHeight = std::max(8, juce::roundToInt((float)t.filter.getWidth() * keyOfWidth));
@@ -439,7 +387,7 @@ void MixerPanel::paintTiles(juce::Graphics& g) const
             continue;
         const auto& t = *tiles[d];
         g.setColour(palette::panel);
-        for (const auto& tile : {t.volume, t.eq, t.width, t.modes, t.filter})
+        for (const auto& tile : {t.volume, t.eq, t.modes, t.filter})
             g.fillRect(tile);
         const auto& strip = *strips[d];
         const auto level = shown.channels[d].post;

@@ -25,7 +25,7 @@ constexpr int line = 26;
 std::vector<Rect> deckParts(const dualview::Deck& d)
 {
     return {d.title, d.modes, d.laneControls, d.strip, d.overview, d.tempo, d.transport, d.sphere, d.shots, d.volume, d.eq,
-            d.width, d.filter};
+            d.filter};
 }
 
 // Every tile of the page that holds something: the header's, the decks' and the library's.
@@ -96,14 +96,14 @@ TEST(DualView, TheInnerSideFacesTheOtherDeck)
     EXPECT_EQ(a.strip.getY(), a.laneControls.getY());
     EXPECT_EQ(a.strip.getHeight(), a.laneControls.getHeight());
     EXPECT_LT(a.eq.getRight(), a.volume.getX());
-    EXPECT_LT(a.width.getRight(), a.eq.getX());
-    EXPECT_EQ(a.width.getX(), a.filter.getX());
-    EXPECT_EQ(a.width.getWidth(), a.filter.getWidth());
-    EXPECT_LT(a.width.getBottom(), a.filter.getY());
+    EXPECT_LT(a.modes.getRight(), a.eq.getX());
+    EXPECT_EQ(a.modes.getX(), a.filter.getX());
+    EXPECT_EQ(a.modes.getWidth(), a.filter.getWidth());
+    EXPECT_LT(a.modes.getBottom(), a.filter.getY());
     EXPECT_EQ(a.filter.getBottom(), a.volume.getBottom());
     EXPECT_EQ(a.eq.getBottom(), a.volume.getBottom());
     EXPECT_EQ(a.eq.getY(), a.volume.getY());
-    EXPECT_EQ(a.width.getY(), a.volume.getY());
+    EXPECT_EQ(a.modes.getY(), a.volume.getY()) << "the outer column starts at the mixer's top: no WIDTH tile";
 }
 
 // One gap everywhere: window and header, header and frame, frame and frame, frame and divider and library,
@@ -150,13 +150,10 @@ TEST(DualView, OneGapEverywhere)
         // The column beside the middle; the polar tile over the mixer's; the mixer's three side by side.
         EXPECT_EQ(a.middle.getX() - a.column.getRight(), g);
         EXPECT_EQ(a.eq.getY() - a.polar.getBottom(), g);
-        EXPECT_EQ(a.eq.getX() - a.width.getRight(), g);
+        EXPECT_EQ(a.eq.getX() - a.modes.getRight(), g);
         EXPECT_EQ(a.volume.getX() - a.eq.getRight(), g);
-        // The outer column: WIDTH, the S|O switch, the filter.
-        EXPECT_EQ(a.modes.getY() - a.width.getBottom(), g);
+        // The outer column: the S|O switch, the filter (the width is a pot per stem now).
         EXPECT_EQ(a.filter.getY() - a.modes.getBottom(), g);
-        EXPECT_EQ(a.modes.getX(), a.width.getX());
-        EXPECT_EQ(a.modes.getWidth(), a.width.getWidth());
         // The polar tile: the sphere alone, the tile's width less a gap each side, a gap above and below.
         EXPECT_EQ(a.sphere.getWidth(), a.middle.getWidth() - 2 * g);
         EXPECT_EQ(a.sphere.getX() - a.middle.getX(), g);
@@ -195,7 +192,7 @@ TEST(DualView, ProportionsFollowTheMockup)
     EXPECT_NEAR((double)a.middle.getWidth() / (a.column.getWidth() + l.gap + a.middle.getWidth()),
                 dualview::middleShare, 0.01);
     EXPECT_NEAR((double)a.laneControls.getWidth() / a.column.getWidth(), dualview::laneControlsShare, 0.01);
-    EXPECT_EQ(a.volume.getWidth(), a.width.getWidth());
+    EXPECT_EQ(a.volume.getWidth(), a.modes.getWidth());
     EXPECT_GT(a.volume.getWidth(), a.eq.getWidth());
     EXPECT_GE(a.sphere.getWidth(), a.middle.getWidth() * 6 / 10) << "the polar viewer fills its tile";
 }
@@ -208,7 +205,6 @@ TEST(DualView, EveryTileKeepsItsRoomAt1366x768)
     EXPECT_GE(a.strip.getHeight(), 4 * line) << "four lanes of a line (the divider gives them more)";
     EXPECT_GE(a.sphere.getWidth(), 4 * line) << "big enough for four blobs";
     EXPECT_GE(a.eq.getHeight(), 4 * line) << "four pots and their captions";
-    EXPECT_GE(a.width.getHeight(), line * 7 / 5) << "the WIDTH pot and its caption (it gives way first)";
     EXPECT_GE(a.modes.getHeight(), line) << "the S|O switch and its letters";
     EXPECT_GE(a.filter.getHeight(), juce::roundToInt(dualview::minFilterLines * line)) << "the FILTER pot over FX and HP";
     EXPECT_GE(a.laneControls.getWidth(), line * 3 / 2) << "a pot, M and S";
@@ -276,9 +272,8 @@ TEST(DualView, TheDividerStopsAtItsLimits)
         EXPECT_GE(t.strip.getHeight(), juce::roundToInt(dualview::minLaneLines * line) - 1) << size.width;
         EXPECT_GE(t.filter.getHeight(), juce::roundToInt(dualview::minFilterLines * line) - 1) << size.width;
         const auto laneBound = std::abs(t.strip.getHeight() - dualview::minLaneLines * line) <= 1;
-        const auto leastMixer = juce::roundToInt(dualview::minWidthLines * line)
-                                + juce::roundToInt(dualview::modeSwitchLines * line)
-                                + juce::roundToInt(dualview::minFilterLines * line) + 2 * top.gap;
+        const auto leastMixer = juce::roundToInt(dualview::modeSwitchLines * line)
+                                + juce::roundToInt(dualview::minFilterLines * line) + top.gap;
         const auto middleBound = std::abs(t.volume.getHeight() - leastMixer) <= 1;
         EXPECT_TRUE(laneBound || middleBound) << "no lower than either allows, " << size.width;
         EXPECT_NEAR(bottom.library.getHeight(), dualview::minLibraryLines * line, 1) << size.width;

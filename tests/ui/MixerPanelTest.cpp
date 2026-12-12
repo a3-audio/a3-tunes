@@ -95,7 +95,7 @@ TEST(MixerPanel, HoldsTheChannelsOnlyNoMasterColumn)
         EXPECT_FALSE(child->getName().startsWith("MAIN")) << child->getName();
         EXPECT_FALSE(child->getName().startsWith("BOOTH")) << child->getName();
     }
-    EXPECT_EQ(panel.getNumChildComponents(), 2 * (6 + 5 + 2 + 1 + 3 + 1)) << "and per channel the WIDTH pot, its caption, the S|O switch, the LOAD key";
+    EXPECT_EQ(panel.getNumChildComponents(), 2 * (6 + 5 + 2 + 1 + 1 + 1)) << "and per channel the S|O switch, the LOAD key (no WIDTH: a pot per stem)";
     const auto a = panel.slider(Control::volume, 0).getBounds(), b = panel.slider(Control::volume, 1).getBounds();
     EXPECT_GT(panel.meterArea(1).getRight(), panel.getWidth() * 9 / 10) << "deck B reaches the panel's right edge";
     EXPECT_NEAR(a.getWidth(), b.getWidth(), 1);
@@ -223,14 +223,14 @@ struct Tiled
     Tiled()
     {
         for (const auto& d : layout.deck)
-            for (const auto& tile : {d.volume, d.eq, d.width, d.modes, d.filter})
+            for (const auto& tile : {d.volume, d.eq, d.modes, d.filter})
                 desk = desk.isEmpty() ? tile : desk.getUnion(tile);
         panel.setBounds(desk);
         for (int d = 0; d < dualview::decks; ++d)
         {
             const auto& deck = layout.deck[(size_t)d];
             const auto local = [this](juce::Rectangle<int> r) { return r - desk.getPosition(); };
-            panel.setTiles(d, {local(deck.volume), local(deck.eq), local(deck.width), local(deck.modes), local(deck.filter)});
+            panel.setTiles(d, {local(deck.volume), local(deck.eq), local(deck.modes), local(deck.filter)});
         }
     }
 
@@ -242,7 +242,7 @@ struct Tiled
 } // namespace
 
 // Each deck's channel in its three tiles (mockup play-mirrored): volume and the meter; GAIN, HI, MID, LOW
-// one under the other; WIDTH, the S|O switch and FILTER with FX and HP at its bottom.
+// one under the other; the S|O switch and FILTER with FX and HP at its bottom.
 TEST(MixerPanel, TiledEachControlStandsInItsTile)
 {
     Tiled t;
@@ -265,7 +265,6 @@ TEST(MixerPanel, TiledEachControlStandsInItsTile)
             EXPECT_GE(caption.getY(), knob.getBottom() - 1) << "the caption under its pot";
             lastBottom = caption.getBottom();
         }
-        EXPECT_TRUE(t.tile(d, &dualview::Deck::width).contains(t.panel.widthPot(d).getBounds())) << d;
         EXPECT_TRUE(t.tile(d, &dualview::Deck::modes).contains(t.panel.modeSwitch(d).getBounds())) << d;
         const auto filter = t.tile(d, &dualview::Deck::filter);
         EXPECT_TRUE(filter.contains(t.panel.slider(Control::filter, d).getBounds())) << d;
@@ -315,25 +314,6 @@ TEST(MixerPanel, TiledTheSwitchTellsTheWindowStemsOrOriginal)
     t.panel.showMode(0, true, false, StripMode::original);
     EXPECT_TRUE(t.panel.modeSwitch(0).getToggleState()) << "O";
     EXPECT_FALSE(t.panel.modeSwitch(0).isEnabled()) << "an original-only track has no stems to switch to";
-}
-
-// WIDTH: a press, the moves and the release are a gesture for the window (EDIT's WIDTH path).
-TEST(MixerPanel, TiledTheWidthPotIsAGesture)
-{
-    Tiled t;
-    std::vector<int> phases;
-    std::vector<double> widths;
-    t.panel.onWidth = [&](int deck, MixerPanel::Drag drag, double width) {
-        EXPECT_EQ(deck, 0);
-        phases.push_back((int)drag);
-        widths.push_back(width);
-    };
-    t.panel.widthPot(0).setValue(90.0, juce::sendNotificationSync);
-    EXPECT_EQ(phases, (std::vector<int>{(int)MixerPanel::Drag::begin, (int)MixerPanel::Drag::move, (int)MixerPanel::Drag::end}));
-    EXPECT_DOUBLE_EQ(widths.back(), 90.0);
-    t.panel.showWidth(0, 45.0);
-    EXPECT_DOUBLE_EQ(t.panel.widthPot(0).getValue(), 45.0);
-    EXPECT_EQ(phases.size(), 3u) << "shown, not reported";
 }
 
 // Each deck's LOAD key sits at the foot of its volume tile, under the volume fader and clear of it; a click

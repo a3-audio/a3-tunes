@@ -33,17 +33,14 @@ constexpr float headerLines = 1.8f, titleLines = 1.6f, modeSwitchLines = 1.5f, t
 // Shares: the middle of a frame's inner width; the stem controls of the deck's column (the inner side of
 // its lanes); the volume
 // tile's and the outer column's each of the mixer's width less its gaps (the EQ tile takes the rest); the
-// WIDTH tile of what the S|O tile leaves of the mixer's height (the filter tile takes the rest).
-constexpr float middleShare = 0.29f, laneControlsShare = 0.1f, volumeTileShare = 0.365f,
-                widthTileShare = 0.3f;
+// filter tile takes what the S|O tile leaves of the outer column.
+constexpr float middleShare = 0.29f, laneControlsShare = 0.13f, volumeTileShare = 0.365f;
 // The divider: the frames' share of what the header leaves (less the divider's gap), at first and as
 // dragged; the frames keep at least a line a stem lane under their fixed rows, the library its strip and a
 // few rows (decided 2026-12-09: the divider stops there, no pane collapses).
 constexpr float defaultDeckShare = 0.64f, minLaneLines = 4.0f, minLibraryLines = 5.0f;
-// The filter tile keeps this many lines (its pot over FX and HP) before WIDTH does.
+// The filter tile keeps this many lines (its pot over FX and HP).
 constexpr float minFilterLines = 3.0f;
-// The WIDTH tile's least, for the frames' least height (its pot and caption).
-constexpr float minWidthLines = 1.5f;
 
 // One deck's frame and what it holds, in the page's coordinates.
 struct Deck
@@ -63,7 +60,6 @@ struct Deck
     juce::Rectangle<int> shots;        // the 3D event keys, the column's last row
     juce::Rectangle<int> volume;       // the mixer's inner tile: the volume fader over one wide meter
     juce::Rectangle<int> eq;           // GAIN, HI, MID, LOW
-    juce::Rectangle<int> width;        // the channel's 3D WIDTH pot, the outer column's top
     juce::Rectangle<int> filter;       // FILTER over FX and HP, under the S|O tile
 };
 

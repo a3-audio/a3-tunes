@@ -47,12 +47,11 @@ int middleWidth(int framesWidth, int gap, int border)
 }
 
 // The middle's least height: the polar viewer (as wide as the tile less its gaps) and the mixer's outer
-// column at its least (WIDTH, the S|O switch, the filter).
+// column at its least (the S|O switch, the filter).
 int middleLeastHeight(int width, int line, int gap)
 {
     const auto polar = std::max(0, width - 2 * gap) + 2 * gap;
-    const auto mixer = linesOf(line, minWidthLines) + linesOf(line, modeSwitchLines) + linesOf(line, minFilterLines)
-                       + 2 * gap;
+    const auto mixer = linesOf(line, modeSwitchLines) + linesOf(line, minFilterLines) + gap;
     return polar + gap + mixer;
 }
 
@@ -88,7 +87,7 @@ void layColumn(Deck& d, int line, int gap)
 }
 
 // Deck A's half of the middle: the polar tile (the sphere alone) over the mixer's three tiles,
-// from the inside (the right) outwards: volume, GAIN and EQ, then WIDTH over the S|O switch over the filter.
+// from the inside (the right) outwards: volume, GAIN and EQ, then the S|O switch over the filter.
 void layMiddle(Deck& d, int line, int gap)
 {
     auto middle = d.middle;
@@ -106,13 +105,7 @@ void layMiddle(Deck& d, int line, int gap)
     auto column = middle.removeFromLeft(outerWidth);
     middle.removeFromLeft(gap);
     d.eq = middle;
-    // The S|O switch is a row of text; WIDTH takes its share of what is left, and gives way first so the
-    // filter keeps its pot over FX and HP on a small screen.
     const auto switchHeight = linesOf(line, modeSwitchLines);
-    const auto rest = std::max(0, column.getHeight() - switchHeight - 2 * gap);
-    const auto widthHeight = std::max(0, std::min(shareOf(rest, widthTileShare), rest - linesOf(line, minFilterLines)));
-    d.width = column.removeFromTop(widthHeight);
-    column.removeFromTop(gap);
     d.modes = column.removeFromTop(switchHeight);
     column.removeFromTop(gap);
     d.filter = column;
@@ -129,7 +122,7 @@ Deck mirror(const Deck& a, Rect page)
     Rect Deck::*const parts[] = {&Deck::frame,     &Deck::column,       &Deck::middle,    &Deck::title,     &Deck::modes,
                                  &Deck::strip,     &Deck::laneControls, &Deck::overview,  &Deck::tempo,
                                  &Deck::transport, &Deck::polar,        &Deck::sphere,    &Deck::shots,
-                                 &Deck::volume,    &Deck::eq,           &Deck::width,      &Deck::filter};
+                                 &Deck::volume,    &Deck::eq,           &Deck::filter};
     for (const auto part : parts)
         b.*part = mirror(a.*part, page);
     return b;

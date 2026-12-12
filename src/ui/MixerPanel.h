@@ -22,7 +22,7 @@
 // rest at unity). The meters show the peaks a timer takes from the Mixer, with a fall.
 // On the PLAY page (setTiles, mockup play-mirrored 2026-12-09) a channel stands in its deck's tiles, inner to
 // outer: VOLUME as the a3-desk draws it (one wide segment meter, the slot and the cap over it); GAIN, HI,
-// MID, LOW; WIDTH, the S|O switch and FILTER with FX and HP at its bottom. Between the tiles the frame shows.
+// MID, LOW; the S|O switch and FILTER with FX and HP at its bottom. Between the tiles the frame shows.
 namespace desk
 {
 class KnobLook;
@@ -66,22 +66,10 @@ public:
     // A deck's tiles on the PLAY page, in the panel's coordinates; clearTiles: the EDIT page's columns.
     struct Tiles
     {
-        juce::Rectangle<int> volume, eq, width, modes, filter;
+        juce::Rectangle<int> volume, eq, modes, filter;
     };
     void setTiles(int deck, const Tiles&);
     void clearTiles();
-
-    // WIDTH: the 3D width of the deck's selected stem (EDIT's WIDTH, in degrees). A turn is a gesture for the
-    // window; a value set without a drag is one whole gesture. showWidth: what the stem has, not reported.
-    enum class Drag
-    {
-        begin,
-        move,
-        end
-    };
-    juce::Slider& widthPot(int deck);
-    void showWidth(int deck, double width);
-    std::function<void(int deck, Drag, double width)> onWidth;
 
     // S|O: STEMS (off) or ORIGINAL (on). A click asks for the other mode; showMode shows what the deck plays.
     juce::Button& modeSwitch(int deck);
@@ -103,7 +91,6 @@ private:
     class FaderLook;
     void layTiles(Strip&, const Tiles&);
     void paintTiles(juce::Graphics&) const;
-    void widthMoved(int deck);
 
     Mixer& mixer;
     std::unique_ptr<desk::KnobLook> knobLook; // before the sliders that use it: it goes last

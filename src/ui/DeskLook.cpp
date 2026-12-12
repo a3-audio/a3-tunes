@@ -37,6 +37,12 @@ void KnobLook::drawRotarySlider(juce::Graphics& g, int x, int y, int width, int 
                                      centre.y + arcRadius * std::sin(angle - juce::MathConstants<float>::halfPi));
     g.setColour(slider.isEnabled() ? slider.findColour(juce::Slider::thumbColourId) : palette::textDim);
     g.fillEllipse(juce::Rectangle<float>(thumb, thumb).withCentre(thumbAt));
+    const auto text = slider.getProperties()[centreText].toString();
+    if (text.isEmpty())
+        return;
+    g.setColour(slider.isEnabled() ? palette::text : palette::textDim);
+    g.setFont(juce::Font(juce::FontOptions(side * centreTextShare, juce::Font::bold)));
+    g.drawText(text, bounds, juce::Justification::centred, false);
 }
 
 void bindToDesk(juce::Slider& slider, std::atomic<float>& value, const juce::String& name)

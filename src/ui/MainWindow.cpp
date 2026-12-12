@@ -666,14 +666,18 @@ public:
         showSelectedTrail();
     }
 
-    // A deck's S|O switch and WIDTH pot on the mixer: the mode it plays, the width its selected stem has.
+    // A deck's S|O switch on the mixer (the mode it plays) and the WIDTH pot of each of its stems (the
+    // width that stem has here).
     void showDeckMixer(int deck, const std::vector<dualview::Blob>& blobs)
     {
         const auto track = session.trackOf(deck);
         mixer.showMode(deck, track != nullptr, track != nullptr && track->hasStems(), session.modeFor(deck));
-        const auto stem = stemOf(deck);
-        const auto blob = std::find_if(blobs.begin(), blobs.end(), [stem](const dualview::Blob& b) { return b.stem == stem; });
-        mixer.showWidth(deck, blob != blobs.end() ? (double)blob->direction.width : a3t::defaultWidthDegrees);
+        for (int stem = 0; stem < Mixer::stems; ++stem)
+        {
+            const auto blob = std::find_if(blobs.begin(), blobs.end(), [stem](const dualview::Blob& b) { return b.stem == stem; });
+            stemLanes[(size_t)deck]->showWidth(stem, blob != blobs.end() ? (double)blob->direction.width
+                                                                          : a3t::defaultWidthDegrees);
+        }
     }
 
     // The stem a deck's editor works on: the panel's for the selected deck, the one it was left on for
@@ -1030,7 +1034,7 @@ public:
             tempoRows[(size_t)d]->setBounds(deck.tempo);
             deckSpheres[(size_t)d]->setBounds(deck.sphere);
             deckBlobs[(size_t)d]->setBounds(deck.sphere);
-            for (const auto& tile : {deck.volume, deck.eq, deck.width, deck.modes, deck.filter})
+            for (const auto& tile : {deck.volume, deck.eq, deck.modes, deck.filter})
                 desk = desk.isEmpty() ? tile : desk.getUnion(tile);
         }
         mixer.setBounds(desk);
@@ -1038,7 +1042,7 @@ public:
         for (int d = 0; d < DeckEngine::decks; ++d)
         {
             const auto& deck = layout.deck[d];
-            mixer.setTiles(d, {local(deck.volume), local(deck.eq), local(deck.width), local(deck.modes), local(deck.filter)});
+            mixer.setTiles(d, {local(deck.volume), local(deck.eq), local(deck.modes), local(deck.filter)});
         }
     }
 
@@ -1628,18 +1632,23 @@ private:
             value.width = width;
             recGesture(SphereRec::Target::width, gesture, value);
         };
-        // The mixer's WIDTH and S|O on PLAY work on their own deck: chosen first, as a header press does.
+        // The mixer's S|O and each stem's WIDTH on PLAY work on their own deck: chosen first, as a header press
+        // does; a stem's width pot chooses its stem too and records for it.
         mixer.onLoad = [this](int deck) { library.pressLoad(deck); };
-        mixer.onWidth = [this](int deck, MixerPanel::Drag drag, double width) {
-            if (drag == MixerPanel::Drag::begin)
-                selectDeck(deck);
-            SphereRec::Value value;
-            value.width = width;
-            const auto step = drag == MixerPanel::Drag::begin  ? EventPanel::Gesture::begin
-                              : drag == MixerPanel::Drag::move ? EventPanel::Gesture::move
-                                                               : EventPanel::Gesture::end;
-            recGesture(SphereRec::Target::width, step, value);
-        };
+        for (int d = 0; d < DeckEngine::decks; ++d)
+            stemLanes[(size_t)d]->onWidth = [this, d](int stem, StemLanes::Drag drag, double width) {
+                if (drag == StemLanes::Drag::begin)
+                {
+                    selectDeck(d);
+                    panel.chooseStem(stem);
+                }
+                SphereRec::Value value;
+                value.width = width;
+                const auto step = drag == StemLanes::Drag::begin  ? EventPanel::Gesture::begin
+                                  : drag == StemLanes::Drag::move ? EventPanel::Gesture::move
+                                                                  : EventPanel::Gesture::end;
+                recGesture(SphereRec::Target::width, step, value, stem);
+            };
         mixer.onMode = [this](int deck, StripMode mode) {
             selectDeck(deck);
             switchMode(mode);
@@ -1685,13 +1694,14 @@ private:
     }
 
     // One step of a REC gesture at the playhead, then the views.
-    void recGesture(SphereRec::Target target, EventPanel::Gesture step, const SphereRec::Value& value)
+    void recGesture(SphereRec::Target target, EventPanel::Gesture step, const SphereRec::Value& value,
+                    std::optional<int> stem = std::nullopt)
     {
         if (rec == nullptr || readOnly() || !panel.canAdd())
             return;
         const auto beat = playheadBeat.value_or(std::numeric_limits<double>::quiet_NaN());
         if (step == EventPanel::Gesture::begin)
-            rec->press(target, value, beat, session.transport().playing(), panel.shownStem());
+            rec->press(target, value, beat, session.transport().playing(), stem.value_or(panel.shownStem()));
         else if (step == EventPanel::Gesture::move)
             rec->move(value, beat);
         else

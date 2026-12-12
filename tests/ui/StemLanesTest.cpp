@@ -1,15 +1,17 @@
 // SPDX-FileCopyrightText: 2026 Raphael Eismann
 // SPDX-License-Identifier: GPL-3.0-or-later
-// A deck's stem controls in its lanes: the pot, M and S per stem, writing the desk's own values.
+// A deck's stem controls in its lanes: the gain and width pots, M and S per stem; gain, M and S write the desk's own values.
+#include "ui/DeskLook.h"
 #include "ui/StemLanes.h"
+#include <a3t/Events.h>
 #include "MessagePump.h"
 
 #include <gtest/gtest.h>
 
 using Rect = juce::Rectangle<int>;
 
-// A tall lane (DECKS at 1080p: about 70 x 125) stacks the pot over M and S; a short one (SPLIT at
-// 1366x768: about 66 x 28) puts the three side by side. Nothing overlaps, everything is in the row.
+// A tall lane (DECKS at 1080p: about 70 x 125) stacks the two pots over M and S; a short one (SPLIT at
+// 1366x768: about 66 x 28) puts the four side by side. Nothing overlaps, everything is in the row.
 TEST(StemLanes, ATallLaneStacksAShortOneLinesUp)
 {
     for (const auto row : {Rect(0, 0, 70, 125), Rect(10, 40, 96, 130), Rect(0, 0, 66, 28), Rect(0, 0, 91, 52)})
@@ -17,20 +19,30 @@ TEST(StemLanes, ATallLaneStacksAShortOneLinesUp)
         const auto parts = stemlanes::partsOf(row);
         const bool tall = row.getHeight() >= row.getWidth();
         EXPECT_EQ(parts.stacked, tall) << row.toString();
-        for (const auto& part : {parts.pot, parts.mute, parts.solo})
+        for (const auto& part : {parts.pot, parts.width, parts.mute, parts.solo})
         {
             EXPECT_FALSE(part.isEmpty()) << row.toString();
             EXPECT_TRUE(row.contains(part)) << row.toString();
         }
         EXPECT_FALSE(parts.pot.intersects(parts.mute));
         EXPECT_FALSE(parts.pot.intersects(parts.solo));
+        EXPECT_FALSE(parts.pot.intersects(parts.width));
+        EXPECT_FALSE(parts.width.intersects(parts.mute));
+        EXPECT_FALSE(parts.width.intersects(parts.solo));
+        EXPECT_EQ(parts.width.getWidth(), parts.width.getHeight()) << "a round knob";
+        EXPECT_EQ(parts.width.getWidth(), parts.pot.getWidth()) << "the two pots alike";
+        EXPECT_EQ(parts.width.getY(), parts.pot.getY()) << "side by side, GAIN then WIDTH";
+        EXPECT_LE(parts.pot.getRight(), parts.width.getX());
         EXPECT_FALSE(parts.mute.intersects(parts.solo));
         EXPECT_EQ(parts.pot.getWidth(), parts.pot.getHeight()) << "a round knob";
         EXPECT_LE(parts.mute.getRight(), parts.solo.getX()) << "M left of S";
         if (parts.stacked)
-            EXPECT_LE(parts.pot.getBottom(), parts.mute.getY()) << "the pot over the keys";
+        {
+            EXPECT_LE(parts.pot.getBottom(), parts.mute.getY()) << "the pots over the keys";
+            EXPECT_LE(parts.width.getBottom(), parts.mute.getY()) << "the pots over the keys";
+        }
         else
-            EXPECT_LE(parts.pot.getRight(), parts.mute.getX()) << "pot, M, S in a row";
+            EXPECT_LE(parts.width.getRight(), parts.mute.getX()) << "gain, width, M, S in a row";
     }
 }
 
@@ -57,6 +69,7 @@ TEST(StemLanes, OnlyTheTracksStemsHaveControls)
     for (int s = 0; s < Mixer::stems; ++s)
     {
         EXPECT_EQ(lanes.pot(s).isVisible(), s < 2) << s;
+        EXPECT_EQ(lanes.widthPot(s).isVisible(), s < 2) << s;
         EXPECT_EQ(lanes.soloKey(s).isVisible(), s < 2) << s;
     }
     lanes.setLaneRows({});
@@ -122,7 +135,60 @@ TEST(StemLanes, EachRowStandsBesideItsLane)
     {
         const Rect lane(0, 40 + 90 * s, 80, 90);
         EXPECT_TRUE(lane.contains(lanes.pot(s).getBounds())) << s;
+        EXPECT_TRUE(lane.contains(lanes.widthPot(s).getBounds())) << s;
         EXPECT_TRUE(lane.contains(lanes.muteKey(s).getBounds())) << s;
         EXPECT_TRUE(lane.contains(lanes.soloKey(s).getBounds())) << s;
     }
+}
+
+// WIDTH is per stem: its pot reports a press, the moves and the release of its own stem; a value shown
+// from the document is not reported.
+TEST(StemLanes, EachStemHasAWidthPotThatReportsItsOwnGesture)
+{
+    Mixer mixer;
+    StemLanes lanes(mixer, 0);
+    lanes.setSize(80, 400);
+    std::vector<std::pair<int, int>> seen; // stem, phase
+    std::vector<double> widths;
+    lanes.onWidth = [&](int stem, StemLanes::Drag drag, double width) {
+        seen.emplace_back(stem, (int)drag);
+        widths.push_back(width);
+    };
+    lanes.widthPot(2).setValue(90.0, juce::sendNotificationSync); // a value set without a drag: one whole gesture
+    const std::vector<std::pair<int, int>> whole{{2, (int)StemLanes::Drag::begin},
+                                                 {2, (int)StemLanes::Drag::move},
+                                                 {2, (int)StemLanes::Drag::end}};
+    EXPECT_EQ(seen, whole);
+    EXPECT_DOUBLE_EQ(widths.back(), 90.0);
+    lanes.showWidth(3, 45.0);
+    EXPECT_DOUBLE_EQ(lanes.widthPot(3).getValue(), 45.0);
+    EXPECT_EQ(seen.size(), 3u) << "shown, not reported";
+    EXPECT_DOUBLE_EQ(lanes.widthPot(0).getValue(), a3t::defaultWidthDegrees);
+}
+
+// The pots name themselves in their middle: G for gain, W for width.
+TEST(StemLanes, ThePotsCarryTheirLetterInTheirMiddle)
+{
+    Mixer mixer;
+    StemLanes lanes(mixer, 0);
+    lanes.setSize(80, 400);
+    for (int s = 0; s < Mixer::stems; ++s)
+    {
+        EXPECT_EQ(lanes.pot(s).getProperties()[desk::centreText].toString(), "G") << s;
+        EXPECT_EQ(lanes.widthPot(s).getProperties()[desk::centreText].toString(), "W") << s;
+    }
+    const auto lit = [](juce::Slider& pot) {
+        const auto image = pot.createComponentSnapshot(pot.getLocalBounds());
+        const auto box = image.getBounds().reduced(image.getWidth() * 7 / 20);
+        int bright = 0;
+        for (int y = box.getY(); y < box.getBottom(); ++y)
+            for (int x = box.getX(); x < box.getRight(); ++x)
+                bright += image.getPixelAt(x, y).getBrightness() > 0.5f ? 1 : 0;
+        return bright;
+    };
+    auto& pot = lanes.pot(0);
+    pot.setBounds(0, 0, 60, 60);
+    const auto withLetter = lit(pot);
+    pot.getProperties().remove(desk::centreText);
+    EXPECT_GT(withLetter, lit(pot)) << "the letter lights the middle";
 }
