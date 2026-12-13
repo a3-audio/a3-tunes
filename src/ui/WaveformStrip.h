@@ -90,6 +90,11 @@ public:
     // The bars still to come that event `index`'s label shows at the playhead (the label stays with the playhead
     // while the block runs under it); 0: no label there (not under the playhead, or covered by a block on top).
     int countdownShown(int index) const;
+    // The deck lanes' look (setDeckLanes): where event `index`'s icon stands (the block's bottom-left corner, in its
+    // lower third; at the playhead once it has taken it along), and the bar.beat countdown beside it. Empty: none.
+    juce::Rectangle<float> laneChipBounds(int index) const;
+    juce::String countdownTextShown(int index) const;
+    juce::Rectangle<float> countdownBounds(int index) const;
     // Whether the blocks in view carry chips at all: not when too many are in view (StemDeck's rule).
     bool chipsShown() const;
     // Whether event `index`'s block draws a chip: the count rule allows it, it has room, and no block on top of

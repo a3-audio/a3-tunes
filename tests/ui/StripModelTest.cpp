@@ -316,6 +316,24 @@ TEST(StripModel, BarsLeftCountsDownTheRunsRemainingBars)
     EXPECT_EQ(barsLeft(data, m, 1.0), 0) << "a tick has no run";
 }
 
+// The label under the playhead counts the run down as bars.beats (2026-12-13): whole bars still to come, then the
+// beats left beyond them, rounded up so it reads 0.0 only when the run is over.
+TEST(StripModel, CountdownTextIsBarsDotBeatsStillToCome)
+{
+    auto data = withGrid(120.0, 0.0); // a beat is 0.5 s, a bar 2 s
+    StripMarker m;
+    m.shown = true;
+    m.seconds = 1.0;
+    m.runEndSeconds = 9.0; // 16 beats
+    EXPECT_EQ(countdownText(data, m, 1.0), "4.0");
+    EXPECT_EQ(countdownText(data, m, 1.6), "3.3") << "15 beats left, rounded up";
+    EXPECT_EQ(countdownText(data, m, 8.4), "0.2");
+    EXPECT_EQ(countdownText(data, m, 8.9), "0.1") << "the last beat reads 0.1, never 0.0";
+    EXPECT_EQ(countdownText(data, m, 0.5), "") << "not started";
+    EXPECT_EQ(countdownText(data, m, 9.0), "") << "over";
+    EXPECT_EQ(countdownText(a3t::A3tData{}, m, 3.0), "") << "without a grid";
+}
+
 TEST(StripModel, BarLabelsAreEveryNthBarFarEnoughApart)
 {
     const auto data = withGrid(120.0, 0.5); // a bar is 2 s, bar 1 at 0.5 s

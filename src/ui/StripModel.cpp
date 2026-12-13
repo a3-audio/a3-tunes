@@ -206,6 +206,17 @@ int barsLeft(const a3t::A3tData& data, const StripMarker& marker, double playhea
     return std::max(1, (int)std::ceil(left - 1e-9));
 }
 
+juce::String countdownText(const a3t::A3tData& data, const StripMarker& marker, double playheadSeconds)
+{
+    const auto grid = a3tadapter::gridFrom(data.analysis);
+    if (!grid || !(marker.runEndSeconds > marker.seconds) || !(playheadSeconds >= marker.seconds)
+        || !(playheadSeconds < marker.runEndSeconds))
+        return {};
+    const auto beatsLeft = std::max(1LL, (long long)std::ceil((marker.runEndSeconds - playheadSeconds) * grid->bpm / 60.0 - 1e-9));
+    const auto perBar = (long long)beatsPerBarOf(data);
+    return juce::String(beatsLeft / perBar) + "." + juce::String(beatsLeft % perBar);
+}
+
 std::vector<BarLabel> barLabels(const a3t::A3tData& data, double startSeconds, double endSeconds, double minSpacingSeconds)
 {
     const auto grid = a3tadapter::gridFrom(data.analysis);

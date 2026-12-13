@@ -8,6 +8,7 @@ namespace
 {
 // The grip: its width a share of the divider's (the mockup's 120 of 1904), its height of the divider's.
 constexpr float gripWidthShare = 0.063f, gripHeightShare = 0.5f;
+constexpr int dotsEachSide = 2; // five dots in all
 } // namespace
 
 LibraryDivider::LibraryDivider()
@@ -24,11 +25,19 @@ juce::Rectangle<int> LibraryDivider::gripArea() const
     return getLocalBounds().withSizeKeepingCentre(width, height);
 }
 
+int LibraryDivider::dotPitch() const
+{
+    return 2 * gripArea().getHeight();
+}
+
 void LibraryDivider::paint(juce::Graphics& g)
 {
     const auto grip = gripArea().toFloat();
     g.setColour(isMouseOverOrDragging() ? palette::textDim : palette::outline.brighter(0.4f));
-    g.fillRoundedRectangle(grip, grip.getHeight() * 0.5f);
+    const auto diameter = grip.getHeight();
+    const auto pitch = (float)dotPitch();
+    for (int i = -dotsEachSide; i <= dotsEachSide; ++i)
+        g.fillEllipse(juce::Rectangle<float>(diameter, diameter).withCentre({grip.getCentreX() + (float)i * pitch, grip.getCentreY()}));
 }
 
 void LibraryDivider::mouseDown(const juce::MouseEvent& event)

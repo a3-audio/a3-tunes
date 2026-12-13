@@ -21,6 +21,8 @@ public:
     std::function<void()> onReset;
 
     juce::Rectangle<int> gripArea() const;
+    // The distance between two dots' centres (a dot is the grip's height, the gap between two dots one more).
+    int dotPitch() const;
 
     void paint(juce::Graphics&) override;
     void mouseDown(const juce::MouseEvent&) override;

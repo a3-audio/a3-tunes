@@ -98,6 +98,11 @@ double runBars(const a3t::A3tData&, const StripMarker&);
 // run, for a tick and without a usable grid.
 int barsLeft(const a3t::A3tData&, const StripMarker&, double playheadSeconds);
 
+// The same countdown as "bars.beats" (the deck lanes' label): whole bars still to come, then the beats left beyond
+// them, the beats rounded up so the last one reads 0.1 and 0.0 never shows. Empty when the playhead is not inside
+// the run, for a tick and without a usable grid.
+juce::String countdownText(const a3t::A3tData&, const StripMarker&, double playheadSeconds);
+
 // The chip's text is small: this share of its block's height (maintainer, 2026-12-07: the events were
 // "zu fett"), so the waveform stays the picture and the text is a label, not a headline.
 constexpr float chipFontShare = 0.5f;

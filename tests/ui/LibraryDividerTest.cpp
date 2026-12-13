@@ -29,7 +29,9 @@ TEST(LibraryDivider, ADragReportsTheNewTop)
     EXPECT_EQ(divider.getMouseCursor(), juce::MouseCursor(juce::MouseCursor::UpDownResizeCursor));
 }
 
-TEST(LibraryDivider, PaintsAGripInTheMiddle)
+// The grip is a row of dots, not a line: a line right under the deck frame's bottom edge read as a second frame
+// (2026-12-13).
+TEST(LibraryDivider, PaintsARowOfDotsInTheMiddle)
 {
     LibraryDivider divider;
     divider.setSize(1904, 8);
@@ -37,7 +39,14 @@ TEST(LibraryDivider, PaintsAGripInTheMiddle)
     EXPECT_EQ(grip.getCentre(), divider.getLocalBounds().getCentre());
     EXPECT_NEAR(grip.getWidth(), 120, 4) << "the mockup's";
     const auto image = divider.createComponentSnapshot(divider.getLocalBounds(), false, 1.0f);
-    EXPECT_GT(uitest::pixelsUnlike(image, grip, juce::Colours::transparentBlack), grip.getWidth());
+    const auto filled = uitest::pixelsUnlike(image, grip, juce::Colours::transparentBlack);
+    EXPECT_GT(filled, 0);
+    EXPECT_LT(filled, grip.getWidth() * grip.getHeight() / 2) << "dots, no bar";
+    const auto centreY = grip.getCentreY();
+    EXPECT_NE(image.getPixelAt(grip.getCentreX(), centreY), juce::Colours::transparentBlack) << "the middle dot";
+    const auto pitch = divider.dotPitch();
+    EXPECT_EQ(uitest::pixelsUnlike(image, {grip.getCentreX() + pitch / 2, centreY, 1, 1}, juce::Colours::transparentBlack), 0)
+        << "a gap between two dots";
     EXPECT_EQ(uitest::pixelsUnlike(image, {0, 0, 200, 8}, juce::Colours::transparentBlack), 0) << "the rest is the gap";
 }
 

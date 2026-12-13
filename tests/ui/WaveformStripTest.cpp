@@ -888,3 +888,55 @@ TEST_F(Strip, ALoopIsABandWithEdgesAndOnlyTheRunningOneVeilsTheLanes)
     const auto runningMiddle = image.getPixelAt(juce::roundToInt(areas[1].getCentreX()), y);
     EXPECT_NE(runningMiddle, outside) << "the running loop veils its lanes";
 }
+
+// The deck lanes' event look (2026-12-13): the length mark's bottom corners are square, the chip's icon sits in the
+// lower third exactly in the block's bottom-left corner; the playhead takes it along at the first contact, so it
+// stays at the playhead's right, with bar.beat beside it counting the event down.
+TEST_F(Strip, TheLaneBlockHasSquareBottomCornersAndItsIconInTheLowerThird)
+{
+    strip.setDeckLanes(true);
+    strip.setTrack(five());
+    strip.setPlayheadSeconds(0.3);
+    strip.setSpanSeconds(4.0);
+    strip.setEvents(longPosOnStem0());
+    const auto image = paint(strip);
+    const auto block = strip.blockBounds(0);
+    const auto chip = strip.laneChipBounds(0);
+    ASSERT_FALSE(chip.isEmpty());
+    EXPECT_NEAR(chip.getX(), block.getX(), 0.6f) << "in the corner";
+    EXPECT_NEAR(chip.getBottom(), block.getBottom(), 0.6f);
+    EXPECT_LE(chip.getHeight(), block.getHeight() / 3.0f + 0.6f) << "the lower third only";
+    const auto corner = juce::Point<int>(juce::roundToInt(block.getX()) + 1, juce::roundToInt(block.getBottom()) - 2);
+    EXPECT_GT(uitest::pixelsUnlike(image, juce::Rectangle<int>(corner.x, corner.y, 1, 1), palette::background), 0)
+        << "the bottom-left corner is filled, not cut away by a round corner";
+}
+
+TEST_F(Strip, ThePlayheadTakesTheLaneIconAlongAtFirstContact)
+{
+    strip.setDeckLanes(true);
+    strip.setTrack(five());
+    strip.setSpanSeconds(4.0);
+    strip.setEvents(longPosOnStem0());
+    strip.setPlayheadSeconds(0.3);
+    paint(strip);
+    const auto block = strip.blockBounds(0);
+    EXPECT_NEAR(strip.laneChipBounds(0).getX(), block.getX(), 0.6f) << "before contact: at the corner";
+    EXPECT_TRUE(strip.countdownTextShown(0).isEmpty());
+    strip.setPlayheadSeconds(1.2);
+    const auto picture = paint(strip);
+    const auto folder = juce::SystemStats::getEnvironmentVariable("A3TUNES_TEST_PICTURES", {});
+    if (folder.isNotEmpty())
+    {
+        juce::PNGImageFormat png;
+        juce::FileOutputStream out(juce::File(folder).getChildFile("strip-lane-look.png"));
+        if (out.openedOk())
+            png.writeImageToStream(picture, out);
+    }
+    const auto playheadX = strip.xForSeconds(1.2);
+    const auto taken = strip.laneChipBounds(0);
+    EXPECT_GE(taken.getX(), playheadX - 0.6f) << "right of the playhead";
+    EXPECT_LE(taken.getX(), playheadX + 3.0f) << "at it";
+    EXPECT_NEAR(taken.getBottom(), strip.blockBounds(0).getBottom(), 0.6f);
+    EXPECT_FALSE(strip.countdownTextShown(0).isEmpty()) << "bar.beat beside it";
+    EXPECT_GT(strip.countdownBounds(0).getX(), taken.getX()) << "to its right";
+}
