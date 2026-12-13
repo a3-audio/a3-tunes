@@ -212,9 +212,13 @@ juce::String countdownText(const a3t::A3tData& data, const StripMarker& marker, 
     if (!grid || !(marker.runEndSeconds > marker.seconds) || !(playheadSeconds >= marker.seconds)
         || !(playheadSeconds < marker.runEndSeconds))
         return {};
-    const auto beatsLeft = std::max(1LL, (long long)std::ceil((marker.runEndSeconds - playheadSeconds) * grid->bpm / 60.0 - 1e-9));
     const auto perBar = (long long)beatsPerBarOf(data);
-    return juce::String(beatsLeft / perBar) + "." + juce::String(beatsLeft % perBar);
+    const auto wholeBeats = [&](double seconds) { return (long long)std::floor(seconds * grid->bpm / 60.0 + 1e-9); };
+    const auto left = wholeBeats(marker.runEndSeconds - playheadSeconds);
+    const auto total = wholeBeats(marker.runEndSeconds - marker.seconds);
+    if (left == total && total % perBar == 0)
+        return juce::String(left / perBar);
+    return juce::String(left / perBar) + "." + juce::String(left % perBar + 1);
 }
 
 std::vector<BarLabel> barLabels(const a3t::A3tData& data, double startSeconds, double endSeconds, double minSpacingSeconds)

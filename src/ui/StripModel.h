@@ -98,9 +98,9 @@ double runBars(const a3t::A3tData&, const StripMarker&);
 // run, for a tick and without a usable grid.
 int barsLeft(const a3t::A3tData&, const StripMarker&, double playheadSeconds);
 
-// The same countdown as "bars.beats" (the deck lanes' label): whole bars still to come, then the beats left beyond
-// them, the beats rounded up so the last one reads 0.1 and 0.0 never shows. Empty when the playhead is not inside
-// the run, for a tick and without a usable grid.
+// The same countdown as "bars.beats" (the deck lanes' label): the bars still to come after the one the playhead is in,
+// a dot, and that bar's beat counting 4 3 2 1 (a 2-bar run: 2, 1.4 ... 1.1, 0.4 ... 0.1; the bare bar count only at the
+// run's very start). Empty when the playhead is not inside the run, for a tick and without a usable grid.
 juce::String countdownText(const a3t::A3tData&, const StripMarker&, double playheadSeconds);
 
 // The chip's text is small: this share of its block's height (maintainer, 2026-12-07: the events were
