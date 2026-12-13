@@ -127,8 +127,8 @@ void ShotSettings::show(const Shown& shown)
     last = shown;
     for (size_t i = 0; i < shapeButtons.size(); ++i)
         shapeButtons[i].setToggleState(shown.enabled && (size_t)shown.shape == i, juce::dontSendNotification);
-    speedLabel.setText(ShotKeys::speedName(shown.speed), juce::dontSendNotification);
-    lengthLabel.setText(ShotKeys::lengthName(shown.bars), juce::dontSendNotification);
+    speedLabel.setText(ShotKeys::bareSpeed(shown.speed), juce::dontSendNotification);
+    lengthLabel.setText(ShotKeys::bareLength(shown.bars), juce::dontSendNotification);
     forwardButton.setToggleState(shown.enabled && !shown.reversed, juce::dontSendNotification);
     reverseButton.setToggleState(shown.enabled && shown.reversed, juce::dontSendNotification);
     seedLabel.setText("SEED " + (shown.seed ? juce::String(*shown.seed) : juce::String("random")), juce::dontSendNotification);

@@ -128,6 +128,10 @@ TEST_F(KeysOnly, TheKeysAreTheDecksPads)
     EXPECT_EQ(ShotKeys::shapeName(motionlite::Shape::orbit, true), "< O");
     EXPECT_EQ(ShotKeys::lengthName(1.0), "1 BAR");
     EXPECT_EQ(ShotKeys::speedName(0.5), juce::String::fromUTF8("x\xc2\xbd"));
+    EXPECT_EQ(ShotKeys::bareLength(4.0), "4") << "the steppers' readouts: the number alone";
+    EXPECT_EQ(ShotKeys::bareLength(0.5), juce::String::fromUTF8("\xc2\xbd"));
+    EXPECT_EQ(ShotKeys::bareSpeed(2.0), "2");
+    EXPECT_EQ(ShotKeys::bareSpeed(0.5), juce::String::fromUTF8("\xc2\xbd"));
 }
 
 TEST_F(KeysOnly, KeysIgnoredWhileTyping)

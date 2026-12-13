@@ -477,7 +477,7 @@ TEST(MainWindow, TheSettingsBoxEditsTheSelectedShotOrTheNextNewOne)
     box.longerKey().onClick();
     box.reverseKey().onClick();
     EXPECT_TRUE(box.shapeKey(a3t::Shape::scat).getToggleState());
-    EXPECT_EQ(box.lengthText(), "8 BARS");
+    EXPECT_EQ(box.lengthText(), "8") << "the bare number: no BAR(S)";
     EXPECT_FALSE(window.document()->canUndo()) << "a default is no edit";
 
     window.editToolbar().addKey(a3t::EventType::shot).onClick();
@@ -514,12 +514,12 @@ TEST(MainWindow, SpeedIsAStepperLikeLength)
     ASSERT_TRUE(uitest::pumpUntil([&] { return window.session().track() != nullptr && !window.session().loading(); }));
     window.refreshTransport();
     auto& box = window.shotSettings();
-    EXPECT_EQ(box.speedText(), "x1");
+    EXPECT_EQ(box.speedText(), "1") << "the bare number: no x";
     box.fasterKey().onClick();
-    EXPECT_EQ(box.speedText(), "x2");
+    EXPECT_EQ(box.speedText(), "2");
     box.slowerKey().onClick();
     box.slowerKey().onClick();
-    EXPECT_EQ(box.speedText(), juce::String::fromUTF8("x\xc2\xbd"));
+    EXPECT_EQ(box.speedText(), juce::String::fromUTF8("\xc2\xbd"));
     const auto speed = box.speedText().isNotEmpty() ? box.slowerKey().getBounds() : juce::Rectangle<int>();
     EXPECT_EQ(box.slowerKey().getWidth(), box.shorterKey().getWidth()) << "the keys of both steppers alike";
     EXPECT_EQ(box.slowerKey().getX(), box.shorterKey().getX());

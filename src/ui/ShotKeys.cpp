@@ -135,6 +135,16 @@ juce::String ShotKeys::lengthName(double bars)
     return barsNumber(bars) + (bars > 1.0 ? " BARS" : " BAR");
 }
 
+juce::String ShotKeys::bareLength(double bars)
+{
+    return barsNumber(bars);
+}
+
+juce::String ShotKeys::bareSpeed(double speed)
+{
+    return barsNumber(motionlite::validSpeed(speed));
+}
+
 juce::String ShotKeys::speedName(double speed)
 {
     return "x" + barsNumber(motionlite::validSpeed(speed));
@@ -360,9 +370,9 @@ void ShotKeys::refresh()
             key.setButtonText(name);
     }
     // The tile's steppers show the bare numbers (2026-12-12): no x, no BAR(S).
-    lengthLabel.setText(tiled() ? barsNumber(motion->lengthBars(stem)) : lengthName(motion->lengthBars(stem)),
+    lengthLabel.setText(tiled() ? bareLength(motion->lengthBars(stem)) : lengthName(motion->lengthBars(stem)),
                         juce::dontSendNotification);
-    tempoLabel.setText(tiled() ? barsNumber(motionlite::validSpeed(motion->speed(stem))) : speedName(motion->speed(stem)),
+    tempoLabel.setText(tiled() ? bareSpeed(motion->speed(stem)) : speedName(motion->speed(stem)),
                        juce::dontSendNotification);
 }
 

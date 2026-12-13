@@ -127,6 +127,9 @@ public:
     static juce::String shapeName(motionlite::Shape, bool reversed = false);
     static juce::String lengthName(double bars); // "¼ BAR", "½ BAR", "1 BAR", "4 BARS"
     static juce::String speedName(double speed); // "x¼", "x½", "x1", "x2", "x4"
+    // What a stepper's small readout shows (2026-12-12): the number alone, "½" or "4", "¼" or "2".
+    static juce::String bareLength(double bars);
+    static juce::String bareSpeed(double speed);
 
     void paint(juce::Graphics&) override;
     void resized() override;
