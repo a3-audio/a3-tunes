@@ -891,7 +891,7 @@ TEST_F(Strip, ALoopIsABandWithEdgesAndOnlyTheRunningOneVeilsTheLanes)
 
 // The deck lanes' event look (2026-12-13): the length mark's bottom corners are square, the chip's icon sits in the
 // lower third exactly in the block's bottom-left corner; the playhead takes it along at the first contact, so it
-// stays at the playhead's right, with bar.beat beside it counting the event down.
+// stays at the playhead's left (a following event cannot cover it), with bar.beat beside it counting the event down.
 TEST_F(Strip, TheLaneBlockHasSquareBottomCornersAndItsIconInTheLowerThird)
 {
     strip.setDeckLanes(true);
@@ -934,9 +934,37 @@ TEST_F(Strip, ThePlayheadTakesTheLaneIconAlongAtFirstContact)
     }
     const auto playheadX = strip.xForSeconds(1.2);
     const auto taken = strip.laneChipBounds(0);
-    EXPECT_GE(taken.getX(), playheadX - 0.6f) << "right of the playhead";
-    EXPECT_LE(taken.getX(), playheadX + 3.0f) << "at it";
+    const auto countdown = strip.countdownBounds(0);
+    EXPECT_NEAR(countdown.getRight(), playheadX, 0.6f) << "the label ends at the playhead, to its left: a following event cannot cover it";
+    EXPECT_GE(taken.getX(), strip.blockBounds(0).getX() - 0.6f) << "never left of its block";
     EXPECT_NEAR(taken.getBottom(), strip.blockBounds(0).getBottom(), 0.6f);
     EXPECT_FALSE(strip.countdownTextShown(0).isEmpty()) << "bar.beat beside it";
-    EXPECT_GT(strip.countdownBounds(0).getX(), taken.getX()) << "to its right";
+    EXPECT_GT(countdown.getX(), taken.getX()) << "to the icon's right";
+    // First contact: the playhead just past the block's start; the label has not run away from the corner.
+    strip.setPlayheadSeconds(0.52);
+    paint(strip);
+    EXPECT_NEAR(strip.laneChipBounds(0).getX(), strip.blockBounds(0).getX(), 0.6f) << "still in the corner";
+    EXPECT_GT(strip.countdownBounds(0).getRight(), strip.xForSeconds(0.52)) << "it reaches over the playhead until there is room";
+}
+
+// Short events carry their icon too (2026-12-13): a tick and a block narrower than its icon still show it in the
+// lane look, reaching out to the right of the block.
+TEST_F(Strip, ShortEventsKeepTheirLaneIcon)
+{
+    strip.setDeckLanes(true);
+    strip.setTrack(five());
+    strip.setPlayheadSeconds(0.8);
+    strip.setSpanSeconds(4.0);
+    strip.setEvents({event(a3t::EventType::resetpos, 0, 1.0), tiny::shot(1, 2.0)});
+    const auto image = paint(strip);
+    for (int i = 0; i < 2; ++i)
+    {
+        const auto block = strip.blockBounds(i);
+        ASSERT_FALSE(block.isEmpty()) << i;
+        EXPECT_TRUE(strip.chipShown(i)) << "event " << i << " has its icon";
+        const auto icon = strip.laneChipBounds(i);
+        EXPECT_NEAR(icon.getX(), block.getX(), 0.6f) << i;
+        EXPECT_NEAR(icon.getBottom(), block.getBottom(), 0.6f) << i;
+        EXPECT_GT(pixelsNearColour(image, icon.toNearestInt(), palette::stem(i == 0 ? 0 : 1)), 0) << "drawn, " << i;
+    }
 }

@@ -91,7 +91,7 @@ public:
     // while the block runs under it); 0: no label there (not under the playhead, or covered by a block on top).
     int countdownShown(int index) const;
     // The deck lanes' look (setDeckLanes): where event `index`'s icon stands (the block's bottom-left corner, in its
-    // lower third; at the playhead once it has taken it along), and the bar.beat countdown beside it. Empty: none.
+    // lower third; ending ending at the playhead once it has taken it along), and the bar.beat countdown beside it. Empty: none.
     juce::Rectangle<float> laneChipBounds(int index) const;
     juce::String countdownTextShown(int index) const;
     juce::Rectangle<float> countdownBounds(int index) const;

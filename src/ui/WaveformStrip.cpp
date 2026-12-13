@@ -142,7 +142,7 @@ void paintPinnedLabel(juce::Graphics& g, const StripMarker& m, const juce::Recta
 }
 
 // The deck lanes' look (2026-12-13): the icon sits in the block's lower third, exactly in its bottom-left corner;
-// under the playhead it is taken along at first contact (so it stays at the playhead's right) with bar.beat beside it.
+// under the playhead it is taken along at first contact (so it stays at the playhead's left, where a following event cannot cover it) with bar.beat beside it.
 constexpr float laneIconShare = 1.0f / 3.0f;  // the icon's rows, of the block's height
 constexpr float laneFontShare = 0.8f;         // the icon's letters, of those rows
 constexpr float laneIconPadShare = 0.12f;     // either side of the icon, of those rows
@@ -189,11 +189,19 @@ void paintLaneIcon(juce::Graphics& g, const StripMarker& m, const juce::Rectangl
     g.drawText(laneGlyph(m), icon, juce::Justification::centred, false);
 }
 
-// Under the playhead: the icon at the playhead (never left of it) and the countdown right next to it.
+// Where the label (icon, then bar.beat) starts under the playhead: it ends at the playhead, to its left, so a following
+// event cannot cover it; at first contact it stays in its block's corner until the playhead has room for it.
+float laneLabelX(const juce::Rectangle<float>& block, const juce::Rectangle<float>& icon, float countdownWidth,
+                 float playheadX)
+{
+    return std::max(block.getX(), playheadX - icon.getWidth() - countdownWidth);
+}
+
 void paintLanePinned(juce::Graphics& g, const StripMarker& m, const juce::Rectangle<float>& block, float playheadX,
                      const juce::String& countdown)
 {
-    const auto icon = laneIconRect(block, m, std::max(block.getX(), playheadX));
+    const auto text0 = laneCountdownRect(block, laneIconRect(block, m, 0.0f), countdown);
+    const auto icon = laneIconRect(block, m, laneLabelX(block, laneIconRect(block, m, 0.0f), text0.getWidth(), playheadX));
     paintLaneIcon(g, m, block, icon, 1.0f);
     const auto text = laneCountdownRect(block, icon, countdown);
     g.setColour(palette::background.withAlpha(chipBackingAlpha));
@@ -252,13 +260,14 @@ void paintBlockBody(juce::Graphics& g, const StripMarker& m, const juce::Rectang
     else
         g.drawRoundedRectangle(block.reduced(0.5f), corner, 1.0f);
 
+    // The lane look gives every event its icon, a tick and a block narrower than the icon too.
+    if (look.lane && look.chip && !look.now)
+        return paintLaneIcon(g, m, block, laneIconRect(block, m, block.getX()), alpha);
     const auto isTick = block.getWidth() < block.getHeight();
     if (isTick)
         return;
     if (!look.chip || look.now)
         return;
-    if (look.lane)
-        return paintLaneIcon(g, m, block, laneIconRect(block, m, block.getX()), alpha);
     paintChip(g, m, layoutChip(m, look.bars, block, block.getRight()), block, block.getRight(), alpha);
 }
 
@@ -520,14 +529,19 @@ std::vector<eventmarkers::ChipVisibility> WaveformStrip::chipVisibility() const
     for (const auto i : order)
     {
         const auto& m = list[(size_t)i];
-        const auto rect = eventmarkers::blockRect(m.marker, m.seconds, m.runEndSeconds, window);
+        const auto rect = laneRect(m.marker, eventmarkers::blockRect(m.marker, m.seconds, m.runEndSeconds, window), window);
         if (!rect)
             continue;
         const auto block = toJuce(*rect);
-        const auto allowed = (lettersFit || i == selected) && block.getWidth() >= block.getHeight();
         eventmarkers::ChipSlot slot;
         slot.block = *rect;
-        if (allowed)
+        if (deckLanes)
+        {
+            // Every event has its icon, however short; the icon reaches beyond a block narrower than itself.
+            if (lettersFit || i == selected)
+                slot.chipWidth = laneIconRect(block, m, block.getX()).getWidth();
+        }
+        else if ((lettersFit || i == selected) && block.getWidth() >= block.getHeight())
             slot.chipWidth = std::min(layoutChip(m, runBars(track->open.data, m), block, block.getRight()).reach(), block.getWidth());
         slots.push_back(slot);
         slotMarker.push_back(i);
@@ -562,8 +576,12 @@ juce::Rectangle<float> WaveformStrip::laneChipBounds(int index) const
     if (!deckLanes || track == nullptr || block.isEmpty())
         return {};
     const auto playheadX = (float)waveArea().getX() + (float)waveArea().getWidth() * playheadShare;
-    const auto x = carriesLabel(index) ? std::max(block.getX(), playheadX) : block.getX();
-    return laneIconRect(block, markers.markers()[(size_t)index], x);
+    const auto& m = markers.markers()[(size_t)index];
+    const auto home = laneIconRect(block, m, block.getX());
+    if (!carriesLabel(index))
+        return home;
+    const auto width = laneCountdownRect(block, home, countdownTextShown(index)).getWidth();
+    return laneIconRect(block, m, laneLabelX(block, home, width, playheadX));
 }
 
 juce::String WaveformStrip::countdownTextShown(int index) const
