@@ -826,6 +826,10 @@ public:
         shown.bars = values.bars;
         shown.speed = values.speed;
         shown.reversed = values.reversed;
+        shown.elevBase = values.elevBase;
+        shown.elevDepth = values.elevDepth;
+        shown.elevRate = values.elevRate;
+        shown.elevInvert = values.elevInvert;
         if (shot != nullptr)
             shown.seed = shot->seed;
         shown.isNew = shot == nullptr;
@@ -847,6 +851,39 @@ public:
         if (selectedShot() != nullptr)
             return panel.chooseShape(shape);
         shotDefaults.shape = shape;
+        showEditBars();
+    }
+
+    // A height pot or INVERT: the selected shot changes (one undo step), or the defaults do (no edit).
+    void settingsHeight(double degrees)
+    {
+        if (selectedShot() != nullptr)
+            return panel.chooseElevationBase(degrees);
+        shotDefaults.elevBase = degrees;
+        showEditBars();
+    }
+
+    void settingsDepth(double degrees)
+    {
+        if (selectedShot() != nullptr)
+            return panel.chooseElevationDepth(degrees);
+        shotDefaults.elevDepth = degrees;
+        showEditBars();
+    }
+
+    void settingsRate(double rate)
+    {
+        if (selectedShot() != nullptr)
+            return panel.chooseElevationRate(rate);
+        shotDefaults.elevRate = rate;
+        showEditBars();
+    }
+
+    void settingsInvert(bool invert)
+    {
+        if (selectedShot() != nullptr)
+            return panel.chooseElevationInvert(invert);
+        shotDefaults.elevInvert = invert;
         showEditBars();
     }
 
@@ -946,6 +983,10 @@ public:
             settingsKey(reversed ? stemevents::ShotKey::reverse : stemevents::ShotKey::forward);
         };
         shotSettings.onNewSeed = [this] { panel.pressNewSeed(); };
+        shotSettings.onHeight = [this](double degrees) { settingsHeight(degrees); };
+        shotSettings.onDepth = [this](double degrees) { settingsDepth(degrees); };
+        shotSettings.onRate = [this](double rate) { settingsRate(rate); };
+        shotSettings.onInvert = [this](bool invert) { settingsInvert(invert); };
     }
 
     // One path per stem, the selected event's on the editor's stem.

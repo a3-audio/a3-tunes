@@ -52,3 +52,21 @@ TEST(ShotDefaults, ANewShotTakesThem)
     EXPECT_DOUBLE_EQ(made.beat, 12.0) << "where and on which stem stay the caller's";
     EXPECT_EQ(made.stem, 2);
 }
+
+TEST(ShotDefaults, TheHeightModulationStartsOffAndANewShotTakesIt)
+{
+    ShotDefaults defaults;
+    EXPECT_FALSE(defaults.elevBase.has_value());
+    EXPECT_FALSE(defaults.elevDepth.has_value());
+    EXPECT_DOUBLE_EQ(defaults.elevRate, 1.0);
+    EXPECT_FALSE(defaults.elevInvert);
+    defaults.elevBase = 30.0;
+    defaults.elevDepth = 25.0;
+    defaults.elevRate = 2.0;
+    defaults.elevInvert = true;
+    const auto made = defaults.appliedTo({});
+    EXPECT_EQ(made.elevBase, std::optional<double>(30.0));
+    EXPECT_EQ(made.elevDepth, std::optional<double>(25.0));
+    EXPECT_DOUBLE_EQ(made.elevRate, 2.0);
+    EXPECT_TRUE(made.elevInvert);
+}

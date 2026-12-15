@@ -19,5 +19,9 @@ a3t::Event ShotDefaults::appliedTo(a3t::Event shot) const
     shot.bars = bars;
     shot.speed = speed;
     shot.reversed = reversed;
+    shot.elevBase = elevBase;
+    shot.elevDepth = elevDepth;
+    shot.elevRate = elevRate;
+    shot.elevInvert = elevInvert;
     return shot;
 }

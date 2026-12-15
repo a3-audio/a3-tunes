@@ -529,6 +529,47 @@ TEST(MainWindow, SpeedIsAStepperLikeLength)
     EXPECT_GT(box.shorterKey().getWidth() * 2, 3 * box.lengthReadoutBounds().getWidth());
 }
 
+// The height modulation (2026-12-15): HEIGHT, DEPTH and RATE pots and the INVERT key beside the others. With a shot
+// selected they edit it (one undo step each); with nothing selected they set the next new shot's defaults.
+TEST(MainWindow, TheHeightPotsEditTheSelectedShotOrTheNextNewOne)
+{
+    tiny::TempDir temp;
+    MainWindow window(temp.dir, indexIn(temp));
+    window.tabBar().select(tabs::Tab::edit);
+    window.setSize(1440, 900);
+    window.openFile(tiny::write(temp.dir, "height", {}));
+    ASSERT_TRUE(uitest::pumpUntil([&] { return window.session().track() != nullptr && !window.session().loading(); }));
+    window.refreshTransport();
+    auto& box = window.shotSettings();
+    EXPECT_EQ(box.heightText(), "HEIGHT AUTO") << "unset: the shape's own";
+    EXPECT_EQ(box.captions().size(), 4) << "a fourth section";
+    EXPECT_TRUE(box.captions()[3].startsWith("HEIGHT"));
+
+    box.heightPot().setValue(35.0, juce::sendNotificationSync);
+    box.depthPot().setValue(25.0, juce::sendNotificationSync);
+    box.ratePot().setValue(3.0, juce::sendNotificationSync); // the fourth step of 0.25 0.5 1 2 4
+    box.invertKey().onClick();
+    EXPECT_EQ(box.heightText(), "RATE 2") << "the pot touched last";
+    EXPECT_TRUE(box.invertKey().getToggleState());
+    EXPECT_FALSE(window.document()->canUndo()) << "defaults are no edit";
+
+    window.editToolbar().addKey(a3t::EventType::shot).onClick();
+    ASSERT_EQ(window.document()->events().size(), 1u);
+    const auto added = window.document()->events()[0];
+    EXPECT_EQ(added.elevBase, std::optional<double>(35.0));
+    EXPECT_EQ(added.elevDepth, std::optional<double>(25.0));
+    EXPECT_DOUBLE_EQ(added.elevRate, 2.0);
+    EXPECT_TRUE(added.elevInvert);
+
+    box.depthPot().setValue(40.0, juce::sendNotificationSync);
+    EXPECT_EQ(window.document()->events()[0].elevDepth, std::optional<double>(40.0)) << "selected: a pot edits the shot";
+    box.invertKey().onClick();
+    EXPECT_FALSE(window.document()->events()[0].elevInvert);
+    window.editToolbar().undoKey().onClick();
+    EXPECT_TRUE(window.document()->events()[0].elevInvert) << "undoable";
+    EXPECT_DOUBLE_EQ(box.depthPot().getValue(), 40.0);
+}
+
 // ADD lands on the beat while QUANTIZE is on, at the playhead while it is off.
 TEST(MainWindow, AddLandsWhereQuantizeSays)
 {
