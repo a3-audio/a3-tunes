@@ -273,6 +273,21 @@ LookupResult lookupDiscogs(const TrackIdentity& track, const std::string& token,
     return result;
 }
 
+LookupResult lookupAll(const TrackIdentity& track, const std::string& discogsToken, HttpTransport& web, const Waiter& wait)
+{
+    LookupResult all;
+    const auto add = [&all](LookupResult one) {
+        all.candidates.insert(all.candidates.end(), one.candidates.begin(), one.candidates.end());
+        if (!one.error.empty())
+            all.error += (all.error.empty() ? "" : "; ") + one.error;
+    };
+    add(lookupMusicBrainz(track, web, wait));
+    add(lookupDiscogs(track, discogsToken, web));
+    std::stable_sort(all.candidates.begin(), all.candidates.end(),
+                     [](const Candidate& a, const Candidate& b) { return a.score > b.score; });
+    return all;
+}
+
 // ---- What to take over ----------------------------------------------------------------------------------------
 
 std::vector<Change> offeredChanges(const CurrentFields& have, const Fields& found)

@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "MainWindow.h"
 
+#include "CurlHttpTransport.h"
+#include "DiscogsToken.h"
 #include "DropDecision.h"
 #include "DeckEngine.h"
 #include "DeckHeader.h"
@@ -1673,6 +1675,8 @@ public:
             saveEdits();
         };
         trackPages.onStatus = [this](const juce::String& text) { showStatus(text); };
+        trackPages.stemPage().onLookup = [this](const enrichment::TrackIdentity& identity,
+                                                std::function<void(enrichment::LookupResult)> done) { lookUp(identity, std::move(done)); };
         trackPages.onSeek = [this](double seconds) {
             session.transport().seekFrames((juce::int64)(seconds * editorSampleRate));
             refreshTransport();
@@ -1684,6 +1688,24 @@ public:
             putLoopIntoPlayer(deck, false); // the running loop as edited, the playhead kept inside it
             showLoops(deck);
         };
+    }
+
+    // LOOK UP, on its own thread (a request takes seconds and MusicBrainz asks for a pause between two): the
+    // token is read here, at the press, and never kept. The answer comes back on the message thread.
+    void lookUp(const enrichment::TrackIdentity& identity, std::function<void(enrichment::LookupResult)> done)
+    {
+        juce::StringPairArray environment;
+        environment.set("DISCOGS_TOKEN", juce::SystemStats::getEnvironmentVariable("DISCOGS_TOKEN", {}));
+        juce::String problem;
+        const auto token = discogs::readToken(environment, juce::File::getSpecialLocation(juce::File::userHomeDirectory), problem);
+        lookupPool.addJob([identity, token = token.value_or(std::string()), done = std::move(done)] {
+            CurlTransportSettings settings;
+            settings.connectTimeoutMs = 10000;
+            settings.requestTimeoutMs = 20000;
+            CurlHttpTransport transport(settings);
+            auto result = enrichment::lookupAll(identity, token, transport, enrichment::sleepingWaiter());
+            juce::MessageManager::callAsync([done, result = std::move(result)] { done(result); });
+        });
     }
 
     // The deck plays to the edited grid at once (sync, quantize, the beat shown); the file only at SAVE.
@@ -1961,6 +1983,7 @@ public:
     float deckShare = dualview::defaultDeckShare;
     OriginalOnlyBar originalOnly;
     TrackPages trackPages; // the editor's STEM, GRID and CUE pages
+    juce::ThreadPool lookupPool{1}; // LOOK UP's requests: one at a time, joined at quit
     // After the bar: it goes first, so a job's last report never reaches a bar that is gone.
     SeparationQueue separation{
         prepareRunner({tokenPlace.home, tokenPlace.environment, tokenPlace.makeClient, workRoot})};

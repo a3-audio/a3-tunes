@@ -100,3 +100,118 @@ TEST(StemPage, WithoutAnEditEverythingIsShownAndNothingChanges)
     page.renameStem(0, "x");
     EXPECT_EQ(page.tagRows(), 3);
 }
+
+// LOOK UP: asks the lookup (injected: no network here) with what the page shows and offers the answer; taking one
+// fills the empty fields only and leaves SAVE to the DJ.
+namespace
+{
+enrichment::Candidate candidate(const char* source, double score, const char* genre)
+{
+    enrichment::Candidate c;
+    c.source = source;
+    c.score = score;
+    c.summary = "Artist - Album (2019)";
+    c.fields.genres = {genre};
+    c.fields.label = "Test Label";
+    return c;
+}
+} // namespace
+
+TEST(StemPage, LookUpAsksWithWhatThePageShowsAndNeedsArtistAndTitle)
+{
+    Track t;
+    auto data = t.loaded->open.data;
+    data.track.artist.clear();
+    data.track.title.clear();
+    TrackEdit edit(data);
+    StemPage page;
+    page.setLineHeight(line);
+    page.setSize(width, height);
+    page.setTrack(t.loaded, &edit);
+    int asked = 0;
+    enrichment::TrackIdentity seen;
+    juce::String said;
+    page.onStatus = [&said](const juce::String& text) { said = text; };
+    page.onLookup = [&](const enrichment::TrackIdentity& id, std::function<void(enrichment::LookupResult)>) {
+        ++asked;
+        seen = id;
+    };
+
+    ASSERT_TRUE(page.lookUpKey().isEnabled());
+    page.lookUpKey().onClick();
+    EXPECT_EQ(asked, 0) << "nothing to look up with";
+    EXPECT_TRUE(said.contains("artist and title")) << said;
+
+    page.typeInto(Field::artist, "Bec");
+    page.typeInto(Field::title, "Humanoid");
+    page.lookUpKey().onClick();
+    EXPECT_EQ(asked, 1);
+    EXPECT_EQ(seen.artist, "Bec");
+    EXPECT_EQ(seen.title, "Humanoid");
+    EXPECT_TRUE(said.contains("Looking up")) << said;
+    EXPECT_FALSE(page.lookUpKey().isEnabled()) << "one lookup at a time";
+}
+
+TEST(StemPage, AnAnswerIsOfferedAndTakingOneFillsOnlyEmptyFields)
+{
+    Track t;
+    auto data = t.loaded->open.data;
+    data.track.label.clear();
+    data.track.genre.clear();
+    data.track.album = "Kept";
+    TrackEdit edit(data);
+    StemPage page;
+    page.setLineHeight(line);
+    page.setSize(width, height);
+    page.setTrack(t.loaded, &edit);
+    int edits = 0;
+    juce::String said;
+    page.onEdited = [&edits] { ++edits; };
+    page.onStatus = [&said](const juce::String& text) { said = text; };
+
+    enrichment::LookupResult result;
+    result.candidates = {candidate("Discogs", 0.9, "Electronic"), candidate("MusicBrainz", 0.5, "house")};
+    page.setLookupResult(result);
+    ASSERT_EQ(page.lookupCandidates().size(), 2u);
+    EXPECT_TRUE(said.contains("2")) << said;
+    EXPECT_FALSE(edit.fieldsDirty()) << "an offer changes nothing";
+
+    page.takeCandidate(0);
+    EXPECT_EQ(edit.text(Field::genre), "Electronic");
+    EXPECT_EQ(edit.text(Field::label), "Test Label");
+    EXPECT_EQ(edit.text(Field::album), "Kept");
+    EXPECT_EQ(page.field(Field::genre).getText(), "Electronic") << "the page shows it";
+    EXPECT_EQ(edits, 1);
+    EXPECT_TRUE(said.contains("SAVE")) << said;
+    EXPECT_TRUE(page.saveKey().getToggleState());
+}
+
+TEST(StemPage, NothingFoundAndAFailedServiceAreSaid)
+{
+    Track t;
+    TrackEdit edit(t.loaded->open.data);
+    StemPage page;
+    page.setLineHeight(line);
+    page.setSize(width, height);
+    page.setTrack(t.loaded, &edit);
+    juce::String said;
+    page.onStatus = [&said](const juce::String& text) { said = text; };
+
+    page.setLookupResult({});
+    EXPECT_TRUE(said.contains("Nothing found")) << said;
+    enrichment::LookupResult busy;
+    busy.error = "MusicBrainz is busy, try again in a moment";
+    page.setLookupResult(busy);
+    EXPECT_TRUE(said.contains("busy")) << said;
+    EXPECT_TRUE(page.lookUpKey().isEnabled()) << "ready for the next try";
+}
+
+TEST(StemPage, LookUpIsOffWithoutAnEdit)
+{
+    Track t;
+    StemPage page;
+    page.setLineHeight(line);
+    page.setSize(width, height);
+    page.setTrack(t.loaded, nullptr);
+    EXPECT_FALSE(page.lookUpKey().isEnabled());
+}

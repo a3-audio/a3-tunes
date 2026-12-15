@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "StemPage.h"
 
+#include "LookupTake.h"
+
 #include "Palette.h"
 #include "StripModel.h"
 
@@ -110,8 +112,10 @@ StemPage::StemPage()
     toolbar.addSection("TRACK");
     save = &toolbar.addKey("SAVE", "Writes the edits into the file (Ctrl+S); the audio is copied unchanged");
     revert = &toolbar.addKey("REVERT", "Back to the values the file holds");
+    lookUp = &toolbar.addKey("LOOK UP", "Asks MusicBrainz and Discogs for genre, label, album and year; only empty fields are filled");
     rename->onClick = [this] { startRename(); };
     colour->onClick = [this] { chooseColour(); };
+    lookUp->onClick = [this] { startLookup(); };
     save->onClick = [this] {
         if (onSave)
             onSave();
@@ -184,6 +188,7 @@ void StemPage::showKeys()
     rename->setEnabled(editable() && has);
     colour->setEnabled(editable() && has);
     save->setEnabled(editable());
+    lookUp->setEnabled(editable() && !lookingUp);
     revert->setEnabled(editable() && edit->dirty());
     TrackPageBar::setLit(*save, editable() && edit->dirty());
 }
@@ -233,6 +238,73 @@ void StemPage::colourStem(int stem, const juce::String& hex)
     showValues();
     if (onEdited)
         onEdited();
+}
+
+void StemPage::startLookup()
+{
+    if (!editable() || lookingUp)
+        return;
+    commitTyping();
+    const auto identity = lookuptake::identityOf(*edit);
+    if (identity.artist.empty() || identity.title.empty())
+    {
+        if (onStatus)
+            onStatus("Type artist and title first");
+        return;
+    }
+    if (!onLookup)
+        return;
+    lookingUp = true;
+    showKeys();
+    if (onStatus)
+        onStatus("Looking up...");
+    juce::Component::SafePointer<StemPage> self(this);
+    onLookup(identity, [self](enrichment::LookupResult result) {
+        if (self == nullptr)
+            return;
+        self->setLookupResult(result);
+        if (!self->candidates.empty())
+            self->showCandidateMenu();
+    });
+}
+
+void StemPage::setLookupResult(const enrichment::LookupResult& result)
+{
+    lookingUp = false;
+    candidates = result.candidates;
+    showKeys();
+    if (!onStatus)
+        return;
+    if (candidates.empty())
+        onStatus(result.error.empty() ? juce::String("Nothing found") : juce::String(result.error));
+    else
+        onStatus(juce::String((int)candidates.size()) + " matches, pick one to fill the empty fields"
+                 + (result.error.empty() ? juce::String() : juce::String(" (") + result.error + ")"));
+}
+
+void StemPage::showCandidateMenu()
+{
+    juce::PopupMenu menu;
+    for (size_t i = 0; i < candidates.size(); ++i)
+        menu.addItem((int)i + 1, lookuptake::labelOf(candidates[i]));
+    juce::Component::SafePointer<StemPage> self(this);
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(lookUp), [self](int chosen) {
+        if (self != nullptr && chosen > 0)
+            self->takeCandidate((size_t)chosen - 1);
+    });
+}
+
+void StemPage::takeCandidate(size_t index)
+{
+    if (!editable() || index >= candidates.size())
+        return;
+    const auto& candidate = candidates[index];
+    const auto taken = lookuptake::take(*edit, candidate.fields);
+    showValues();
+    if (!taken.fields.empty() && onEdited)
+        onEdited();
+    if (onStatus)
+        onStatus(lookuptake::statusOf(taken, candidate.source));
 }
 
 void StemPage::chooseColour()

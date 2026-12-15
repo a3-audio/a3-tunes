@@ -55,6 +55,10 @@ LookupResult lookupMusicBrainz(const TrackIdentity&, HttpTransport&, const Waite
 // `token`: a Discogs personal access token; empty gives an error and no request.
 LookupResult lookupDiscogs(const TrackIdentity&, const std::string& token, HttpTransport&);
 
+// Both services: MusicBrainz always, Discogs when `discogsToken` is not empty. Candidates of both, best first. `error`
+// joins what a service said (also a missing token), so one failing service does not hide the other's answer.
+LookupResult lookupAll(const TrackIdentity&, const std::string& discogsToken, HttpTransport&, const Waiter&);
+
 // What the track holds now, for the fields offered.
 struct CurrentFields
 {

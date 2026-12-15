@@ -233,3 +233,46 @@ TEST(Enrichment, OnlyEmptyFieldsAreOffered)
     const auto genre = std::find_if(changes.begin(), changes.end(), [](const Change& c) { return c.field == "genre"; });
     EXPECT_EQ(genre->value, "house, disco, Deep House") << "genres then styles, each once, are the genre text";
 }
+
+// Both services in one call, best match first.
+TEST(Enrichment, LookupAllMergesBothServicesBestFirst)
+{
+    FakeWeb web;
+    web.answer("/ws/2/recording?", 200, searchJson);
+    web.answer("/ws/2/recording/1111", 200, recordingJson);
+    web.answer("/database/search", 200, discogsJson);
+    Clock clock;
+    const auto result = lookupAll(track(), "tok", web, clock.waiter());
+    EXPECT_TRUE(result.error.empty()) << result.error;
+    ASSERT_EQ(result.candidates.size(), 3u);
+    EXPECT_NEAR(result.candidates[0].score, 1.0, 1e-9);
+    EXPECT_EQ(result.candidates[0].source, "MusicBrainz");
+    for (size_t i = 1; i < result.candidates.size(); ++i)
+        EXPECT_GE(result.candidates[i - 1].score, result.candidates[i].score);
+}
+
+TEST(Enrichment, WithoutATokenOnlyMusicBrainzAsksAndTheHintStaysShort)
+{
+    FakeWeb web;
+    web.answer("/ws/2/recording?", 200, searchJson);
+    web.answer("/ws/2/recording/1111", 200, recordingJson);
+    Clock clock;
+    const auto result = lookupAll(track(), "", web, clock.waiter());
+    ASSERT_EQ(result.candidates.size(), 1u);
+    EXPECT_EQ(result.candidates[0].source, "MusicBrainz");
+    EXPECT_NE(result.error.find("Discogs"), std::string::npos) << "the missing token is said: " << result.error;
+    for (const auto& request : web.seen)
+        EXPECT_EQ(request.url.find("discogs"), std::string::npos) << "no Discogs request without a token";
+}
+
+TEST(Enrichment, OneServiceFailingDoesNotHideTheOther)
+{
+    FakeWeb web;
+    web.answer("/ws/2/", 503, R"json({"error":"busy"})json");
+    web.answer("/database/search", 200, discogsJson);
+    Clock clock;
+    const auto result = lookupAll(track(), "tok", web, clock.waiter());
+    EXPECT_FALSE(result.candidates.empty());
+    EXPECT_EQ(result.candidates[0].source, "Discogs");
+    EXPECT_NE(result.error.find("MusicBrainz"), std::string::npos) << result.error;
+}

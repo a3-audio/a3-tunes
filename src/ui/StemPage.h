@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "Enrichment.h"
 #include "LoadedTrack.h"
 #include "TrackEdit.h"
 #include "TrackPageBar.h"
@@ -60,10 +61,19 @@ public:
     juce::TextButton& colourKey() { return *colour; }
     juce::TextButton& saveKey() { return *save; }
     juce::TextButton& revertKey() { return *revert; }
+    juce::TextButton& lookUpKey() { return *lookUp; }
+
+    // LOOK UP: asks `onLookup` with what the page shows; the host answers through `done` (any thread is its
+    // business, the call must come back on the message thread). The answer is offered as a menu; taking one
+    // fills the empty fields into the edit, unsaved. Nothing runs by itself.
+    void setLookupResult(const enrichment::LookupResult&);
+    const std::vector<enrichment::Candidate>& lookupCandidates() const { return candidates; }
+    void takeCandidate(size_t index);
     juce::Rectangle<int> stemRowArea(int stem) const;
     juce::Label& stemLabel(int stem);
 
     std::function<void()> onEdited, onSave, onRevert;
+    std::function<void(const enrichment::TrackIdentity&, std::function<void(enrichment::LookupResult)> done)> onLookup;
     std::function<void(const juce::String&)> onStatus;
 
     void paint(juce::Graphics&) override;
@@ -90,6 +100,8 @@ private:
     void showValues();
     void showKeys();
     void chooseColour();
+    void startLookup();
+    void showCandidateMenu();
     bool editable() const { return edit != nullptr; }
 
     std::shared_ptr<const LoadedTrack> track;
@@ -104,7 +116,9 @@ private:
     std::vector<Cell> cells;
     juce::ListBox tags;
     TrackPageBar toolbar;
-    juce::TextButton *rename = nullptr, *colour = nullptr, *save = nullptr, *revert = nullptr;
+    juce::TextButton *rename = nullptr, *colour = nullptr, *save = nullptr, *revert = nullptr, *lookUp = nullptr;
+    std::vector<enrichment::Candidate> candidates;
+    bool lookingUp = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(StemPage)
 };
