@@ -50,14 +50,15 @@ TEST(EditorSession, OpensAFixtureAndReportsStems)
     EXPECT_FALSE(progress.isEmpty());
 }
 
-TEST(EditorSession, AFileWithoutAWaveformGetsOneInMemoryAndStaysUnwritten)
+// Decided 2026-12-16 (it was the other way round): what the file lacks, the load writes into it, so the next load
+// reads the waveform instead of decoding five tracks again (9 s for a ten minute track).
+TEST(EditorSession, AFileWithoutAWaveformGetsOneAndItIsStoredInTheFile)
 {
     tiny::TempDir temp;
     tiny::Spec spec;
     spec.waveform = false;
     const auto file = tiny::write(temp.dir, "bare", spec);
-    const auto sizeBefore = file.getSize();
-    const auto timeBefore = file.getLastModificationTime();
+    ASSERT_FALSE(a3t::readWaveform(file).has_value());
     EditorSession session;
     Outcome outcome;
     session.open(file, recordInto(outcome));
@@ -65,9 +66,84 @@ TEST(EditorSession, AFileWithoutAWaveformGetsOneInMemoryAndStaysUnwritten)
     ASSERT_TRUE(outcome.error.isEmpty()) << outcome.error;
     ASSERT_TRUE(session.track()->waveform.has_value());
     EXPECT_EQ(session.track()->waveform->tracks, 5);
-    EXPECT_FALSE(a3t::readWaveform(file).has_value()) << "the file is not written";
-    EXPECT_EQ(file.getSize(), sizeBefore);
-    EXPECT_EQ(file.getLastModificationTime(), timeBefore);
+    const auto stored = a3t::readWaveform(file);
+    ASSERT_TRUE(stored.has_value()) << "the waveform is in the file now";
+    EXPECT_EQ(*stored, *session.track()->waveform);
+    EXPECT_EQ(session.track()->stamp, stampOf(file)) << "the shown track knows the file as it is now, or a save would be refused";
+    EXPECT_TRUE(a3t::verifyTrack(file).ok);
+}
+
+TEST(EditorSession, TheStoredWaveformLeavesTheAudioAndTheEventsAlone)
+{
+    tiny::TempDir temp;
+    tiny::Spec spec;
+    spec.waveform = false;
+    spec.events = {tiny::shot(1, 4.0)};
+    const auto file = tiny::write(temp.dir, "bare", spec);
+    const auto before = a3t::openTrack(file).data;
+    EditorSession session;
+    Outcome outcome;
+    session.open(file, recordInto(outcome));
+    ASSERT_TRUE(uitest::pumpUntil([&] { return outcome.done; }));
+    ASSERT_TRUE(outcome.error.isEmpty()) << outcome.error;
+    const auto after = a3t::openTrack(file).data;
+    EXPECT_EQ(after.events, before.events);
+    EXPECT_EQ(after.uuid, before.uuid);
+    EXPECT_EQ(after.revision, before.revision) << "storing an analysis is not an edit of the track";
+}
+
+TEST(EditorSession, AFileThatHasItIsNotWrittenAgain)
+{
+    tiny::TempDir temp;
+    tiny::Spec spec;
+    spec.waveform = false;
+    const auto file = tiny::write(temp.dir, "bare", spec);
+    for (int load = 0; load < 2; ++load)
+    {
+        EditorSession session;
+        Outcome outcome;
+        session.open(file, recordInto(outcome));
+        ASSERT_TRUE(uitest::pumpUntil([&] { return outcome.done; }));
+        ASSERT_TRUE(outcome.error.isEmpty()) << outcome.error;
+        if (load == 0)
+            continue;
+        juce::MemoryBlock stored;
+        ASSERT_TRUE(file.loadFileAsData(stored));
+        const auto time = file.getLastModificationTime();
+        EditorSession again;
+        Outcome second;
+        again.open(file, recordInto(second));
+        ASSERT_TRUE(uitest::pumpUntil([&] { return second.done; }));
+        juce::MemoryBlock after;
+        ASSERT_TRUE(file.loadFileAsData(after));
+        EXPECT_EQ(after, stored);
+        EXPECT_EQ(file.getLastModificationTime(), time);
+    }
+}
+
+TEST(EditorSession, AFileThatCannotBeWrittenStillLoadsWithTheWaveformInMemory)
+{
+    tiny::TempDir temp;
+    tiny::Spec spec;
+    spec.waveform = false;
+    const auto file = tiny::write(temp.dir, "bare", spec);
+    juce::MemoryBlock before;
+    ASSERT_TRUE(file.loadFileAsData(before));
+    ASSERT_TRUE(file.setReadOnly(true));
+    EditorSession session;
+    juce::StringArray progress;
+    session.onProgress = [&progress](const juce::String& text) { progress.add(text); };
+    Outcome outcome;
+    session.open(file, recordInto(outcome));
+    ASSERT_TRUE(uitest::pumpUntil([&] { return outcome.done; }));
+    file.setReadOnly(false);
+    ASSERT_TRUE(outcome.error.isEmpty()) << outcome.error;
+    ASSERT_TRUE(session.track()->waveform.has_value());
+    EXPECT_FALSE(a3t::readWaveform(file).has_value());
+    juce::MemoryBlock after;
+    ASSERT_TRUE(file.loadFileAsData(after));
+    EXPECT_EQ(after, before);
+    EXPECT_TRUE(progress.joinIntoString("\n").containsIgnoreCase("not stored")) << progress.joinIntoString("\n");
 }
 
 TEST(EditorSession, ARefusedFileReportsTheReason)

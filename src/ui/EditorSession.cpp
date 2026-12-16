@@ -5,6 +5,7 @@
 #include "DeckSets.h"
 
 #include <A3mkvWaveform.h>
+#include <a3t/Writer.h>
 #include <WaveformPeaks.h>
 
 struct EditorSession::Job
@@ -80,6 +81,35 @@ void EditorSession::open(const juce::File& file, Done done)
     openInto(transport().selected(), file, std::move(done));
 }
 
+namespace
+{
+// What the load computed and the file lacks, the file is given: the next load reads it instead of decoding five tracks
+// (9 s for a ten minute track). Only a file Tunes may change: an .a3mkv that is still as it was opened, not read-only,
+// without a rig sidecar (that track stays as the rig has it). Anything else, or a failure, only says so: the track plays
+// with the waveform it has in memory. On success the track carries the file's new stamp, or the next save would be refused.
+void storeWaveform(LoadedTrack& track, const std::function<void(juce::String)>& say)
+{
+    const auto& file = track.file;
+    const auto notStored = [&say](const juce::String& why) { say("Waveform not stored: " + why); };
+    if (track.open.status != a3t::Status::ok)
+        return;
+    if (track.sidecar.state != RigSidecar::State::none)
+        return notStored("the rig has edits for this track in a sidecar");
+    if (!file.hasWriteAccess())
+        return notStored("the file cannot be written");
+    if (stampOf(file) != track.stamp)
+        return notStored("the file changed on disk since it was opened");
+
+    say("Storing the waveform in " + file.getFileName());
+    a3t::AnalysisAttachments analysis;
+    analysis.waveform = track.waveform;
+    if (const auto written = a3t::addAttachments(file, analysis); !written.ok)
+        return notStored(written.error);
+    track.open.data = a3t::openTrack(file).data;
+    track.stamp = stampOf(file);
+}
+} // namespace
+
 void EditorSession::openInto(int deck, const juce::File& file, Done done)
 {
     start([file, deck, done](const std::atomic<bool>& cancelled, const Post& post) {
@@ -117,6 +147,8 @@ void EditorSession::openInto(int deck, const juce::File& file, Done done)
             if (computed.outcome == ComputedWaveform::Outcome::interrupted)
                 return;
             track->waveform = computed.waveform; // none when unreadable: the strip says "no waveform"
+            if (track->waveform)
+                storeWaveform(*track, say);
         }
         if (cancelled.load())
             return;
