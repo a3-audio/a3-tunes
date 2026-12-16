@@ -88,7 +88,7 @@ TEST(MainWindowFlow, DoubleClickOpensATrackAndPlayMovesThePosition)
         << "the strip paints the track";
 }
 
-TEST(MainWindowFlow, AFileWithoutWaveformDrawsOneComputedInMemory)
+TEST(MainWindowFlow, AFileWithoutWaveformDrawsOneAndStoresItInTheFile)
 {
     Library library;
     MainWindow window(library.music, library.index);
@@ -98,7 +98,7 @@ TEST(MainWindowFlow, AFileWithoutWaveformDrawsOneComputedInMemory)
     ASSERT_TRUE(uitest::pumpUntil([&] { return window.session().track() != nullptr && !window.session().loading(); }));
     EXPECT_EQ(window.session().track()->file, library.second);
     EXPECT_TRUE(window.strip().notice().isEmpty()) << window.strip().notice();
-    EXPECT_FALSE(a3t::readWaveform(library.second).has_value()) << "nothing was written to the file";
+    EXPECT_TRUE(a3t::readWaveform(library.second).has_value()) << "the load stored the waveform it computed";
 }
 
 TEST(MainWindowFlow, TheModeButtonsSwitchTheStripAndTheSources)
