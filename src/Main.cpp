@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Raphael Eismann
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "AddSections.h"
 #include "AddWaveform.h"
 #include "CurlHttpTransport.h"
 #include "DiscogsToken.h"
@@ -30,6 +31,8 @@ const char* usage =
     "                  separate with the stemseparator program on your Modal account instead\n"
     "  add-waveform <file-or-dir> [--dry-run] [--columns-per-second N]\n"
     "                  store the waveform in .a3mkv files that lack one (rewrites each file)\n"
+    "  add-sections <file-or-dir> [--dry-run]\n"
+    "                  compute the section features of .a3mkv files from their stems and the grid they store\n"
     "  enrich <file-or-dir> [--apply] [--min-score N]\n"
     "                  fill the empty genre, label and year of .a3mkv files from Discogs (a release of the same\n"
     "                  artist); never replaces a value; without --apply it only says what it would write\n"
@@ -134,6 +137,19 @@ int runAddWaveform(const juce::StringArray& args)
     return addWaveform(*options, interruptRequested, std::cout, std::cerr);
 }
 
+int runAddSections(const juce::StringArray& args)
+{
+    juce::String error;
+    const auto options = parseAddSections(args, error);
+    if (!options)
+    {
+        std::fprintf(stderr, "a3tunes add-sections: %s\n", error.toRawUTF8());
+        return exitFailure;
+    }
+    installInterruptHandlers();
+    return addSections(*options, interruptRequested, std::cout, std::cerr);
+}
+
 int runEnrich(const juce::StringArray& args)
 {
     juce::String error;
@@ -225,6 +241,8 @@ int main(int argc, char** argv)
         return runServer(args);
     if (command == "add-waveform")
         return runAddWaveform(args);
+    if (command == "add-sections")
+        return runAddSections(args);
     if (command == "enrich")
         return runEnrich(args);
     if (command == "events")
