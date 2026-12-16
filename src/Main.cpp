@@ -1,6 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Raphael Eismann
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "AddWaveform.h"
+#include "CurlHttpTransport.h"
+#include "DiscogsToken.h"
+#include "EnrichLibrary.h"
 #include "EventsBatch.h"
 #include "Options.h"
 #include "Prepare.h"
@@ -27,6 +30,9 @@ const char* usage =
     "                  separate with the stemseparator program on your Modal account instead\n"
     "  add-waveform <file-or-dir> [--dry-run] [--columns-per-second N]\n"
     "                  store the waveform in .a3mkv files that lack one (rewrites each file)\n"
+    "  enrich <file-or-dir> [--apply] [--min-score N]\n"
+    "                  fill the empty genre, label and year of .a3mkv files from Discogs (a release of the same\n"
+    "                  artist); never replaces a value; without --apply it only says what it would write\n"
     "  events <library> [--replace] [--dry-run] [--rules v1|v2|v3] [--only <set>] [--cache <analysis.xml>]\n"
     "                  prepare the events of every set in a library, one set at a time; hand events are\n"
     "                  kept; an .a3mkv's go into its sidecar, never into the file\n"
@@ -128,6 +134,34 @@ int runAddWaveform(const juce::StringArray& args)
     return addWaveform(*options, interruptRequested, std::cout, std::cerr);
 }
 
+int runEnrich(const juce::StringArray& args)
+{
+    juce::String error;
+    const auto options = parseEnrich(args, error);
+    if (!options)
+    {
+        std::fprintf(stderr, "a3tunes enrich: %s\n", error.toRawUTF8());
+        return exitFailure;
+    }
+    juce::StringPairArray environment;
+    for (const auto* name : {"DISCOGS_TOKEN"})
+        if (const auto* value = std::getenv(name))
+            environment.set(name, value);
+    juce::String problem;
+    const auto token = discogs::readToken(environment, juce::File::getSpecialLocation(juce::File::userHomeDirectory), problem);
+    if (!token)
+    {
+        std::fprintf(stderr, "a3tunes enrich: no Discogs token (%s)\n", problem.toRawUTF8());
+        return exitFailure;
+    }
+    installInterruptHandlers();
+    CurlTransportSettings settings;
+    settings.connectTimeoutMs = 10000;
+    settings.requestTimeoutMs = 20000;
+    CurlHttpTransport web(settings);
+    return enrichLibrary(*options, *token, web, enrichment::sleepingWaiter(), interruptRequested, std::cout, std::cerr);
+}
+
 int runEvents(const juce::StringArray& args)
 {
     juce::String error;
@@ -191,6 +225,8 @@ int main(int argc, char** argv)
         return runServer(args);
     if (command == "add-waveform")
         return runAddWaveform(args);
+    if (command == "enrich")
+        return runEnrich(args);
     if (command == "events")
         return runEvents(args);
     if (command == "setup")

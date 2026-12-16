@@ -45,6 +45,16 @@ struct AddWaveformOptions
 // Arguments after the "add-waveform" word. On failure returns nullopt and sets `error`.
 std::optional<AddWaveformOptions> parseAddWaveform(const juce::StringArray& args, juce::String& error);
 
+struct EnrichOptions
+{
+    juce::File target; // one .a3mkv, or a directory scanned recursively
+    bool apply = false; // without it the command only says what it would write
+    double minScore = 0.85;
+};
+
+// Arguments after the "enrich" word. On failure returns nullopt and sets `error`.
+std::optional<EnrichOptions> parseEnrich(const juce::StringArray& args, juce::String& error);
+
 struct EventsOptions
 {
     juce::File library;                                    // a folder, scanned recursively

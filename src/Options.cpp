@@ -124,6 +124,52 @@ std::optional<SetupOptions> parseSetup(const juce::StringArray& args, juce::Stri
     return options;
 }
 
+std::optional<EnrichOptions> parseEnrich(const juce::StringArray& args, juce::String& error)
+{
+    EnrichOptions options;
+    bool haveTarget = false;
+    for (int i = 0; i < args.size(); ++i)
+    {
+        const auto& arg = args[i];
+        juce::String value;
+        if (arg == "--apply")
+            options.apply = true;
+        else if (arg == "--min-score")
+        {
+            if (!takeValue(args, i, value, error))
+                return std::nullopt;
+            const auto score = value.getDoubleValue();
+            if (score <= 0.0 || score > 1.0)
+            {
+                error = "--min-score must be a number above 0 and up to 1";
+                return std::nullopt;
+            }
+            options.minScore = score;
+        }
+        else if (arg.startsWith("--"))
+        {
+            error = "unknown option " + arg;
+            return std::nullopt;
+        }
+        else if (haveTarget)
+        {
+            error = "only one file or folder is allowed, got a second: " + arg;
+            return std::nullopt;
+        }
+        else
+        {
+            options.target = resolvePath(arg);
+            haveTarget = true;
+        }
+    }
+    if (!haveTarget)
+    {
+        error = "missing <file-or-dir>";
+        return std::nullopt;
+    }
+    return options;
+}
+
 std::optional<AddWaveformOptions> parseAddWaveform(const juce::StringArray& args, juce::String& error)
 {
     AddWaveformOptions options;
