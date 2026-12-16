@@ -287,3 +287,35 @@ TEST(LoadedTrack, AFieldTheFileHasIsKept)
     ASSERT_NE(loaded.track, nullptr) << loaded.error;
     EXPECT_EQ(loaded.track->open.data.track.artist, "Mine");
 }
+
+// A save writes the head of the file in place: the length stays and the time may not move, so the stamp has to see
+// the bytes too (another writer in the same clock tick would otherwise go unnoticed).
+TEST(LoadedTrack, TheStampSeesABytewiseChangeThatKeepsSizeAndTime)
+{
+    tiny::TempDir temp;
+    const auto file = temp.dir.getChildFile("stamp.bin");
+    juce::MemoryBlock bytes(4096);
+    bytes.fillWith(7);
+    ASSERT_TRUE(file.replaceWithData(bytes.getData(), bytes.getSize()));
+    const auto when = file.getLastModificationTime();
+    const auto before = stampOf(file);
+
+    bytes[100] = 8;
+    ASSERT_TRUE(file.replaceWithData(bytes.getData(), bytes.getSize()));
+    ASSERT_TRUE(file.setLastModificationTime(when));
+    const auto after = stampOf(file);
+
+    EXPECT_EQ(before.size, after.size);
+    EXPECT_EQ(before.modifiedMs, after.modifiedMs);
+    EXPECT_NE(before, after);
+}
+
+TEST(LoadedTrack, TheStampOfTheSameFileIsTheSameAgain)
+{
+    tiny::TempDir temp;
+    const auto file = temp.dir.getChildFile("same.bin");
+    juce::MemoryBlock bytes(300000);
+    bytes.fillWith(3);
+    ASSERT_TRUE(file.replaceWithData(bytes.getData(), bytes.getSize()));
+    EXPECT_EQ(stampOf(file), stampOf(file));
+}

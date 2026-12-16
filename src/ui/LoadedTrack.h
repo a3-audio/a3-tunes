@@ -27,8 +27,14 @@ struct FileStamp
 {
     juce::int64 size = -1;
     juce::int64 modifiedMs = 0;
+    // Of the first bytes of the file (where the head with a3t.json lies): a save writes the head in place, so the length
+    // stays and the time can fall in the same clock tick as another writer's.
+    juce::uint64 headHash = 0;
 
-    bool operator==(const FileStamp& other) const { return size == other.size && modifiedMs == other.modifiedMs; }
+    bool operator==(const FileStamp& other) const
+    {
+        return size == other.size && modifiedMs == other.modifiedMs && headHash == other.headHash;
+    }
     bool operator!=(const FileStamp& other) const { return !(*this == other); }
 };
 

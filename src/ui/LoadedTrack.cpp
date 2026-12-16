@@ -47,11 +47,30 @@ juce::String refusalFor(const a3t::OpenResult& open)
     return {};
 }
 
+namespace
+{
+constexpr int hashedHeadBytes = 1024 * 1024;
+
+// FNV-1a over the first bytes: not a secret, only a change detector.
+juce::uint64 hashOfHead(const juce::File& file)
+{
+    juce::FileInputStream stream(file);
+    if (!stream.openedOk())
+        return 0;
+    juce::HeapBlock<juce::uint8> bytes(hashedHeadBytes);
+    const auto count = stream.read(bytes, hashedHeadBytes);
+    juce::uint64 hash = 14695981039346656037ull;
+    for (int i = 0; i < count; ++i)
+        hash = (hash ^ bytes[i]) * 1099511628211ull;
+    return hash;
+}
+} // namespace
+
 FileStamp stampOf(const juce::File& file)
 {
     if (!file.existsAsFile())
         return {};
-    return {file.getSize(), file.getLastModificationTime().toMilliseconds()};
+    return {file.getSize(), file.getLastModificationTime().toMilliseconds(), hashOfHead(file)};
 }
 
 namespace

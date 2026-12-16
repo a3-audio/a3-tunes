@@ -61,7 +61,8 @@ SaveResult saveTrackEdit(const SaveBase&, const TrackEdit&);
 // The steps of a fold that touch the disk, replaceable so a test can make each one fail.
 struct FoldSteps
 {
-    std::function<a3t::WriteResult(const juce::File&, const a3t::A3tData&)> rewrite = a3t::rewriteMetadata;
+    // Always a new file: the way back (keepAWayBack) is a second name of the old one, which an in-place save would change too.
+    std::function<a3t::WriteResult(const juce::File&, const a3t::A3tData&)> rewrite = a3t::rewriteMetadataWhole;
     // The capped reader, as everything else reads the file.
     std::function<a3t::OpenResult(const juce::File&)> readBack = a3t::openTrack;
     // A rename that never replaces an existing file.
