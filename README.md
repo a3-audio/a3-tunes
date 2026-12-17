@@ -36,7 +36,7 @@ More: [installing A³](https://a3-audio.github.io/a3-doc/configuration/install.h
 ```sh
 a3tunes prepare <audio> --out <dir> [--models <set>] [--dry-run] [--force] [--tools-dir <dir>]
 a3tunes add-waveform <file-or-dir> [--dry-run] [--columns-per-second N]
-a3tunes events <library> [--replace] [--dry-run] [--rules v1|v2|v3] [--only <set>] [--cache <analysis.xml>]
+a3tunes events <library> [--replace] [--dry-run] [--rules v1|v2|v3|v4] [--only <set>] [--cache <analysis.xml>]
 a3tunes setup --separator <a3-stem-separator checkout> [--venv <dir>] [--tools-dir <dir>]
 a3tunes token set  # store the Modal token id and secret, typed without echo
 a3tunes token check
