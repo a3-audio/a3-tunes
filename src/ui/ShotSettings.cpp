@@ -47,12 +47,6 @@ juce::String timesText(double speed)
 }
 } // namespace
 
-void ShotSettings::TapLabel::mouseUp(const juce::MouseEvent&)
-{
-    if (onTap && isEnabled())
-        onTap();
-}
-
 std::vector<double> ShotSettings::lengthPresets()
 {
     return presets;
@@ -158,23 +152,26 @@ ShotSettings::ShotSettings()
         if (onRate)
             onRate(stepOf(rateSlider));
     };
-    // A tap on a pot's name gives the shape's own value back.
-    potNames[(size_t)Pot::base].onTap = [this] {
+    // A double-tap gives a pot its default back: x1, or the shape's own height.
+    speedSlider.onDoubleTap = [this] {
+        if (onSpeedChoice)
+            onSpeedChoice(1.0);
+    };
+    baseSlider.onDoubleTap = [this] {
         if (onBase)
             onBase(std::nullopt);
     };
-    potNames[(size_t)Pot::depth].onTap = [this] {
+    depthSlider.onDoubleTap = [this] {
         if (onDepth)
             onDepth(std::nullopt);
     };
-    potNames[(size_t)Pot::rate].onTap = [this] {
+    rateSlider.onDoubleTap = [this] {
         if (onRate)
             onRate(1.0);
     };
     for (size_t i = 0; i < potNames.size(); ++i)
     {
         potNames[i].setText(potWords[i], juce::dontSendNotification);
-        potNames[i].setTooltip(juce::String("Tap: ") + potWords[i] + " back to the shape's own");
         potNames[i].setColour(juce::Label::textColourId, palette::textDim);
         potValues[i].setInterceptsMouseClicks(false, false);
     }
@@ -186,8 +183,7 @@ ShotSettings::ShotSettings()
                                                            &potNames[2], &potValues[0], &potValues[1], &potValues[2]})
     {
         label->setJustificationType(juce::Justification::centred);
-        if (label != &potNames[0] && label != &potNames[1] && label != &potNames[2])
-            label->setInterceptsMouseClicks(false, false);
+        label->setInterceptsMouseClicks(false, false);
         addAndMakeVisible(label);
     }
     speedLabel.setColour(juce::Label::textColourId, palette::text);
@@ -305,7 +301,6 @@ void ShotSettings::show(const Shown& shown)
         const auto dim = potDimmed((Pot)i);
         pots()[i]->setAlpha(dim ? dimAlpha : 1.0f);
         potValues[i].setColour(juce::Label::textColourId, dim || !shown.enabled ? palette::textDim : palette::text);
-        potNames[i].setEnabled(shown.enabled);
     }
     repaint();
 }
@@ -338,7 +333,7 @@ void ShotSettings::paint(juce::Graphics& g)
         editpage::paintTile(g, tiles[i], keys, numbers[i], words[(int)i]);
     editpage::paintFoot(g, tiles[0], keys, last.lengthFoot);
     editpage::paintFoot(g, tiles[1], keys, motionText());
-    editpage::paintFoot(g, tiles[3], keys, juce::String::fromUTF8("dim: the shape's own \xc2\xb7 tap a name to reset"));
+    editpage::paintFoot(g, tiles[3], keys, juce::String::fromUTF8("dim: the shape's own \xc2\xb7 double-tap a pot to reset"));
     g.setColour(palette::outline);
     g.fillRect(motionLine);
     paintCurve(g);

@@ -3,6 +3,7 @@
 #pragma once
 
 #include "DeskLook.h"
+#include "DoubleTap.h"
 #include "EditPage.h"
 #include "HeightCurve.h"
 
@@ -19,8 +20,8 @@
 // 3 LENGTH (< bars > and the lengths 1/4 to 8, the foot saying where the shot ends), 4 MOTION (ORBIT CROSS RISE SCAT;
 // under a line REVERSE and NEW SEED, the foot naming the motion), 5 SPEED (a pot over the speed set, 1/2x and 2x keys)
 // and 6 HEIGHT (the curve the stem's elevation follows, the BASE, DEPTH and RATE pots and INVERT). A pot shows the value
-// in force: dimmed while it is the shape's own, bright once the user set it; a tap on its name gives the shape's own
-// back. Its fields never change: it shows the selected shot's values, or (`isNew`) the defaults the next new shot gets,
+// in force: dimmed while it is the shape's own, bright once the user set it; a double-tap on a pot gives its default
+// back (SPEED x1, BASE and DEPTH the shape's own, RATE x1). Its fields never change: it shows the selected shot's values, or (`isNew`) the defaults the next new shot gets,
 // the tiles' names then saying (NEW). It shows what it is told; the window decides what a press changes.
 class ShotSettings : public juce::Component
 {
@@ -50,14 +51,6 @@ public:
         bool enabled = false; // the keys take presses
     };
 
-    // A label a tap acts on: a pot's name (reset).
-    class TapLabel : public juce::Label
-    {
-    public:
-        std::function<void()> onTap;
-        void mouseUp(const juce::MouseEvent&) override;
-    };
-
     ShotSettings();
     ~ShotSettings() override;
 
@@ -81,9 +74,8 @@ public:
     juce::TextButton& reverseKey() { return reverseButton; }
     juce::TextButton& newSeedKey() { return newSeedButton; }
     juce::TextButton& invertKey() { return invertButton; }
-    juce::Slider& speedPot() { return speedSlider; }
-    juce::Slider& pot(Pot p) { return *pots()[(size_t)p]; }
-    TapLabel& potName(Pot p) { return potNames[(size_t)p]; }
+    ResetPot& speedPot() { return speedSlider; }
+    ResetPot& pot(Pot p) { return *pots()[(size_t)p]; }
     juce::String potText(Pot p) const { return potValues[(size_t)p].getText(); }
     // The pot shows the shape's own value (dimmed).
     bool potDimmed(Pot) const;
@@ -108,7 +100,7 @@ public:
 
 private:
     std::vector<juce::TextButton*> allKeys();
-    std::array<juce::Slider*, 3> pots() { return {&baseSlider, &depthSlider, &rateSlider}; }
+    std::array<ResetPot*, 3> pots() { return {&baseSlider, &depthSlider, &rateSlider}; }
     void setUpPot(juce::Slider&, const juce::String& tip, double maximum);
     void paintCurve(juce::Graphics&) const;
     void layLength(juce::Rectangle<int> body);
@@ -121,8 +113,8 @@ private:
     Shown last;
     desk::KnobLook knobLook; // before the pots that use it: it goes last
     std::array<juce::Rectangle<int>, 4> tiles; // local
-    juce::Slider speedSlider, baseSlider, depthSlider, rateSlider;
-    std::array<TapLabel, 3> potNames;
+    ResetPot speedSlider, baseSlider, depthSlider, rateSlider;
+    std::array<juce::Label, 3> potNames;
     std::array<juce::Label, 3> potValues;
     juce::TextButton invertButton{"INVERT"};
     std::array<juce::TextButton, 4> shapeButtons;

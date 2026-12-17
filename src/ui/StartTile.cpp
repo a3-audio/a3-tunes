@@ -4,6 +4,8 @@
 
 #include "Palette.h"
 
+#include <algorithm>
+
 namespace
 {
 constexpr float padShare = 0.52f;   // the small sphere, of the body's width
@@ -45,6 +47,15 @@ StartTile::StartTile(const EditorStyle& style) : sphere(style)
         if (onStart)
             onStart(last.azimuth, elevationSlider.getValue());
     };
+    // A double-tap: the front, ear height.
+    azimuthSlider.onDoubleTap = [this] {
+        if (onStart)
+            onStart(0.0, last.elevation);
+    };
+    elevationSlider.onDoubleTap = [this] {
+        if (onStart)
+            onStart(last.azimuth, 0.0);
+    };
     for (auto* pot : {&azimuthSlider, &elevationSlider})
     {
         pot->onDragStart = [this] {
@@ -56,24 +67,11 @@ StartTile::StartTile(const EditorStyle& style) : sphere(style)
                 onGesture(Gesture::end);
         };
     }
-    recButton.setTooltip("REC PATH: arm 3D REC; while the deck plays, a drag in the big sphere records the stem's path");
-    recButton.setWantsKeyboardFocus(false);
-    recButton.setColour(juce::TextButton::buttonColourId, palette::key);
-    recButton.setColour(juce::TextButton::buttonOnColourId, palette::rec);
-    recButton.setColour(juce::TextButton::textColourOffId, palette::rec);
-    recButton.setColour(juce::TextButton::textColourOnId, palette::background);
-    recButton.setLookAndFeel(&keyLook);
-    recButton.onClick = [this] {
-        if (onRec)
-            onRec();
-    };
-    addAndMakeVisible(recButton);
     show({});
 }
 
 StartTile::~StartTile()
 {
-    recButton.setLookAndFeel(nullptr);
     azimuthSlider.setLookAndFeel(nullptr);
     elevationSlider.setLookAndFeel(nullptr);
 }
@@ -122,8 +120,6 @@ void StartTile::show(const Shown& shown)
     elevationValue.setText(degreesText(shown.elevation), juce::dontSendNotification);
     for (auto* value : {&azimuthValue, &elevationValue})
         value->setColour(juce::Label::textColourId, shown.editable ? palette::text : palette::textDim);
-    recButton.setEnabled(shown.canRec);
-    recButton.setToggleState(shown.recArmed, juce::dontSendNotification);
     repaint();
 }
 
@@ -132,21 +128,21 @@ void StartTile::paint(juce::Graphics& g)
     editpage::paintTile(g, getLocalBounds(), keys, "2", "START POSITION");
 }
 
-// The small sphere at the body's left, the two pots over each other at its right, REC PATH across the bottom.
+// The small sphere at the body's left, the two pots over each other at its right, both the body's full height.
 void StartTile::resized()
 {
     if (keys.height <= 0)
         return;
     auto body = editpage::tileBody(getLocalBounds(), keys);
-    recButton.setBounds(body.removeFromBottom(keys.height));
-    body.removeFromBottom(keys.gap);
     auto padArea = body.removeFromLeft(juce::roundToInt((float)body.getWidth() * padShare));
     body.removeFromLeft(keys.gap);
     const auto side = std::min(padArea.getWidth(), padArea.getHeight());
-    sphere.setBounds(padArea.withSizeKeepingCentre(side, side).withY(padArea.getY()));
+    sphere.setBounds(padArea.withSizeKeepingCentre(side, side));
     const auto nameHeight = juce::roundToInt((float)keys.height * nameShare);
     const auto valueHeight = juce::roundToInt((float)keys.height * valueShare);
-    const auto potSide = std::min(body.getWidth(), juce::roundToInt((float)keys.height * potKeys));
+    // The two pots share the column's height (no key under them since REC PATH went, 2026-12-17).
+    const auto potSide = std::min({body.getWidth(), juce::roundToInt((float)keys.height * potKeys),
+                                   (body.getHeight() - keys.gap) / 2 - nameHeight - valueHeight});
     const auto place = [&](juce::Slider& pot, juce::Label& name, juce::Label& value) {
         auto column = body.removeFromTop(potSide + nameHeight + valueHeight);
         pot.setBounds(column.removeFromTop(potSide).withSizeKeepingCentre(potSide, potSide));
@@ -158,5 +154,4 @@ void StartTile::resized()
     place(azimuthSlider, azimuthName, azimuthValue);
     body.removeFromTop(keys.gap);
     place(elevationSlider, elevationName, elevationValue);
-    keyLook.letterHeight = editpage::keyFont(keys, recButton.getButtonText(), recButton.getWidth()).getHeight();
 }

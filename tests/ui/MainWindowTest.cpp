@@ -538,6 +538,8 @@ TEST(MainWindow, SpeedIsAPotAndLengthHasItsPresets)
     EXPECT_EQ(box.speedText(), times + juce::String::fromUTF8("\xc2\xbd")) << "1/2x halves";
     box.speedPot().setValue(4.0, juce::sendNotificationSync); // the last of 1/4 1/2 1 2 4
     EXPECT_EQ(box.speedText(), times + "4") << "the pot steps through the set";
+    box.speedPot().onDoubleTap();
+    EXPECT_EQ(box.speedText(), times + "1") << "a double-tap: x1 again";
     EXPECT_LT(box.speedPot().getBottom(), box.slowerKey().getY()) << "the pot over its keys";
 
     const auto presets = ShotSettings::lengthPresets();
@@ -552,7 +554,7 @@ TEST(MainWindow, SpeedIsAPotAndLengthHasItsPresets)
 }
 
 // The height modulation (2026-12-15; mockup tunes-edit-workflow 2026-12-17): BASE, DEPTH and RATE pots and INVERT. Each
-// pot shows the value in force: dimmed while it is the shape's own, bright once set; a tap on its name resets it. With a
+// pot shows the value in force: dimmed while it is the shape's own, bright once set; a double-tap resets it. With a
 // shot selected they edit it (one undo step each); with nothing selected they set the next new shot's defaults.
 TEST(MainWindow, TheHeightPotsEditTheSelectedShotOrTheNextNewOne)
 {
@@ -600,8 +602,10 @@ TEST(MainWindow, TheHeightPotsEditTheSelectedShotOrTheNextNewOne)
     EXPECT_TRUE(window.document()->events()[0].elevInvert) << "undoable";
     EXPECT_DOUBLE_EQ(box.pot(Pot::depth).getValue(), 40.0);
 
-    box.potName(Pot::base).onTap();
-    EXPECT_FALSE(window.document()->events()[0].elevBase.has_value()) << "a tap on the name: the shape's own again";
+    box.pot(Pot::base).onDoubleTap();
+    EXPECT_FALSE(window.document()->events()[0].elevBase.has_value()) << "a double-tap: the shape's own again";
+    box.pot(Pot::rate).onDoubleTap();
+    EXPECT_DOUBLE_EQ(window.document()->events()[0].elevRate, 1.0);
     EXPECT_TRUE(box.potDimmed(Pot::base));
     EXPECT_FALSE(box.shown().curve.empty()) << "the curve to draw";
 }
@@ -684,8 +688,10 @@ TEST(MainWindow, TheWorkflowRowAddsDuplicatesAndWalksTheEvents)
     window.refreshTransport();
     auto& next = window.nextTile();
     EXPECT_EQ(next.countText(), "2 events");
+    auto& player = window.session().decks().deck(window.session().transport().selected()).player();
     next.nextKey().onClick();
     EXPECT_EQ(window.document()->selected(), 0) << "NEXT from none: the first";
+    EXPECT_NEAR(player.getPosition(), 1.5, 0.02) << "the playhead to its beat (beat 2 at 1.5 s)";
     EXPECT_EQ(next.countText(), "event 1 of 2");
     EXPECT_TRUE(next.nextText().contains("Stem 2")) << next.nextText();
     next.nextKey().onClick();
@@ -711,10 +717,21 @@ TEST(MainWindow, TheWorkflowRowAddsDuplicatesAndWalksTheEvents)
     ASSERT_EQ(window.document()->events().size(), 4u);
     EXPECT_EQ(window.document()->events()[(size_t)window.document()->selected()].type, a3t::EventType::setpos)
         << "+ NEW adds the chosen type";
+
+    window.session().transport().seekFrames(juce::int64(44100 * 1.5)); // beat 2: the position slot there is free
+    window.refreshTransport();
+    tile.typeKey(a3t::EventType::setpos).onDoubleTap();
+    ASSERT_EQ(window.document()->events().size(), 5u);
+    EXPECT_EQ(window.document()->events()[(size_t)window.document()->selected()].type, a3t::EventType::resetpos)
+        << "a double-tap on POS: a position reset at the playhead";
+    tile.typeKey(a3t::EventType::setwidth).onDoubleTap();
+    ASSERT_EQ(window.document()->events().size(), 6u);
+    EXPECT_EQ(window.document()->events()[(size_t)window.document()->selected()].type, a3t::EventType::resetwidth);
 }
 
-// START POSITION sets where a selected position starts (pots and the small sphere), a drag one undo step; REC PATH
-// arms 3D REC.
+// START POSITION sets where a selected position starts (pots and the small sphere), a drag one undo step; for a shot
+// it sets the position event at the shot's beat (made there if none sits there). A double-tap on a pot resets it to 0.
+// No REC PATH key (decided 2026-12-17): 3D REC is armed with the page.
 TEST(MainWindow, StartPositionSetsAPositionsStart)
 {
     tiny::TempDir temp;
@@ -728,7 +745,19 @@ TEST(MainWindow, StartPositionSetsAPositionsStart)
     window.refreshTransport();
     auto& start = window.startTile();
     window.nextTile().nextKey().onClick();
-    EXPECT_FALSE(start.azimuthPot().isEnabled()) << "a shot: its start is where the stem stands, shown only";
+    ASSERT_TRUE(start.azimuthPot().isEnabled()) << "a shot: its start can be set too";
+    start.azimuthPot().setValue(45.0, juce::sendNotificationSync);
+    ASSERT_EQ(window.document()->events().size(), 2u) << "a position made at the shot's beat";
+    const auto posIndex = window.document()->indexAt(0, 2.0, a3t::EventType::setpos);
+    ASSERT_GE(posIndex, 0);
+    EXPECT_DOUBLE_EQ(window.document()->events()[(size_t)posIndex].azimuth, 45.0);
+    EXPECT_EQ(window.document()->events()[(size_t)window.document()->selected()].type, a3t::EventType::shot)
+        << "the shot stays selected";
+    start.elevationPot().setValue(15.0, juce::sendNotificationSync);
+    EXPECT_EQ(window.document()->events().size(), 2u) << "the one there is edited, no second";
+    EXPECT_DOUBLE_EQ(window.document()->events()[(size_t)posIndex].elevation, 15.0);
+    start.azimuthPot().onDoubleTap();
+    EXPECT_DOUBLE_EQ(window.document()->events()[(size_t)posIndex].azimuth, 0.0) << "a double-tap resets";
 
     window.session().transport().seekFrames(juce::int64(44100 * 1.0)); // beat 1
     window.refreshTransport();
@@ -747,11 +776,7 @@ TEST(MainWindow, StartPositionSetsAPositionsStart)
     const auto& undone = window.document()->events()[(size_t)window.document()->selected()];
     EXPECT_DOUBLE_EQ(undone.azimuth, 0.0) << "the gesture was one undo step";
     EXPECT_DOUBLE_EQ(undone.elevation, 0.0);
-
-    const auto armed = window.eventPanel().recArmed();
-    start.recKey().onClick();
-    EXPECT_NE(window.eventPanel().recArmed(), armed) << "REC PATH arms and disarms 3D REC";
-    EXPECT_EQ(start.recKey().getToggleState(), window.eventPanel().recArmed());
+    EXPECT_TRUE(window.eventPanel().recArmed()) << "3D REC armed with the page, no key";
 }
 
 // LISTEN EVENT loops the selected event on its deck until tapped again; the deck's loop goes with the second tap.

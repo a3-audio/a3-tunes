@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "DoubleTap.h"
 #include "EditPage.h"
 
 #include <a3t/Model.h>
@@ -11,7 +12,8 @@
 #include <functional>
 
 // The workflow row's first tile, 1 EVENT (mockup tunes-edit-workflow, 2026-12-17): which type a new event is
-// (SHOT | POS | WIDTH, the tile's own choice), + NEW (one of that type at the playhead, on the editor's stem),
+// (SHOT | POS | WIDTH, the tile's own choice; a double-tap on POS or WIDTH adds that one's reset, back home, at the
+// playhead), + NEW (one of that type at the playhead, on the editor's stem),
 // DUPLICATE and DELETE (the selected event), and at its foot where the selected event is ("Stem 3 · bar 34.1").
 // It shows what it is told; the window decides what a press does.
 class EventTile : public juce::Component
@@ -31,7 +33,7 @@ public:
     void show(const Shown&);
 
     // SHOT, POS (a position, setpos) or WIDTH (setwidth); any other type gives SHOT's key.
-    juce::TextButton& typeKey(a3t::EventType);
+    DoubleTapKey& typeKey(a3t::EventType);
     a3t::EventType chosenType() const { return chosen; }
     juce::TextButton& newKey() { return newButton; }
     juce::TextButton& duplicateKey() { return duplicateButton; }
@@ -40,6 +42,8 @@ public:
 
     std::function<void(a3t::EventType)> onNew;
     std::function<void()> onDuplicate, onDelete;
+    // A double-tap on POS or WIDTH: that type's reset (resetpos, resetwidth) is to be added.
+    std::function<void(a3t::EventType)> onReset;
 
     void paint(juce::Graphics&) override;
     void resized() override;
@@ -52,7 +56,7 @@ private:
     editpage::KeyLook keyLook, newLook; // before the keys that use them: they go last
     Shown last;
     a3t::EventType chosen = a3t::EventType::shot;
-    std::array<juce::TextButton, 3> typeButtons;
+    std::array<DoubleTapKey, 3> typeButtons;
     juce::TextButton newButton{"+ NEW"}, duplicateButton{"DUPLICATE"}, deleteButton{"DELETE"};
 
     JUCE_DECLARE_NON_COPYABLE(EventTile)

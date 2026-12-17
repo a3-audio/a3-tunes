@@ -9,8 +9,8 @@ namespace
 const std::array<a3t::EventType, 3> types{a3t::EventType::shot, a3t::EventType::setpos, a3t::EventType::setwidth};
 const std::array<const char*, 3> typeWords{"SHOT", "POS", "WIDTH"};
 const std::array<const char*, 3> typeTips{"+ NEW adds a shot: the stem moves in a shape",
-                                          "+ NEW adds a position: where the stem sits (REC PATH records its path)",
-                                          "+ NEW adds a width: how wide the stem's pair opens"};
+                                          "+ NEW adds a position: where the stem sits; a double-tap adds a position reset (back home)",
+                                          "+ NEW adds a width: how wide the stem's pair opens; a double-tap adds a width reset"};
 // In the body's key rows: the type row, + NEW, DUPLICATE, DELETE (the mockup's 28, 52, 38, 38 against a 40 key).
 constexpr float typeRowKeys = 0.75f, newKeys = 1.35f;
 constexpr float newLetterShare = 1.25f; // + NEW's letters against the others'
@@ -29,6 +29,14 @@ EventTile::EventTile()
                                                             : juce::Button::ConnectedOnLeft | juce::Button::ConnectedOnRight);
         key.onClick = [this, i] { choose(types[i]); };
     }
+    const auto resetOn = [this](a3t::EventType reset) {
+        return [this, reset] {
+            if (onReset)
+                onReset(reset);
+        };
+    };
+    typeKey(a3t::EventType::setpos).onDoubleTap = resetOn(a3t::EventType::resetpos);
+    typeKey(a3t::EventType::setwidth).onDoubleTap = resetOn(a3t::EventType::resetwidth);
     newButton.setTooltip("Add an event of the chosen type at the playhead, on the selected stem");
     duplicateButton.setTooltip("A copy of the selected event, starting where it ends");
     deleteButton.setTooltip("Delete the selected event (SHIFT and a tap on an event block does too)");
@@ -74,7 +82,7 @@ std::vector<juce::TextButton*> EventTile::allKeys()
     return out;
 }
 
-juce::TextButton& EventTile::typeKey(a3t::EventType type)
+DoubleTapKey& EventTile::typeKey(a3t::EventType type)
 {
     for (size_t i = 0; i < types.size(); ++i)
         if (types[i] == type)

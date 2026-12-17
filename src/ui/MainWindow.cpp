@@ -839,14 +839,13 @@ public:
     }
 
     // START POSITION: the stems as the sphere shows them, the selected one at the selected event's start. A position
-    // event's start is its own; a shot's or a width's is where the stem stands then (shown, not edited here).
+    // event's start is its own; a shot's is where the stem stands at its beat (set through the position there); a
+    // width's is shown only.
     StartTile::Shown startShown(juce::Colour accent, bool canEdit) const
     {
         StartTile::Shown shown;
         shown.accent = accent;
         shown.stem = panel.selectedStem();
-        shown.canRec = canEdit || (document != nullptr && !readOnly() && panel.canAdd());
-        shown.recArmed = panel.recArmed();
         if (document == nullptr)
             return shown;
         const auto* event = selectedEvent();
@@ -856,7 +855,8 @@ public:
         const auto pose = a3t::poseAt(document->events(), shown.stem, beat, {});
         shown.azimuth = event != nullptr && event->type == a3t::EventType::setpos ? event->azimuth : pose.azimuth;
         shown.elevation = event != nullptr && event->type == a3t::EventType::setpos ? event->elevation : pose.elevation;
-        shown.editable = canEdit && event != nullptr && event->type == a3t::EventType::setpos;
+        shown.editable = canEdit && event != nullptr
+                         && (event->type == a3t::EventType::setpos || event->type == a3t::EventType::shot);
         if ((size_t)shown.stem < shown.directions.size())
         {
             shown.directions[(size_t)shown.stem].azimuth = (float)shown.azimuth;
@@ -1104,21 +1104,65 @@ public:
         document->select(index);
         panel.refresh();
         strip.setSelectedEvent(index);
+        seekToSelected();
         refreshEditor();
         if (listening)
             listenToSelected();
     }
 
-    // START POSITION: the selected position's start; a drag is one undo step.
+    // NEXT and PREV take the playhead along (decided 2026-12-17): to the selected event's beat.
+    void seekToSelected()
+    {
+        const auto track = session.track();
+        const auto* event = selectedEvent();
+        if (track == nullptr || event == nullptr)
+            return;
+        if (const auto seconds = beatToSeconds(track->open.data, event->beat))
+        {
+            session.transport().seekFrames((juce::int64)(*seconds * editorSampleRate));
+            refreshTransport();
+        }
+    }
+
+    // START POSITION: the selected position's start; a drag is one undo step. For a shot, the position at its beat.
     void setStart(double azimuth, double elevation)
     {
         const auto* event = selectedEvent();
+        if (event != nullptr && event->type == a3t::EventType::shot)
+            return setShotStart(*event, azimuth, elevation);
         if (event == nullptr || event->type != a3t::EventType::setpos)
             return;
         if (event->azimuth != azimuth)
             panel.enterAzimuth(juce::String(azimuth));
         if (selectedEvent()->elevation != elevation)
             panel.enterElevation(juce::String(elevation));
+    }
+
+    // Decided 2026-12-17: a shot's start is the position event at its beat, edited when one sits there, else made; the
+    // shot stays selected.
+    void setShotStart(a3t::Event shot, double azimuth, double elevation)
+    {
+        if (readOnly())
+            return refuseReadOnly();
+        const auto at = document->indexAt(shot.stem, shot.beat, a3t::EventType::setpos);
+        auto position = at >= 0 ? document->events()[(size_t)at] : a3t::Event{};
+        if (at < 0)
+        {
+            position.type = a3t::EventType::setpos;
+            position.stem = shot.stem;
+            position.beat = shot.beat;
+            position.width = a3t::poseAt(document->events(), shot.stem, shot.beat, {}).width;
+        }
+        position.origin = a3t::Origin::hand;
+        position.azimuth = juce::jlimit(-180.0, 180.0, azimuth);
+        position.elevation = juce::jlimit(-90.0, 90.0, elevation);
+        const auto result = at >= 0 ? document->replaceEvent(at, position) : document->insertEvent(position);
+        if (!result.ok())
+            return showProblem(juce::String(result.error));
+        document->select(document->indexAt(shot.stem, shot.beat, a3t::EventType::shot));
+        panel.refresh();
+        if (panel.onEdited)
+            panel.onEdited();
     }
 
     void startGesture(StartTile::Gesture gesture)
@@ -1193,12 +1237,9 @@ public:
         eventTile.onNew = [this](a3t::EventType type) { addEvent(type); };
         eventTile.onDuplicate = [this] { duplicateSelectedEvent(); };
         eventTile.onDelete = [this] { deleteSelectedEvent(); };
+        eventTile.onReset = [this](a3t::EventType reset) { addEvent(reset); };
         startTile.onStart = [this](double azimuth, double elevation) { setStart(azimuth, elevation); };
         startTile.onGesture = [this](StartTile::Gesture gesture) { startGesture(gesture); };
-        startTile.onRec = [this] {
-            panel.pressRec();
-            showEditBars();
-        };
         nextTile.onNext = [this] { stepEvent(true); };
         nextTile.onPrev = [this] { stepEvent(false); };
         shotSettings.onBars = [this](double bars) { settingsBars(bars); };
