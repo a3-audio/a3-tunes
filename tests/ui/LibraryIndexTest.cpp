@@ -474,3 +474,88 @@ TEST(LibraryIndex, SetRootsReplacesThem)
     index.setRoots({juce::File("/y"), juce::File("/z"), juce::File("/y")});
     EXPECT_EQ(index.roots(), (juce::Array<juce::File>{juce::File("/y"), juce::File("/z")}));
 }
+
+// The TAGS filter needs the DJ's own tags apart from the genre (IndexedTrack::tags holds both, for the search).
+TEST(LibraryIndex, KeepsMyTagsApartFromTheGenre)
+{
+    tiny::TempDir temp;
+    tiny::Spec spec;
+    spec.stems = 1;
+    spec.seconds = 0.5;
+    spec.myTags = juce::StringArray{"Peak", "rolling"};
+    spec.genre = "Deep House";
+    const auto track = readIndexedTrack(tiny::write(temp.dir, "tagged", spec));
+    EXPECT_EQ(track.myTags, (juce::StringArray{"Peak", "rolling"}));
+    EXPECT_TRUE(track.tags.contains("Deep House")) << "the search still finds the genre";
+}
+
+TEST(LibraryIndex, MyTagsSurviveSaveAndLoad)
+{
+    tiny::TempDir temp;
+    IndexedTrack track;
+    track.file = temp.dir.getChildFile("x.a3mkv");
+    track.uuid = "u1";
+    track.myTags = juce::StringArray{"Peak"};
+    FakeReader fakeReader;
+    auto reader = fakeReader.reader();
+    LibraryIndex index([&](const juce::File& file) {
+        auto read = reader(file);
+        read.myTags = juce::StringArray{"Peak"};
+        return read;
+    });
+    fake(track.file, "u1");
+    index.addRoot(temp.dir);
+    ASSERT_TRUE(index.rescan(noCancel));
+    const auto json = temp.dir.getChildFile("state/library.json");
+    juce::String error;
+    ASSERT_TRUE(index.save(json, error)) << error;
+    LibraryIndex loaded(fakeReader.reader());
+    ASSERT_TRUE(loaded.load(json, error)) << error;
+    ASSERT_EQ(loaded.tracks().size(), 1u);
+    EXPECT_EQ(loaded.tracks()[0].myTags, juce::StringArray{"Peak"});
+}
+
+// An index written before myTags was in it: its entries are read again once, so the filter sees their tags.
+TEST(LibraryIndex, AnEntryWithoutMyTagsIsReadAgain)
+{
+    tiny::TempDir temp;
+    fake(temp.dir.getChildFile("music/one.a3mkv"), "u1");
+    FakeReader fakeReader;
+    LibraryIndex index(fakeReader.reader());
+    index.addRoot(temp.dir.getChildFile("music"));
+    ASSERT_TRUE(index.rescan(noCancel));
+    const auto json = temp.dir.getChildFile("library.json");
+    juce::String error;
+    ASSERT_TRUE(index.save(json, error)) << error;
+    auto root = juce::JSON::parse(json);
+    for (auto& entry : *root["tracks"].getArray())
+        entry.getDynamicObject()->removeProperty("myTags");
+    json.replaceWithText(juce::JSON::toString(root));
+
+    LibraryIndex loaded(fakeReader.reader());
+    ASSERT_TRUE(loaded.load(json, error)) << error;
+    const auto calls = *fakeReader.calls;
+    ASSERT_TRUE(loaded.rescan(noCancel));
+    EXPECT_EQ(*fakeReader.calls, calls + 1);
+}
+
+// A tag written by the TAGS page: that one file is read again, the others are not.
+TEST(LibraryIndex, RefreshFileReadsOneFileAgain)
+{
+    tiny::TempDir temp;
+    const auto one = fake(temp.dir.getChildFile("one.a3mkv"), "u1", "One");
+    fake(temp.dir.getChildFile("two.a3mkv"), "u2", "Two");
+    FakeReader fakeReader;
+    LibraryIndex index(fakeReader.reader());
+    index.addRoot(temp.dir);
+    ASSERT_TRUE(index.rescan(noCancel));
+    fake(one, "u1", "One again");
+    const auto calls = *fakeReader.calls;
+    EXPECT_TRUE(index.refreshFile(one));
+    EXPECT_EQ(*fakeReader.calls, calls + 1);
+    EXPECT_EQ(byUuid(index, "u1")->info.title, "One again");
+    EXPECT_EQ(byUuid(index, "u1")->mtimeMs, one.getLastModificationTime().toMilliseconds());
+    EXPECT_FALSE(index.refreshFile(temp.dir.getChildFile("other.a3mkv"))) << "not in the index";
+    ASSERT_TRUE(index.rescan(noCancel));
+    EXPECT_EQ(*fakeReader.calls, calls + 1) << "the refreshed entry is current";
+}

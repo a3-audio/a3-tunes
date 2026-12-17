@@ -70,6 +70,7 @@ juce::var toJson(const IndexedTrack& track)
         stems.add(name);
     object->setProperty("stems", stringArray(stems));
     object->setProperty("tags", stringArray(track.tags));
+    object->setProperty("myTags", stringArray(track.myTags));
     object->setProperty("missing", track.missing);
     return juce::var(object);
 }
@@ -106,6 +107,10 @@ std::optional<IndexedTrack> trackFromJson(const juce::var& value, juce::String& 
     for (size_t slot = 0; slot < track.info.stemNames.size(); ++slot)
         track.info.stemNames[slot] = stems[(int)slot].isNotEmpty() ? stems[(int)slot] : juce::String((int)slot + 1);
     track.tags = stringsOf(value["tags"]);
+    track.myTags = stringsOf(value["myTags"]);
+    // Written before the index kept myTags: never equal to the file's time, so the next scan reads it again.
+    if (!value.hasProperty("myTags"))
+        track.mtimeMs = -1;
     track.missing = (bool)value["missing"];
     return track;
 }
@@ -172,9 +177,28 @@ IndexedTrack readIndexedTrack(const juce::File& file)
         track.info.stemNames[slot] = label.isNotEmpty() ? label : juce::String((int)slot + 1);
     }
     track.tags = data.track.myTags;
+    track.myTags = data.track.myTags;
     if (data.track.genre.isNotEmpty())
         track.tags.add(data.track.genre);
     return track;
+}
+
+bool LibraryIndex::refreshFile(const juce::File& file)
+{
+    if (!file.existsAsFile())
+        return false;
+    for (auto& entry : entries)
+        if (entry.file == file)
+        {
+            auto track = read(file);
+            track.file = file;
+            track.size = file.getSize();
+            track.mtimeMs = file.getLastModificationTime().toMilliseconds();
+            track.missing = false;
+            entry = std::move(track);
+            return true;
+        }
+    return false;
 }
 
 bool matchesSearch(const IndexedTrack& track, const juce::String& text)

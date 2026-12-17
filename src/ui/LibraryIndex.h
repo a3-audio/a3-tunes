@@ -24,6 +24,7 @@ struct IndexedTrack
     juce::int64 size = 0, mtimeMs = 0;
     A3mkvInfo info;
     juce::StringArray tags;      // the track's own tags (myTags) and its genre, for the search
+    juce::StringArray myTags;    // the track's own tags alone, for the TAGS filter
     bool missing = false;        // the file was not found by the last scan
 };
 
@@ -72,6 +73,9 @@ public:
     // a new path, and marks entries whose file is gone as missing instead of dropping them. Tracks
     // sort by path. False when cancelled, and then nothing has changed.
     bool rescan(const std::atomic<bool>& cancel);
+    // One file read again (the TAGS page wrote it): its entry, found by path, takes what it now says. False when
+    // the index has no entry at that path or the file is gone.
+    bool refreshFile(const juce::File&);
     bool lastScanHitTheCap() const { return hitTheCap; }
     void setMaxFiles(int count) { maxFiles = count; }
 
