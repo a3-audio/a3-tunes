@@ -62,6 +62,12 @@ SaveResult saveTrackEdit(const SaveBase&, const TrackEdit&);
 // nothing else changes.
 SaveResult saveMyTags(const SaveBase&, const juce::StringArray& myTags);
 
+// The tag editor's rename, merge and delete on one library file: its own myTags (as it holds them now, not as the
+// index remembers them) through `rewrite`, written by saveMyTags' route with its refusals (a rig sidecar beside it, a
+// damaged file...). `before` gets what the file held (the step's undo). Nothing changes: nothing is written.
+SaveResult rewriteMyTags(const juce::File&, const std::function<juce::StringArray(juce::StringArray)>& rewrite,
+                         juce::StringArray& before);
+
 // The steps of a fold that touch the disk, replaceable so a test can make each one fail.
 struct FoldSteps
 {

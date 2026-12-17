@@ -7,6 +7,7 @@
 #include "ui/TrackEdit.h"
 
 #include <a3t/Reader.h>
+#include <a3t/Sidecar.h>
 #include <a3t/Writer.h>
 
 #include <gtest/gtest.h>
@@ -155,4 +156,51 @@ TEST(SaveMyTags, RefusesWhenTheFileChangedOnDisk)
     const auto before = bytesOf(f.file);
     EXPECT_FALSE(saveMyTags(base, juce::StringArray{"Peak"}).ok());
     EXPECT_EQ(bytesOf(f.file), before);
+}
+
+// The tag editor's rename, merge and delete: each library file's own myTags through the change, by the same route.
+TEST(RewriteMyTags, FollowsTheFilesOwnTags)
+{
+    tiny::TempDir temp;
+    tiny::Spec spec;
+    spec.myTags = juce::StringArray{"Peak", "vocal", "rolling"};
+    const auto file = tiny::write(temp.dir, "tagged", spec);
+    const auto revision = a3t::openTrack(file).data.revision;
+    juce::StringArray before;
+    const auto saved = rewriteMyTags(file, [](juce::StringArray tags) {
+        tags.set(1, "Vocals");
+        return tags;
+    }, before);
+    ASSERT_TRUE(saved.ok()) << saved.error;
+    EXPECT_EQ(before, (juce::StringArray{"Peak", "vocal", "rolling"}));
+    const auto after = a3t::openTrack(file);
+    EXPECT_EQ(after.data.track.myTags, (juce::StringArray{"Peak", "Vocals", "rolling"}));
+    EXPECT_EQ(after.data.revision, revision + 1);
+}
+
+TEST(RewriteMyTags, WritesNothingWhenNothingChanges)
+{
+    tiny::TempDir temp;
+    tiny::Spec spec;
+    spec.myTags = juce::StringArray{"Peak"};
+    const auto file = tiny::write(temp.dir, "tagged", spec);
+    const auto bytes = bytesOf(file);
+    juce::StringArray before;
+    EXPECT_TRUE(rewriteMyTags(file, [](juce::StringArray tags) { return tags; }, before).ok());
+    EXPECT_EQ(bytesOf(file), bytes);
+}
+
+TEST(RewriteMyTags, RefusesAFileWithARigSidecar)
+{
+    tiny::TempDir temp;
+    tiny::Spec spec;
+    spec.myTags = juce::StringArray{"Peak"};
+    const auto file = tiny::write(temp.dir, "tagged", spec);
+    ASSERT_TRUE(a3t::sidecarFileFor(file).replaceWithText("{}"));
+    const auto bytes = bytesOf(file);
+    juce::StringArray before;
+    const auto saved = rewriteMyTags(file, [](juce::StringArray) { return juce::StringArray{"Chill"}; }, before);
+    EXPECT_FALSE(saved.ok());
+    EXPECT_TRUE(saved.error.contains("sidecar")) << saved.error;
+    EXPECT_EQ(bytesOf(file), bytes);
 }

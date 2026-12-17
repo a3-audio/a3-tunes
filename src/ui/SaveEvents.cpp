@@ -309,3 +309,17 @@ SaveResult saveMyTags(const SaveBase& base, const juce::StringArray& myTags)
         [](const a3t::A3tData& readBack, const a3t::A3tData& meant) { return readBack.track.myTags == meant.track.myTags; },
         "tags");
 }
+
+SaveResult rewriteMyTags(const juce::File& file, const std::function<juce::StringArray(juce::StringArray)>& rewrite,
+                         juce::StringArray& before)
+{
+    const auto opened = a3t::openTrack(file);
+    if (opened.status != a3t::Status::ok)
+        return {"Not saved: " + file.getFileName() + " cannot be read as a track", {}, {}};
+    before = opened.data.track.myTags;
+    const auto after = rewrite(before);
+    const SaveBase base{file, stampOf(file), opened.data.uuid, {}};
+    if (after == before)
+        return {{}, base.stamp, {}};
+    return saveMyTags(base, after);
+}
