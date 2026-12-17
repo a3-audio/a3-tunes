@@ -28,6 +28,7 @@ class TagsPage : public juce::Component
 {
 public:
     TagsPage();
+    ~TagsPage() override;
 
     void setLineHeight(int);
     void setVocabulary(const tags::Vocabulary&);
@@ -63,11 +64,15 @@ public:
     juce::TextEditor& nameField() { return nameEditor; }
     juce::StringArray thisTrackTags() const { return tags::setTags(mine, words); }
     juce::Rectangle<int> thisTrackArea() const { return side; }
+    // Review M5: the group tiles scroll when they need more than the page's height.
+    juce::Viewport& tileViewport() { return tileScroller; }
+    juce::Component& tileContent();
 
     void paint(juce::Graphics&) override;
     void resized() override;
 
 private:
+    class Tiles;
     struct Tile
     {
         int group = -1;
@@ -81,12 +86,17 @@ private:
     void showState();
     void ask(juce::StringArray myTags);
     void changeVocabulary(const tags::Vocabulary&);
-    std::unique_ptr<TagChip> makeChip(const juce::String& name, TagChip::Kind, std::function<void()> action);
-    void layoutTiles(juce::Rectangle<int> area);
+    std::unique_ptr<TagChip> makeChip(const juce::String& name, TagChip::Kind, std::function<void()> action,
+                                      juce::Component* parent = nullptr);
+    int layoutTiles(juce::Rectangle<int> area);
+    void fitTiles();
+    void paintTiles(juce::Graphics&);
     void layoutSide(juce::Rectangle<int> area);
     bool editable() const { return track != nullptr && writable; }
     void say(const juce::String&) const;
 
+    std::unique_ptr<Tiles> tilesContent; // first: the chips on it go before it
+    juce::Viewport tileScroller;
     tags::Vocabulary words;
     std::shared_ptr<const LoadedTrack> track;
     bool writable = false;

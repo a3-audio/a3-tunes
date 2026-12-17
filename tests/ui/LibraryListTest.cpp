@@ -382,15 +382,15 @@ TEST(LibraryList, TheTagsViewShowsTheChipsAndTheCount)
     fillTagged(list);
     list.setView(LibraryList::View::tags);
     EXPECT_EQ(list.view(), LibraryList::View::tags);
-    EXPECT_TRUE(list.tagPanel().isVisible());
-    EXPECT_GE(list.tagPanel().getY(), list.stripArea().getBottom());
-    EXPECT_LE(list.tagPanel().getRight(), list.tableArea().getX()) << "chips left, tracks right";
+    EXPECT_TRUE(list.tagPanelScroller().isVisible());
+    EXPECT_GE(list.tagPanelScroller().getY(), list.stripArea().getBottom());
+    EXPECT_LE(list.tagPanelScroller().getRight(), list.tableArea().getX()) << "chips left, tracks right";
     EXPECT_EQ(list.tagPanel().chipCount(), 6) << "five vocabulary tags and the free one (My tags)";
     EXPECT_EQ(list.countText(), "4 of 4 tracks");
     EXPECT_EQ(list.filterText(), "");
 
     const auto image = list.createComponentSnapshot(list.getLocalBounds());
-    EXPECT_GT(uitest::pixelsUnlike(image, list.tagPanel().getBounds(), palette::panel), 100) << "the chips paint";
+    EXPECT_GT(uitest::pixelsUnlike(image, list.tagPanelScroller().getBounds(), palette::panel), 100) << "the chips paint";
     EXPECT_GT(uitest::pixelsUnlike(image, list.countArea(), palette::background), 50) << "the count paints";
     int orange = 0;
     for (int y = list.countArea().getY(); y < list.countArea().getBottom(); ++y)
@@ -400,7 +400,29 @@ TEST(LibraryList, TheTagsViewShowsTheChipsAndTheCount)
     EXPECT_GT(orange, 30) << "the big number, in the selection's orange";
 
     list.setView(LibraryList::View::browse);
-    EXPECT_FALSE(list.tagPanel().isVisible());
+    EXPECT_FALSE(list.tagPanelScroller().isVisible());
+}
+
+// Review M5: more chips than the panel's height scroll; none is left out.
+TEST(LibraryList, TheTagPanelScrollsInsteadOfDroppingChips)
+{
+    LibraryList list;
+    list.setSize(1904, 300);
+    std::vector<IndexedTrack> tracks;
+    for (int i = 0; i < 120; ++i)
+        tracks.push_back(tagged("/lib/t" + juce::String(i) + ".a3mkv", "T" + juce::String(i),
+                                {"free tag number " + juce::String(i)}));
+    list.setTracks(tracks);
+    list.setView(LibraryList::View::tags);
+    auto& panel = list.tagPanel();
+    EXPECT_GT(panel.getHeight(), list.tagPanelScroller().getHeight()) << "taller than the view: it scrolls";
+    for (int i = 0; i < 120; ++i)
+    {
+        auto* chip = panel.chip("free tag number " + juce::String(i));
+        ASSERT_NE(chip, nullptr);
+        EXPECT_FALSE(chip->getBounds().isEmpty()) << i;
+        EXPECT_TRUE(chip->isVisible()) << i;
+    }
 }
 
 // Any of within a group, all of between groups; a chip's count is what a tap on it would leave.

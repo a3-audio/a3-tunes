@@ -76,13 +76,28 @@ juce::Rectangle<int> TagFilterPanel::headArea(int group) const
 void TagFilterPanel::resized()
 {
     const auto gap = juce::roundToInt((float)line * gapLines);
-    const auto chipHeight = juce::roundToInt((float)line * chipLines);
-    const auto headHeight = juce::roundToInt((float)line * headLines);
     auto area = getLocalBounds().reduced(gap);
     footer = area.removeFromBottom(juce::roundToInt((float)line * footerLines));
     heads.assign(groups.size(), {});
+    place(area, true);
+}
+
+// Review M5: the panel is as tall as its chips need (the library scrolls it), so no chip is ever left out.
+int TagFilterPanel::naturalHeight(int width) const
+{
+    const auto gap = juce::roundToInt((float)line * gapLines);
+    const auto area = juce::Rectangle<int>(0, 0, width, 1 << 20).reduced(gap);
+    return const_cast<TagFilterPanel*>(this)->place(area, false) + juce::roundToInt((float)line * footerLines) + gap;
+}
+
+// The groups in columns, stacked within a column; the lowest bottom. `apply`: the chips and heads take their places.
+int TagFilterPanel::place(juce::Rectangle<int> area, bool apply)
+{
+    const auto gap = juce::roundToInt((float)line * gapLines);
+    const auto chipHeight = juce::roundToInt((float)line * chipLines);
+    const auto headHeight = juce::roundToInt((float)line * headLines);
     if (groups.empty() || area.isEmpty())
-        return;
+        return area.getY();
 
     const auto columns = std::clamp(area.getWidth() / std::max(1, juce::roundToInt((float)line * columnLines)), 1,
                                     (int)groups.size());
@@ -93,7 +108,8 @@ void TagFilterPanel::resized()
         const auto column = (int)g % columns;
         const auto x = area.getX() + column * (columnWidth + gap);
         auto& top = tops[(size_t)column];
-        heads[g] = {x, top, columnWidth, headHeight};
+        if (apply)
+            heads[g] = {x, top, columnWidth, headHeight};
         top += headHeight;
 
         std::vector<TagChip*> own;
@@ -104,15 +120,19 @@ void TagFilterPanel::resized()
                 own.push_back(placed.chip.get());
                 widths.push_back(placed.chip->idealWidth(chipHeight));
             }
-        const auto spot = juce::Rectangle<int>(x, top, columnWidth, std::max(0, area.getBottom() - top));
-        const auto placed = tagchips::flow(widths, spot, chipHeight, gap);
-        for (size_t i = 0; i < own.size(); ++i)
+        if (apply)
         {
-            own[i]->setBounds(placed[i]);
-            own[i]->setVisible(!placed[i].isEmpty());
+            const auto spot = juce::Rectangle<int>(x, top, columnWidth, std::max(0, area.getBottom() - top));
+            const auto placed = tagchips::flow(widths, spot, chipHeight, gap);
+            for (size_t i = 0; i < own.size(); ++i)
+            {
+                own[i]->setBounds(placed[i]);
+                own[i]->setVisible(!placed[i].isEmpty());
+            }
         }
         top += tagchips::flowHeight(widths, columnWidth, chipHeight, gap) + gap;
     }
+    return *std::max_element(tops.begin(), tops.end());
 }
 
 void TagFilterPanel::paint(juce::Graphics& g)

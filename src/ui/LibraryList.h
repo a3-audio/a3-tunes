@@ -102,6 +102,7 @@ public:
     void clearTags();
     const tags::Filter& tagFilter() const { return filter; }
     TagFilterPanel& tagPanel() { return tagChips; }
+    juce::Viewport& tagPanelScroller() { return tagScroller; }
     juce::TextButton& clearKey() { return clearButton; }
     // "n of N tracks": the tracks the filter leaves of the library's.
     juce::String countText() const;
@@ -158,6 +159,7 @@ private:
     static void paintBadge(juce::Graphics&, juce::Rectangle<int> slot, const juce::String& badge);
     bool passesTags(const Row&) const;
     void refreshTags();
+    void fitTagPanel();
     void showHint();
     void paintCount(juce::Graphics&) const;
 
@@ -198,6 +200,7 @@ private:
                                              juce::TextButton{"TAGS"}};
     juce::Label hint;
     TagFilterPanel tagChips;
+    juce::Viewport tagScroller; // review M5: the panel as tall as its chips, scrolled
     juce::TextButton clearButton{"CLEAR"};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(LibraryList)

@@ -174,3 +174,26 @@ TEST(TagsPage, Paints)
         << "a lit chip is orange";
     EXPECT_GT(uitest::pixelsUnlike(image, p.page.thisTrackArea(), palette::panel), 100);
 }
+
+// Review M5: a group with more tags than the page's height scrolls; "+ tag" stays reachable.
+TEST(TagsPage, TilesScrollInsteadOfDroppingChips)
+{
+    juce::StringArray many;
+    for (int i = 0; i < 120; ++i)
+        many.add("Tag number " + juce::String(i));
+    TagsPage page;
+    page.setSize(1200, 400);
+    page.setLineHeight(26);
+    page.setVocabulary(tags::Vocabulary({{"Genre", many}, {"Situation", juce::StringArray{"Peak"}}}));
+    page.setTrack(trackWith({"Peak"}), true);
+    EXPECT_GT(page.tileContent().getHeight(), page.tileViewport().getHeight()) << "taller than the view: it scrolls";
+    for (const auto& tag : many)
+    {
+        ASSERT_NE(page.chip(tag), nullptr);
+        EXPECT_FALSE(page.chip(tag)->getBounds().isEmpty()) << tag;
+    }
+    EXPECT_FALSE(page.addTagChip(0).getBounds().isEmpty());
+    EXPECT_TRUE(page.addTagChip(0).isVisible());
+    EXPECT_FALSE(page.addTagChip(1).getBounds().isEmpty());
+    EXPECT_FALSE(page.addGroupChip().getBounds().isEmpty());
+}

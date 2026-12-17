@@ -29,9 +29,23 @@ constexpr float freeTextLines = 0.75f;  // MY TAGS' text
 constexpr float sideReserveLines = 5.0f; // what THIS TRACK's chips leave for MY TAGS
 } // namespace
 
-TagsPage::TagsPage()
+// The group tiles' own component, in the page's scroller (review M5): it paints the tiles' frames and heads.
+class TagsPage::Tiles : public juce::Component
 {
-    addGroup = makeChip("+ GROUP", TagChip::Kind::add, [this] { startAddingGroup(); });
+public:
+    explicit Tiles(TagsPage& owner) : page(owner) {}
+    void paint(juce::Graphics& g) override { page.paintTiles(g); }
+
+private:
+    TagsPage& page;
+};
+
+TagsPage::TagsPage() : tilesContent(std::make_unique<Tiles>(*this))
+{
+    tileScroller.setScrollBarsShown(true, false);
+    tileScroller.setViewedComponent(tilesContent.get(), false);
+    addAndMakeVisible(tileScroller);
+    addGroup = makeChip("+ GROUP", TagChip::Kind::add, [this] { startAddingGroup(); }, tilesContent.get());
     addGroup->setTooltip("A new group of tags (e.g. Energy, Language, Venue)");
 
     freeField.setColour(juce::TextEditor::backgroundColourId, palette::background);
@@ -54,7 +68,7 @@ TagsPage::TagsPage()
         nameEditor.setVisible(false);
     };
     nameEditor.onFocusLost = nameEditor.onEscapeKey;
-    addChildComponent(nameEditor);
+    tilesContent->addChildComponent(nameEditor); // over a chip in the tiles: it scrolls with them
 
     editTags.setTooltip("Rename, merge, move and delete tags and groups, for the whole library");
     editTags.onClick = [this] {
@@ -82,7 +96,15 @@ TagsPage::TagsPage()
     rebuild();
 }
 
-std::unique_ptr<TagChip> TagsPage::makeChip(const juce::String& name, TagChip::Kind kind, std::function<void()> action)
+TagsPage::~TagsPage() = default;
+
+juce::Component& TagsPage::tileContent()
+{
+    return *tilesContent;
+}
+
+std::unique_ptr<TagChip> TagsPage::makeChip(const juce::String& name, TagChip::Kind kind, std::function<void()> action,
+                                            juce::Component* parent)
 {
     auto chip = std::make_unique<TagChip>(name, kind);
     // Posted: what a tap causes may rebuild the chips, this one too.
@@ -93,7 +115,7 @@ std::unique_ptr<TagChip> TagsPage::makeChip(const juce::String& name, TagChip::K
                 action();
         });
     };
-    addAndMakeVisible(*chip);
+    (parent != nullptr ? *parent : static_cast<juce::Component&>(*this)).addAndMakeVisible(*chip);
     return chip;
 }
 
@@ -260,7 +282,7 @@ void TagsPage::rebuild()
         tile.group = (int)g;
         for (const auto& tag : words.groups()[g].tags)
         {
-            auto c = makeChip(tag, TagChip::Kind::tag, [this, tag] { tap(tag); });
+            auto c = makeChip(tag, TagChip::Kind::tag, [this, tag] { tap(tag); }, tilesContent.get());
             c->setTooltip("Tap to set or clear " + tag);
             tile.chips.push_back(std::move(c));
         }
@@ -268,11 +290,11 @@ void TagsPage::rebuild()
             if (suggestion.group == (int)g)
             {
                 auto c = makeChip(suggestion.tag, TagChip::Kind::suggestion,
-                                  [this, tag = suggestion.tag] { takeSuggestion(tag); });
+                                  [this, tag = suggestion.tag] { takeSuggestion(tag); }, tilesContent.get());
                 c->setTooltip("Found in the library (" + suggestion.source + "), not yet a tag: tap to add it");
                 tile.suggested.push_back(std::move(c));
             }
-        tile.add = makeChip("+ tag", TagChip::Kind::add, [this, g] { startAdding((int)g); });
+        tile.add = makeChip("+ tag", TagChip::Kind::add, [this, g] { startAdding((int)g); }, tilesContent.get());
         tile.add->setTooltip("A new tag in " + words.groups()[g].name + ", set on this track");
         tiles.push_back(std::move(tile));
     }
@@ -318,12 +340,28 @@ void TagsPage::resized()
     auto area = getLocalBounds().reduced(gap);
     side = area.removeFromRight(juce::roundToInt((float)area.getWidth() * sideShare));
     area.removeFromRight(gap);
-    layoutTiles(area);
+    tileScroller.setBounds(area);
+    tileScroller.setScrollBarThickness(std::max(1, juce::roundToInt((float)line * gapLines)));
+    fitTiles();
     layoutSide(side);
 }
 
-// Group 0 across the width (the mockup's GENRE), the others two a row, then the + GROUP tile.
-void TagsPage::layoutTiles(juce::Rectangle<int> area)
+// The tiles at the scroller's width (less its bar when they need more than its height), as tall as they need.
+void TagsPage::fitTiles()
+{
+    const auto view = tileScroller.getHeight();
+    auto width = tileScroller.getWidth();
+    auto needed = layoutTiles({0, 0, width, 1 << 20});
+    if (needed > view)
+    {
+        width = std::max(0, width - tileScroller.getScrollBarThickness());
+        needed = layoutTiles({0, 0, width, 1 << 20});
+    }
+    tilesContent->setSize(width, std::max(view, needed));
+}
+
+// Group 0 across the width (the mockup's GENRE), the others two a row, then the + GROUP tile; the lowest bottom.
+int TagsPage::layoutTiles(juce::Rectangle<int> area)
 {
     const auto gap = juce::roundToInt((float)line * gapLines);
     const auto pad = juce::roundToInt((float)line * padLines);
@@ -390,13 +428,14 @@ void TagsPage::layoutTiles(juce::Rectangle<int> area)
         {
             addGroup->setBounds(addGroupTile.reduced(pad).withTrimmedTop(head).withHeight(chipHeight)
                                     .withWidth(addGroup->idealWidth(chipHeight)));
-            return;
+            return addGroupTile.getBottom();
         }
     }
     addGroupTile = rest.withHeight(std::max(std::min(rest.getHeight(), juce::roundToInt((float)line * minTileLines)), 0))
                        .withWidth(half);
     addGroup->setBounds(addGroupTile.reduced(pad).withTrimmedTop(head).withHeight(chipHeight)
                             .withWidth(addGroup->idealWidth(chipHeight)));
+    return addGroupTile.getBottom();
 }
 
 void TagsPage::layoutSide(juce::Rectangle<int> area)
@@ -448,6 +487,46 @@ void TagsPage::paint(juce::Graphics& g)
     const juce::Font caption(juce::FontOptions((float)line * headTextLines, juce::Font::bold));
     const juce::Font note(juce::FontOptions((float)line * noteLines));
 
+    tileBox(side);
+    auto top = side.reduced(pad).withHeight(head);
+    g.setFont(caption);
+    g.setColour(palette::textDim);
+    g.drawText("THIS TRACK", top, juce::Justification::centredLeft, true);
+    auto count = countRow;
+    const auto set = thisTrackTags().size();
+    g.setFont(juce::FontOptions((float)line * bigCountLines, juce::Font::bold));
+    g.setColour(palette::selected);
+    g.drawText(track == nullptr ? juce::String("no track") : juce::String(set) + (set == 1 ? " tag" : " tags"),
+               count.removeFromTop(juce::roundToInt((float)line * bigCountLines)), juce::Justification::centredLeft, true);
+    g.setFont(note);
+    g.setColour(palette::textDim);
+    g.drawText(track == nullptr ? juce::String("load a track into this deck")
+               : editable()     ? juce::String("tap a tag on the left to set or clear it")
+                                : juce::String("read-only: this file's tags cannot be written"),
+               count, juce::Justification::centredLeft, true);
+    g.setFont(caption);
+    g.drawText(juce::String(juce::CharPointer_UTF8("MY TAGS \xc2\xb7 FREE TEXT")), freeCaption,
+               juce::Justification::bottomLeft, true);
+    g.setFont(note);
+    g.drawText(juce::String(juce::CharPointer_UTF8("comma separated, searchable \xc2\xb7 stays as it is")), freeNote,
+               juce::Justification::centredLeft, true);
+}
+
+void TagsPage::paintTiles(juce::Graphics& g)
+{
+    const auto corner = (float)line * cornerLines;
+    const auto pad = juce::roundToInt((float)line * padLines);
+    const auto head = juce::roundToInt((float)line * headLines);
+    const auto dot = (float)line * dotLines;
+    const auto tileBox = [&](juce::Rectangle<int> box) {
+        g.setColour(palette::panel);
+        g.fillRoundedRectangle(box.toFloat(), corner);
+        g.setColour(palette::outline);
+        g.drawRoundedRectangle(box.toFloat().reduced(0.5f), corner, 1.0f);
+    };
+    const juce::Font caption(juce::FontOptions((float)line * headTextLines, juce::Font::bold));
+    const juce::Font note(juce::FontOptions((float)line * noteLines));
+
     for (const auto& tile : tiles)
     {
         if (tile.bounds.isEmpty())
@@ -475,27 +554,4 @@ void TagsPage::paint(juce::Graphics& g)
                    juce::Justification::centredLeft, true);
     }
 
-    tileBox(side);
-    auto top = side.reduced(pad).withHeight(head);
-    g.setFont(caption);
-    g.setColour(palette::textDim);
-    g.drawText("THIS TRACK", top, juce::Justification::centredLeft, true);
-    auto count = countRow;
-    const auto set = thisTrackTags().size();
-    g.setFont(juce::FontOptions((float)line * bigCountLines, juce::Font::bold));
-    g.setColour(palette::selected);
-    g.drawText(track == nullptr ? juce::String("no track") : juce::String(set) + (set == 1 ? " tag" : " tags"),
-               count.removeFromTop(juce::roundToInt((float)line * bigCountLines)), juce::Justification::centredLeft, true);
-    g.setFont(note);
-    g.setColour(palette::textDim);
-    g.drawText(track == nullptr ? juce::String("load a track into this deck")
-               : editable()     ? juce::String("tap a tag on the left to set or clear it")
-                                : juce::String("read-only: this file's tags cannot be written"),
-               count, juce::Justification::centredLeft, true);
-    g.setFont(caption);
-    g.drawText(juce::String(juce::CharPointer_UTF8("MY TAGS \xc2\xb7 FREE TEXT")), freeCaption,
-               juce::Justification::bottomLeft, true);
-    g.setFont(note);
-    g.drawText(juce::String(juce::CharPointer_UTF8("comma separated, searchable \xc2\xb7 stays as it is")), freeNote,
-               juce::Justification::centredLeft, true);
 }

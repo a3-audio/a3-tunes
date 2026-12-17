@@ -137,7 +137,9 @@ LibraryList::LibraryList()
     addAndMakeVisible(hint);
 
     tagChips.onToggle = [this](const juce::String& tag) { toggleTag(tag); };
-    addChildComponent(tagChips);
+    tagScroller.setScrollBarsShown(true, false);
+    tagScroller.setViewedComponent(&tagChips, false);
+    addChildComponent(tagScroller);
     clearButton.setWantsKeyboardFocus(false);
     clearButton.setColour(juce::TextButton::buttonColourId, palette::key);
     clearButton.setTooltip("Every tag off: the whole library again");
@@ -192,6 +194,17 @@ void LibraryList::refreshTags()
         return;
     filterGroups = std::move(groups);
     tagChips.setGroups(filterGroups);
+    fitTagPanel();
+}
+
+// The panel as wide as the scroller (less its bar when the chips need more than its height), as tall as its chips.
+void LibraryList::fitTagPanel()
+{
+    const auto view = tagScroller.getHeight();
+    const auto full = tagScroller.getWidth();
+    const auto natural = tagChips.naturalHeight(full);
+    const auto width = std::max(0, full - (natural > view ? tagScroller.getScrollBarThickness() : 0));
+    tagChips.setSize(width, std::max(view, tagChips.naturalHeight(width)));
 }
 
 void LibraryList::toggleTag(const juce::String& tag)
@@ -423,6 +436,7 @@ void LibraryList::refreshRows()
         });
     table.updateContent();
     tagChips.show(filter, trackTags);
+    fitTagPanel();
     showHint();
     repaint();
 }
@@ -689,13 +703,15 @@ void LibraryList::resized()
     const auto tagsView = shownView == View::tags;
     tree.setVisible(!tagsView);
     newPlaylistButton.setVisible(!tagsView);
-    tagChips.setVisible(tagsView);
+    tagScroller.setVisible(tagsView);
     clearButton.setVisible(tagsView);
     tagChips.setLineHeight(lineHeight);
     if (tagsView)
     {
         sources = {};
-        tagChips.setBounds(area.removeFromLeft(juce::roundToInt((float)getWidth() * tagPanelShare)));
+        tagScroller.setBounds(area.removeFromLeft(juce::roundToInt((float)getWidth() * tagPanelShare)));
+        tagScroller.setScrollBarThickness(std::max(1, juce::roundToInt((float)lineHeight * 0.35f)));
+        fitTagPanel();
         area.removeFromLeft(gap);
         countBox = area.removeFromTop(juce::roundToInt((float)lineHeight * countLines));
         clearButton.setBounds(countBox.withLeft(countBox.getRight() - juce::roundToInt((float)lineHeight * clearKeyLines))

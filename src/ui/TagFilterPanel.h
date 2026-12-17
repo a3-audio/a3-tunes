@@ -30,6 +30,8 @@ public:
     // The chip of `tag`, null when no group has it.
     TagChip* chip(const juce::String& tag);
     int chipCount() const { return (int)chips.size(); }
+    // The height every chip needs at `width` (the library's scroller sizes the panel to it).
+    int naturalHeight(int width) const;
     // Where group `index`'s head (dot and name) is drawn.
     juce::Rectangle<int> headArea(int group) const;
 
@@ -37,6 +39,8 @@ public:
     void resized() override;
 
 private:
+    int place(juce::Rectangle<int> area, bool apply);
+
     struct Placed
     {
         int group;
