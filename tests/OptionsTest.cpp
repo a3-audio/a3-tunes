@@ -182,6 +182,14 @@ TEST(ParseEvents, FlagsAndValuesAreParsed)
     EXPECT_EQ(parseEvents(args({"/tmp/lib", "--rules", "v1"}), error)->rules, eventrules::RuleSet::v1);
 }
 
+TEST(ParseEvents, RulesV4IsAccepted)
+{
+    juce::String error;
+    auto o = parseEvents(args({"/tmp/lib", "--rules", "v4"}), error);
+    ASSERT_TRUE(o.has_value()) << error;
+    EXPECT_EQ(o->rules, eventrules::RuleSet::v4);
+}
+
 TEST(ParseEvents, AnUnknownRuleSetIsAUsageError)
 {
     juce::String error;

@@ -69,7 +69,7 @@ struct EventsOptions
     juce::File library;                                    // a folder, scanned recursively
     bool replace = false;                                  // --replace: redo the prepared events, keep the hand ones
     bool dryRun = false;                                   // --dry-run: write nothing, not even the levels
-    eventrules::RuleSet rules = eventrules::RuleSet::v3;   // --rules v1|v2|v3
+    eventrules::RuleSet rules = eventrules::RuleSet::v3;   // --rules v1|v2|v3|v4
     juce::String only;                                     // --only <set>: that set alone
     juce::File cache;                                      // --cache: StemDeck's analysis.xml, the loose sets' grids
 };

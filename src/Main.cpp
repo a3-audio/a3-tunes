@@ -36,7 +36,7 @@ const char* usage =
     "  enrich <file-or-dir> [--apply] [--min-score N]\n"
     "                  fill the empty genre, label and year of .a3mkv files from Discogs (a release of the same\n"
     "                  artist); never replaces a value; without --apply it only says what it would write\n"
-    "  events <library> [--replace] [--dry-run] [--rules v1|v2|v3] [--only <set>] [--cache <analysis.xml>]\n"
+    "  events <library> [--replace] [--dry-run] [--rules v1|v2|v3|v4] [--only <set>] [--cache <analysis.xml>]\n"
     "                  prepare the events of every set in a library, one set at a time; hand events are\n"
     "                  kept; an .a3mkv's go into its sidecar, never into the file\n"
     "  server set <url>  store the separation server's address (https://...)\n"

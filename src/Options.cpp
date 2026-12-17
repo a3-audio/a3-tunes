@@ -263,6 +263,8 @@ std::optional<eventrules::RuleSet> ruleSetNamed(const juce::String& name)
         return eventrules::RuleSet::v2;
     if (name == "v3")
         return eventrules::RuleSet::v3;
+    if (name == "v4")
+        return eventrules::RuleSet::v4;
     return std::nullopt;
 }
 } // namespace
@@ -292,7 +294,7 @@ std::optional<EventsOptions> parseEvents(const juce::StringArray& args, juce::St
                 options.rules = *rules;
             else
             {
-                error = "--rules is v1, v2 or v3, not " + value;
+                error = "--rules is v1, v2, v3 or v4, not " + value;
                 return std::nullopt;
             }
         }
