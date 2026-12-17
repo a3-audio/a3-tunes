@@ -76,6 +76,25 @@ juce::StringArray toggledIn(juce::StringArray on, const juce::String& tag)
         on.add(key);
     return on;
 }
+juce::String orderName(Order order)
+{
+    switch (order)
+    {
+        case Order::az: return "az";
+        case Order::mostUsed: return "mostUsed";
+        case Order::manual: break;
+    }
+    return "manual";
+}
+
+Order orderNamed(const juce::String& name)
+{
+    if (name == "az")
+        return Order::az;
+    if (name == "mostUsed")
+        return Order::mostUsed;
+    return Order::manual;
+}
 } // namespace
 
 Vocabulary::Vocabulary() : all(defaults().all) {}
@@ -158,6 +177,7 @@ juce::String Vocabulary::addTag(int group, const juce::String& raw)
     if (tags.size() >= maxTagsPerGroup)
         return "at most " + juce::String(maxTagsPerGroup) + " tags a group";
     tags.add(name);
+    hidden.removeString(name, true);
     return {};
 }
 
@@ -172,11 +192,22 @@ juce::var Vocabulary::toJson() const
         for (const auto& tag : group.tags)
             names.add(tag);
         object->setProperty("tags", names);
+        if (group.colour != byPosition)
+            object->setProperty("colour", group.colour);
+        if (group.order != Order::manual)
+            object->setProperty("order", orderName(group.order));
         groups.add(juce::var(object));
     }
     auto* root = new juce::DynamicObject();
     root->setProperty("version", vocabularyVersion);
     root->setProperty("groups", groups);
+    if (!hidden.isEmpty())
+    {
+        juce::Array<juce::var> put;
+        for (const auto& tag : hidden)
+            put.add(tag);
+        root->setProperty("hidden", put);
+    }
     return juce::var(root);
 }
 
@@ -204,7 +235,14 @@ std::optional<Vocabulary> Vocabulary::fromJson(const juce::var& root, juce::Stri
             for (const auto& name : *names)
                 if (name.isString())
                     out.addTag(index, name.toString());
+        if (group.hasProperty("colour") && group["colour"].isInt())
+            out.setColour(index, juce::jlimit(noColour, 255, (int)group["colour"]));
+        out.setOrder(index, orderNamed(group["order"].toString()));
     }
+    if (const auto* put = root["hidden"].getArray())
+        for (const auto& tag : *put)
+            if (tag.isString() && out.hidden.size() < maxHiddenTags)
+                out.hide(tag.toString());
     return out;
 }
 
@@ -305,6 +343,8 @@ juce::StringArray withFreeText(const juce::StringArray& myTags, const Vocabulary
 std::vector<Group> filterGroups(const Vocabulary& vocabulary, const std::vector<juce::StringArray>& library)
 {
     auto groups = vocabulary.groups();
+    for (auto& group : groups)
+        group.tags = ordered(group, library);
     juce::StringArray found;
     for (const auto& myTags : library)
         for (const auto& tag : freeTags(myTags, vocabulary))
@@ -383,5 +423,167 @@ juce::String take(const Suggestion& suggestion, Vocabulary& vocabulary, juce::St
     if (!hasTag(myTags, suggestion.tag))
         myTags = toggled(myTags, vocabulary, suggestion.tag);
     return {};
+}
+} // namespace tags
+
+
+namespace tags
+{
+juce::String Vocabulary::renameGroup(int group, const juce::String& raw)
+{
+    if (!validGroup(group))
+        return "no such group";
+    const auto name = raw.trim();
+    if (const auto why = refusalForName(name); why.isNotEmpty())
+        return why;
+    if (name.equalsIgnoreCase(freeGroupName))
+        return "\"" + freeGroupName + "\" is the free text's group";
+    if (const auto holder = groupNamed(name); holder >= 0 && holder != group)
+        return "there is a group " + all[(size_t)holder].name + " already";
+    all[(size_t)group].name = name;
+    return {};
+}
+
+// A group whose colour is its position keeps the colour it shows: the positions change.
+void Vocabulary::pinColours()
+{
+    for (size_t g = 0; g < all.size(); ++g)
+        if (all[g].colour == byPosition)
+            all[g].colour = (int)g;
+}
+
+bool Vocabulary::removeGroup(int group)
+{
+    if (!validGroup(group))
+        return false;
+    pinColours();
+    all.erase(all.begin() + group);
+    return true;
+}
+
+bool Vocabulary::moveGroup(int group, int delta)
+{
+    const auto to = group + delta;
+    if (!validGroup(group) || !validGroup(to) || delta == 0)
+        return false;
+    pinColours();
+    std::swap(all[(size_t)group], all[(size_t)to]);
+    return true;
+}
+
+juce::String Vocabulary::renameTag(const juce::String& tag, const juce::String& raw)
+{
+    const auto group = groupOf(tag);
+    if (group < 0)
+        return tag + " is no tag";
+    const auto name = raw.trim();
+    if (const auto why = refusalForName(name); why.isNotEmpty())
+        return why;
+    if (const auto holder = groupOf(name); holder >= 0 && !name.equalsIgnoreCase(tag))
+        return spelling(name) + " is a tag of " + all[(size_t)holder].name + " already";
+    auto& names = all[(size_t)group].tags;
+    names.set(indexIgnoringCase(names, tag), name);
+    return {};
+}
+
+bool Vocabulary::removeTag(const juce::String& tag)
+{
+    const auto group = groupOf(tag);
+    if (group < 0)
+        return false;
+    auto& names = all[(size_t)group].tags;
+    names.remove(indexIgnoringCase(names, tag));
+    return true;
+}
+
+bool Vocabulary::moveTag(const juce::String& tag, int delta)
+{
+    const auto group = groupOf(tag);
+    if (group < 0 || delta == 0)
+        return false;
+    auto& names = all[(size_t)group].tags;
+    const auto from = indexIgnoringCase(names, tag);
+    const auto to = from + delta;
+    if (to < 0 || to >= names.size())
+        return false;
+    names.move(from, to);
+    return true;
+}
+
+juce::String Vocabulary::moveTagTo(const juce::String& tag, int group)
+{
+    const auto holder = groupOf(tag);
+    if (holder < 0)
+        return tag + " is no tag";
+    if (!validGroup(group))
+        return "no such group";
+    if (holder == group)
+        return spelling(tag) + " is in " + all[(size_t)group].name + " already";
+    auto& target = all[(size_t)group].tags;
+    if (target.size() >= maxTagsPerGroup)
+        return "at most " + juce::String(maxTagsPerGroup) + " tags a group";
+    const auto name = spelling(tag);
+    removeTag(tag);
+    target.add(name);
+    return {};
+}
+
+void Vocabulary::setColour(int group, int colour)
+{
+    if (validGroup(group))
+        all[(size_t)group].colour = colour < 0 ? noColour : colour;
+}
+
+int Vocabulary::colourOf(int group) const
+{
+    if (!validGroup(group))
+        return noColour;
+    const auto colour = all[(size_t)group].colour;
+    return colour == byPosition ? group : colour;
+}
+
+void Vocabulary::setOrder(int group, Order order)
+{
+    if (validGroup(group))
+        all[(size_t)group].order = order;
+}
+
+void Vocabulary::hide(const juce::String& raw)
+{
+    const auto tag = raw.trim();
+    if (tag.isNotEmpty() && indexIgnoringCase(hidden, tag) < 0)
+        hidden.add(tag);
+}
+
+bool Vocabulary::isHidden(const juce::String& tag) const
+{
+    return indexIgnoringCase(hidden, tag.trim()) >= 0;
+}
+
+int usage(const std::vector<juce::StringArray>& library, const juce::String& tag)
+{
+    return (int)std::count_if(library.begin(), library.end(),
+                              [&tag](const juce::StringArray& myTags) { return hasTag(myTags, tag); });
+}
+
+juce::StringArray ordered(const Group& group, const std::vector<juce::StringArray>& library)
+{
+    auto out = group.tags;
+    if (group.order == Order::az)
+    {
+        out.sortNatural();
+        return out;
+    }
+    if (group.order == Order::mostUsed)
+    {
+        std::vector<std::pair<int, juce::String>> counted;
+        for (const auto& tag : group.tags)
+            counted.emplace_back(usage(library, tag), tag);
+        std::stable_sort(counted.begin(), counted.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+        out.clear();
+        for (const auto& [count, tag] : counted)
+            out.add(tag);
+    }
+    return out;
 }
 } // namespace tags

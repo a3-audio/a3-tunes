@@ -24,15 +24,29 @@
 namespace tags
 {
 constexpr int vocabularyVersion = 1;
-constexpr int maxGroups = 32, maxTagsPerGroup = 128, maxNameLength = 64;
+constexpr int maxGroups = 32, maxTagsPerGroup = 128, maxNameLength = 64, maxHiddenTags = 2048;
 constexpr juce::int64 maxVocabularyBytes = 256 << 10;
 // The filter's group of the free-text tags found in the library; no vocabulary group may take its name.
 inline const juce::String freeGroupName = "My tags";
 
+// How a group's tags are listed (the tag editor's ORDER): as arranged by hand, A–Z, or the most used first.
+enum class Order
+{
+    manual,
+    az,
+    mostUsed
+};
+
+// A group's colour: an index into palette::tagGroup, noColour, or byPosition (no choice made: the group's place,
+// as before the editor existed). The colour is only ever a small dot beside the group's name.
+constexpr int noColour = -1, byPosition = -2;
+
 struct Group
 {
     juce::String name;
-    juce::StringArray tags;
+    juce::StringArray tags; // the manual order
+    int colour = byPosition;
+    Order order = Order::manual;
 };
 
 class Vocabulary
@@ -55,6 +69,28 @@ public:
     juce::String addGroup(const juce::String& name);
     juce::String addTag(int group, const juce::String& name);
 
+    // The tag editor's changes. A refusal says why (empty: done); a move says whether it moved.
+    juce::String renameGroup(int group, const juce::String& name);
+    bool removeGroup(int group);
+    bool moveGroup(int group, int delta);
+    // A new name for `tag` (any case) within its group; a name held by any other tag is refused (a merge is
+    // tagedit's, asked first).
+    juce::String renameTag(const juce::String& tag, const juce::String& name);
+    bool removeTag(const juce::String& tag);
+    // One place earlier (-1) or later (+1) in its group's manual order.
+    bool moveTag(const juce::String& tag, int delta);
+    // To the end of `group`.
+    juce::String moveTagTo(const juce::String& tag, int group);
+    void setColour(int group, int colour);
+    // The colour index to paint (noColour: no dot).
+    int colourOf(int group) const;
+    void setOrder(int group, Order);
+
+    // The library's free tags put away from the editor's suggestions (HIDE), any case.
+    void hide(const juce::String& tag);
+    bool isHidden(const juce::String& tag) const;
+    const juce::StringArray& hiddenTags() const { return hidden; }
+
     juce::var toJson() const;
     static std::optional<Vocabulary> fromJson(const juce::var&, juce::String& error);
     // A missing file is the defaults (true). A file that cannot be read leaves the defaults and says why (false).
@@ -65,7 +101,11 @@ public:
 private:
     juce::String refusalForName(const juce::String& name) const;
 
+    void pinColours();
+    bool validGroup(int group) const { return group >= 0 && group < (int)all.size(); }
+
     std::vector<Group> all;
+    juce::StringArray hidden;
 };
 
 // <index folder>/tags.json
@@ -82,7 +122,12 @@ juce::StringArray withoutVocabularyTags(const juce::StringArray& myTags, const V
 // myTags with its free text replaced by the comma separated `text` (the vocabulary tags stay, first).
 juce::StringArray withFreeText(const juce::StringArray& myTags, const Vocabulary&, const juce::String& text);
 
-// The filter's groups: the vocabulary's, then "My tags" with the free tags of `library` (each track's myTags),
+// How many of `library`'s tracks (each its myTags) have `tag`, any case.
+int usage(const std::vector<juce::StringArray>& library, const juce::String& tag);
+// The group's tags in its order; most used: by usage, ties in the manual order.
+juce::StringArray ordered(const Group&, const std::vector<juce::StringArray>& library);
+
+// The filter's groups (each in its order): the vocabulary's, then "My tags" with the free tags of `library` (each track's myTags),
 // sorted, once each, when there are any.
 std::vector<Group> filterGroups(const Vocabulary&, const std::vector<juce::StringArray>& library);
 

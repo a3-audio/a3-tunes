@@ -253,3 +253,120 @@ TEST(Tags, TakingASuggestionAddsItToTheVocabularyAndTheTrack)
     EXPECT_EQ(v.groupOf("Garage"), 0);
     EXPECT_EQ(mine, list({"Garage"}));
 }
+
+// ---- The tag editor's vocabulary (mockup tunes-tag-editor-2026-12-17) -------------------------------------------
+
+TEST(Tags, GroupsKeepAColourAndAnOrderThroughJson)
+{
+    auto v = small();
+    EXPECT_EQ(v.colourOf(1), 1) << "without a colour of its own: its position, as before";
+    v.setColour(1, 4);
+    v.setColour(2, tags::noColour);
+    v.setOrder(0, tags::Order::az);
+    v.hide("rolling");
+    juce::String error;
+    const auto back = Vocabulary::fromJson(juce::JSON::parse(juce::JSON::toString(v.toJson())), error);
+    ASSERT_TRUE(back.has_value()) << error;
+    EXPECT_EQ(back->colourOf(1), 4);
+    EXPECT_EQ(back->colourOf(2), tags::noColour);
+    EXPECT_EQ(back->colourOf(0), 0);
+    EXPECT_EQ(back->groups()[0].order, tags::Order::az);
+    EXPECT_EQ(back->groups()[1].order, tags::Order::manual);
+    EXPECT_TRUE(back->isHidden("ROLLING"));
+}
+
+TEST(Tags, AnOldFileWithoutTheNewFieldsReadsAsBefore)
+{
+    juce::String error;
+    const auto v = Vocabulary::fromJson(
+        juce::JSON::parse("{\"version\": 1, \"groups\": [{\"name\": \"Genre\", \"tags\": [\"House\"]}]}"), error);
+    ASSERT_TRUE(v.has_value()) << error;
+    EXPECT_EQ(v->colourOf(0), 0);
+    EXPECT_EQ(v->groups()[0].order, tags::Order::manual);
+    EXPECT_TRUE(v->hiddenTags().isEmpty());
+}
+
+TEST(Tags, RenameAGroupKeepsTheRules)
+{
+    auto v = small();
+    EXPECT_EQ(v.renameGroup(1, " Parts "), "");
+    EXPECT_EQ(v.groups()[1].name, "Parts");
+    EXPECT_EQ(v.renameGroup(1, "parts"), "") << "a case-only rename of the same group";
+    EXPECT_NE(v.renameGroup(1, "genre"), "");
+    EXPECT_NE(v.renameGroup(1, tags::freeGroupName), "");
+    EXPECT_NE(v.renameGroup(1, "a,b"), "");
+    EXPECT_NE(v.renameGroup(9, "x"), "");
+}
+
+TEST(Tags, GroupsMoveByOneAndAreRemoved)
+{
+    auto v = small();
+    EXPECT_TRUE(v.moveGroup(2, -1));
+    EXPECT_EQ(v.groups()[1].name, "Situation");
+    EXPECT_FALSE(v.moveGroup(0, -1)) << "already first";
+    EXPECT_FALSE(v.moveGroup(2, 1)) << "already last";
+    EXPECT_EQ(v.colourOf(1), 2) << "the colour by position moves with its group";
+    EXPECT_TRUE(v.removeGroup(0));
+    EXPECT_EQ(v.groups().size(), 2u);
+    EXPECT_FALSE(v.removeGroup(5));
+}
+
+TEST(Tags, TagsAreRenamedMovedAndRemoved)
+{
+    auto v = small();
+    EXPECT_EQ(v.renameTag("vocal", "Vocals"), "");
+    EXPECT_EQ(v.groups()[1].tags, list({"Vocals", "Pads"}));
+    EXPECT_EQ(v.renameTag("Vocals", "VOCALS"), "") << "case only";
+    EXPECT_NE(v.renameTag("VOCALS", "peak"), "") << "a tag of another group";
+    EXPECT_NE(v.renameTag("VOCALS", "Pads"), "") << "a tag of the same group: a merge, not a rename";
+    EXPECT_NE(v.renameTag("nothing", "x"), "");
+
+    EXPECT_TRUE(v.moveTag("Pads", -1));
+    EXPECT_EQ(v.groups()[1].tags, list({"Pads", "VOCALS"}));
+    EXPECT_FALSE(v.moveTag("Pads", -1));
+
+    EXPECT_EQ(v.moveTagTo("Pads", 2), "");
+    EXPECT_EQ(v.groups()[1].tags, list({"VOCALS"}));
+    EXPECT_EQ(v.groups()[2].tags, list({"Peak", "Chill", "Pads"}));
+    EXPECT_NE(v.moveTagTo("Pads", 2), "") << "already there";
+
+    EXPECT_TRUE(v.removeTag("chill"));
+    EXPECT_EQ(v.groupOf("Chill"), -1);
+    EXPECT_FALSE(v.removeTag("Chill"));
+}
+
+TEST(Tags, AnAddedTagIsNoLongerHidden)
+{
+    auto v = small();
+    v.hide("rolling");
+    EXPECT_EQ(v.addTag(0, "Rolling"), "");
+    EXPECT_FALSE(v.isHidden("rolling"));
+}
+
+TEST(Tags, UsageCountsTracksAnyCase)
+{
+    const auto lib = library();
+    EXPECT_EQ(tags::usage(lib, "peak"), 3);
+    EXPECT_EQ(tags::usage(lib, "Vocal"), 0);
+}
+
+TEST(Tags, TheGroupsOrderManualAzOrMostUsed)
+{
+    tags::Group g{"Genre", list({"Techno", "deep House", "Melodic"})};
+    const auto lib = std::vector<juce::StringArray>{list({"Melodic"}), list({"Melodic", "Techno"}), list({"melodic"})};
+    EXPECT_EQ(tags::ordered(g, lib), list({"Techno", "deep House", "Melodic"}));
+    g.order = tags::Order::az;
+    EXPECT_EQ(tags::ordered(g, lib), list({"deep House", "Melodic", "Techno"}));
+    g.order = tags::Order::mostUsed;
+    EXPECT_EQ(tags::ordered(g, lib), list({"Melodic", "Techno", "deep House"})) << "ties keep the manual order";
+}
+
+TEST(Tags, FilterGroupsShowTheGroupsOrder)
+{
+    auto v = small();
+    v.setOrder(0, tags::Order::az);
+    v.setOrder(1, tags::Order::mostUsed);
+    const auto groups = tags::filterGroups(v, library());
+    EXPECT_EQ(groups[0].tags, list({"Deep House", "Melodic", "Techno"}));
+    EXPECT_EQ(groups[1].tags, list({"Pads", "Vocal"}));
+}

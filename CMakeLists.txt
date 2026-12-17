@@ -129,12 +129,12 @@ add_library(a3tunes-tabs STATIC src/ui/TabModel.cpp)
 target_include_directories(a3tunes-tabs PUBLIC src)
 
 # The STEM and GRID pages' models (TrackEdit, BeatGridEdit): pure on a3t's model, so the CLI's runner tests them.
-add_library(a3tunes-edits STATIC src/ui/BeatGridEdit.cpp src/ui/TrackEdit.cpp src/ui/LookupTake.cpp src/ui/Tags.cpp)
+add_library(a3tunes-edits STATIC src/ui/BeatGridEdit.cpp src/ui/TrackEdit.cpp src/ui/LookupTake.cpp src/ui/Tags.cpp src/ui/TagEdits.cpp)
 target_include_directories(a3tunes-edits PUBLIC src)
 target_link_libraries(a3tunes-edits PUBLIC a3t-read a3tunes-core)
 
 enable_testing()
-add_executable(a3tunes-tests tests/OptionsTest.cpp tests/TabModelTest.cpp tests/TagsTest.cpp tests/BeatGridEditTest.cpp tests/TrackEditTest.cpp tests/AnalysisSmokeTest.cpp tests/ModalTokenTest.cpp tests/ToolRunnerTest.cpp tests/SeparatorTest.cpp
+add_executable(a3tunes-tests tests/OptionsTest.cpp tests/TabModelTest.cpp tests/TagsTest.cpp tests/TagEditsTest.cpp tests/BeatGridEditTest.cpp tests/TrackEditTest.cpp tests/AnalysisSmokeTest.cpp tests/ModalTokenTest.cpp tests/ToolRunnerTest.cpp tests/SeparatorTest.cpp
     tests/WaveformPeaksTest.cpp tests/AddWaveformTest.cpp tests/EnrichLibraryTest.cpp tests/AddSectionsTest.cpp tests/AnalysisTest.cpp tests/PreparedEventsTest.cpp tests/InputTagsTest.cpp tests/PrepareTest.cpp tests/EventsBatchTest.cpp tests/EndToEndTest.cpp
     tests/HttpTransportTest.cpp tests/FakeSeparationServer.cpp tests/TlsTestServer.cpp
     tests/SeparationTokenTest.cpp tests/SeparationCostTest.cpp tests/SeparationServiceTest.cpp tests/SeparationClientTest.cpp
