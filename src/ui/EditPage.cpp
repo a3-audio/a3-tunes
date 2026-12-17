@@ -23,16 +23,33 @@ constexpr float keyFontShare = 0.36f;     // of a key's height
 constexpr float keyIndentShare = 1.2f;    // a key's indents, of its letters' height
 constexpr float separatorShare = 0.8f;    // of a key's height
 
-// The settings box: three rows of keys between the padding above and below.
-int settingsHeight(const Keys& k)
+constexpr float badgeOfHead = 0.85f;  // the number's round badge, of the tile's head
+constexpr float headFontShare = 0.5f; // the tile's name, of its head
+constexpr float footFontShare = 0.85f; // the foot line's text, of its height
+// The mockup's tile widths (1 EVENT .. 7 NEXT, HOTCUES) at 1920: each tile's share of the row.
+constexpr std::array<float, tiles> tileWeights{176.0f, 236.0f, 210.0f, 330.0f, 150.0f, 330.0f, 150.0f, 246.0f};
+
+// A workflow tile: the head, the key rows each with a gap under it, the foot line, the padding above and below.
+int workflowHeight(const Keys& k)
 {
-    return settingsRows * k.height + (settingsRows - 1) * k.gap + 2 * k.padding;
+    return 2 * k.padding + k.head + tileKeyRows * (k.height + k.gap) + k.foot;
 }
 
-// The HOTCUE tile: the caption's column, four pads and their gaps, the padding either side.
-int hotcueWidth(const Keys& k)
+// The row cut into the tiles by their weights; the last takes what rounding leaves.
+std::array<Rect, tiles> tilesOf(Rect row, int gap)
 {
-    return 2 * k.padding + k.caption + k.gap + hotcueColumns * k.width + (hotcueColumns - 1) * k.gap;
+    float total = 0.0f;
+    for (const auto w : tileWeights)
+        total += w;
+    const auto room = (float)(row.getWidth() - (tiles - 1) * gap);
+    std::array<Rect, tiles> out;
+    for (size_t i = 0; i < out.size(); ++i)
+    {
+        const auto width = i + 1 == out.size() ? row.getWidth() : juce::roundToInt(room * tileWeights[i] / total);
+        out[i] = row.removeFromLeft(width);
+        row.removeFromLeft(gap);
+    }
+    return out;
 }
 } // namespace
 
@@ -44,22 +61,25 @@ Layout layoutFor(Rect page, int line)
     l.keys.gap = std::max(1, linesOf(line, keyGapLines));
     l.keys.padding = std::max(l.keys.gap + 1, linesOf(line, paddingLines));
     l.keys.caption = linesOf(line, captionLines);
+    l.keys.head = linesOf(line, tileHeadLines);
+    l.keys.foot = linesOf(line, tileFootLines);
     l.keys.width = juce::roundToInt((float)page.getWidth() * keyWidthShare);
     l.barHeight = l.keys.height + 2 * l.keys.gap;
 
     auto body = page.reduced(l.gap, 0).withTrimmedBottom(l.gap);
+    l.toolbar = body.removeFromTop(l.barHeight);
+    body.removeFromTop(l.gap);
     const auto deckRow = body.removeFromBottom(l.barHeight);
     const auto half = (deckRow.getWidth() - l.gap) / 2;
     l.deckBar[0] = deckRow.withWidth(half);
     l.deckBar[1] = deckRow.withLeft(deckRow.getRight() - half);
     body.removeFromBottom(l.gap);
 
-    auto settingsRow = body.removeFromBottom(settingsHeight(l.keys));
-    l.hotcue = settingsRow.removeFromRight(hotcueWidth(l.keys));
-    settingsRow.removeFromRight(l.gap);
-    l.settings = settingsRow;
-    body.removeFromBottom(l.gap);
-    l.toolbar = body.removeFromBottom(l.barHeight);
+    l.workflow = tilesOf(body.removeFromBottom(workflowHeight(l.keys)), l.gap);
+    auto pads = tileBody(l.tile(Tile::hotcue), l.keys);
+    l.listen = pads.removeFromBottom(juce::roundToInt(listenKeys * (float)l.keys.height));
+    pads.removeFromBottom(l.keys.gap);
+    l.hotcuePads = pads;
     body.removeFromBottom(l.gap);
 
     // The polar column: its share of the width, no wider than the sphere can be tall over its view bar.
@@ -86,6 +106,41 @@ void paintBox(juce::Graphics& g, Rect box, const Keys& keys, juce::Colour edge)
     g.fillRoundedRectangle(area, corner);
     g.setColour(edge);
     g.drawRoundedRectangle(area, corner, 1.0f);
+}
+
+void paintTile(juce::Graphics& g, Rect box, const Keys& keys, const juce::String& badge, const juce::String& name)
+{
+    paintBox(g, box, keys, palette::outline);
+    auto head = box.reduced(keys.padding).removeFromTop(keys.head);
+    const auto side = (float)keys.head * badgeOfHead;
+    const auto badgeArea = head.removeFromLeft(keys.head).toFloat().withSizeKeepingCentre(side, side);
+    head.removeFromLeft(keys.gap);
+    g.setColour(palette::outline.brighter(0.15f));
+    g.fillEllipse(badgeArea);
+    const juce::FontOptions font((float)keys.head * headFontShare, juce::Font::bold);
+    g.setFont(font);
+    g.setColour(palette::text);
+    g.drawText(badge, badgeArea, juce::Justification::centred, false);
+    g.setColour(palette::textDim);
+    g.drawText(name, head, juce::Justification::centredLeft, true);
+}
+
+Rect tileBody(Rect box, const Keys& keys)
+{
+    return box.reduced(keys.padding).withTrimmedTop(keys.head + keys.gap);
+}
+
+Rect tileFoot(Rect box, const Keys& keys)
+{
+    return box.reduced(keys.padding).removeFromBottom(keys.foot);
+}
+
+void paintFoot(juce::Graphics& g, Rect box, const Keys& keys, const juce::String& text)
+{
+    const auto foot = tileFoot(box, keys);
+    g.setColour(palette::textDim);
+    g.setFont(juce::FontOptions((float)foot.getHeight() * footFontShare));
+    g.drawFittedText(text, foot, juce::Justification::centredLeft, 1, 0.7f);
 }
 
 void paintCaption(juce::Graphics& g, Rect column, const juce::String& text, const Keys& keys)

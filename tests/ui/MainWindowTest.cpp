@@ -10,6 +10,10 @@
 #include "ui/ViewKeys.h"
 #include "ui/ShotSettings.h"
 #include "ui/EditToolbar.h"
+#include "ui/EditFlow.h"
+#include "ui/EventTile.h"
+#include "ui/NextTile.h"
+#include "ui/StartTile.h"
 #include "ui/QuantizeKeys.h"
 #include "ui/Quantize.h"
 #include "ui/DeckEngine.h"
@@ -125,9 +129,10 @@ std::shared_ptr<const LoadedTrack> trackWith(const tiny::TempDir& temp, std::vec
 }
 } // namespace
 
-// The EDIT page as the mockup (tunes-edit-3d, 2026-12-12) draws it: the polar view over its view bar left of the
-// lanes (each stem's G, W, M, S at their left), the toolbar across the full width, the settings box with the
-// HOTCUE tile at its right, the deck select bar last. The editor's panel is its logic only: hidden.
+// The EDIT page as the mockup (tunes-edit-workflow, 2026-12-17) draws it: the toolbar over the polar view and the lanes
+// (each stem's G, W, M, S at their left), the view bar under the polar view, then the workflow row left to right (1 EVENT,
+// 2 START POSITION, the shot's 3 to 6, 7 NEXT, HOTCUES with LISTEN EVENT under its pads), the deck select bar last. The
+// editor's panel is its logic only: hidden.
 TEST(MainWindow, TheEditPageLaysOutAsTheMockup)
 {
     tiny::TempDir temp;
@@ -139,21 +144,28 @@ TEST(MainWindow, TheEditPageLaysOutAsTheMockup)
         window.showTrack(trackWith(temp, {}));
         const auto strip = window.strip().getBounds(), sphere = window.sphere().getBounds(),
                    view = window.viewKeys().getBounds(), lanes = window.stemLanes(0).getBounds(),
-                   bar = window.editToolbar().getBounds(), settings = window.shotSettings().getBounds(),
-                   hotcue = window.hotCuePads(0).getBounds(), deckA = window.deckHeader(0).getBounds(),
+                   bar = window.editToolbar().getBounds(), event = window.eventTile().getBounds(),
+                   start = window.startTile().getBounds(), settings = window.shotSettings().getBounds(),
+                   next = window.nextTile().getBounds(), hotcue = window.hotCuePads(0).getBounds(),
+                   listen = window.listenKey().getBounds(), deckA = window.deckHeader(0).getBounds(),
                    deckB = window.deckHeader(1).getBounds();
-        for (auto r : {strip, sphere, view, lanes, bar, settings, hotcue, deckA, deckB})
+        for (auto r : {strip, sphere, view, lanes, bar, event, start, settings, next, hotcue, listen, deckA, deckB})
             ASSERT_FALSE(r.isEmpty()) << size.x << "x" << size.y;
+        EXPECT_LE(bar.getBottom(), std::min(sphere.getY(), strip.getY())) << "the toolbar first";
+        EXPECT_LE(bar.getX(), sphere.getX()) << "the toolbar runs the full width";
+        EXPECT_GE(bar.getRight(), strip.getRight());
         EXPECT_LE(sphere.getBottom(), view.getY()) << "the view bar under the polar view";
         EXPECT_LE(view.getRight(), lanes.getX());
         EXPECT_LE(lanes.getRight(), strip.getX()) << "G W M S at the lanes' left";
-        EXPECT_LE(std::max(strip.getBottom(), view.getBottom()), bar.getY());
-        EXPECT_LE(bar.getX(), sphere.getX()) << "the toolbar runs the full width";
-        EXPECT_GE(bar.getRight(), strip.getRight());
-        EXPECT_LE(bar.getBottom(), settings.getY());
-        EXPECT_EQ(settings.getY(), hotcue.getY());
-        EXPECT_LE(settings.getRight(), hotcue.getX()) << "HOTCUE at the settings' right";
-        EXPECT_LE(settings.getBottom(), deckA.getY()) << "the deck select bar last";
+        EXPECT_LE(std::max(strip.getBottom(), view.getBottom()), event.getY()) << "the workflow row under them";
+        for (auto r : {start, settings, next, hotcue})
+            EXPECT_EQ(r.getY(), event.getY()) << "one row";
+        EXPECT_LE(event.getRight(), start.getX());
+        EXPECT_LE(start.getRight(), settings.getX());
+        EXPECT_LE(settings.getRight(), next.getX());
+        EXPECT_LE(next.getRight(), hotcue.getX()) << "HOTCUES last";
+        EXPECT_TRUE(hotcue.contains(listen)) << "LISTEN EVENT in the HOTCUES tile";
+        EXPECT_LE(event.getBottom(), deckA.getY()) << "the deck select bar last";
         EXPECT_EQ(deckA.getY(), deckB.getY());
         EXPECT_LT(deckA.getRight(), deckB.getX());
         EXPECT_FALSE(window.eventPanel().isVisible()) << "the panel's controls are the bars now";
@@ -178,8 +190,8 @@ TEST(MainWindow, TheMixerIsOnTheLivePageOnly)
     EXPECT_FLOAT_EQ(window.session().decks().mixer().channel(1).volume.load(), 0.25f);
 }
 
-// EDIT's HOTCUE tile (mockup tunes-edit-3d): the selected deck's pads A-H in four columns of two rows, at the
-// settings box's right; the other deck's are not shown. LIVE shows both decks' tiles.
+// EDIT's HOTCUES tile (mockup tunes-edit-workflow): the selected deck's pads A-H in two columns of four rows, the
+// workflow row's last tile; the other deck's are not shown. LIVE shows both decks' tiles.
 TEST(MainWindow, TheEditPageShowsTheSelectedDecksHotCueTile)
 {
     tiny::TempDir temp;
@@ -191,9 +203,9 @@ TEST(MainWindow, TheEditPageShowsTheSelectedDecksHotCueTile)
     EXPECT_TRUE(pads.isVisible());
     EXPECT_FALSE(window.hotCuePads(1).isVisible()) << "the selected deck's only";
     EXPECT_EQ(pads.padArea(1).getY(), pads.padArea(0).getY()) << "B beside A";
-    EXPECT_EQ(pads.padArea(3).getY(), pads.padArea(0).getY()) << "four in a row";
-    EXPECT_GT(pads.padArea(4).getY(), pads.padArea(0).getY()) << "E under A";
-    EXPECT_EQ(pads.padArea(4).getX(), pads.padArea(0).getX());
+    EXPECT_GT(pads.padArea(2).getY(), pads.padArea(0).getY()) << "C under A: two in a row";
+    EXPECT_EQ(pads.padArea(6).getX(), pads.padArea(0).getX()) << "G in A's column";
+    EXPECT_LT(pads.padArea(7).getBottom(), window.listenKey().getBoundsInParent().getY() - pads.getY()) << "LISTEN under them";
     EXPECT_TRUE(pads.deleteArea().isEmpty()) << "no DELETE key: SHIFT and a pad deletes";
     for (int pad = 0; pad < HotCues::pads; ++pad)
         EXPECT_TRUE(pads.getLocalBounds().contains(pads.padArea(pad))) << pad;
@@ -255,8 +267,8 @@ TEST(MainWindow, TheTabsSwitchThePages)
     EXPECT_LE(window.outputLevels().getRight(), window.gearKey().getX()) << "the pots left of the gear";
 }
 
-// A GUI test must paint: the EDIT page at the mockup's size (1920 x 1080) draws the header, the polar view and its
-// bar, the lanes, the toolbar, the settings box, the HOTCUE tile and the deck select bar. With
+// A GUI test must paint: the EDIT page at the mockup's size (1920 x 1080) draws the header, the toolbar, the polar
+// view and its bar, the lanes, every tile of the workflow row and LISTEN EVENT, and the deck select bar. With
 // A3TUNES_TEST_PICTURES set, the frame is written as tunes-edit-3d.png.
 TEST(MainWindow, TheEditPagePaintsAtTheMockupsSize)
 {
@@ -273,12 +285,15 @@ TEST(MainWindow, TheEditPagePaintsAtTheMockupsSize)
     for (const juce::Component* c :
          {(juce::Component*)&window.tabBar(), (juce::Component*)&window.strip(), (juce::Component*)&window.sphere(),
           (juce::Component*)&window.viewKeys(), (juce::Component*)&window.editToolbar(),
-          (juce::Component*)&window.shotSettings(), (juce::Component*)&window.hotCuePads(0),
+          (juce::Component*)&window.eventTile(), (juce::Component*)&window.startTile(),
+          (juce::Component*)&window.shotSettings(), (juce::Component*)&window.nextTile(),
+          (juce::Component*)&window.hotCuePads(0), (juce::Component*)&window.listenKey(),
           (juce::Component*)&window.deckHeader(0), (juce::Component*)&window.deckHeader(1)})
         EXPECT_GT(uitest::pixelsUnlike(frame, c->getBoundsInParent(), juce::Colour(0xff121315)), 500)
             << c->getBoundsInParent().toString();
     const auto settings = window.shotSettings().getBoundsInParent();
     EXPECT_GT(uitest::distinctColours(frame, settings), 4) << "a shot is selected: its shape lit";
+    EXPECT_EQ(window.nextTile().countText(), "event 1 of 1");
     EXPECT_TRUE(window.editToolbar().titleText().contains("Shot")) << window.editToolbar().titleText();
 
     const auto folder = juce::SystemStats::getEnvironmentVariable("A3TUNES_TEST_PICTURES", {});
@@ -454,9 +469,9 @@ TEST(MainWindow, QuantizeIsTheEditorsSnap)
     EXPECT_EQ(window.eventPanel().snapDivision(), std::nullopt) << "off: free";
 }
 
-// The settings box never changes its fields (decided 2026-12-12): with a shot selected it shows and edits that
-// shot; with nothing selected it shows and edits the defaults for the next new shot, its captions saying (NEW).
-// ADD SHOT puts the defaults into the shot it adds.
+// The shot's tiles never change their fields (decided 2026-12-12): with a shot selected they show and edit that
+// shot; with nothing selected they show and edit the defaults for the next new shot, their names saying (NEW).
+// + NEW (SHOT chosen) puts the defaults into the shot it adds.
 TEST(MainWindow, TheSettingsBoxEditsTheSelectedShotOrTheNextNewOne)
 {
     tiny::TempDir temp;
@@ -480,7 +495,7 @@ TEST(MainWindow, TheSettingsBoxEditsTheSelectedShotOrTheNextNewOne)
     EXPECT_EQ(box.lengthText(), "8") << "the bare number: no BAR(S)";
     EXPECT_FALSE(window.document()->canUndo()) << "a default is no edit";
 
-    window.editToolbar().addKey(a3t::EventType::shot).onClick();
+    window.eventTile().newKey().onClick();
     ASSERT_EQ(window.document()->events().size(), 1u);
     const auto added = window.document()->events()[0];
     EXPECT_EQ(added.shape, a3t::Shape::scat);
@@ -502,9 +517,9 @@ TEST(MainWindow, TheSettingsBoxEditsTheSelectedShotOrTheNextNewOne)
     EXPECT_TRUE(box.shapeKey(a3t::Shape::scat).getToggleState()) << "the defaults as they were left";
 }
 
-// SPEED is set like LENGTH (2026-12-12): a readout between two keys, < x1 > faster to the right, slower to
-// the left; no SPEED key.
-TEST(MainWindow, SpeedIsAStepperLikeLength)
+// SPEED (mockup tunes-edit-workflow, 2026-12-17): a pot over the speed set, its value under it, and the 1/2x and 2x keys;
+// LENGTH: < the number > and the lengths 1/4 to 8, the one in force lit.
+TEST(MainWindow, SpeedIsAPotAndLengthHasItsPresets)
 {
     tiny::TempDir temp;
     MainWindow window(temp.dir, indexIn(temp));
@@ -514,23 +529,31 @@ TEST(MainWindow, SpeedIsAStepperLikeLength)
     ASSERT_TRUE(uitest::pumpUntil([&] { return window.session().track() != nullptr && !window.session().loading(); }));
     window.refreshTransport();
     auto& box = window.shotSettings();
-    EXPECT_EQ(box.speedText(), "1") << "the bare number: no x";
+    const auto times = juce::String::fromUTF8("\xc3\x97");
+    EXPECT_EQ(box.speedText(), times + "1");
     box.fasterKey().onClick();
-    EXPECT_EQ(box.speedText(), "2");
+    EXPECT_EQ(box.speedText(), times + "2") << "2x doubles";
     box.slowerKey().onClick();
     box.slowerKey().onClick();
-    EXPECT_EQ(box.speedText(), juce::String::fromUTF8("\xc2\xbd"));
-    const auto speed = box.speedText().isNotEmpty() ? box.slowerKey().getBounds() : juce::Rectangle<int>();
-    EXPECT_EQ(box.slowerKey().getWidth(), box.shorterKey().getWidth()) << "the keys of both steppers alike";
-    EXPECT_EQ(box.slowerKey().getX(), box.shorterKey().getX());
-    EXPECT_EQ(box.fasterKey().getRight(), box.longerKey().getRight());
-    EXPECT_LT(speed.getY(), box.shorterKey().getY()) << "SPEED's stepper over LENGTH's";
-    EXPECT_GT(box.slowerKey().getWidth() * 2, 3 * box.speedReadoutBounds().getWidth()) << "a small readout, big keys";
-    EXPECT_GT(box.shorterKey().getWidth() * 2, 3 * box.lengthReadoutBounds().getWidth());
+    EXPECT_EQ(box.speedText(), times + juce::String::fromUTF8("\xc2\xbd")) << "1/2x halves";
+    box.speedPot().setValue(4.0, juce::sendNotificationSync); // the last of 1/4 1/2 1 2 4
+    EXPECT_EQ(box.speedText(), times + "4") << "the pot steps through the set";
+    EXPECT_LT(box.speedPot().getBottom(), box.slowerKey().getY()) << "the pot over its keys";
+
+    const auto presets = ShotSettings::lengthPresets();
+    ASSERT_EQ(presets.size(), 6u);
+    EXPECT_TRUE(box.lengthKey(4).getToggleState()) << "4 bars, the default, lit";
+    box.lengthKey(5).onClick();
+    EXPECT_EQ(box.lengthText(), "8");
+    EXPECT_TRUE(box.lengthKey(5).getToggleState());
+    EXPECT_FALSE(box.lengthKey(4).getToggleState());
+    EXPECT_LT(box.shorterKey().getBottom(), box.lengthKey(0).getY()) << "the stepper over the presets";
+    EXPECT_EQ(box.captions()[0], "LENGTH (NEW)");
 }
 
-// The height modulation (2026-12-15): HEIGHT, DEPTH and RATE pots and the INVERT key beside the others. With a shot
-// selected they edit it (one undo step each); with nothing selected they set the next new shot's defaults.
+// The height modulation (2026-12-15; mockup tunes-edit-workflow 2026-12-17): BASE, DEPTH and RATE pots and INVERT. Each
+// pot shows the value in force: dimmed while it is the shape's own, bright once set; a tap on its name resets it. With a
+// shot selected they edit it (one undo step each); with nothing selected they set the next new shot's defaults.
 TEST(MainWindow, TheHeightPotsEditTheSelectedShotOrTheNextNewOne)
 {
     tiny::TempDir temp;
@@ -541,19 +564,27 @@ TEST(MainWindow, TheHeightPotsEditTheSelectedShotOrTheNextNewOne)
     ASSERT_TRUE(uitest::pumpUntil([&] { return window.session().track() != nullptr && !window.session().loading(); }));
     window.refreshTransport();
     auto& box = window.shotSettings();
-    EXPECT_EQ(box.heightText(), "HEIGHT AUTO") << "unset: the shape's own";
-    EXPECT_EQ(box.captions().size(), 4) << "a fourth section";
+    using Pot = ShotSettings::Pot;
+    const auto degree = juce::String::fromUTF8("\xc2\xb0");
+    EXPECT_EQ(box.potText(Pot::base), "0" + degree) << "unset: the shape's own value in force, no AUTO";
+    EXPECT_EQ(box.potText(Pot::depth), "0" + degree);
+    EXPECT_TRUE(box.potDimmed(Pot::base));
+    EXPECT_TRUE(box.potDimmed(Pot::depth));
+    EXPECT_TRUE(box.potDimmed(Pot::rate));
+    EXPECT_EQ(box.captions().size(), 4) << "four tiles";
     EXPECT_TRUE(box.captions()[3].startsWith("HEIGHT"));
 
-    box.heightPot().setValue(35.0, juce::sendNotificationSync);
-    box.depthPot().setValue(25.0, juce::sendNotificationSync);
-    box.ratePot().setValue(3.0, juce::sendNotificationSync); // the fourth step of 0.25 0.5 1 2 4
+    box.pot(Pot::base).setValue(35.0, juce::sendNotificationSync);
+    box.pot(Pot::depth).setValue(25.0, juce::sendNotificationSync);
+    box.pot(Pot::rate).setValue(3.0, juce::sendNotificationSync); // the fourth step of 0.25 0.5 1 2 4
     box.invertKey().onClick();
-    EXPECT_EQ(box.heightText(), "RATE 2") << "the pot touched last";
+    EXPECT_EQ(box.potText(Pot::base), "35" + degree);
+    EXPECT_FALSE(box.potDimmed(Pot::base)) << "set by the user: bright";
+    EXPECT_EQ(box.potText(Pot::rate), juce::String::fromUTF8("\xc3\x97") + "2");
     EXPECT_TRUE(box.invertKey().getToggleState());
     EXPECT_FALSE(window.document()->canUndo()) << "defaults are no edit";
 
-    window.editToolbar().addKey(a3t::EventType::shot).onClick();
+    window.eventTile().newKey().onClick();
     ASSERT_EQ(window.document()->events().size(), 1u);
     const auto added = window.document()->events()[0];
     EXPECT_EQ(added.elevBase, std::optional<double>(35.0));
@@ -561,13 +592,18 @@ TEST(MainWindow, TheHeightPotsEditTheSelectedShotOrTheNextNewOne)
     EXPECT_DOUBLE_EQ(added.elevRate, 2.0);
     EXPECT_TRUE(added.elevInvert);
 
-    box.depthPot().setValue(40.0, juce::sendNotificationSync);
+    box.pot(Pot::depth).setValue(40.0, juce::sendNotificationSync);
     EXPECT_EQ(window.document()->events()[0].elevDepth, std::optional<double>(40.0)) << "selected: a pot edits the shot";
     box.invertKey().onClick();
     EXPECT_FALSE(window.document()->events()[0].elevInvert);
     window.editToolbar().undoKey().onClick();
     EXPECT_TRUE(window.document()->events()[0].elevInvert) << "undoable";
-    EXPECT_DOUBLE_EQ(box.depthPot().getValue(), 40.0);
+    EXPECT_DOUBLE_EQ(box.pot(Pot::depth).getValue(), 40.0);
+
+    box.potName(Pot::base).onTap();
+    EXPECT_FALSE(window.document()->events()[0].elevBase.has_value()) << "a tap on the name: the shape's own again";
+    EXPECT_TRUE(box.potDimmed(Pot::base));
+    EXPECT_FALSE(box.shown().curve.empty()) << "the curve to draw";
 }
 
 // ADD lands on the beat while QUANTIZE is on, at the playhead while it is off.
@@ -580,12 +616,12 @@ TEST(MainWindow, AddLandsWhereQuantizeSays)
     ASSERT_TRUE(uitest::pumpUntil([&] { return window.session().track() != nullptr && !window.session().loading(); }));
     window.session().transport().seekFrames(juce::int64(44100 * 1.6)); // beat 2.2
     window.refreshTransport();
-    window.editToolbar().addKey(a3t::EventType::shot).onClick();
+    window.eventTile().newKey().onClick();
     ASSERT_EQ(window.document()->events().size(), 1u);
     EXPECT_DOUBLE_EQ(window.document()->events()[0].beat, 2.0);
     window.quantize().setOn(false);
     window.eventPanel().chooseStem(1);
-    window.editToolbar().addKey(a3t::EventType::shot).onClick();
+    window.eventTile().newKey().onClick();
     ASSERT_EQ(window.document()->events().size(), 2u);
     EXPECT_NEAR(window.document()->events()[(size_t)window.document()->selected()].beat, 2.2, 0.01);
 }
@@ -612,7 +648,7 @@ TEST(MainWindow, ShiftAndATapOnAnEventDeletesIt)
     strip.clickAt(onTheBlock);
     EXPECT_EQ(window.document()->selected(), 0) << "a plain tap selects";
     EXPECT_EQ(window.document()->events().size(), 1u);
-    window.editToolbar().deleteKey().onClick();
+    window.eventTile().deleteKey().onClick();
     EXPECT_TRUE(window.document()->events().empty()) << "DELETE deletes the selected one";
     window.editToolbar().undoKey().onClick();
     EXPECT_EQ(window.document()->events().size(), 1u);
@@ -631,4 +667,115 @@ TEST(MainWindow, TheEditStripShowsEventsLikeThePlayViewer)
     window.refreshTransport();
     EXPECT_TRUE(window.strip().showsDeckLanes());
     EXPECT_EQ(window.strip().showsDeckLanes(), window.dualStrip(0).showsDeckLanes());
+}
+
+// The workflow row (mockup tunes-edit-workflow, 2026-12-17): + NEW adds the chosen type, DUPLICATE copies the selected
+// event to where it ends, NEXT and PREV walk the events in order and say which one is selected.
+TEST(MainWindow, TheWorkflowRowAddsDuplicatesAndWalksTheEvents)
+{
+    tiny::TempDir temp;
+    MainWindow window(temp.dir, indexIn(temp));
+    window.setSize(1920, 1080);
+    window.tabBar().select(tabs::Tab::edit);
+    tiny::Spec spec;
+    spec.events = {tiny::shot(0, 2.0), tiny::shot(1, 8.0)};
+    window.openFile(tiny::write(temp.dir, "workflow", spec));
+    ASSERT_TRUE(uitest::pumpUntil([&] { return window.session().track() != nullptr && !window.session().loading(); }));
+    window.refreshTransport();
+    auto& next = window.nextTile();
+    EXPECT_EQ(next.countText(), "2 events");
+    next.nextKey().onClick();
+    EXPECT_EQ(window.document()->selected(), 0) << "NEXT from none: the first";
+    EXPECT_EQ(next.countText(), "event 1 of 2");
+    EXPECT_TRUE(next.nextText().contains("Stem 2")) << next.nextText();
+    next.nextKey().onClick();
+    EXPECT_EQ(window.document()->selected(), 1);
+    EXPECT_FALSE(next.nextKey().isEnabled()) << "the last: nothing next";
+    next.prevKey().onClick();
+    EXPECT_EQ(window.document()->selected(), 0);
+
+    auto& tile = window.eventTile();
+    EXPECT_TRUE(tile.footText().startsWith("Stem 1")) << tile.footText();
+    tile.duplicateKey().onClick();
+    ASSERT_EQ(window.document()->events().size(), 3u);
+    const auto& copy = window.document()->events()[(size_t)window.document()->selected()];
+    EXPECT_DOUBLE_EQ(copy.beat, 2.0 + 4.0 * 4.0) << "where the 4-bar original ends";
+    EXPECT_EQ(copy.stem, 0);
+
+    window.session().transport().seekFrames(juce::int64(44100 * 1.0)); // beat 1
+    window.refreshTransport();
+    tile.typeKey(a3t::EventType::setpos).onClick();
+    EXPECT_EQ(tile.chosenType(), a3t::EventType::setpos);
+    EXPECT_TRUE(tile.typeKey(a3t::EventType::setpos).getToggleState());
+    tile.newKey().onClick();
+    ASSERT_EQ(window.document()->events().size(), 4u);
+    EXPECT_EQ(window.document()->events()[(size_t)window.document()->selected()].type, a3t::EventType::setpos)
+        << "+ NEW adds the chosen type";
+}
+
+// START POSITION sets where a selected position starts (pots and the small sphere), a drag one undo step; REC PATH
+// arms 3D REC.
+TEST(MainWindow, StartPositionSetsAPositionsStart)
+{
+    tiny::TempDir temp;
+    MainWindow window(temp.dir, indexIn(temp));
+    window.setSize(1920, 1080);
+    window.tabBar().select(tabs::Tab::edit);
+    tiny::Spec spec;
+    spec.events = {tiny::shot(0, 2.0)};
+    window.openFile(tiny::write(temp.dir, "start", spec));
+    ASSERT_TRUE(uitest::pumpUntil([&] { return window.session().track() != nullptr && !window.session().loading(); }));
+    window.refreshTransport();
+    auto& start = window.startTile();
+    window.nextTile().nextKey().onClick();
+    EXPECT_FALSE(start.azimuthPot().isEnabled()) << "a shot: its start is where the stem stands, shown only";
+
+    window.session().transport().seekFrames(juce::int64(44100 * 1.0)); // beat 1
+    window.refreshTransport();
+    window.eventTile().typeKey(a3t::EventType::setpos).onClick();
+    window.eventTile().newKey().onClick();
+    ASSERT_TRUE(start.azimuthPot().isEnabled());
+    start.onGesture(StartTile::Gesture::begin);
+    start.azimuthPot().setValue(30.0, juce::sendNotificationSync);
+    start.elevationPot().setValue(20.0, juce::sendNotificationSync);
+    start.onGesture(StartTile::Gesture::end);
+    const auto& pos = window.document()->events()[(size_t)window.document()->selected()];
+    EXPECT_DOUBLE_EQ(pos.azimuth, 30.0);
+    EXPECT_DOUBLE_EQ(pos.elevation, 20.0);
+    EXPECT_EQ(start.azimuthText(), "30" + juce::String::fromUTF8("\xc2\xb0"));
+    window.editToolbar().undoKey().onClick();
+    const auto& undone = window.document()->events()[(size_t)window.document()->selected()];
+    EXPECT_DOUBLE_EQ(undone.azimuth, 0.0) << "the gesture was one undo step";
+    EXPECT_DOUBLE_EQ(undone.elevation, 0.0);
+
+    const auto armed = window.eventPanel().recArmed();
+    start.recKey().onClick();
+    EXPECT_NE(window.eventPanel().recArmed(), armed) << "REC PATH arms and disarms 3D REC";
+    EXPECT_EQ(start.recKey().getToggleState(), window.eventPanel().recArmed());
+}
+
+// LISTEN EVENT loops the selected event on its deck until tapped again; the deck's loop goes with the second tap.
+TEST(MainWindow, ListenEventLoopsTheSelectedEvent)
+{
+    tiny::TempDir temp;
+    MainWindow window(temp.dir, indexIn(temp));
+    window.setSize(1920, 1080);
+    window.tabBar().select(tabs::Tab::edit);
+    tiny::Spec spec;
+    spec.events = {tiny::shot(0, 2.0)};
+    window.openFile(tiny::write(temp.dir, "listen", spec));
+    ASSERT_TRUE(uitest::pumpUntil([&] { return window.session().track() != nullptr && !window.session().loading(); }));
+    window.refreshTransport();
+    auto& player = window.session().decks().deck(window.session().transport().selected()).player();
+    EXPECT_FALSE(window.listenKey().isEnabled()) << "nothing selected: nothing to listen to";
+    window.nextTile().nextKey().onClick();
+    ASSERT_TRUE(window.listenKey().isEnabled());
+    window.listenKey().onClick();
+    EXPECT_TRUE(window.listenKey().getToggleState());
+    ASSERT_TRUE(player.hasLoop());
+    EXPECT_LT(player.getLoop().getStart(), player.getLoop().getEnd());
+    window.listenKey().onClick();
+    EXPECT_FALSE(window.listenKey().getToggleState());
+    EXPECT_FALSE(player.hasLoop()) << "the second tap ends the loop";
+    player.pause();
 }

@@ -35,6 +35,9 @@ class DeckTempoRow;
 class EditorSession;
 class EventDocument;
 class EventPanel;
+class EventTile;
+class StartTile;
+class NextTile;
 class HotCuePads;
 class ShiftKey;
 class HotCues;
@@ -150,9 +153,14 @@ public:
     EditorSession& session();
     // The editor's logic (its controls hidden: EDIT's bars are its face).
     EventPanel& eventPanel();
-    // EDIT's bars: the toolbar, the settings box, the polar view's Top | Side | 3D tilt.
+    // EDIT's bars: the toolbar, the polar view's Top | Side | 3D tilt; the workflow row's tiles (EVENT, START
+    // POSITION, the shot's four, NEXT) and LISTEN EVENT under the hot cue pads.
     EditToolbar& editToolbar();
+    EventTile& eventTile();
+    StartTile& startTile();
     ShotSettings& shotSettings();
+    NextTile& nextTile();
+    juce::TextButton& listenKey();
     ViewKeys& viewKeys();
     // The EDIT page's sphere (the editor's: its tabs, REC).
     SphereView& sphere();

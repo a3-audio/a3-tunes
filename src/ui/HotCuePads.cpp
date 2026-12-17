@@ -97,26 +97,24 @@ void HotCuePads::setTileGrid(int keyWidth, int keyHeight, int gap)
     repaint();
 }
 
-void HotCuePads::setEditTile(const editpage::Keys& keys)
+void HotCuePads::setEditTile(const editpage::Keys& keys, juce::Rectangle<int> pads)
 {
-    tileKeyWidth = keys.width;
-    tileKeyHeight = keys.height;
+    tileColumns = editpage::hotcueColumns;
     tileGap = keys.gap;
-    tileColumns = 4;
+    tileKeyWidth = std::max(1, (pads.getWidth() - (tileColumns - 1) * tileGap) / tileColumns);
+    tileKeyHeight = std::max(1, (pads.getHeight() - (editpage::hotcueRows - 1) * tileGap) / editpage::hotcueRows);
     editKeys = keys;
+    editPads = pads;
     showTooltip();
     repaint();
 }
 
-// Where the first pad sits: a gap in from the corner (LIVE's tile), or after the caption's column and centred in
-// the height (EDIT's).
+// Where the first pad sits: a gap in from the corner (LIVE's tile), or the pads' corner in EDIT's tile.
 juce::Point<int> HotCuePads::tileOrigin() const
 {
     if (!editKeys)
         return {tileGap, tileGap};
-    const auto rows = HotCues::pads / tileColumns;
-    const auto height = rows * tileKeyHeight + (rows - 1) * tileGap;
-    return {editKeys->padding + editKeys->caption + tileGap, (getHeight() - height) / 2};
+    return editPads.getPosition();
 }
 
 void HotCuePads::pressDelete()
@@ -188,9 +186,8 @@ void HotCuePads::paint(juce::Graphics& g)
     const auto height = tiled() ? (float)tileKeyHeight : (float)getHeight();
     if (editKeys)
     {
-        editpage::paintBox(g, getLocalBounds(), *editKeys, palette::outline);
-        editpage::paintCaption(g, getLocalBounds().withTrimmedLeft(editKeys->padding).withWidth(editKeys->caption), "HOTCUE",
-                               *editKeys);
+        editpage::paintTile(g, getLocalBounds(), *editKeys, juce::String::fromUTF8("\xe2\x96\xb6"),
+                            juce::String::fromUTF8("HOTCUES \xc2\xb7 JUMP"));
     }
     else if (tiled())
     {

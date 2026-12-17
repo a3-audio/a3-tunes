@@ -40,9 +40,10 @@ public:
     // PLAY's HOTCUE tile: the pads in two columns of four rows, each keyWidth x keyHeight, a gap between and around
     // them; no DELETE key (SHIFT and a pad deletes). EDIT keeps the row.
     void setTileGrid(int keyWidth, int keyHeight, int gap);
-    // EDIT's HOTCUE tile (mockup tunes-edit-3d, 2026-12-12): the bars' box with HOTCUE written up its left
-    // column, the pads in four columns of two rows of the bars' key size, centred in its height; no DELETE.
-    void setEditTile(const editpage::Keys&);
+    // EDIT's HOTCUES tile, the workflow row's last (mockup tunes-edit-workflow, 2026-12-17): the tile's box with
+    // "HOTCUES · JUMP" at its top, the pads in two columns of four rows filling `pads` (this component's coordinates;
+    // what the tile leaves above LISTEN EVENT); no DELETE.
+    void setEditTile(const editpage::Keys&, juce::Rectangle<int> pads);
     // Deck B: DELETE at the right end (outermost), the pads still A to H left to right.
     void setMirrored(bool);
     bool padSet(int pad) const { return pad >= 0 && pad < HotCues::pads && shown[(size_t)pad].set; }
@@ -66,7 +67,8 @@ private:
     int tileKeyWidth = 0, tileKeyHeight = 0, tileGap = 0; // 0: the row
     bool tiled() const { return tileKeyWidth > 0; }
     int tileColumns = 2;
-    std::optional<editpage::Keys> editKeys; // EDIT's HOTCUE tile
+    std::optional<editpage::Keys> editKeys; // EDIT's HOTCUES tile
+    juce::Rectangle<int> editPads;
     juce::Point<int> tileOrigin() const;
     struct Pad
     {

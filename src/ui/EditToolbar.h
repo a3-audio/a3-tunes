@@ -11,10 +11,10 @@
 #include <functional>
 #include <optional>
 
-// The EDIT page's toolbar across the full width (mockup tunes-edit-3d, 2026-12-12): the selected event's title
-// with its stem's colour ("Stem 3 · Shot · beat 129", or "No event selected"), then ADD (SHOT, POS SET, POS
-// RESET, WIDTH SET, WIDTH RESET at the playhead, on the editor's stem), MOVE (the selected event a bar or a beat
-// earlier or later) and DELETE, UNDO, REDO. It shows what it is told; the window decides what a press does.
+// The EDIT page's toolbar across the full width, over the polar view and the lanes (mockup tunes-edit-workflow,
+// 2026-12-17: the bar the title and UNDO REDO sit in): the selected event's title with its stem's colour ("Stem 3 ·
+// Shot · beat 129", or "No event selected"), MOVE (the selected event a bar or a beat earlier or later), UNDO, REDO.
+// Adding and deleting are the workflow row's EVENT tile. It shows what it is told; the window decides what a press does.
 class EditToolbar : public juce::Component
 {
 public:
@@ -30,7 +30,7 @@ public:
     {
         juce::String title;               // empty: nothing selected
         std::optional<juce::Colour> stem; // the selected event's stem colour
-        bool canAdd = false, canEdit = false, canUndo = false, canRedo = false;
+        bool canEdit = false, canUndo = false, canRedo = false;
     };
 
     EditToolbar();
@@ -40,15 +40,12 @@ public:
     void show(const Shown&);
 
     juce::String titleText() const { return title.getText(); }
-    juce::TextButton& addKey(a3t::EventType);
     juce::TextButton& moveKey(Move);
-    juce::TextButton& deleteKey() { return deleteButton; }
     juce::TextButton& undoKey() { return undoButton; }
     juce::TextButton& redoKey() { return redoButton; }
 
-    std::function<void(a3t::EventType)> onAdd;
     std::function<void(Move)> onMove;
-    std::function<void()> onDelete, onUndo, onRedo;
+    std::function<void()> onUndo, onRedo;
 
     // "No event selected": the title without a selection.
     static const juce::String nothingSelected;
@@ -63,11 +60,10 @@ private:
     editpage::KeyLook keyLook; // before the keys that use it: it goes last
     juce::Label title;
     std::optional<juce::Colour> stemColour;
-    std::array<juce::TextButton, 5> addButtons;
     std::array<juce::TextButton, 4> moveButtons;
-    juce::TextButton deleteButton{"DELETE"}, undoButton{"UNDO"}, redoButton{"REDO"};
-    juce::Rectangle<int> stemMark, addCaption, moveCaption;
-    std::array<juce::Rectangle<int>, 3> separators;
+    juce::TextButton undoButton{"UNDO"}, redoButton{"REDO"};
+    juce::Rectangle<int> stemMark, moveCaption;
+    std::array<juce::Rectangle<int>, 2> separators;
 
     JUCE_DECLARE_NON_COPYABLE(EditToolbar)
 };

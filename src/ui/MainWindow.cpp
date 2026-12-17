@@ -45,7 +45,12 @@
 #include "DeckOverview.h"
 #include "DualView.h"
 #include "EditPage.h"
+#include "EditFlow.h"
 #include "EditToolbar.h"
+#include "EventTile.h"
+#include "HeightCurve.h"
+#include "NextTile.h"
+#include "StartTile.h"
 #include "ShotDefaults.h"
 #include "ShotSettings.h"
 #include "ViewKeys.h"
@@ -149,8 +154,9 @@ public:
         addChildComponent(panel);   // the editor's logic; its controls are EDIT's bars now
         addAndMakeVisible(sphere);
         sphere.setTabsShown(false); // its view keys are the bar under it
-        for (auto* bar : std::initializer_list<juce::Component*>{&toolbar, &shotSettings, &viewKeys})
+        for (auto* bar : editBars())
             addChildComponent(bar);
+        setUpListenKey();
         for (int d = 0; d < DeckEngine::decks; ++d)
         {
             auto& own = *deckSpheres[(size_t)d];
@@ -205,6 +211,7 @@ public:
     ~Content() override
     {
         quantize.removeListener(this);
+        listenKey.setLookAndFeel(nullptr);
         settingsWindow.reset();
         syncTicker.stopTimer();
         stopTimer();
@@ -725,6 +732,7 @@ public:
     // A new document for the track's events; the last one's edits are dropped (saving is plan 6b).
     void showEvents(const LoadedTrack& track)
     {
+        listening = false; // the last track's loop went with it
         rec.reset();
         publisher.reset();
         saveBase = saveBaseOf(track);
@@ -792,7 +800,13 @@ public:
         return &document->events()[(size_t)document->selected()];
     }
 
-    // The toolbar and the settings box from the document and its selection.
+    // EDIT's bars and tiles, shown with the page.
+    std::vector<juce::Component*> editBars()
+    {
+        return {&toolbar, &viewKeys, &eventTile, &startTile, &shotSettings, &nextTile, &listenKey};
+    }
+
+    // The toolbar and the workflow row from the document and its selection.
     void showEditBars()
     {
         EditToolbar::Shown bar;
@@ -803,27 +817,92 @@ public:
             bar.title = panel.shownText(EventPanel::Field::header);
             bar.stem = palette::stem(event->stem);
         }
-        bar.canAdd = writable && panel.canAdd();
+        const auto canAdd = writable && panel.canAdd();
         bar.canEdit = writable && panel.canEdit();
-        bar.canUndo = bar.canAdd && document->canUndo();
-        bar.canRedo = bar.canAdd && document->canRedo();
+        bar.canUndo = canAdd && document->canUndo();
+        bar.canRedo = canAdd && document->canRedo();
         toolbar.show(bar);
-        shotSettings.show(settingsShown(bar.canEdit, bar.canAdd));
+
+        const auto accent = palette::stem(panel.selectedStem());
+        EventTile::Shown tile;
+        tile.accent = accent;
+        tile.canAdd = canAdd;
+        tile.canEdit = bar.canEdit;
+        if (event != nullptr)
+            tile.foot = "Stem " + juce::String(event->stem + 1) + juce::String::fromUTF8(" \xc2\xb7 ")
+                        + editflow::barText(event->beat, beatsPerBarShown());
+        eventTile.show(tile);
+        startTile.show(startShown(accent, bar.canEdit));
+        shotSettings.show(settingsShown(bar.canEdit, canAdd));
+        nextTile.show(nextShown());
+        listenKey.setEnabled(listening || event != nullptr);
     }
 
-    // The selected event when it is a shot: what the settings box edits; null: it edits the defaults.
+    // START POSITION: the stems as the sphere shows them, the selected one at the selected event's start. A position
+    // event's start is its own; a shot's or a width's is where the stem stands then (shown, not edited here).
+    StartTile::Shown startShown(juce::Colour accent, bool canEdit) const
+    {
+        StartTile::Shown shown;
+        shown.accent = accent;
+        shown.stem = panel.selectedStem();
+        shown.canRec = canEdit || (document != nullptr && !readOnly() && panel.canAdd());
+        shown.recArmed = panel.recArmed();
+        if (document == nullptr)
+            return shown;
+        const auto* event = selectedEvent();
+        const auto beat = event != nullptr ? event->beat : playheadBeat.value_or(0.0);
+        dualview::DeckInput input{&document->events(), stemCount, beat};
+        shown.directions = dualview::directionsFor(input);
+        const auto pose = a3t::poseAt(document->events(), shown.stem, beat, {});
+        shown.azimuth = event != nullptr && event->type == a3t::EventType::setpos ? event->azimuth : pose.azimuth;
+        shown.elevation = event != nullptr && event->type == a3t::EventType::setpos ? event->elevation : pose.elevation;
+        shown.editable = canEdit && event != nullptr && event->type == a3t::EventType::setpos;
+        if ((size_t)shown.stem < shown.directions.size())
+        {
+            shown.directions[(size_t)shown.stem].azimuth = (float)shown.azimuth;
+            shown.directions[(size_t)shown.stem].elevation = (float)shown.elevation;
+        }
+        return shown;
+    }
+
+    NextTile::Shown nextShown() const
+    {
+        NextTile::Shown shown;
+        const auto count = document != nullptr ? (int)document->events().size() : 0;
+        const auto selected = document != nullptr ? document->selected() : -1;
+        shown.count = editflow::countText(selected, count);
+        const auto next = editflow::step(selected, count, true);
+        const auto prev = editflow::step(selected, count, false);
+        shown.canNext = next >= 0 && next != selected;
+        shown.canPrev = prev >= 0 && prev != selected;
+        if (shown.canNext)
+        {
+            const auto& event = document->events()[(size_t)next];
+            shown.next = "next: Stem " + juce::String(event.stem + 1) + juce::String::fromUTF8(" \xc2\xb7 ")
+                         + editflow::barText(event.beat, beatsPerBarShown());
+        }
+        return shown;
+    }
+
+    // The selected shot when it is a shot: what the settings tiles edit; null: they edit the defaults.
     const a3t::Event* selectedShot() const
     {
         const auto* event = selectedEvent();
         return event != nullptr && event->type == a3t::EventType::shot ? event : nullptr;
     }
 
-    // The settings box: the selected shot's values, else the defaults for the next new shot (NEW).
+    // The settings tiles: the selected shot's values, else the defaults for the next new shot (NEW), each with its
+    // curve and the height pots' values in force, from the stem's pose where the shot starts.
     ShotSettings::Shown settingsShown(bool canEdit, bool canAdd) const
     {
         ShotSettings::Shown shown;
         const auto* shot = selectedShot();
-        const auto values = shot != nullptr ? *shot : shotDefaults.appliedTo({});
+        auto values = shot != nullptr ? *shot : shotDefaults.appliedTo({});
+        if (shot == nullptr)
+        {
+            values.stem = panel.selectedStem();
+            values.beat = playheadBeat.value_or(0.0);
+        }
         shown.shape = values.shape;
         shown.bars = values.bars;
         shown.speed = values.speed;
@@ -836,6 +915,17 @@ public:
             shown.seed = shot->seed;
         shown.isNew = shot == nullptr;
         shown.enabled = shot != nullptr ? canEdit : canAdd;
+        shown.accent = palette::stem(values.stem);
+        const auto perBar = beatsPerBarShown();
+        if (document != nullptr)
+        {
+            const auto home = a3t::poseAt(document->events(), values.stem, values.beat, {});
+            shown.height = heightcurve::inForce(values, home, perBar);
+            constexpr int curveSamples = 96; // the HEIGHT tile's curve: smooth at any tile width
+            shown.curve = heightcurve::elevations(values, home, perBar, curveSamples);
+        }
+        if (shot != nullptr)
+            shown.lengthFoot = "ends " + editflow::barText(editflow::endBeat(*shot, perBar), perBar);
         return shown;
     }
 
@@ -857,7 +947,7 @@ public:
     }
 
     // A height pot or INVERT: the selected shot changes (one undo step), or the defaults do (no edit).
-    void settingsHeight(double degrees)
+    void settingsHeight(std::optional<double> degrees)
     {
         if (selectedShot() != nullptr)
             return panel.chooseElevationBase(degrees);
@@ -865,7 +955,7 @@ public:
         showEditBars();
     }
 
-    void settingsDepth(double degrees)
+    void settingsDepth(std::optional<double> degrees)
     {
         if (selectedShot() != nullptr)
             return panel.chooseElevationDepth(degrees);
@@ -968,11 +1058,151 @@ public:
         reportEdit(redo ? "Redone" : "Undone");
     }
 
+    // A length key or the SPEED pot: the selected shot changes (one undo step), or the defaults do (no edit).
+    void settingsBars(double bars)
+    {
+        if (selectedShot() != nullptr)
+            return panel.chooseBars(bars);
+        shotDefaults.bars = bars;
+        showEditBars();
+    }
+
+    void settingsSpeed(double speed)
+    {
+        if (selectedShot() != nullptr)
+            return panel.chooseSpeed(speed);
+        shotDefaults.speed = speed;
+        showEditBars();
+    }
+
+    // DUPLICATE: a copy of the selected event where it ends, selected.
+    void duplicateSelectedEvent()
+    {
+        if (readOnly())
+            return refuseReadOnly();
+        const auto* event = selectedEvent();
+        if (event == nullptr || !panel.canEdit())
+            return;
+        const auto result = document->insertEvent(editflow::duplicateOf(*event, beatsPerBarShown()));
+        if (!result.ok())
+            return showProblem(juce::String(result.error));
+        document->select(result.index);
+        panel.refresh();
+        if (panel.onEdited)
+            panel.onEdited();
+        reportEdit(panel.shownText(EventPanel::Field::header) + " duplicated");
+    }
+
+    // NEXT and PREV: the next or the last event in the document's order, selected as a tap on its block selects it.
+    void stepEvent(bool forward)
+    {
+        if (document == nullptr)
+            return;
+        const auto index = editflow::step(document->selected(), (int)document->events().size(), forward);
+        if (index < 0)
+            return;
+        document->select(index);
+        panel.refresh();
+        strip.setSelectedEvent(index);
+        refreshEditor();
+        if (listening)
+            listenToSelected();
+    }
+
+    // START POSITION: the selected position's start; a drag is one undo step.
+    void setStart(double azimuth, double elevation)
+    {
+        const auto* event = selectedEvent();
+        if (event == nullptr || event->type != a3t::EventType::setpos)
+            return;
+        if (event->azimuth != azimuth)
+            panel.enterAzimuth(juce::String(azimuth));
+        if (selectedEvent()->elevation != elevation)
+            panel.enterElevation(juce::String(elevation));
+    }
+
+    void startGesture(StartTile::Gesture gesture)
+    {
+        if (document == nullptr)
+            return;
+        if (gesture == StartTile::Gesture::begin)
+            document->beginGroup();
+        else if (document->inGroup())
+            document->endGroup();
+    }
+
+    // ---- LISTEN EVENT: the selected event's span looped on its deck until a second tap ------------
+
+    void setUpListenKey()
+    {
+        listenKey.setButtonText(juce::String::fromUTF8("\xe2\x96\xb6 LISTEN EVENT"));
+        listenKey.setTooltip("Loop the selected event until tapped again (NEXT and PREV move the loop along)");
+        listenKey.setWantsKeyboardFocus(false);
+        listenKey.setColour(juce::TextButton::buttonColourId, palette::section);
+        listenKey.setColour(juce::TextButton::buttonOnColourId, palette::section.brighter(0.3f));
+        listenKey.setColour(juce::TextButton::textColourOffId, palette::background);
+        listenKey.setColour(juce::TextButton::textColourOnId, palette::background);
+        listenKey.setLookAndFeel(&listenLook);
+        listenKey.onClick = [this] { listening ? stopListening() : listenToSelected(); };
+        addChildComponent(listenKey);
+    }
+
+    void listenToSelected()
+    {
+        const auto track = session.track();
+        const auto* event = selectedEvent();
+        if (track == nullptr || event == nullptr)
+            return showProblem("Select an event to listen to");
+        const auto& data = track->open.data;
+        const auto in = beatToSeconds(data, event->beat);
+        const auto out = beatToSeconds(data, editflow::endBeat(*event, beatsPerBarShown()));
+        if (!in || !out || *out <= *in)
+            return showProblem("No beat grid to loop the event on");
+        auto& player = session.decks().deck(session.transport().selected()).player();
+        player.restoreLoop(*in, *out);
+        if (!player.hasLoop())
+            return showProblem("The event lies outside the track: nothing to loop");
+        DeckTransport::seekPlayerToSeconds(player, *in);
+        player.play();
+        showListening(true);
+        showStatus("Listening: " + panel.shownText(EventPanel::Field::header) + " loops");
+    }
+
+    // The deck's own loop (a hot cue's) comes back if one runs.
+    void stopListening()
+    {
+        if (!listening)
+            return;
+        const auto deck = session.transport().selected();
+        session.decks().deck(deck).player().clearLoop();
+        putLoopIntoPlayer(deck, false);
+        showListening(false);
+    }
+
+    void showListening(bool on)
+    {
+        listening = on;
+        listenKey.setToggleState(on, juce::dontSendNotification);
+        listenKey.setButtonText(juce::String::fromUTF8(on ? "\xe2\x96\xa0 STOP LISTENING" : "\xe2\x96\xb6 LISTEN EVENT"));
+        refreshTransport();
+    }
+
     void wireEditBars()
     {
-        toolbar.onAdd = [this](a3t::EventType type) { addEvent(type); };
         toolbar.onMove = [this](EditToolbar::Move move) { moveEvent(move); };
-        toolbar.onDelete = [this] { deleteSelectedEvent(); };
+        eventTile.onNew = [this](a3t::EventType type) { addEvent(type); };
+        eventTile.onDuplicate = [this] { duplicateSelectedEvent(); };
+        eventTile.onDelete = [this] { deleteSelectedEvent(); };
+        startTile.onStart = [this](double azimuth, double elevation) { setStart(azimuth, elevation); };
+        startTile.onGesture = [this](StartTile::Gesture gesture) { startGesture(gesture); };
+        startTile.onRec = [this] {
+            panel.pressRec();
+            showEditBars();
+        };
+        nextTile.onNext = [this] { stepEvent(true); };
+        nextTile.onPrev = [this] { stepEvent(false); };
+        shotSettings.onBars = [this](double bars) { settingsBars(bars); };
+        shotSettings.onSpeedChoice = [this](double speed) { settingsSpeed(speed); };
         toolbar.onUndo = [this] { undoOrRedo(false); };
         toolbar.onRedo = [this] { undoOrRedo(true); };
         shotSettings.onShape = [this](a3t::Shape shape) { settingsShape(shape); };
@@ -985,8 +1215,8 @@ public:
             settingsKey(reversed ? stemevents::ShotKey::reverse : stemevents::ShotKey::forward);
         };
         shotSettings.onNewSeed = [this] { panel.pressNewSeed(); };
-        shotSettings.onHeight = [this](double degrees) { settingsHeight(degrees); };
-        shotSettings.onDepth = [this](double degrees) { settingsDepth(degrees); };
+        shotSettings.onBase = [this](std::optional<double> degrees) { settingsHeight(degrees); };
+        shotSettings.onDepth = [this](std::optional<double> degrees) { settingsDepth(degrees); };
         shotSettings.onRate = [this](double rate) { settingsRate(rate); };
         shotSettings.onInvert = [this](bool invert) { settingsInvert(invert); };
     }
@@ -1349,8 +1579,11 @@ public:
         transport.setVisible(false);
         mixer.setVisible(dual);
         showTrackPage();
-        for (auto* c : std::initializer_list<juce::Component*>{&strip, &sphere, &toolbar, &shotSettings, &viewKeys})
-            c->setVisible(edit); // the editor's sphere is EDIT's; LIVE has a sphere a deck
+        strip.setVisible(edit);
+        sphere.setVisible(edit); // the editor's sphere is EDIT's; LIVE has a sphere a deck
+        for (auto* c : editBars())
+            c->setVisible(edit);
+        listenKey.toFront(false); // over the HOTCUES tile the pads paint
         for (int d = 0; d < DeckEngine::decks; ++d)
         {
             deckSpheres[(size_t)d]->setVisible(dual);
@@ -1424,15 +1657,25 @@ public:
         strip.setBounds(l.strip);
         toolbar.setBounds(l.toolbar);
         toolbar.setKeys(l.keys);
-        shotSettings.setBounds(l.settings);
+        eventTile.setBounds(l.tile(editpage::Tile::event));
+        eventTile.setKeys(l.keys);
+        startTile.setBounds(l.tile(editpage::Tile::start));
+        startTile.setKeys(l.keys);
         shotSettings.setKeys(l.keys);
-        panel.setBounds(l.settings); // hidden: the editor's logic, its controls are the bars
+        shotSettings.setTiles({l.tile(editpage::Tile::length), l.tile(editpage::Tile::motion), l.tile(editpage::Tile::speed),
+                               l.tile(editpage::Tile::height)});
+        nextTile.setBounds(l.tile(editpage::Tile::next));
+        nextTile.setKeys(l.keys);
+        listenKey.setBounds(l.listen);
+        listenLook.letterHeight = editpage::keyFont(l.keys, listenKey.getButtonText(), l.listen.getWidth()).getHeight();
+        panel.setBounds(l.tile(editpage::Tile::event)); // hidden: the editor's logic, its controls are the bars
         const auto border = std::max(1, juce::roundToInt((float)l.keys.gap * deckBarBorderOfGap));
         for (int d = 0; d < DeckEngine::decks; ++d)
         {
             headers[(size_t)d]->setBounds(l.deckBar[d].reduced(border * 2));
-            padRows[(size_t)d]->setBounds(l.hotcue);
-            padRows[(size_t)d]->setEditTile(l.keys);
+            const auto hotcue = l.tile(editpage::Tile::hotcue);
+            padRows[(size_t)d]->setBounds(hotcue);
+            padRows[(size_t)d]->setEditTile(l.keys, l.hotcuePads - hotcue.getPosition());
             deckShots[(size_t)d]->setTileGrid(0, 0, 0);
             deckShots[(size_t)d]->setBounds({});
         }
@@ -1968,8 +2211,14 @@ public:
     EventPanel panel{editorStyle};
     SphereView sphere{editorStyle}; // the editor's (EDIT)
     ViewKeys viewKeys{sphere};      // its Top | Side | 3D tilt bar under it
-    EditToolbar toolbar;            // EDIT: title, ADD, MOVE, DELETE UNDO REDO
-    ShotSettings shotSettings;      // EDIT: SHAPE | LENGTH / SPEED | DIRECTION
+    EditToolbar toolbar;            // EDIT: title, MOVE, UNDO REDO
+    EventTile eventTile;            // EDIT's workflow row: 1 EVENT
+    StartTile startTile{editorStyle}; // 2 START POSITION
+    ShotSettings shotSettings;      // 3 LENGTH, 4 MOTION, 5 SPEED, 6 HEIGHT
+    NextTile nextTile;              // 7 NEXT
+    editpage::KeyLook listenLook;   // before the key that uses it: it goes last
+    juce::TextButton listenKey;     // LISTEN EVENT, under the hot cue pads
+    bool listening = false;         // LISTEN EVENT loops the selected event
     ShotDefaults shotDefaults;      // what the next new shot gets, while no shot is selected
     editpage::Layout editLayout;    // EDIT's rects as last laid out
     SphereView sphereA{editorStyle}, sphereB{editorStyle};
@@ -2156,7 +2405,9 @@ private:
             panel.refresh();
             refreshEditor();
             if (shiftKey.state().take(juce::ModifierKeys::currentModifiers.isShiftDown()))
-                deleteSelectedEvent();
+                return deleteSelectedEvent();
+            if (listening)
+                listenToSelected();
         };
         panel.onStemSelected = [this](int) {
             if (document == nullptr)
@@ -2604,6 +2855,26 @@ EditToolbar& MainWindow::editToolbar()
 ShotSettings& MainWindow::shotSettings()
 {
     return content->shotSettings;
+}
+
+EventTile& MainWindow::eventTile()
+{
+    return content->eventTile;
+}
+
+StartTile& MainWindow::startTile()
+{
+    return content->startTile;
+}
+
+NextTile& MainWindow::nextTile()
+{
+    return content->nextTile;
+}
+
+juce::TextButton& MainWindow::listenKey()
+{
+    return content->listenKey;
 }
 
 ViewKeys& MainWindow::viewKeys()

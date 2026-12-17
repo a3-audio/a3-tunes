@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Raphael Eismann
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The EDIT page under the header (mockup tunes-edit-3d, approved 2026-12-12), top to bottom: the polar view
-// with its view bar under it at the left and the stem lanes at the right; the toolbar across the full width;
-// the settings box with the HOTCUE tile at its right; the deck select bar last. All bars share one style.
+// The EDIT page under the header (mockup tunes-edit-workflow, approved 2026-12-17), top to bottom: the toolbar across
+// the full width; the polar view with its view bar under it at the left and the stem lanes at the right; the workflow
+// row of eight tiles (1 EVENT .. 7 NEXT, then HOTCUES with LISTEN EVENT); the deck select bar last. One style for all.
 #include "ui/EditPage.h"
 
 #include <gtest/gtest.h>
@@ -20,8 +20,13 @@ constexpr int line = 26;
 
 std::vector<Rect> parts(const editpage::Layout& l)
 {
-    return {l.sphere, l.viewBar, l.laneControls, l.strip, l.toolbar, l.settings, l.hotcue, l.deckBar[0], l.deckBar[1]};
+    std::vector<Rect> out{l.toolbar, l.sphere, l.viewBar, l.laneControls, l.strip, l.deckBar[0], l.deckBar[1]};
+    out.insert(out.end(), l.workflow.begin(), l.workflow.end());
+    return out;
 }
+
+// The mockup's tile widths at 1920 (its 1884 wide row): what each tile's share of the row is measured against.
+constexpr std::array<double, editpage::tiles> mockupWidths{176, 236, 210, 330, 150, 330, 150, 246};
 } // namespace
 
 TEST(EditPage, EveryPartLiesInThePageAndNothingOverlaps)
@@ -38,6 +43,10 @@ TEST(EditPage, EveryPartLiesInThePageAndNothingOverlaps)
             for (size_t j = i + 1; j < rects.size(); ++j)
                 EXPECT_FALSE(rects[i].intersects(rects[j])) << i << " and " << j << " at " << size.width;
         }
+        const auto hotcue = l.tile(editpage::Tile::hotcue);
+        EXPECT_TRUE(hotcue.contains(l.hotcuePads)) << size.width;
+        EXPECT_TRUE(hotcue.contains(l.listen)) << size.width;
+        EXPECT_LT(l.hotcuePads.getBottom(), l.listen.getY()) << "LISTEN EVENT under the pads";
     }
 }
 
@@ -45,13 +54,21 @@ TEST(EditPage, TheBarsRunTopToBottomInTheMockupsOrder)
 {
     const Rect page(0, 0, 1920, 990);
     const auto l = editpage::layoutFor(page, line);
+    EXPECT_EQ(l.toolbar.getY(), page.getY()) << "the toolbar first";
+    EXPECT_LT(l.toolbar.getBottom(), l.sphere.getY());
+    EXPECT_LT(l.toolbar.getBottom(), l.strip.getY());
     EXPECT_LT(l.sphere.getBottom(), l.viewBar.getY()) << "the view bar under the polar view";
-    EXPECT_LT(l.viewBar.getBottom(), l.toolbar.getY());
-    EXPECT_LT(l.strip.getBottom(), l.toolbar.getY());
-    EXPECT_LT(l.toolbar.getBottom(), l.settings.getY());
-    EXPECT_EQ(l.settings.getY(), l.hotcue.getY()) << "the HOTCUE tile beside the settings box";
-    EXPECT_LT(l.settings.getRight(), l.hotcue.getX()) << "at its right";
-    EXPECT_LT(l.settings.getBottom(), l.deckBar[0].getY());
+    for (const auto& tile : l.workflow)
+    {
+        EXPECT_LT(l.viewBar.getBottom(), tile.getY()) << "the workflow row under the polar column";
+        EXPECT_EQ(tile.getY(), l.workflow[0].getY()) << "one row";
+        EXPECT_EQ(tile.getHeight(), l.workflow[0].getHeight());
+        EXPECT_LT(tile.getBottom(), l.deckBar[0].getY());
+    }
+    for (size_t i = 1; i < l.workflow.size(); ++i)
+        EXPECT_EQ(l.workflow[i].getX(), l.workflow[i - 1].getRight() + l.gap) << "left to right, a gap between: " << i;
+    EXPECT_EQ(l.workflow.front().getX(), l.gap);
+    EXPECT_EQ(l.workflow.back().getRight(), page.getRight() - l.gap) << "the row runs the full width";
     EXPECT_EQ(l.deckBar[0].getY(), l.deckBar[1].getY());
     EXPECT_LT(l.deckBar[0].getRight(), l.deckBar[1].getX()) << "A at the left, B at the right";
     EXPECT_EQ(l.deckBar[1].getBottom(), page.getBottom() - l.gap) << "the last bar";
@@ -69,12 +86,32 @@ TEST(EditPage, AllBarsShareOneStyle)
         EXPECT_EQ(l.deckBar[0].getHeight(), l.barHeight);
         EXPECT_EQ(l.barHeight, l.keys.height + 2 * l.keys.gap) << "a key and a key gap above and below it";
         EXPECT_EQ(l.toolbar.getWidth(), size.width - 2 * l.gap) << "the toolbar runs the full width";
-        EXPECT_EQ(l.settings.getHeight(), 3 * l.keys.height + 2 * l.keys.gap + 2 * l.keys.padding) << "three key rows";
-        EXPECT_GE(l.hotcue.getWidth(), 4 * l.keys.width + 3 * l.keys.gap + 2 * l.keys.padding) << "4 x 2 pads";
+        const auto& k = l.keys;
+        EXPECT_EQ(l.workflow[0].getHeight(),
+                  2 * k.padding + k.head + editpage::tileKeyRows * k.height + editpage::tileKeyRows * k.gap + k.foot)
+            << "a head, five key rows and a foot line";
+        EXPECT_GT(k.head, 0);
+        EXPECT_GT(k.foot, 0);
         EXPECT_NEAR((double)l.keys.width / size.width, 70.0 / 1920.0, 0.002) << "a key: 70 wide at 1920";
         EXPECT_GT(l.keys.gap, 0);
         EXPECT_GT(l.keys.padding, l.keys.gap);
     }
+}
+
+TEST(EditPage, TheTilesTakeTheMockupsSharesOfTheRow)
+{
+    const auto l = editpage::layoutFor(Rect(0, 0, 1920, 990), line);
+    double mockupTotal = 0.0, total = 0.0;
+    for (size_t i = 0; i < l.workflow.size(); ++i)
+    {
+        mockupTotal += mockupWidths[i];
+        total += l.workflow[i].getWidth();
+    }
+    for (size_t i = 0; i < l.workflow.size(); ++i)
+        EXPECT_NEAR(l.workflow[i].getWidth() / total, mockupWidths[i] / mockupTotal, 0.002) << i;
+    const auto pads = l.hotcuePads;
+    EXPECT_GT(pads.getHeight(), editpage::hotcueRows * l.keys.gap) << "four rows of pads";
+    EXPECT_EQ(l.listen.getHeight(), juce::roundToInt(editpage::listenKeys * (float)l.keys.height));
 }
 
 TEST(EditPage, ThePolarViewIsSquareAndAsTallAsTheLanesAllow)

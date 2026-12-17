@@ -11,6 +11,7 @@
 #include "ui/HotCuePads.h"
 #include "ui/LibraryList.h"
 #include "ui/MainWindow.h"
+#include "ui/EventTile.h"
 #include "ui/EditToolbar.h"
 #include "ui/MixerPanel.h"
 #include "ui/ShotKeys.h"
@@ -552,7 +553,8 @@ TEST_F(TwoDecksFlow, TheEditTabIsTheEditorsPage)
     EXPECT_FALSE(window->sphereBlobs(0).isVisible());
     EXPECT_FALSE(window->deckSphere(1).isVisible());
     EXPECT_LE(window->sphere().getRight(), window->strip().getX()) << "the sphere left of the strip";
-    EXPECT_GE(window->editToolbar().getY(), window->strip().getBottom());
+    EXPECT_LE(window->editToolbar().getBottom(), window->strip().getY()) << "the toolbar over the lanes";
+    EXPECT_GE(window->eventTile().getY(), window->strip().getBottom()) << "the workflow row under them";
     EXPECT_FALSE(window->mixerPanel().isVisible()) << "no mixer on EDIT";
 
     window->tabBar().select(tabs::Tab::play);
