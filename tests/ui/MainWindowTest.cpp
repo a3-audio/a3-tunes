@@ -779,6 +779,45 @@ TEST(MainWindow, StartPositionSetsAPositionsStart)
     EXPECT_TRUE(window.eventPanel().recArmed()) << "3D REC armed with the page, no key";
 }
 
+// Decided 2026-12-17 (review M3): a position reset at the shot's beat holds its position slot; START POSITION on
+// the shot replaces it with a position event (the drag is heard; undo brings the reset back).
+TEST(MainWindow, StartPositionOnAShotReplacesAResetAtItsBeat)
+{
+    tiny::TempDir temp;
+    MainWindow window(temp.dir, indexIn(temp));
+    window.setSize(1920, 1080);
+    window.tabBar().select(tabs::Tab::edit);
+    a3t::Event reset;
+    reset.type = a3t::EventType::resetpos;
+    reset.stem = 0;
+    reset.beat = 2.0;
+    tiny::Spec spec;
+    spec.events = {reset, tiny::shot(0, 2.0)};
+    window.openFile(tiny::write(temp.dir, "reset", spec));
+    ASSERT_TRUE(uitest::pumpUntil([&] { return window.session().track() != nullptr && !window.session().loading(); }));
+    window.refreshTransport();
+    window.nextTile().nextKey().onClick(); // the reset (position sorts before shot)
+    window.nextTile().nextKey().onClick(); // the shot
+    ASSERT_EQ(window.document()->events()[(size_t)window.document()->selected()].type, a3t::EventType::shot);
+    auto& start = window.startTile();
+    start.onGesture(StartTile::Gesture::begin);
+    start.azimuthPot().setValue(45.0, juce::sendNotificationSync);
+    start.elevationPot().setValue(15.0, juce::sendNotificationSync);
+    start.onGesture(StartTile::Gesture::end);
+    ASSERT_EQ(window.document()->events().size(), 2u) << "the slot's one event replaced, none added";
+    const auto at = window.document()->indexAt(0, 2.0, a3t::EventType::setpos);
+    ASSERT_GE(at, 0);
+    const auto& position = window.document()->events()[(size_t)at];
+    EXPECT_EQ(position.type, a3t::EventType::setpos) << "a position, not a reset";
+    EXPECT_DOUBLE_EQ(position.azimuth, 45.0);
+    EXPECT_DOUBLE_EQ(position.elevation, 15.0);
+    EXPECT_EQ(window.document()->events()[(size_t)window.document()->selected()].type, a3t::EventType::shot);
+    window.editToolbar().undoKey().onClick();
+    EXPECT_EQ(window.document()->events()[(size_t)window.document()->indexAt(0, 2.0, a3t::EventType::setpos)].type,
+              a3t::EventType::resetpos)
+        << "the drag was one undo step: the reset is back";
+}
+
 // LISTEN EVENT loops the selected event on its deck until tapped again; the deck's loop goes with the second tap.
 TEST(MainWindow, ListenEventLoopsTheSelectedEvent)
 {

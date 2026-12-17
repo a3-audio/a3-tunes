@@ -1142,15 +1142,16 @@ public:
     }
 
     // Decided 2026-12-17: a shot's start is the position event at its beat, edited when one sits there, else made; the
-    // shot stays selected.
+    // shot stays selected. A position reset there (same slot) is replaced by a position: a reset ignores az/el.
     void setShotStart(a3t::Event shot, double azimuth, double elevation)
     {
         if (readOnly())
             return refuseReadOnly();
         const auto at = document->indexAt(shot.stem, shot.beat, a3t::EventType::setpos);
         auto position = at >= 0 ? document->events()[(size_t)at] : a3t::Event{};
-        if (at < 0)
+        if (at < 0 || position.type != a3t::EventType::setpos)
         {
+            position = a3t::Event{};
             position.type = a3t::EventType::setpos;
             position.stem = shot.stem;
             position.beat = shot.beat;
