@@ -201,6 +201,20 @@ void EditorSession::setMode(StripMode mode, Done done)
         return;
     }
 
+    // Through a device the deck switches sets at the frame that plays, crossfaded: no gap, the position, loop, cue
+    // and grid stay, and its events were not reloaded. Without one no block would take the switch: it reloads.
+    if (engine.prepared() && !slot.track->originalOnly())
+    {
+        engine.releaseRetired(); // the last switch's faded set: a switch waits until it is freed
+        if (const auto error = engine.switchSet(deck, stemSetFor(*slot.track, mode)); error.isEmpty())
+        {
+            slot.activeMode = mode;
+            if (done)
+                done({});
+            return;
+        }
+    }
+
     // The same position, playing on if it played: the deck is silent while the new set decodes.
     const auto position = deckTransport.positionFrames();
     const auto wasPlaying = deckTransport.playing();

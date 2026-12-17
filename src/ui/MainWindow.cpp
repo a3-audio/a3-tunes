@@ -2679,7 +2679,8 @@ private:
         wireEditBars();
         wireTrackPages();
         session.onProgress = [this](const juce::String& text) { showStatus(text); };
-        // A mode switch reloads the deck, which takes its own events with the set: the edited ones go again.
+        // A mode switch without a device reloads the deck, which takes its own events with the set: the edited ones go
+        // again. Through a device it switches sets without a reload, and the events stay.
         session.onDeckReloaded = [this](int deck) {
             if (publisher != nullptr && deck == session.transport().selected())
                 republishInto(session.decks().deck(deck), *publisher);

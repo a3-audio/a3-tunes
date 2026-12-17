@@ -20,8 +20,9 @@
 // memory on a worker thread; the result reaches the message thread by callAsync, where the deck
 // the file was opened for loads it (DeckSets: the stems, or the original) and decodes it in the
 // background. Opening another file into the same deck cancels a load; a cancelled job never
-// reports. A mode switch reloads the deck at the same position (it is silent while the other set
-// decodes). Destroying the session cancels and joins. All public calls are for the message thread.
+// reports. A mode switch while the decks play through a device changes the deck's set at the frame
+// that plays, crossfaded (DeckEngine::switchSet): no gap, no reload. Without a device it reloads
+// the deck at the same position. Destroying the session cancels and joins. All public calls are for the message thread.
 class EditorSession
 {
 public:

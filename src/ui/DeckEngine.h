@@ -32,7 +32,7 @@ class SpeakerDecoder;
 // (setEnvelopeHeld) holds every stem fully 3D; DECK lets them rest in the bed until a shot lifts them, as
 // StemDeck plays.
 //
-// Threads: construction, load, prepare, setZone, setPhonesEq and releaseRetired on the message thread;
+// Threads: construction, load, switchSet, prepare, setZone, setPhonesEq and releaseRetired on the message thread;
 // getNextAudioBlock on the audio thread, which neither allocates nor locks (the decks' players
 // take their own set lock for a pointer swap only, StemDeckPlayer.h).
 class DeckEngine : public juce::AudioSource, public ZoneSink
@@ -50,6 +50,10 @@ public:
     const DeckHost& deck(int index) const { return *hosts[(size_t)index]; }
     // Loads the deck (DeckHost::load); an error, and nothing changed, if it refuses the set.
     juce::String load(int deck, const StemSet&);
+    // The ORIGINAL <-> STEMS switch of the track the deck holds (DeckHost::switchTo): nothing is loaded, the
+    // deck's player changes sets at the frame that plays once the new one is decoded, crossfaded; 3D applies
+    // from that block on. An error, and nothing changed, if the deck refuses the set.
+    juce::String switchSet(int deck, const StemSet&);
     // Why the decks have no spatial engine (IEM refused); empty when they have one.
     const juce::String& spatialProblem() const { return problem; }
 
@@ -90,6 +94,7 @@ private:
     void renderChunk(juce::AudioBuffer<float>& out, int startSample, int count);
     void applyStemControls();
     void sumPlain(int deck, const juce::AudioBuffer<float>& stemPairs, int count);
+    void followSwitch(int deck);
     void fillWeights(int deck, int count);
     void splitDry(int count);
     void weighBformat(int count);
@@ -110,6 +115,7 @@ private:
     Mixer desk;
     std::array<std::atomic<bool>, decks> threeDOn{};
     std::array<std::atomic<bool>, decks> stemsLoaded{};
+    std::array<int, decks> switchesSeen{}; // audio thread: the players' switches taken so far
     bool held = true;
 
     std::array<std::shared_ptr<SpeakerDecoder>, 2> zones; // MAIN, BOOTH; std::atomic_load / std::atomic_store only

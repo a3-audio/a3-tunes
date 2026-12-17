@@ -68,6 +68,23 @@ juce::String DeckEngine::load(int index, const StemSet& set)
     return {};
 }
 
+juce::String DeckEngine::switchSet(int index, const StemSet& set)
+{
+    return deck(index).switchTo(set);
+}
+
+// A switch the deck's player took in this block: 3D applies to stems, not to an original, from here on (the
+// weight's own 10 ms crossfade follows), not from when it was asked for while the new set still decoded.
+void DeckEngine::followSwitch(int d)
+{
+    const auto& player = hosts[(size_t)d]->player();
+    const auto taken = player.switches();
+    if (taken == switchesSeen[(size_t)d])
+        return;
+    switchesSeen[(size_t)d] = taken;
+    stemsLoaded[(size_t)d].store(!player.playsA3mkvOriginal());
+}
+
 void DeckEngine::setEnvelopeHeld(bool hold)
 {
     held = hold;
@@ -153,6 +170,7 @@ void DeckEngine::renderChunk(juce::AudioBuffer<float>& out, int startSample, int
     for (int d = 0; d < decks; ++d)
     {
         const auto& stemPairs = hosts[(size_t)d]->render(spatial[(size_t)d], 0, count);
+        followSwitch(d);
         sumPlain(d, stemPairs, count);
         fillWeights(d, count);
     }

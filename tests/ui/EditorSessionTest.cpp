@@ -8,6 +8,10 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <cmath>
+#include <vector>
+
 namespace
 {
 struct Outcome
@@ -419,4 +423,143 @@ TEST(EditorSession, UpdateTrackTakesTheSameFileOnly)
     EXPECT_FALSE(session.updateTrack(0, stranger));
     EXPECT_FALSE(session.updateTrack(1, updated)) << "deck B holds nothing";
     EXPECT_EQ(session.track()->file, file);
+}
+
+// The ORIGINAL <-> STEMS switch while a device plays the decks: the deck changes sets at the frame that plays,
+// crossfaded (a3-deck's StemDeckPlayer::switchTo), never a pause, a reload or a jump.
+namespace
+{
+// Opens a 6 s track, plays it from 1 s for a few blocks through the decks (a device's part).
+std::unique_ptr<EditorSession> playing(tiny::TempDir& temp, const juce::String& name)
+{
+    tiny::Spec spec;
+    spec.seconds = 6.0;
+    auto session = std::make_unique<EditorSession>();
+    Outcome outcome;
+    session->open(tiny::write(temp.dir, name, spec), recordInto(outcome));
+    EXPECT_TRUE(uitest::pumpUntil([&] { return outcome.done; }));
+    EXPECT_TRUE(outcome.error.isEmpty()) << outcome.error;
+    session->transport().seekFrames(44100);
+    session->transport().play();
+    render(*session, 8);
+    return session;
+}
+
+void renderInto(EditorSession& session, int blocks, std::vector<float>& left)
+{
+    juce::AudioBuffer<float> buffer(2, 512);
+    for (int i = 0; i < blocks; ++i)
+    {
+        session.decks().getNextAudioBlock(juce::AudioSourceChannelInfo(buffer));
+        left.insert(left.end(), buffer.getReadPointer(0), buffer.getReadPointer(0) + 512);
+    }
+}
+
+// The quietest stretch of `window` frames: a gap shows as zero (the tracks' sines beat, so music dips, but not to 0).
+float quietestWindow(const std::vector<float>& left, size_t window = 64)
+{
+    float quietest = 1.0f;
+    for (size_t at = 0; at + window <= left.size(); at += window)
+    {
+        double sum = 0.0;
+        for (size_t i = at; i < at + window; ++i)
+            sum += (double)left[i] * left[i];
+        quietest = std::min(quietest, (float)std::sqrt(sum / (double)window));
+    }
+    return quietest;
+}
+
+// The selected deck renders until its player took the switch, at most `blocks` blocks.
+int renderUntilSwitched(EditorSession& session, int switchesBefore, std::vector<float>& left, int blocks = 200)
+{
+    const auto& player = session.transport().deck().player();
+    for (int i = 0; i < blocks; ++i)
+    {
+        if (player.switches() > switchesBefore)
+            return i;
+        renderInto(session, 1, left);
+        juce::Thread::sleep(1); // the decode runs on its own threads meanwhile
+    }
+    return -1;
+}
+} // namespace
+
+TEST(EditorSession, AModeSwitchWhilePlayingHasNoGapAndNoJump)
+{
+    tiny::TempDir temp;
+    auto session = playing(temp, "gapless");
+    auto& player = session->transport().deck().player();
+    const auto seeks = player.seeks();
+    const auto generation = session->decks().deck(0).loadGeneration();
+    const auto before = session->transport().positionFrames();
+
+    Outcome switched;
+    session->setMode(StripMode::original, recordInto(switched));
+    ASSERT_TRUE(switched.done) << "the switch is asked for at once; the deck takes it when the set is decoded";
+    EXPECT_TRUE(switched.error.isEmpty()) << switched.error;
+    EXPECT_EQ(session->playingMode(), StripMode::original);
+
+    std::vector<float> left;
+    const auto blocks = renderUntilSwitched(*session, 0, left);
+    ASSERT_GE(blocks, 0) << "the deck never took the switch";
+    renderInto(*session, 8, left);
+
+    EXPECT_GT(quietestWindow(left), 0.01f) << "no stretch of silence across the switch";
+    EXPECT_EQ(player.seeks(), seeks) << "no jump";
+    EXPECT_EQ(session->decks().deck(0).loadGeneration(), generation) << "nothing loaded again";
+    EXPECT_NEAR((double)session->transport().positionFrames(), (double)(before + (juce::int64)left.size()), 8.0)
+        << "it played on from where it was";
+    EXPECT_TRUE(session->transport().playing());
+    EXPECT_EQ(session->transport().sourceCount(), 1);
+    EXPECT_FALSE(session->transport().previewApplies()) << "the original plays plain from the switch on";
+}
+
+TEST(EditorSession, AModeSwitchKeepsTheLoopAndTheCue)
+{
+    tiny::TempDir temp;
+    auto session = playing(temp, "loop");
+    auto& player = session->transport().deck().player();
+    player.setQuantize(false);
+    player.setCuePoint(0.5);
+    player.setLoop(1.5, 2.5);
+    std::vector<float> left;
+    renderInto(*session, 4, left);
+
+    session->setMode(StripMode::original);
+    ASSERT_GE(renderUntilSwitched(*session, 0, left), 0);
+    renderInto(*session, 200, left); // more than a pass of the loop
+
+    ASSERT_TRUE(player.hasLoop());
+    EXPECT_NEAR(player.getLoop().getStart(), 1.5, 1.0 / 44100.0);
+    EXPECT_NEAR(player.getLoop().getEnd(), 2.5, 1.0 / 44100.0);
+    EXPECT_DOUBLE_EQ(player.getCuePoint(), 0.5);
+    EXPECT_GE(player.getPosition(), 1.5);
+    EXPECT_LT(player.getPosition(), 2.5);
+
+    session->setMode(StripMode::stems);
+    ASSERT_GE(renderUntilSwitched(*session, 1, left), 0);
+    EXPECT_TRUE(player.hasLoop()) << "and back";
+    EXPECT_EQ(session->transport().sourceCount(), 4);
+}
+
+// Without a device (the decks never prepared) no block would take a switch: the deck reloads the other set at the
+// same position, as before.
+TEST(EditorSession, WithoutADeviceAModeSwitchReloads)
+{
+    tiny::TempDir temp;
+    EditorSession session;
+    Outcome outcome;
+    session.open(tiny::write(temp.dir, "reload"), recordInto(outcome));
+    ASSERT_TRUE(uitest::pumpUntil([&] { return outcome.done; }));
+    ASSERT_FALSE(session.decks().prepared());
+    const auto generation = session.decks().deck(0).loadGeneration();
+    session.transport().seekFrames(30000);
+
+    Outcome switched;
+    session.setMode(StripMode::original, recordInto(switched));
+    ASSERT_TRUE(uitest::pumpUntil([&] { return switched.done; }));
+    EXPECT_TRUE(switched.error.isEmpty()) << switched.error;
+    EXPECT_GT(session.decks().deck(0).loadGeneration(), generation) << "reloaded";
+    EXPECT_EQ(session.transport().deck().player().switches(), 0);
+    EXPECT_EQ(session.transport().positionFrames(), 30000);
 }
