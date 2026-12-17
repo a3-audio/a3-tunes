@@ -127,3 +127,32 @@ TEST(SaveTrackEdit, RefusesWhatTheFormatRefusesBeforeWriting)
     EXPECT_TRUE(saved.error.contains("format")) << saved.error;
     EXPECT_EQ(bytesOf(f.file), bytes);
 }
+
+// The TAGS page's tap: myTags alone into the file, at once, by the same route.
+TEST(SaveMyTags, WritesOnlyMyTagsAndRaisesTheRevision)
+{
+    Fixture f;
+    ASSERT_NE(f.track, nullptr);
+    const auto before = a3t::openTrack(f.file);
+    const auto saved = saveMyTags(saveBaseOf(*f.track), juce::StringArray{"Deep House", "rolling"});
+    ASSERT_TRUE(saved.ok()) << saved.error;
+    const auto after = a3t::openTrack(f.file);
+    EXPECT_EQ(after.data.track.myTags, (juce::StringArray{"Deep House", "rolling"}));
+    EXPECT_EQ(after.data.revision, before.data.revision + 1);
+    auto expected = before.data;
+    expected.track.myTags = after.data.track.myTags;
+    expected.revision = after.data.revision;
+    EXPECT_TRUE(after.data == expected) << "nothing else changed";
+    EXPECT_EQ(saved.stamp, stampOf(f.file));
+}
+
+TEST(SaveMyTags, RefusesWhenTheFileChangedOnDisk)
+{
+    Fixture f;
+    ASSERT_NE(f.track, nullptr);
+    auto base = saveBaseOf(*f.track);
+    base.stamp = {};
+    const auto before = bytesOf(f.file);
+    EXPECT_FALSE(saveMyTags(base, juce::StringArray{"Peak"}).ok());
+    EXPECT_EQ(bytesOf(f.file), before);
+}

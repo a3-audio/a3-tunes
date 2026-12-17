@@ -58,6 +58,10 @@ SaveResult saveEvents(const SaveBase&, std::vector<a3t::Event> events, const Hot
 // untouched, when a value breaks the format (a3t::checkValues).
 SaveResult saveTrackEdit(const SaveBase&, const TrackEdit&);
 
+// The TAGS page's tap: `myTags` replace the file's track.myTags by saveEvents' route (refusals, revision, read back);
+// nothing else changes.
+SaveResult saveMyTags(const SaveBase&, const juce::StringArray& myTags);
+
 // The steps of a fold that touch the disk, replaceable so a test can make each one fail.
 struct FoldSteps
 {

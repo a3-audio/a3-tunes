@@ -356,6 +356,12 @@ void TrackEdit::markSaved()
     gridEdit.markSaved();
 }
 
+void TrackEdit::takeSavedMyTags(const juce::StringArray& myTags)
+{
+    baseline.track.myTags = myTags;
+    now.track.myTags = myTags;
+}
+
 void TrackEdit::applyTo(a3t::A3tData& data) const
 {
     copyFields(now.track, data.track);

@@ -97,6 +97,8 @@ public:
     // Back to the values as loaded or last saved (the grid too).
     void revert();
     void markSaved();
+    // The TAGS page wrote `myTags` into the file: they are the saved and the shown value; other edits stay as they are.
+    void takeSavedMyTags(const juce::StringArray&);
 
     // The edited values into `data`: track's fields (not its tags, source or audio), the analysis' key, tempo
     // and grid, the stems' labels and colours. Everything else stays as `data` has it.

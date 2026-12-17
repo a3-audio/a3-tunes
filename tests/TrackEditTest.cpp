@@ -182,3 +182,20 @@ TEST(TrackEdit, ReadsAStemColour)
     EXPECT_EQ(trackedit::colourOf(""), std::nullopt);
     EXPECT_EQ(trackedit::hexOf(0xff38c0c8), "#38c0c8");
 }
+
+// The TAGS page wrote myTags into the file: the edit holds them as saved (not dirty), and a later SAVE writes them.
+TEST(TrackEdit, TakeSavedMyTagsIsNotAnEdit)
+{
+    TrackEdit edit(sample());
+    edit.takeSavedMyTags(juce::StringArray{"Peak", "rolling"});
+    EXPECT_FALSE(edit.fieldsDirty());
+    EXPECT_EQ(edit.text(Field::myTags), "Peak, rolling");
+    a3t::A3tData data;
+    edit.applyTo(data);
+    EXPECT_EQ(data.track.myTags, (juce::StringArray{"Peak", "rolling"}));
+
+    ASSERT_EQ(edit.setText(Field::title, "Other"), "");
+    edit.takeSavedMyTags(juce::StringArray{"Peak"});
+    EXPECT_TRUE(edit.fieldsDirty()) << "the typed title stays unsaved";
+    EXPECT_EQ(edit.text(Field::title), "Other");
+}

@@ -295,3 +295,17 @@ SaveResult foldSidecar(const SaveBase& base, std::vector<a3t::Event> events, con
     backup->deleteFile();
     return {{}, stampOf(base.file), aside};
 }
+
+SaveResult saveMyTags(const SaveBase& base, const juce::StringArray& myTags)
+{
+    return rewriteInPlace(
+        base,
+        [&myTags](a3t::A3tData& data) -> juce::String {
+            data.track.myTags = myTags;
+            if (const auto problem = a3t::checkValues(data); problem.isNotEmpty())
+                return "because a value breaks the format: " + problem;
+            return {};
+        },
+        [](const a3t::A3tData& readBack, const a3t::A3tData& meant) { return readBack.track.myTags == meant.track.myTags; },
+        "tags");
+}
