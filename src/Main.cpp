@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "AddSections.h"
 #include "AddWaveform.h"
+#include "AnalyzeCommand.h"
 #include "CurlHttpTransport.h"
 #include "DiscogsToken.h"
 #include "EnrichLibrary.h"
@@ -33,6 +34,10 @@ const char* usage =
     "                  store the waveform in .a3mkv files that lack one (rewrites each file)\n"
     "  add-sections <file-or-dir> [--dry-run]\n"
     "                  compute the section features of .a3mkv files from their stems and the grid they store\n"
+    "  analyze <file-or-dir> [--force]\n"
+    "                  analyse beats and events (build-up, roll, drop, breakdown) of .a3mkv files on the\n"
+    "                  separation server, from their stems (no new separation); stored in each file. Files\n"
+    "                  already analysed are skipped unless --force\n"
     "  enrich <file-or-dir> [--apply] [--min-score N]\n"
     "                  fill the empty genre, label and year of .a3mkv files from Discogs (a release of the same\n"
     "                  artist); never replaces a value; without --apply it only says what it would write\n"
@@ -208,6 +213,21 @@ int runToken(const juce::StringArray& args)
     return exitFailure;
 }
 
+int runAnalyze(const juce::StringArray& args)
+{
+    juce::String error;
+    const auto options = parseAnalyze(args, error);
+    if (!options)
+    {
+        std::fprintf(stderr, "a3tunes analyze: %s\n", error.toRawUTF8());
+        return exitFailure;
+    }
+    installInterruptHandlers();
+    const auto environment = processPrepareEnvironment();
+    return analyzeLibrary(*options, environment.variables, environment.home, makeHttpSeparationClient, interruptRequested,
+                          std::cout, std::cerr);
+}
+
 int runServer(const juce::StringArray& args)
 {
     const auto environment = processPrepareEnvironment();
@@ -244,6 +264,8 @@ int main(int argc, char** argv)
         return runAddSections(args);
     if (command == "enrich")
         return runEnrich(args);
+    if (command == "analyze")
+        return runAnalyze(args);
     if (command == "events")
         return runEvents(args);
     if (command == "setup")

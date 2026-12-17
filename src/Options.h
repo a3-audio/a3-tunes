@@ -58,6 +58,15 @@ struct AddSectionsOptions
 // Arguments after the "add-sections" word. On failure returns nullopt and sets `error`.
 std::optional<AddSectionsOptions> parseAddSections(const juce::StringArray& args, juce::String& error);
 
+struct AnalyzeOptions
+{
+    juce::File target; // one .a3mkv, or a directory scanned recursively
+    bool force = false; // --force: analyse files that already hold an analysis again
+};
+
+// Arguments after the "analyze" word. On failure returns nullopt and sets `error`.
+std::optional<AnalyzeOptions> parseAnalyze(const juce::StringArray& args, juce::String& error);
+
 struct EnrichOptions
 {
     juce::File target; // one .a3mkv, or a directory scanned recursively

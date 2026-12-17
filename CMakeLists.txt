@@ -112,7 +112,7 @@ target_link_libraries(a3tunes-http PRIVATE PkgConfig::A3TUNES_CURL)
 add_library(a3tunes-core STATIC src/Options.cpp src/OwnerOnlyFile.cpp src/ModalToken.cpp src/TokenCommand.cpp src/ToolRunner.cpp src/Separator.cpp
     src/InputTags.cpp src/AddWaveform.cpp src/EnrichLibrary.cpp src/AddSections.cpp src/EventsBatch.cpp src/Analysis.cpp src/PreparedEvents.cpp src/Prepare.cpp
     src/Enrichment.cpp src/DiscogsToken.cpp src/SeparationToken.cpp src/SeparationCost.cpp src/SeparationService.cpp src/SeparationServer.cpp src/ServerCommand.cpp
-    src/AnalyzeResult.cpp)
+    src/AnalyzeResult.cpp src/AnalyzeStore.cpp src/AnalyzeCommand.cpp)
 target_include_directories(a3tunes-core PUBLIC src)
 target_link_libraries(a3tunes-core PUBLIC a3tunes-juce a3tunes-waveform a3tunes-http a3t a3-analysis)
 

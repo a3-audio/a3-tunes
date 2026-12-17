@@ -132,6 +132,38 @@ std::optional<SetupOptions> parseSetup(const juce::StringArray& args, juce::Stri
     return options;
 }
 
+std::optional<AnalyzeOptions> parseAnalyze(const juce::StringArray& args, juce::String& error)
+{
+    AnalyzeOptions options;
+    bool haveTarget = false;
+    for (const auto& arg : args)
+    {
+        if (arg == "--force")
+            options.force = true;
+        else if (arg.startsWith("--"))
+        {
+            error = "unknown option " + arg;
+            return std::nullopt;
+        }
+        else if (haveTarget)
+        {
+            error = "only one file or folder is allowed, got a second: " + arg;
+            return std::nullopt;
+        }
+        else
+        {
+            options.target = resolvePath(arg);
+            haveTarget = true;
+        }
+    }
+    if (!haveTarget)
+    {
+        error = "missing <file-or-dir>";
+        return std::nullopt;
+    }
+    return options;
+}
+
 std::optional<AddSectionsOptions> parseAddSections(const juce::StringArray& args, juce::String& error)
 {
     AddSectionsOptions options;
