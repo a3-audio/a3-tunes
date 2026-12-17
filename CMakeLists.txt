@@ -152,7 +152,7 @@ add_test(NAME a3tunes-tests COMMAND a3tunes-tests)
 if(A3TUNES_GUI)
     add_library(a3tunes-ui STATIC src/ui/GuiOptions.cpp src/ui/MainWindow.cpp src/ui/LoadedTrack.cpp
         src/ui/StripModel.cpp src/ui/WaveformStrip.cpp src/ui/TrackAudio.cpp src/ui/PlaybackEngine.cpp
-        src/ui/LibraryIndex.cpp src/ui/LibraryList.cpp src/ui/TagChip.cpp src/ui/TagFilterPanel.cpp src/ui/TagsPage.cpp src/ui/HoldKey.cpp src/ui/OnScreenKeyboard.cpp src/ui/EditorSession.cpp src/ui/TransportBar.cpp
+        src/ui/LibraryIndex.cpp src/ui/LibraryList.cpp src/ui/TagChip.cpp src/ui/TagFilterPanel.cpp src/ui/TagsPage.cpp src/ui/HoldKey.cpp src/ui/OnScreenKeyboard.cpp src/ui/TagEditor.cpp src/ui/EditorSession.cpp src/ui/TransportBar.cpp
         src/ui/SaveEvents.cpp src/ui/SpatialPreview.cpp src/ui/ShotKeys.cpp src/ui/DroppedFile.cpp
         src/ui/Settings.cpp src/ui/HeadphoneEq.cpp src/ui/SettingsWindow.cpp src/ui/SeparationSettings.cpp src/ui/DropDecision.cpp
         src/ui/OriginalOnlyBar.cpp src/ui/LibraryPlacement.cpp src/ui/SeparationQueue.cpp
