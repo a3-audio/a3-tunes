@@ -235,3 +235,33 @@ TEST(TrackPages, ANewTagIsTheLibrarysToo)
     ASSERT_TRUE(saved.existsAsFile());
     EXPECT_TRUE(saved.loadFileAsString().contains("Sax"));
 }
+
+// Pictures of EDIT > TAGS and LIVE's library on its TAGS page for the review (A3TUNES_TEST_PICTURES: a folder).
+TEST(TrackPages, TagsPicturesForTheReview)
+{
+    const auto folder = juce::SystemStats::getEnvironmentVariable("A3TUNES_TEST_PICTURES", {});
+    if (folder.isEmpty())
+        GTEST_SKIP() << "A3TUNES_TEST_PICTURES is not set";
+    WindowFixture w;
+    withLibrary(w);
+    ASSERT_TRUE(uitest::pumpUntil([&] { return !w.window->scanning(); }));
+    ASSERT_TRUE(w.open());
+    w.window->tabBar().select(tabs::Sub::tags);
+    auto& page = w.window->trackPages().tagsPage();
+    for (const auto* tag : {"Deep House", "Melodic", "Bassline", "Pads", "Peak", "Sunrise"})
+        page.tap(tag);
+    page.typeFreeText("rolling, sunrise-set");
+    const auto write = [&](const juce::String& name) {
+        const auto out = juce::File(folder).getChildFile(name);
+        out.deleteFile();
+        juce::FileOutputStream stream(out);
+        ASSERT_TRUE(juce::PNGImageFormat().writeImageToStream(w.snapshot(), stream));
+    };
+    write("tunes-tags-page.png");
+    w.window->tabBar().select(tabs::Tab::play);
+    auto& library = w.window->library();
+    library.setView(LibraryList::View::tags);
+    library.toggleTag("Deep House");
+    library.toggleTag("Peak");
+    write("tunes-tags-live.png");
+}
