@@ -9,6 +9,8 @@
 #include "HeadphoneEq.h"
 #include "ZoneOutputs.h"
 
+#include <DiscogsToken.h>
+#include <Enrichment.h>
 #include <ModalToken.h>
 #include <SeparationToken.h>
 #include <ZoneFiles.h>
@@ -150,13 +152,13 @@ private:
 SettingsPanel::SettingsPanel(SettingsStore& store, TokenPlace place, ZoneOutputs* output, BlockControl* block)
     : store(store), place(std::move(place)), roots(std::make_unique<Roots>(store)), output(output), block(block)
 {
-    for (auto* heading : {&libraryHeading, &separationHeading, &oldPathHeading, &processingHeading, &layoutsHeading,
+    for (auto* heading : {&libraryHeading, &discogsHeading, &separationHeading, &oldPathHeading, &processingHeading, &layoutsHeading,
                           &phonesHeading})
     {
         styleHeading(*heading);
         addAndMakeVisible(heading);
     }
-    for (auto* caption : {&idCaption, &secretCaption, &modelsCaption, &noteLabel, &providerCaption,
+    for (auto* caption : {&discogsCaption, &idCaption, &secretCaption, &modelsCaption, &noteLabel, &providerCaption,
                           &endpointCaption, &separationTokenCaption, &costCaption, &weightCaption, &startCaption,
                           &phonesEqCaption})
     {
@@ -175,7 +177,7 @@ SettingsPanel::SettingsPanel(SettingsStore& store, TokenPlace place, ZoneOutputs
     }
     storeProblem.setColour(juce::Label::textColourId, palette::selected);
     addAndMakeVisible(storeProblem);
-    for (auto* status : {&tokenLabel, &separationTokenLabel, &endpointStatusLabel})
+    for (auto* status : {&tokenLabel, &separationTokenLabel, &endpointStatusLabel, &discogsStatusLabel})
     {
         status->setColour(juce::Label::textColourId, palette::text);
         addAndMakeVisible(status);
@@ -193,14 +195,19 @@ SettingsPanel::SettingsPanel(SettingsStore& store, TokenPlace place, ZoneOutputs
     saveEndpointButton.onClick = [this] { pressSaveEndpoint(); };
     saveSeparationTokenButton.onClick = [this] { pressSaveSeparationToken(); };
     checkButton.onClick = [this] { pressCheckConnection(); };
+    saveDiscogsButton.onClick = [this] { pressSaveDiscogsToken(); };
+    removeDiscogsButton.onClick = [this] { pressRemoveDiscogsToken(); };
+    testDiscogsButton.onClick = [this] { pressTestDiscogsToken(); };
     for (auto* button : {&addButton, &removeButton, &rescanButton, &saveTokenButton, &noticeOkButton,
-                         &saveEndpointButton, &saveSeparationTokenButton, &checkButton})
+                         &saveEndpointButton, &saveSeparationTokenButton, &checkButton, &saveDiscogsButton,
+                         &removeDiscogsButton, &testDiscogsButton})
         addAndMakeVisible(button);
 
     // Secrets are hidden as they are typed; no field is ever filled from a stored token.
     secretField.setPasswordCharacter(secretBullet[0]);
     separationTokenField.setPasswordCharacter(secretBullet[0]);
-    for (auto* field : {&idField, &secretField, &endpointField, &separationTokenField, &priceField})
+    discogsField.setPasswordCharacter(secretBullet[0]);
+    for (auto* field : {&idField, &secretField, &endpointField, &separationTokenField, &priceField, &discogsField})
     {
         styleField(*field);
         addAndMakeVisible(field);
@@ -209,6 +216,12 @@ SettingsPanel::SettingsPanel(SettingsStore& store, TokenPlace place, ZoneOutputs
     secretField.setTextToShowWhenEmpty("paste the token secret (as-...)", palette::textDim);
     separationTokenField.setTextToShowWhenEmpty("paste the token the server was started with", palette::textDim);
     priceField.setTextToShowWhenEmpty("USD per GPU second", palette::textDim);
+    discogsField.setTextToShowWhenEmpty("paste your Discogs personal access token", palette::textDim);
+    discogsField.onReturnKey = [this] { pressSaveDiscogsToken(); };
+    discogsShowToggle.setColour(juce::ToggleButton::textColourId, palette::text);
+    discogsShowToggle.setTooltip("Show what is typed in the field; a saved token is never shown");
+    discogsShowToggle.onClick = [this] { showDiscogsToken(discogsShowToggle.getToggleState()); };
+    addAndMakeVisible(discogsShowToggle);
     priceField.setInputRestrictions(12, "0123456789.");
     saveTokenButton.onClick = [this] { pressSaveToken(); };
     endpointField.onReturnKey = [this] { pressSaveEndpoint(); };
@@ -343,6 +356,7 @@ SettingsPanel::SettingsPanel(SettingsStore& store, TokenPlace place, ZoneOutputs
     showBlock();
     blockTicker.startTimerHz(blockTicksHz);
     refreshTokenStatus();
+    showDiscogsStatus();
     setSize(rowHeight() * panelWidthInRows, naturalHeight());
 }
 
@@ -487,6 +501,113 @@ void SettingsPanel::pressSaveToken()
     idField.clear();
     refreshTokenStatus();
     say("Token saved to ~/.config/a3-tunes/modal.token (readable by you only)");
+}
+
+// ---- DISCOGS ----------------------------------------------------------------------------------
+
+void SettingsPanel::enterDiscogsToken(const juce::String& value)
+{
+    discogsField.setText(value, juce::dontSendNotification);
+}
+
+void SettingsPanel::showDiscogsToken(bool shown)
+{
+    discogsShowToggle.setToggleState(shown, juce::dontSendNotification);
+    discogsField.setPasswordCharacter(shown ? 0 : secretBullet[0]);
+}
+
+// Where the token is now, as discogs::readToken finds it; the value is read and dropped, never shown.
+void SettingsPanel::showDiscogsStatus()
+{
+    juce::String text;
+    if (cleanTokenValue(place.environment["DISCOGS_TOKEN"]).isNotEmpty())
+        text = "Token from DISCOGS_TOKEN (it overrides a saved one)";
+    else if (!discogs::tokenFile(place.home).exists())
+        text = "No token";
+    else if (juce::String problem; discogs::readToken({}, place.home, problem))
+        text = "Token saved";
+    else
+        text = "Token invalid or refused: " + problem; // names the file, never its content
+    discogsStatusLabel.setText(text, juce::dontSendNotification);
+}
+
+void SettingsPanel::pressSaveDiscogsToken()
+{
+    const auto value = discogsField.getText();
+    // The token never stays in the window, saved or not.
+    discogsField.clear();
+    showDiscogsToken(false);
+    if (cleanTokenValue(value).isEmpty())
+        return say("Paste the Discogs token first; nothing saved");
+    juce::String problem;
+    if (!discogs::saveToken(place.home, value, problem))
+    {
+        showDiscogsStatus();
+        return say("Discogs token not saved: " + problem);
+    }
+    showDiscogsStatus();
+    say("Discogs token saved to ~/.config/a3-tunes/discogs.token (readable by you only)");
+}
+
+void SettingsPanel::pressRemoveDiscogsToken()
+{
+    juce::String problem;
+    const bool removed = discogs::removeToken(place.home, problem);
+    showDiscogsStatus();
+    say(removed ? juce::String("Discogs token removed") : "Discogs token not removed: " + problem);
+}
+
+void SettingsPanel::pressTestDiscogsToken()
+{
+    if (discogsTestRunning)
+        return;
+    juce::String problem;
+    const auto token = discogs::readToken(place.environment, place.home, problem);
+    if (!token)
+        return showDiscogsStatus();
+    discogsTestRunning = true;
+    testDiscogsButton.setEnabled(false);
+    discogsStatusLabel.setText("Asking Discogs ...", juce::dontSendNotification);
+
+    // Up to 20 s (discogs::transportSettings): never on the message thread. The thread owns its copies; the answer comes back
+    // through the message queue to a panel that may be gone by then.
+    auto makeWeb = place.makeDiscogsWeb;
+    juce::Component::SafePointer<SettingsPanel> self(this);
+    std::thread([makeWeb, token = *token, self] {
+        std::unique_ptr<HttpTransport> web = makeWeb ? makeWeb()
+                                                     : std::make_unique<CurlHttpTransport>(discogs::transportSettings());
+        const auto check = enrichment::checkDiscogsToken(token, *web);
+        const auto reason = juce::String::fromUTF8(check.reason.c_str());
+        const auto status = check.outcome == enrichment::TokenCheck::Outcome::works     ? juce::String("Token works")
+                            : check.outcome == enrichment::TokenCheck::Outcome::refused ? "Token invalid or refused: " + reason
+                                                                                        : "Token not tested: " + reason;
+        juce::MessageManager::callAsync([self, status] {
+            if (auto* panel = self.getComponent())
+                panel->discogsTestFinished(status);
+        });
+    }).detach();
+}
+
+void SettingsPanel::discogsTestFinished(const juce::String& status)
+{
+    discogsTestRunning = false;
+    testDiscogsButton.setEnabled(true);
+    discogsStatusLabel.setText(status, juce::dontSendNotification);
+}
+
+juce::String SettingsPanel::discogsStatus() const
+{
+    return discogsStatusLabel.getText();
+}
+
+juce::String SettingsPanel::discogsFieldText() const
+{
+    return discogsField.getText();
+}
+
+bool SettingsPanel::discogsFieldHides() const
+{
+    return discogsField.getPasswordCharacter() != 0;
 }
 
 void SettingsPanel::chooseModels(const juce::String& set)
@@ -1138,6 +1259,12 @@ std::vector<SettingsPanel::Line> SettingsPanel::linesOf(Category category)
         all.push_back(rows(rootList, listRows));
         all.push_back(gap(margin / 2));
         all.push_back({row, buttonsIn({&addButton, &removeButton, &rescanButton})});
+        all.push_back(gap(row / 2));
+        all.push_back(one(discogsHeading));
+        all.push_back(captioned(discogsCaption, fieldAndButton(discogsField, discogsShowToggle)));
+        all.push_back(gap(margin / 2));
+        all.push_back({row, buttonsIn({&saveDiscogsButton, &removeDiscogsButton, &testDiscogsButton})});
+        all.push_back(one(discogsStatusLabel));
     }
 
     if (category == Category::separation)

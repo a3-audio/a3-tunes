@@ -7,6 +7,7 @@
 #include "ZoneChapter.h"
 #include "ZoneLayout.h"
 
+#include <HttpTransport.h>
 #include <SeparationServer.h>
 
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -24,12 +25,18 @@ struct TokenPlace
     juce::File home;                   // empty: nothing can be saved here
     juce::StringPairArray environment; // read for A3SEP_TOKEN and MODAL_TOKEN_ID / MODAL_TOKEN_SECRET
     SeparationClientFactory makeClient; // empty: the real client over libcurl
+    // How the Discogs token test reaches Discogs (a test's fake); empty: libcurl.
+    std::function<std::unique_ptr<HttpTransport>()> makeDiscogsWeb;
 };
 
 // The Settings window's content in three categories, a key each across the top (LIBRARY, OUTPUT,
 // SEPARATION); one is shown at a time, LIBRARY at first, the last one again when the window opens again.
 // What each holds:
-//   LIBRARY     the folders (settings.json owns them): Add folder (an async chooser), Remove, Rescan
+//   LIBRARY     the folders (settings.json owns them): Add folder (an async chooser), Remove, Rescan;
+//               DISCOGS: the personal access token for the metadata lookup, one masked field (Show reveals
+//               what is typed), Save / Remove / Test, saved to ~/.config/a3-tunes/discogs.token where
+//               `a3tunes enrich` reads it; never shown, never in settings.json. Test asks Discogs once,
+//               off the message thread.
 //   SEPARATION  a one-time notice (licences, privacy, cost; acknowledged once, saved); the provider
 //               (help texts and cost preset); the server address, saved to separation.endpoint
 //               (the file the CLI reads, one rule for http); the server token, one hidden field
@@ -101,6 +108,18 @@ public:
     void chooseCostMode(CostModel::Mode);
     void enterPrice(const juce::String&); // as typed, then committed (Return or focus lost)
     void pressNoticeOk();
+    // DISCOGS: the field as pasted; Show; Save, Remove and Test (Test returns at once, its answer arrives
+    // on the message thread).
+    void enterDiscogsToken(const juce::String&);
+    void showDiscogsToken(bool);
+    void pressSaveDiscogsToken();
+    void pressRemoveDiscogsToken();
+    void pressTestDiscogsToken();
+    bool testingDiscogs() const { return discogsTestRunning; }
+    // "No token", "Token saved", "Token works", "Token invalid or refused: <reason>", ...; never the value.
+    juce::String discogsStatus() const;
+    juce::String discogsFieldText() const;
+    bool discogsFieldHides() const;
     // OUTPUT: each applied to the outputs at once and saved.
     void chooseWeight(DecoderWeight);
     void choosePhonesEq(const juce::String& iemName); // empty: none
@@ -187,6 +206,8 @@ private:
     void showStore();
     void showSeparation();
     void showEndpoint(const juce::String& status);
+    void showDiscogsStatus();
+    void discogsTestFinished(const juce::String& status);
     void checkFinished(const juce::String& endpoint, const juce::String& token,
                        const std::variant<ServiceInfo, ServiceError>& answer);
     void naturalHeightChanged();
@@ -210,6 +231,12 @@ private:
     juce::Label libraryHeading{{}, "LIBRARY"}, separationHeading{{}, "SEPARATION"};
     juce::ListBox rootList;
     juce::TextButton addButton{"Add folder..."}, removeButton{"Remove"}, rescanButton{"Rescan"};
+    juce::Label discogsHeading{{}, "DISCOGS"}, discogsCaption{{}, "Token"}, discogsStatusLabel;
+    juce::TextEditor discogsField;
+    juce::ToggleButton discogsShowToggle{"Show"};
+    juce::TextButton saveDiscogsButton{"Save token"}, removeDiscogsButton{"Remove token"},
+        testDiscogsButton{"Test token"};
+    bool discogsTestRunning = false;
     juce::Label noticeLabel;
     juce::TextButton noticeOkButton{"OK, understood"};
     juce::Label providerCaption{{}, "Server runs on"}, endpointCaption{{}, "Server address"}, endpointStatusLabel,

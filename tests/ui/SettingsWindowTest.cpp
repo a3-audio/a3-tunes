@@ -19,6 +19,8 @@
 
 #include <ModalToken.h>
 #include <SeparationToken.h>
+#include <DiscogsToken.h>
+#include <HttpTransport.h>
 
 #include <gtest/gtest.h>
 
@@ -365,9 +367,10 @@ TEST(SettingsWindow, TheFieldsKeepTheHeightOfTheButtonsAtAnyWindowSize)
                         << size.x << "x" << size.y;
                 }
         }
-        // provider, address, server token, model set, cost mode, price; Modal token id and secret; block,
-        // decoder weight, speaker layouts, headphone curve (MAIN's and BOOTH's boxes are their chapters')
-        EXPECT_EQ(fields, 12);
+        // Discogs token; provider, address, server token, model set, cost mode, price; Modal token id and
+        // secret; block, decoder weight, speaker layouts, headphone curve (MAIN's and BOOTH's boxes are their
+        // chapters')
+        EXPECT_EQ(fields, 13);
     }
 }
 
@@ -1443,4 +1446,172 @@ TEST(SettingsWindow, EachOutputHasAnOnSwitch)
     panel.choosePhonesOn(true);
     EXPECT_EQ(ports.open.count(OutputZone::phones), 1u);
     EXPECT_TRUE(panel.phonesOnShown());
+}
+
+// ---- Discogs ------------------------------------------------------------------------------------
+
+namespace
+{
+const juce::String discogsValue = "dgSettingsWindowDiscogsValue5e3a";
+
+// Discogs as the Test key meets it: one answer for every request, noting each one and its thread.
+struct DiscogsAnswers
+{
+    HttpResponse answer;
+    std::atomic<int> calls{0};
+    std::atomic<bool> askedOnMessageThread{false};
+    std::atomic<bool> tokenSent{false};
+};
+
+class DiscogsWeb : public HttpTransport
+{
+public:
+    explicit DiscogsWeb(std::shared_ptr<DiscogsAnswers> state) : state(std::move(state)) {}
+    HttpResponse send(const HttpRequest& request) override
+    {
+        state->askedOnMessageThread = juce::MessageManager::existsAndIsCurrentThread();
+        for (const auto& [name, value] : request.headers)
+            if (name == "Authorization" && value == "Discogs token=" + discogsValue.toStdString())
+                state->tokenSent = true;
+        ++state->calls;
+        return state->answer;
+    }
+
+private:
+    std::shared_ptr<DiscogsAnswers> state;
+};
+
+std::shared_ptr<DiscogsAnswers> discogsAnswering(int status)
+{
+    auto state = std::make_shared<DiscogsAnswers>();
+    state->answer.status = status;
+    state->answer.body = status == 200 ? R"({"username":"someone"})" : R"({"message":"Invalid consumer token."})";
+    return state;
+}
+
+SettingsPlace discogsPlace(const Home& h, const std::shared_ptr<DiscogsAnswers>& state)
+{
+    auto place = h.place();
+    place.token.makeDiscogsWeb = [state] { return std::make_unique<DiscogsWeb>(state); };
+    return place;
+}
+} // namespace
+
+// LIBRARY holds a DISCOGS group: the token is saved where `a3tunes enrich` reads it, owner only, and
+// it is never shown, neither in a text nor in the field after the save; Remove takes the file away.
+TEST(SettingsWindow, TheDiscogsTokenIsSavedWhereTheCliReadsItAndNeverShown)
+{
+    Home h;
+    juce::StringArray statusLog;
+    MainWindow window({}, h.index, h.place());
+    window.onStatus = [&statusLog](const juce::String& text) { statusLog.add(text); };
+    window.openSettings();
+    auto& panel = *window.settingsPanel();
+    EXPECT_TRUE(shownText(panel).contains("DISCOGS")) << "on LIBRARY, where it opens";
+    EXPECT_EQ(panel.discogsStatus(), "No token");
+    EXPECT_TRUE(panel.discogsFieldHides()) << "masked as it is pasted";
+
+    panel.enterDiscogsToken(discogsValue);
+    panel.showDiscogsToken(true);
+    EXPECT_FALSE(panel.discogsFieldHides()) << "Show reveals what was pasted";
+    panel.showDiscogsToken(false);
+    EXPECT_TRUE(panel.discogsFieldHides());
+
+    panel.pressSaveDiscogsToken();
+    const auto file = discogs::tokenFile(h.home);
+    ASSERT_TRUE(file.existsAsFile()) << panel.note();
+    EXPECT_EQ(modeOf(file), 0600);
+    EXPECT_EQ(modeOf(file.getParentDirectory()), 0700);
+    juce::String problem;
+    const auto stored = discogs::readToken({}, h.home, problem);
+    ASSERT_TRUE(stored.has_value()) << problem;
+    EXPECT_TRUE(juce::String(*stored) == discogsValue) << "the CLI reads what the window saved";
+    EXPECT_TRUE(panel.discogsFieldText().isEmpty()) << "the field is cleared by the save";
+    EXPECT_EQ(panel.discogsStatus(), "Token saved");
+
+    const auto everything = allText(panel) + statusLog.joinIntoString("\n") + window.status()
+                            + h.settingsFile.loadFileAsString();
+    EXPECT_FALSE(everything.contains(discogsValue)) << "the token is shown or stored outside discogs.token";
+
+    panel.pressRemoveDiscogsToken();
+    EXPECT_FALSE(file.exists());
+    EXPECT_EQ(panel.discogsStatus(), "No token");
+}
+
+TEST(SettingsWindow, AnUnusableDiscogsTokenIsRefusedAndNotKept)
+{
+    Home h;
+    MainWindow window({}, h.index, h.place());
+    window.openSettings();
+    auto& panel = *window.settingsPanel();
+    panel.enterDiscogsToken("two words");
+    panel.pressSaveDiscogsToken();
+    EXPECT_FALSE(discogs::tokenFile(h.home).exists());
+    EXPECT_TRUE(panel.discogsFieldText().isEmpty()) << "the value never stays in the window";
+    EXPECT_FALSE(allText(panel).contains("two words"));
+    EXPECT_EQ(panel.discogsStatus(), "No token");
+}
+
+// Test asks Discogs once, off the message thread, with the saved token; the answer is one status line.
+TEST(SettingsWindow, TestAsksDiscogsOnceOffTheMessageThread)
+{
+    Home h;
+    auto state = discogsAnswering(200);
+    MainWindow window({}, h.index, discogsPlace(h, state));
+    window.openSettings();
+    auto& panel = *window.settingsPanel();
+    panel.enterDiscogsToken(discogsValue);
+    panel.pressSaveDiscogsToken();
+    panel.pressTestDiscogsToken();
+    ASSERT_TRUE(uitest::pumpUntil([&] { return !panel.testingDiscogs(); }));
+    EXPECT_EQ(state->calls.load(), 1);
+    EXPECT_FALSE(state->askedOnMessageThread);
+    EXPECT_TRUE(state->tokenSent) << "the saved token, as a header";
+    EXPECT_EQ(panel.discogsStatus(), "Token works");
+}
+
+TEST(SettingsWindow, ARefusedDiscogsTokenIsSaidWithTheReasonAndNeverEchoed)
+{
+    Home h;
+    auto state = discogsAnswering(401);
+    MainWindow window({}, h.index, discogsPlace(h, state));
+    window.openSettings();
+    auto& panel = *window.settingsPanel();
+    panel.enterDiscogsToken(discogsValue);
+    panel.pressSaveDiscogsToken();
+    panel.pressTestDiscogsToken();
+    ASSERT_TRUE(uitest::pumpUntil([&] { return !panel.testingDiscogs(); }));
+    EXPECT_TRUE(panel.discogsStatus().startsWith("Token invalid or refused: ")) << panel.discogsStatus();
+    EXPECT_TRUE(panel.discogsStatus().contains("401")) << panel.discogsStatus();
+    EXPECT_FALSE(allText(panel).contains(discogsValue));
+}
+
+TEST(SettingsWindow, TestWithoutATokenAsksNothing)
+{
+    Home h;
+    auto state = discogsAnswering(200);
+    MainWindow window({}, h.index, discogsPlace(h, state));
+    window.openSettings();
+    auto& panel = *window.settingsPanel();
+    panel.pressTestDiscogsToken();
+    uitest::pumpFor(50);
+    EXPECT_FALSE(panel.testingDiscogs());
+    EXPECT_EQ(state->calls.load(), 0);
+    EXPECT_EQ(panel.discogsStatus(), "No token");
+}
+
+TEST(SettingsWindow, ClosingTheWindowWhileATokenTestRunsIsSafe)
+{
+    Home h;
+    auto state = discogsAnswering(200);
+    {
+        MainWindow window({}, h.index, discogsPlace(h, state));
+        window.openSettings();
+        auto& panel = *window.settingsPanel();
+        panel.enterDiscogsToken(discogsValue);
+        panel.pressSaveDiscogsToken();
+        panel.pressTestDiscogsToken();
+    }
+    ASSERT_TRUE(uitest::pumpUntil([&] { return state->calls.load() == 1; }));
+    uitest::pumpFor(50); // the answer arrives for a panel that is gone
 }
