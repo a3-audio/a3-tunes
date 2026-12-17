@@ -292,7 +292,7 @@ TEST(LibraryList, ADragOfRowsNamesItsFirstTrack)
 }
 
 // The library's strip (mockup play-mirrored, 2026-12-09): BROWSE | PLAYLIST | TAGS, then the search,
-// over the sources (left) and the table (right). TAGS has no page yet: dimmed.
+// over the sources (left) and the table (right). TAGS is the tag filter's page (mockup tunes-tags-2026-12-17).
 TEST(LibraryList, AStripOfViewKeysAndTheSearchStandsOverSourcesAndTable)
 {
     LibraryList list;
@@ -314,7 +314,7 @@ TEST(LibraryList, AStripOfViewKeysAndTheSearchStandsOverSourcesAndTable)
     EXPECT_EQ(list.viewKey(LibraryList::View::playlist).getButtonText(), "PLAYLIST");
     EXPECT_EQ(list.viewKey(LibraryList::View::tags).getButtonText(), "TAGS");
     EXPECT_TRUE(list.viewKey(LibraryList::View::browse).getToggleState());
-    EXPECT_FALSE(list.viewKey(LibraryList::View::tags).isEnabled()) << "no tag page yet";
+    EXPECT_TRUE(list.viewKey(LibraryList::View::tags).isEnabled()) << "the tag filter's page";
     EXPECT_TRUE(strip.contains(list.searchBox().getBounds())) << "the search in the strip";
     EXPECT_GT(list.searchBox().getX(), previous.getRight());
     EXPECT_GE(list.sourcesArea().getY(), strip.getBottom());
@@ -351,7 +351,113 @@ TEST(LibraryList, PlaylistShowsThePlaylistsLeftAndTheirTracksRight)
     list.setView(LibraryList::View::browse);
     EXPECT_TRUE(list.sourcesShown().contains("All tracks"));
     EXPECT_EQ(list.rowCount(), 3) << "back to all tracks";
+}
 
+namespace
+{
+IndexedTrack tagged(const juce::String& path, const juce::String& title, juce::StringArray myTags)
+{
+    auto t = track(path, title, "Someone", 200.0, title.toLowerCase());
+    t.myTags = myTags;
+    return t;
+}
+
+// Four tracks over a small vocabulary.
+void fillTagged(LibraryList& list)
+{
+    list.setVocabulary(tags::Vocabulary({{"Genre", juce::StringArray{"Deep House", "Melodic", "Techno"}},
+                                         {"Situation", juce::StringArray{"Peak", "Chill"}}}));
+    list.setTracks({tagged("/lib/a.a3mkv", "Glow", {"Deep House", "Peak"}),
+                    tagged("/lib/b.a3mkv", "Tidal", {"Melodic", "Peak"}),
+                    tagged("/lib/c.a3mkv", "Lanterns", {"Deep House", "Chill"}),
+                    tagged("/lib/d.a3mkv", "Night", {"rolling"})});
+}
+} // namespace
+
+// TAGS (mockup 2b): the chips on the left, over the table the big count and the active filter.
+TEST(LibraryList, TheTagsViewShowsTheChipsAndTheCount)
+{
+    LibraryList list;
+    list.setSize(1904, 500);
+    fillTagged(list);
     list.setView(LibraryList::View::tags);
-    EXPECT_EQ(list.view(), LibraryList::View::browse) << "a view without a page changes nothing";
+    EXPECT_EQ(list.view(), LibraryList::View::tags);
+    EXPECT_TRUE(list.tagPanel().isVisible());
+    EXPECT_GE(list.tagPanel().getY(), list.stripArea().getBottom());
+    EXPECT_LE(list.tagPanel().getRight(), list.tableArea().getX()) << "chips left, tracks right";
+    EXPECT_EQ(list.tagPanel().chipCount(), 6) << "five vocabulary tags and the free one (My tags)";
+    EXPECT_EQ(list.countText(), "4 of 4 tracks");
+    EXPECT_EQ(list.filterText(), "");
+
+    const auto image = list.createComponentSnapshot(list.getLocalBounds());
+    EXPECT_GT(uitest::pixelsUnlike(image, list.tagPanel().getBounds(), palette::panel), 100) << "the chips paint";
+    EXPECT_GT(uitest::pixelsUnlike(image, list.countArea(), palette::background), 50) << "the count paints";
+
+    list.setView(LibraryList::View::browse);
+    EXPECT_FALSE(list.tagPanel().isVisible());
+}
+
+// Any of within a group, all of between groups; a chip's count is what a tap on it would leave.
+TEST(LibraryList, TappingChipsNarrowsTheRows)
+{
+    LibraryList list;
+    list.setSize(1904, 500);
+    fillTagged(list);
+    list.setView(LibraryList::View::tags);
+    list.toggleTag("Deep House");
+    list.toggleTag("Melodic");
+    EXPECT_EQ(list.rowCount(), 3);
+    list.toggleTag("Peak");
+    EXPECT_EQ(titles(list), (juce::StringArray{"Glow", "Tidal"}));
+    EXPECT_EQ(list.countText(), "2 of 4 tracks");
+    EXPECT_EQ(list.filterText(), "Deep House or Melodic and Peak");
+    auto* techno = list.tagPanel().chip("Techno");
+    ASSERT_NE(techno, nullptr);
+    EXPECT_EQ(techno->count(), 2) << "Deep House or Melodic or Techno, and Peak";
+    auto* chill = list.tagPanel().chip("Chill");
+    ASSERT_NE(chill, nullptr);
+    EXPECT_EQ(chill->count(), 3);
+    auto* rolling = list.tagPanel().chip("rolling");
+    ASSERT_NE(rolling, nullptr);
+    EXPECT_EQ(rolling->count(), 0);
+    EXPECT_TRUE(rolling->isDimmed()) << "nothing left after it: dimmed";
+    EXPECT_TRUE(rolling->isEnabled()) << "and still tappable";
+    EXPECT_TRUE(list.tagPanel().chip("Peak")->isOn());
+
+    rolling->triggerClick();
+    juce::MessageManager::getInstance()->runDispatchLoopUntil(20);
+    EXPECT_EQ(list.rowCount(), 0);
+}
+
+// One filter state: it stays when the view changes, BROWSE shows it narrowed and says so; CLEAR ends it.
+TEST(LibraryList, TheFilterIsOneStateAcrossViewsAndClearEndsIt)
+{
+    LibraryList list;
+    list.setSize(1904, 500);
+    fillTagged(list);
+    list.setView(LibraryList::View::tags);
+    list.toggleTag("Chill");
+    list.setView(LibraryList::View::browse);
+    EXPECT_EQ(titles(list), juce::StringArray{"Lanterns"});
+    EXPECT_TRUE(list.hintText().contains("Chill")) << "BROWSE says the tags narrow it";
+    list.setView(LibraryList::View::tags);
+    EXPECT_TRUE(list.tagPanel().chip("Chill")->isOn());
+    list.clearKey().triggerClick();
+    juce::MessageManager::getInstance()->runDispatchLoopUntil(20);
+    EXPECT_EQ(list.rowCount(), 4);
+    EXPECT_FALSE(list.tagPanel().chip("Chill")->isOn());
+}
+
+// A tag the TAGS page set on a track reaches the filter with the track's new entry.
+TEST(LibraryList, NewTracksKeepTheFilterAndRecount)
+{
+    LibraryList list;
+    list.setSize(1904, 500);
+    fillTagged(list);
+    list.toggleTag("Peak");
+    EXPECT_EQ(list.rowCount(), 2);
+    list.setTracks({tagged("/lib/a.a3mkv", "Glow", {"Peak"}), tagged("/lib/d.a3mkv", "Night", {"Peak", "rolling"}),
+                    tagged("/lib/e.a3mkv", "Other", {})});
+    EXPECT_EQ(list.rowCount(), 2);
+    EXPECT_EQ(list.countText(), "2 of 3 tracks");
 }

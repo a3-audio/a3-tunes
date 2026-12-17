@@ -53,4 +53,11 @@ inline juce::Colour stem(int slot)
                                            juce::Colour(0xffd06a86), juce::Colour(0xff8f9bd6)};
     return colours[((slot % 4) + 4) % 4];
 }
+// A tag group's marker (mockup tunes-tags): muted, only ever a small dot beside the group's name, never a fill.
+inline juce::Colour tagGroup(int index)
+{
+    static const juce::Colour colours[] = {juce::Colour(0xffb9a06a), juce::Colour(0xff6fa6b0), juce::Colour(0xffa98bb8),
+                                           juce::Colour(0xff8aab7a), juce::Colour(0xffb88a7a), juce::Colour(0xff8a94b8)};
+    return colours[((index % 6) + 6) % 6];
+}
 } // namespace palette

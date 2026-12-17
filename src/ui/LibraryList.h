@@ -4,6 +4,8 @@
 
 #include "DeckLoads.h"
 #include "LibraryIndex.h"
+#include "TagFilterPanel.h"
+#include "Tags.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
@@ -21,7 +23,10 @@
 // (setPlayBrowser) BROWSE makes the rows taller (setRowScale); selection, search and sort are the list's own, so they stay.
 // Over sources and table a strip (mockup play-mirrored, 2026-12-09): BROWSE | PLAYLIST | TAGS, the search,
 // and a line saying how a row gets onto a deck. BROWSE lists every source, PLAYLIST the playlists alone
-// (the first one's tracks shown); TAGS has no page yet, its key dimmed.
+// (the first one's tracks shown); TAGS (mockup tunes-tags-2026-12-17, 2b) is the tag filter: the chips on the left
+// (TagFilterPanel), over the table the big count "n of N tracks", the active filter and CLEAR. The filter is one
+// state of the list (the one library the window has), so it holds on every view: BROWSE and PLAYLIST show its rows
+// narrowed and the strip's hint line says by what.
 class LibraryList : public juce::Component,
                     public juce::DragAndDropContainer,
                     private juce::TableListBoxModel
@@ -80,7 +85,6 @@ public:
         playlist,
         tags
     };
-    // A view without a page (TAGS) changes nothing.
     void setView(View);
     View view() const { return shownView; }
     juce::TextButton& viewKey(View);
@@ -91,6 +95,21 @@ public:
     juce::Rectangle<int> tableArea() const { return table.getBounds(); }
     // The sources the tree lists that can be chosen, top to bottom (headers left out).
     juce::StringArray sourcesShown() const;
+
+    // The tag filter: the vocabulary's groups (and "My tags" of the tracks' free tags), one chip a tag.
+    void setVocabulary(const tags::Vocabulary&);
+    void toggleTag(const juce::String& tag);
+    void clearTags();
+    const tags::Filter& tagFilter() const { return filter; }
+    TagFilterPanel& tagPanel() { return tagChips; }
+    juce::TextButton& clearKey() { return clearButton; }
+    // "n of N tracks": the tracks the filter leaves of the library's.
+    juce::String countText() const;
+    // "Deep House or Melodic and Peak"; empty without a filter.
+    juce::String filterText() const;
+    // The TAGS view's count over the table.
+    juce::Rectangle<int> countArea() const { return countBox; }
+    juce::String hintText() const { return hint.getText(); }
 
     // The PLAY page's browser: taller rows (BROWSE) and the hint line.
     void setPlayBrowser(bool);
@@ -137,6 +156,10 @@ private:
     std::vector<int> trackIndicesOf(const juce::var& description) const;
     static juce::Rectangle<int> badgeSlot(int height, int line);
     static void paintBadge(juce::Graphics&, juce::Rectangle<int> slot, const juce::String& badge);
+    bool passesTags(const Row&) const;
+    void refreshTags();
+    void showHint();
+    void paintCount(juce::Graphics&) const;
 
     // TableListBoxModel
     int getNumRows() override;
@@ -160,7 +183,11 @@ private:
     bool playBrowser = false;
     float rowScale = 1.0f;
     View shownView = View::browse;
-    juce::Rectangle<int> strip, sources;
+    juce::Rectangle<int> strip, sources, countBox;
+    tags::Vocabulary vocabulary;
+    tags::Filter filter;
+    std::vector<tags::Group> filterGroups;    // the vocabulary's and My tags
+    std::vector<juce::StringArray> trackTags; // each track's myTags, in `tracks` order
 
     juce::TreeView tree;
     std::unique_ptr<juce::TreeViewItem> treeRoot;
@@ -170,6 +197,8 @@ private:
     std::array<juce::TextButton, 3> viewKeys{juce::TextButton{"BROWSE"}, juce::TextButton{"PLAYLIST"},
                                              juce::TextButton{"TAGS"}};
     juce::Label hint;
+    TagFilterPanel tagChips;
+    juce::TextButton clearButton{"CLEAR"};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(LibraryList)
 };
