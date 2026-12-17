@@ -66,9 +66,20 @@ TEST_F(EnrichLibrary, AMatchFillsTheEmptyGenreStyleLabelAndYear)
     const auto result = run(file);
     ASSERT_EQ(result.outcome, EnrichOutcome::filled) << result.detail;
     const auto data = a3t::openTrack(file).data;
-    EXPECT_EQ(data.track.genre, "Electronic, Acid, Techno");
+    EXPECT_EQ(data.track.genre, "Acid, Techno") << "the styles only: Discogs's genre is \"Electronic\" for nearly everything";
     EXPECT_EQ(data.track.label, "Test Label");
     EXPECT_EQ(data.track.year, 2019);
+}
+
+TEST_F(EnrichLibrary, AReleaseWithoutStylesLeavesTheGenreEmptyButFillsTheRest)
+{
+    web.body = R"json({"results":[{"id":7,"title":"Test Artist - Test Album","year":"2019","genre":["Electronic"],
+        "style":[],"label":["Test Label"]}]})json";
+    const auto file = track("Test Artist - Test Title", "Test Artist");
+    ASSERT_EQ(run(file).outcome, EnrichOutcome::filled);
+    const auto data = a3t::openTrack(file).data;
+    EXPECT_TRUE(data.track.genre.isEmpty());
+    EXPECT_EQ(data.track.label, "Test Label");
 }
 
 TEST_F(EnrichLibrary, WithoutApplyNothingIsWritten)

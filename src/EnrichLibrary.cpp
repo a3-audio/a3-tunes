@@ -95,9 +95,13 @@ EnrichFileResult enrichFile(const juce::File& file, const std::string& token, Ht
     if (best == found.candidates.end())
         return result(EnrichOutcome::nothing, "no release of " + juce::String(identity.artist));
 
+    // Discogs's "genre" is "Electronic" for nearly everything; the styles (Techno, Acid, ...) are what a DJ filters by.
+    auto stylesOnly = best->fields;
+    stylesOnly.genres.clear();
+
     auto data = opened.data;
     juce::String said;
-    for (const auto& change : enrichment::offeredChanges(currentOf(data.track), best->fields))
+    for (const auto& change : enrichment::offeredChanges(currentOf(data.track), stylesOnly))
     {
         if (change.field == "genre")
             data.track.genre = change.value;
