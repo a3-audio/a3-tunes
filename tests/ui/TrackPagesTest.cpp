@@ -5,6 +5,7 @@
 #include "MessagePump.h"
 #include "ui/DeckHeader.h"
 #include "ui/EditorSession.h"
+#include "ui/LibraryList.h"
 #include "ui/MixerPanel.h"
 #include "ui/WaveformStrip.h"
 #include "ui/MainWindow.h"
