@@ -68,6 +68,8 @@ public:
     int corruptUploads = 0;
     // The stems as the next finished job lists them; tests may change names or hashes.
     std::array<SimStem, 4> stems;
+    // What GET .../analysis answers for a finished analyze job (API 1.1; the tests set apiMinor = 1).
+    std::string analysisJson;
 
     // A server restart: every job is gone.
     void forgetAllJobs();
@@ -80,7 +82,7 @@ public:
 private:
     struct Job
     {
-        std::string id, key, sha256, format, modelSet, state = "uploading";
+        std::string id, key, sha256, format, modelSet, kind = "separate", state = "uploading";
         std::int64_t bytes = 0;
         std::string data;
         int polls = 0;
@@ -93,6 +95,7 @@ private:
     SimResponse start(Job& job);
     SimResponse status(Job& job, bool advance);
     SimResponse stem(Job& job, int n, const SimRequest& request);
+    SimResponse analysis(const Job& job) const;
     std::string statusJson(const Job& job) const;
 
     std::string token;

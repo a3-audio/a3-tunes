@@ -212,8 +212,10 @@ SimResponse SimSeparationService::route(const SimRequest& request)
         return empty(204, {{"Upload-Offset", std::to_string(job.data.size())}});
     if (parts.size() == 4 && parts[3] == "start" && request.method == "POST")
         return start(job);
-    if (parts.size() == 5 && parts[3] == "stems" && request.method == "GET" && allDigits(parts[4]))
+    if (parts.size() == 5 && parts[3] == "stems" && request.method == "GET" && allDigits(parts[4]) && job.kind == "separate")
         return stem(job, std::stoi(parts[4]), request);
+    if (parts.size() == 4 && parts[3] == "analysis" && request.method == "GET" && job.kind == "analyze")
+        return analysis(job);
     return simError(404, "not_found", false);
 }
 
@@ -221,16 +223,20 @@ SimResponse SimSeparationService::create(const SimRequest& request)
 {
     const auto body = juce::JSON::parse(juce::String(request.body));
     const auto sha = body["sha256"].toString().toStdString();
+    const auto kind = body.hasProperty("kind") ? body["kind"].toString().toStdString() : std::string("separate");
     const auto set = body["model_set"].toString().toStdString();
     const auto bytes = (std::int64_t) (juce::int64) body["bytes"];
     const auto format = body["format"].toString().toStdString();
     if (lowerCase(request.header("content-type").value_or("")) != "application/json" || sha.size() != 64 || bytes <= 0
-        || request.header("idempotency-key").value_or("") != sha + ":" + set)
+        || (kind != "separate" && kind != "analyze") || (kind == "analyze" && apiMinor < 1)
+        || (kind == "analyze") == !set.empty())
+        return simError(400, "bad_request", false);
+    const auto key = sha + ":" + (kind == "analyze" ? std::string("analyze") : set);
+    if (request.header("idempotency-key").value_or("") != key)
         return simError(400, "bad_request", false);
     if (format != "flac" && format != "wav" && format != "aiff")
         return simError(415, "unsupported_format", false);
 
-    const auto key = sha + ":" + set;
     for (auto& [id, job] : jobs)
         if (job.key == key && job.state != "failed" && job.state != "cancelled")
         {
@@ -248,6 +254,7 @@ SimResponse SimSeparationService::create(const SimRequest& request)
     job.sha256 = sha;
     job.format = format;
     job.modelSet = set;
+    job.kind = kind;
     job.bytes = bytes;
     jobs[job.id] = job;
     return json(201, object({{"job", juce::String(job.id)}, {"state", "uploading"}, {"chunk_bytes", (juce::int64) chunkBytes},
@@ -317,7 +324,9 @@ SimResponse SimSeparationService::status(Job& job, bool advance)
 std::string SimSeparationService::statusJson(const Job& job) const
 {
     juce::var result, error;
-    if (job.state == "done")
+    if (job.state == "done" && job.kind == "analyze")
+        result = object({{"gpu_seconds", 3.5}, {"gpu", "Simulated GPU"}});
+    else if (job.state == "done")
     {
         juce::Array<juce::var> files, names;
         for (std::size_t i = 0; i < stems.size(); ++i)
@@ -334,7 +343,7 @@ std::string SimSeparationService::statusJson(const Job& job) const
                         {"transient", job.failure->second}});
     const bool waiting = job.state == "queued" || job.state == "running";
     return juce::JSON::toString(
-               object({{"job", juce::String(job.id)}, {"state", juce::String(job.state)},
+               object({{"job", juce::String(job.id)}, {"kind", juce::String(job.kind)}, {"state", juce::String(job.state)},
                        {"stage", job.state == "running" ? juce::String("model 1/3 (simulated)") : juce::String(job.state)},
                        {"progress", job.state == "done" ? 1.0 : job.state == "running" ? 0.5 : 0.0},
                        {"queue_position", waiting ? juce::var(0) : juce::var()},
@@ -368,6 +377,13 @@ SimResponse SimSeparationService::stem(Job& job, int n, const SimRequest& reques
         return simError(416, "range_not_satisfiable", false, {{"Content-Range", "bytes */" + std::to_string(size)}});
     headers.emplace_back("Content-Range", "bytes " + std::to_string(first) + "-" + std::to_string(last) + "/" + std::to_string(size));
     return {206, headers, file.content.substr((std::size_t) first, (std::size_t) (last - first + 1))};
+}
+
+SimResponse SimSeparationService::analysis(const Job& job) const
+{
+    if (job.state != "done")
+        return simError(409, "wrong_state", false);
+    return {200, {{"Content-Type", jsonType}}, analysisJson};
 }
 
 // ---- transports ---------------------------------------------------------------------------------

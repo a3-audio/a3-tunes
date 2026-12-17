@@ -5,6 +5,7 @@
 // SeparationClient; HttpSeparationClient speaks the protocol over an HttpTransport.
 #pragma once
 
+#include "AnalyzeResult.h"
 #include "HttpTransport.h"
 #include "Separator.h" // SeparationJob, SeparationResult, StemSourceInfo: what prepare consumes today
 
@@ -21,6 +22,12 @@ constexpr int separationApiMajor = 1;
 constexpr int separationApiMinor = 0;
 // The first image that serves API 1.0, named when a server is refused.
 extern const char* const minimumSeparationImage;
+
+// The analyze job (its JSON: AnalyzeResult.h) is additive: API 1.1. A 1.0 server still
+// separates; only `analyze` asks for the minor. The HTTP shape follows the contract's design sketch
+// (job kind "analyze" on POST /v1/jobs, the same upload, the JSON at GET /v1/jobs/{job}/analysis);
+// a3-stem-separator's api-v1.md is the authority once it documents it.
+constexpr int analyzeApiMinor = 1;
 
 struct ServiceEndpoint
 {
@@ -139,7 +146,10 @@ struct JobStatus
     std::optional<ServiceError> error;      // failed and cancelled only
 };
 
-std::variant<JobStatus, ServiceError> parseJobStatus(const juce::String& json);
+enum class JobKind { separate, analyze };
+
+// An analyze job's done status carries no stems: its result is fetched as JSON from .../analysis.
+std::variant<JobStatus, ServiceError> parseJobStatus(const juce::String& json, JobKind kind = JobKind::separate);
 
 struct SeparationProgress
 {
@@ -152,6 +162,16 @@ using ProgressFn = std::function<void(const SeparationProgress&)>;
 using StopFn = std::function<bool()>;
 using LogFn = std::function<void(const juce::String&)>;
 
+struct AnalyzeOutcome
+{
+    bool ok = false;
+    juce::String error;     // never contains the token
+    juce::String errorCode; // the service's code or the client's own (serviceerror)
+    analyze::Result result; // ok only: read strictly (analyze::parse)
+    std::optional<double> gpuSeconds;
+    juce::String analyzerVersion; // the server image's version, for the record
+};
+
 class SeparationClient
 {
 public:
@@ -161,6 +181,9 @@ public:
     // On failure (and on stop) the work dir holds nothing this call wrote; result.error is the
     // message and result.errorCode the code ("cancelled" after a stop). job.separator is unused.
     virtual SeparationResult separate(const SeparationJob& job, const ProgressFn& progress, const StopFn& stop) = 0;
+    // Analyses `input` (FLAC, WAV or AIFF: the mixed track) on a server of API 1.1 or later. Writes
+    // nothing locally. The default refuses: a client that does not speak the analyze job.
+    virtual AnalyzeOutcome analyze(const juce::File& input, const ProgressFn& progress, const StopFn& stop);
 };
 
 // Time, as the client sees it; tests replace both so retries and polls cost no real seconds.
@@ -189,6 +212,7 @@ public:
 
     std::variant<ServiceInfo, ServiceError> info() override;
     SeparationResult separate(const SeparationJob& job, const ProgressFn& progress, const StopFn& stop) override;
+    AnalyzeOutcome analyze(const juce::File& input, const ProgressFn& progress, const StopFn& stop) override;
 
 private:
     HttpTransport& transport;

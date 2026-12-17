@@ -339,7 +339,7 @@ juce::String stemFileNameFor(int number, const juce::String& name)
     return juce::String(number) + " - " + name + ".flac";
 }
 
-std::variant<JobStatus, ServiceError> parseJobStatus(const juce::String& json)
+std::variant<JobStatus, ServiceError> parseJobStatus(const juce::String& json, JobKind kind)
 {
     const auto root = parseJson(json);
     JobStatus status;
@@ -356,7 +356,9 @@ std::variant<JobStatus, ServiceError> parseJobStatus(const juce::String& json)
     status.audioSeconds = numberField(root, "audio_seconds");
     status.modelSet = stringField(root, "model_set").value_or(juce::String());
 
-    if (status.state == "done")
+    if (status.state == "done" && kind == JobKind::analyze)
+        status.gpuSeconds = numberField(field(root, "result"), "gpu_seconds");
+    else if (status.state == "done")
         if (const auto problem = parseResult(field(root, "result"), status))
             return badResponse(*problem);
     if (status.state == "failed" || status.state == "cancelled")
@@ -636,14 +638,19 @@ struct CreatedJob
     int64 uploadOffset = 0;
 };
 
-// One separate() call.
+// One separate() or analyze() call: the same job protocol, two kinds of result.
 class Run
 {
 public:
-    Run(Session& s, const SeparationJob& j, const ClientTiming& t, const ProgressFn& p)
-        : session(s), job(j), timing(t), progress(p)
+    Run(Session& s, const SeparationJob& j, const ClientTiming& t, const ProgressFn& p, JobKind k = JobKind::separate)
+        : session(s), job(j), timing(t), progress(p), kind(k)
     {
     }
+
+    // analyze() only, after go() succeeded.
+    const analyze::Result& analysis() const { return analysisResult; }
+    std::optional<double> gpuSeconds() const { return doneGpuSeconds; }
+    juce::String serverVersion() const { return info.separatorVersion(); }
 
     SeparationResult go()
     {
@@ -675,7 +682,10 @@ private:
                 const auto status = runJob();
                 if (status.state == "done")
                 {
-                    download(status, result);
+                    if (kind == JobKind::analyze)
+                        fetchAnalysis(status);
+                    else
+                        download(status, result);
                     deleteJob();
                     finish(result);
                     return;
@@ -707,7 +717,7 @@ private:
         format = uploadFormatOf(job.input);
         if (size <= 0 || format.isEmpty())
             throw Failure{makeError("unsupported_format", job.input.getFullPathName() + " is no FLAC, WAV or AIFF file")};
-        if (!job.workDir.createDirectory())
+        if (kind == JobKind::separate && !job.workDir.createDirectory())
             throw Failure{makeError(serviceerror::localFile, "cannot create " + job.workDir.getFullPathName())};
 
         const auto health = session.retried([&] { return session.request(HttpRequest::Method::get, "/v1/health"); }, false);
@@ -718,7 +728,12 @@ private:
         if (auto* error = std::get_if<ServiceError>(&fetched))
             throw Failure{*error};
         info = std::get<ServiceInfo>(fetched);
-        if (info.findModelSet(job.models) == nullptr)
+        if (kind == JobKind::analyze)
+        {
+            if (auto refused = checkCompatible(info, analyzeApiMinor))
+                throw Failure{*refused};
+        }
+        else if (info.findModelSet(job.models) == nullptr)
             throw Failure{makeError("unknown_model_set", "the separation server has no model set '" + job.models + "'")};
         if (size > info.limits.maxUploadBytes)
             throw Failure{makeError("too_large", job.input.getFileName() + " is larger than the server takes ("
@@ -747,7 +762,10 @@ private:
     CreatedJob createJob()
     {
         auto body = std::make_unique<juce::DynamicObject>();
-        body->setProperty("model_set", job.models);
+        if (kind == JobKind::analyze)
+            body->setProperty("kind", "analyze");
+        else
+            body->setProperty("model_set", job.models);
         body->setProperty("bytes", size);
         body->setProperty("sha256", sha256);
         body->setProperty("format", format);
@@ -756,7 +774,7 @@ private:
         const auto response = session.retried([&] {
             auto r = session.request(HttpRequest::Method::post, "/v1/jobs");
             r.headers = {{"Content-Type", "application/json"},
-                         {"Idempotency-Key", (sha256 + ":" + job.models).toStdString()}};
+                         {"Idempotency-Key", (sha256 + ":" + idempotencySuffix()).toStdString()}};
             r.body = json;
             return r;
         });
@@ -773,6 +791,22 @@ private:
     }
 
     juce::String jobPath(const juce::String& rest = {}) const { return "/v1/jobs/" + jobId + rest; }
+
+    // The key's second half: the model set of a separation, "analyze" for an analysis, so the two jobs
+    // of one upload are never taken for each other.
+    juce::String idempotencySuffix() const { return kind == JobKind::analyze ? juce::String("analyze") : job.models; }
+
+    void fetchAnalysis(const JobStatus& status)
+    {
+        report("download", 0.0, {});
+        const auto response = session.retried([&] { return session.request(HttpRequest::Method::get, jobPath("/analysis")); });
+        auto parsed = analyze::parse(juce::String::fromUTF8(response.body.data(), (int) response.body.size()));
+        if (const auto* refused = std::get_if<juce::String>(&parsed))
+            throw Failure{badResponse("GET .../analysis: " + *refused)};
+        analysisResult = std::get<analyze::Result>(std::move(parsed));
+        doneGpuSeconds = status.gpuSeconds;
+        report("download", 1.0, {});
+    }
 
     void upload(int64 from)
     {
@@ -828,7 +862,7 @@ private:
 
     JobStatus statusFrom(const HttpResponse& response) const
     {
-        auto parsed = parseJobStatus(juce::String::fromUTF8(response.body.data(), (int) response.body.size()));
+        auto parsed = parseJobStatus(juce::String::fromUTF8(response.body.data(), (int) response.body.size()), kind);
         if (auto* error = std::get_if<ServiceError>(&parsed))
             throw Failure{*error};
         auto status = std::get<JobStatus>(parsed);
@@ -857,7 +891,8 @@ private:
             if (isTerminal(status.state))
                 return status;
             if (session.now() >= giveUpAt)
-                throw Failure{makeError(serviceerror::timedOut, "the separation did not finish within "
+                throw Failure{makeError(serviceerror::timedOut, juce::String(kind == JobKind::analyze ? "the analysis" : "the separation")
+                                                                    + " did not finish within "
                                                                     + juce::String(timing.giveUpMs / 60000) + " min")};
             session.pause(status.state == "queued" ? timing.pollQueuedMs : timing.pollRunningMs);
             status = fetchStatus();
@@ -1043,6 +1078,9 @@ private:
     int64 chunkBytes = 0;
     int64 downloadTotal = 1, downloaded = 0;
     std::vector<juce::File> written;
+    JobKind kind;
+    analyze::Result analysisResult;
+    std::optional<double> doneGpuSeconds;
 };
 } // namespace
 
@@ -1072,4 +1110,33 @@ SeparationResult HttpSeparationClient::separate(const SeparationJob& job, const 
 {
     Session session(transport, endpoint, timing, log, stop);
     return Run(session, job, timing, progress).go();
+}
+
+AnalyzeOutcome SeparationClient::analyze(const juce::File&, const ProgressFn&, const StopFn&)
+{
+    AnalyzeOutcome outcome;
+    outcome.errorCode = serviceerror::incompatible;
+    outcome.error = "this separation client does not speak the analyze job";
+    return outcome;
+}
+
+AnalyzeOutcome HttpSeparationClient::analyze(const juce::File& input, const ProgressFn& progress, const StopFn& stop)
+{
+    Session session(transport, endpoint, timing, log, stop);
+    SeparationJob job;
+    job.input = input;
+    Run run(session, job, timing, progress, JobKind::analyze);
+    const auto separation = run.go();
+
+    AnalyzeOutcome outcome;
+    outcome.ok = separation.ok;
+    outcome.error = separation.error;
+    outcome.errorCode = separation.errorCode;
+    if (separation.ok)
+    {
+        outcome.result = run.analysis();
+        outcome.gpuSeconds = run.gpuSeconds();
+        outcome.analyzerVersion = run.serverVersion();
+    }
+    return outcome;
 }
