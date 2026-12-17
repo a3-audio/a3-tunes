@@ -99,6 +99,8 @@ public:
     void markSaved();
     // The TAGS page wrote `myTags` into the file: they are the saved and the shown value; other edits stay as they are.
     void takeSavedMyTags(const juce::StringArray&);
+    // MY TAGS as edited now (saved or not): where the TAGS page starts from, so a tap keeps what STEM typed.
+    juce::StringArray myTags() const { return now.track.myTags; }
 
     // The edited values into `data`: track's fields (not its tags, source or audio), the analysis' key, tempo
     // and grid, the stems' labels and colours. Everything else stays as `data` has it.

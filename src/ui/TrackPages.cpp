@@ -68,6 +68,11 @@ void TrackPages::showPage(Page page)
 {
     if (page != Page::tags)
         closeTagEditor();
+    if (page == Page::tags && shown != Page::tags)
+    {
+        stems.commitTyping();
+        showEditedTags();
+    }
     shown = page;
     stems.setVisible(page == Page::stem);
     grids.setVisible(page == Page::grid);
@@ -131,8 +136,17 @@ void TrackPages::showDeck()
     cuesPage.setTrack(track, shownEdit, shownEdit != nullptr ? padCues[(size_t)selected] : nullptr,
                       shownEdit != nullptr ? padLoops[(size_t)selected] : nullptr);
     tagPage.setTrack(track, shownEdit != nullptr && track->sidecar.state != RigSidecar::State::applied);
+    showEditedTags();
     if (shown == Page::stem && isVisible() && onStatus && track != nullptr)
         onStatus(trackedit::stemSourceText(track->open.data.stemSource));
+}
+
+// Review M1: the TAGS page starts from the edit's MY TAGS (what STEM shows, saved or not), not from the file, so a tap
+// writes an unsaved MY TAGS along instead of dropping it.
+void TrackPages::showEditedTags()
+{
+    if (const auto* e = edit())
+        tagPage.setMyTags(e->myTags());
 }
 
 void TrackPages::tagsSaved(const juce::StringArray& myTags)

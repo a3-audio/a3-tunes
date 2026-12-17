@@ -96,6 +96,7 @@ public:
 
 private:
     void showDeck();
+    void showEditedTags();
     void edited();
 
     std::array<std::shared_ptr<const LoadedTrack>, decks> tracks;

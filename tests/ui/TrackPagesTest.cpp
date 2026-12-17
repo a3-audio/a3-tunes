@@ -221,6 +221,24 @@ TEST(TrackPages, TheTagsKeyShowsTheTagsPageAndATapWritesTheFile)
     EXPECT_TRUE(library.tagPanel().chip("Peak")->isOn());
 }
 
+// Review M1: MY TAGS typed on STEM (not saved) is the TAGS page's starting point too, so a tap there writes it along
+// instead of dropping it.
+TEST(TrackPages, ATagTapKeepsTheMyTagsTypedOnStem)
+{
+    WindowFixture w;
+    ASSERT_TRUE(w.open());
+    auto& pages = w.window->trackPages();
+    ASSERT_EQ(pages.edit()->setText(Field::myTags, "rare"), "");
+    pages.stemPage().refresh(); // as if typed there: the field shows it
+    w.window->tabBar().select(tabs::Sub::tags);
+    auto& page = pages.tagsPage();
+    EXPECT_EQ(page.freeText().getText(), "rare") << "TAGS shows what STEM shows";
+    page.tap("Deep House");
+    ASSERT_TRUE(uitest::pumpUntil([&] { return pages.edit()->text(Field::myTags) == "rare, Deep House"; }));
+    EXPECT_EQ(a3t::openTrack(w.t.file).data.track.myTags, (juce::StringArray{"rare", "Deep House"}));
+    EXPECT_FALSE(pages.dirty());
+}
+
 // + tag on the page reaches the library's filter: one vocabulary, saved beside the index.
 TEST(TrackPages, ANewTagIsTheLibrarysToo)
 {
