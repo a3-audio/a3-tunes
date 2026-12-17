@@ -804,3 +804,26 @@ TEST(MainWindow, ListenEventLoopsTheSelectedEvent)
     EXPECT_FALSE(player.hasLoop()) << "the second tap ends the loop";
     player.pause();
 }
+
+// Review M2: the listen loop belongs to the deck it was started on; switching decks ends it there.
+TEST(MainWindow, SwitchingDecksEndsTheListenLoop)
+{
+    tiny::TempDir temp;
+    MainWindow window(temp.dir, indexIn(temp));
+    window.setSize(1920, 1080);
+    window.tabBar().select(tabs::Tab::edit);
+    tiny::Spec spec;
+    spec.events = {tiny::shot(0, 2.0)};
+    window.openFile(tiny::write(temp.dir, "listen", spec));
+    ASSERT_TRUE(uitest::pumpUntil([&] { return window.session().track() != nullptr && !window.session().loading(); }));
+    window.refreshTransport();
+    const auto first = window.session().transport().selected();
+    auto& player = window.session().decks().deck(first).player();
+    window.nextTile().nextKey().onClick();
+    window.listenKey().onClick();
+    ASSERT_TRUE(player.hasLoop());
+    window.selectDeck(1 - first);
+    EXPECT_FALSE(player.hasLoop()) << "the first deck no longer loops the event";
+    EXPECT_FALSE(window.listenKey().getToggleState()) << "no STOP LISTENING left for a loop on another deck";
+    player.pause();
+}

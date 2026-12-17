@@ -448,6 +448,7 @@ public:
             return;
         if (rec != nullptr)
             rec->release();
+        stopListening(); // the listen loop is this deck's: nothing could end it once the other is shown
         deckStem[(size_t)now] = panel.selectedStem();
         park(parked[(size_t)now]);
         session.transport().select(deck);
