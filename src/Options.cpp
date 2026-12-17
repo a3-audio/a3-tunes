@@ -330,11 +330,19 @@ std::optional<EventsOptions> parseEvents(const juce::StringArray& args, juce::St
                 options.only = value;
             else if (arg == "--cache")
                 options.cache = resolvePath(value);
+            else if (value == "v5")
+            {
+                options.rules = eventrules::RuleSet::v4;
+                options.analysisRules = true;
+            }
             else if (const auto rules = ruleSetNamed(value))
+            {
                 options.rules = *rules;
+                options.analysisRules = false;
+            }
             else
             {
-                error = "--rules is v1, v2, v3 or v4, not " + value;
+                error = "--rules is v1, v2, v3, v4 or v5, not " + value;
                 return std::nullopt;
             }
         }

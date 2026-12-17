@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "EventsBatch.h"
 
+#include "AnalyzeStore.h"
+#include "EventRulesV5.h"
 #include "EventSaveTarget.h"
 
 #include <a3t/Reader.h>
@@ -165,7 +167,7 @@ const char* reasonOf(Outcome outcome)
 }
 
 SetResult prepareA3mkvSet(const StemSet& set, const std::optional<BeatGrid>& grid, const prepareevents::Options& options,
-                          juce::AudioFormatManager& formats, const prepareevents::Progress& progress)
+                          juce::AudioFormatManager& formats, const prepareevents::Progress& progress, bool analysisRules)
 {
     if (aborted(progress))
         return abortedSet(set);
@@ -210,17 +212,26 @@ SetResult prepareA3mkvSet(const StemSet& set, const std::optional<BeatGrid>& gri
     }
     const auto kept = (int)events.size();
 
-    const auto prepared = prepareevents::prepareShots(set, grid, prepareevents::seedNameFor(file), handSlots, options,
-                                                      formats, progress);
+    const auto seedName = prepareevents::seedNameFor(file);
+    const auto prepared = prepareevents::prepareShots(set, grid, seedName, handSlots, options, formats, progress);
     if (prepared.verdict != Verdict::ready)
         return {outcomeOf(prepared.verdict), prepared.message};
+
+    std::vector<a3t::Event> preparedShots;
+    for (const auto& shot : prepared.shots)
+        preparedShots.push_back(prepareevents::toA3tEvent(shot));
+    if (analysisRules)
+        if (const auto analysis = analyzestore::read(own.data))
+            preparedShots = rulesv5::apply(std::move(preparedShots), *analysis,
+                                           {*grid, grid->beatsAt(prepareevents::trackSeconds(set, formats)),
+                                            seedName, handSlots});
 
     // The cap holds every kind: positions and widths take room too. The shots come in time order, so
     // the earliest stay, as the rules' own cap keeps them.
     const auto room = std::max(0, a3t::maxEvents - kept);
-    const auto shots = std::min(room, (int)prepared.shots.size());
+    const auto shots = std::min(room, (int)preparedShots.size());
     for (int i = 0; i < shots; ++i)
-        events.push_back(prepareevents::toA3tEvent(prepared.shots[(size_t)i]));
+        events.push_back(preparedShots[(size_t)i]);
     a3t::sortEvents(events);
 
     if (shots == 0 && current.empty())
@@ -245,11 +256,11 @@ SetResult prepareA3mkvSet(const StemSet& set, const std::optional<BeatGrid>& gri
 
 SetResult prepareLibrarySet(const StemSet& set, const AnalysisCache& cache, LibraryGrids& grids,
                             const prepareevents::Options& options, juce::AudioFormatManager& formats,
-                            const prepareevents::Progress& progress)
+                            const prepareevents::Progress& progress, bool analysisRules)
 {
     const auto grid = prepareevents::gridFor(set, cache, grids);
     if (set.a3mkv)
-        return prepareA3mkvSet(set, grid, options, formats, progress);
+        return prepareA3mkvSet(set, grid, options, formats, progress, analysisRules);
     const auto result = prepareevents::prepareSet(set, grid, options, formats, progress);
     return {outcomeOf(result.verdict), result.message};
 }
@@ -340,7 +351,8 @@ int prepareLibraryEvents(const EventsOptions& options, const std::function<bool(
     {
         ++visited;
         const auto result = cancelled() ? eventsbatch::abortedSet(set)
-                                        : eventsbatch::prepareLibrarySet(set, cache, grids, prepare, formats, progress);
+                                        : eventsbatch::prepareLibrarySet(set, cache, grids, prepare, formats, progress,
+                                                                                       options.analysisRules);
         tally.count(result.outcome);
         out << result.line << "\n";
         out.flush();

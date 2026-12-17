@@ -1,0 +1,168 @@
+// SPDX-FileCopyrightText: 2026 Raphael Eismann
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "EventRulesV5.h"
+
+#include <gtest/gtest.h>
+
+namespace
+{
+// 120 bpm, first beat at 0.5 s: bar n starts at 0.5 + 2 n seconds, beat 4 n.
+rulesv5::Context context()
+{
+    rulesv5::Context c;
+    c.grid.bpm = 120.0;
+    c.grid.firstBeat = 0.5;
+    c.lengthBeats = 400;
+    c.seedName = "Song - 1 - low";
+    return c;
+}
+
+analyze::Event event(analyze::EventKind kind, int startBar, int endBar, double confidence = 0.9)
+{
+    analyze::Event e;
+    e.kind = kind;
+    e.startBar = startBar;
+    e.endBar = endBar;
+    e.start = 0.5 + 2.0 * startBar;
+    e.end = 0.5 + 2.0 * endBar;
+    e.confidence = confidence;
+    return e;
+}
+
+analyze::Result analysisWith(std::vector<analyze::Event> events)
+{
+    analyze::Result r;
+    r.bpm = 120;
+    r.events = std::move(events);
+    return r;
+}
+
+a3t::Event prepared(int stem, double beat, a3t::Shape shape = a3t::Shape::orbit, double bars = 4)
+{
+    a3t::Event e;
+    e.origin = a3t::Origin::prepared;
+    e.stem = stem;
+    e.beat = beat;
+    e.shape = shape;
+    e.bars = bars;
+    e.seed = 7;
+    return e;
+}
+
+const a3t::Event* findAt(const std::vector<a3t::Event>& events, int stem, double beat)
+{
+    for (const auto& e : events)
+        if (e.stem == stem && e.beat == beat)
+            return &e;
+    return nullptr;
+}
+} // namespace
+
+TEST(RulesV5, WithoutEventsTheShotsAreV4s)
+{
+    const std::vector<a3t::Event> v4{prepared(1, 16), prepared(3, 32)};
+    EXPECT_EQ(rulesv5::apply(v4, analysisWith({}), context()), v4);
+}
+
+TEST(RulesV5, ABuildUpRisesTheMusicFromItsFirstDownbeat)
+{
+    const auto out = rulesv5::apply({}, analysisWith({event(analyze::EventKind::buildUp, 32, 40)}), context());
+    ASSERT_EQ(out.size(), 1u);
+    EXPECT_EQ(out[0].stem, 2);
+    EXPECT_EQ(out[0].beat, 128.0);
+    EXPECT_EQ(out[0].shape, a3t::Shape::rise);
+    EXPECT_EQ(out[0].bars, 8.0);
+    EXPECT_EQ(out[0].speed, 1.0);
+    EXPECT_EQ(out[0].origin, a3t::Origin::prepared);
+    EXPECT_NE(out[0].seed, 0u);
+}
+
+TEST(RulesV5, ALongBuildUpRisesForEightBarsAtMost)
+{
+    const auto out = rulesv5::apply({}, analysisWith({event(analyze::EventKind::buildUp, 16, 40)}), context());
+    ASSERT_EQ(out.size(), 1u);
+    EXPECT_EQ(out[0].bars, 8.0);
+}
+
+TEST(RulesV5, ARollOrbitsTheTopsAtDoubleSpeed)
+{
+    const auto out = rulesv5::apply({}, analysisWith({event(analyze::EventKind::roll, 38, 40)}), context());
+    ASSERT_EQ(out.size(), 1u);
+    EXPECT_EQ(out[0].stem, 1);
+    EXPECT_EQ(out[0].beat, 152.0);
+    EXPECT_EQ(out[0].shape, a3t::Shape::orbit);
+    EXPECT_EQ(out[0].speed, 2.0);
+    EXPECT_EQ(out[0].bars, 2.0);
+}
+
+TEST(RulesV5, DropsCrossThenScatterByTurns)
+{
+    const auto out = rulesv5::apply({}, analysisWith({event(analyze::EventKind::drop, 40, 48), event(analyze::EventKind::drop, 60, 68),
+                                                      event(analyze::EventKind::drop, 80, 88)}),
+                                    context());
+    ASSERT_EQ(out.size(), 3u);
+    EXPECT_EQ(out[0].shape, a3t::Shape::ping);
+    EXPECT_EQ(out[0].bars, 1.0);
+    EXPECT_EQ(out[0].beat, 160.0);
+    EXPECT_EQ(out[1].shape, a3t::Shape::scat);
+    EXPECT_EQ(out[1].bars, 4.0);
+    EXPECT_EQ(out[2].shape, a3t::Shape::ping);
+}
+
+TEST(RulesV5, ABreakdownMovesNothing)
+{
+    const std::vector<a3t::Event> v4{prepared(1, 16)};
+    EXPECT_EQ(rulesv5::apply(v4, analysisWith({event(analyze::EventKind::breakdown, 2, 10)}), context()), v4);
+}
+
+TEST(RulesV5, AnEventBelowHalfConfidenceIsIgnored)
+{
+    EXPECT_TRUE(rulesv5::apply({}, analysisWith({event(analyze::EventKind::drop, 40, 48, 0.49)}), context()).empty());
+    EXPECT_EQ(rulesv5::apply({}, analysisWith({event(analyze::EventKind::drop, 40, 48, 0.5)}), context()).size(), 1u);
+}
+
+TEST(RulesV5, APreparedShotInTheWayGivesWayOthersStay)
+{
+    // A v4 orbit on the tops from beat 156 (4 bars) meets the drop's CROSS at 160; the vocals' one stays.
+    const std::vector<a3t::Event> v4{prepared(1, 156), prepared(3, 160), prepared(1, 200)};
+    const auto out = rulesv5::apply(v4, analysisWith({event(analyze::EventKind::drop, 40, 48)}), context());
+    EXPECT_EQ(findAt(out, 1, 156), nullptr);
+    ASSERT_NE(findAt(out, 1, 160), nullptr);
+    EXPECT_EQ(findAt(out, 1, 160)->shape, a3t::Shape::ping);
+    EXPECT_NE(findAt(out, 3, 160), nullptr);
+    EXPECT_NE(findAt(out, 1, 200), nullptr);
+}
+
+TEST(RulesV5, NothingLandsNearAHandShot)
+{
+    auto c = context();
+    c.handSlots = {{1, 161.0}};
+    EXPECT_TRUE(rulesv5::apply({}, analysisWith({event(analyze::EventKind::drop, 40, 48)}), c).empty());
+}
+
+TEST(RulesV5, TheStartLandsOnTheSetsOwnBarLine)
+{
+    // The analysis puts the drop 0.3 s late: the shot still starts on the grid's bar line.
+    auto e = event(analyze::EventKind::drop, 40, 48);
+    e.start += 0.3;
+    const auto out = rulesv5::apply({}, analysisWith({e}), context());
+    ASSERT_EQ(out.size(), 1u);
+    EXPECT_EQ(out[0].beat, 160.0);
+}
+
+TEST(RulesV5, NothingStartsPastTheEndOrWithoutAGrid)
+{
+    auto c = context();
+    c.lengthBeats = 100;
+    EXPECT_TRUE(rulesv5::apply({}, analysisWith({event(analyze::EventKind::drop, 40, 48)}), c).empty());
+    c = context();
+    c.grid.bpm = 0;
+    EXPECT_TRUE(rulesv5::apply({}, analysisWith({event(analyze::EventKind::drop, 40, 48)}), c).empty());
+}
+
+TEST(RulesV5, TheSameInputGivesTheSameSeeds)
+{
+    const auto a = rulesv5::apply({}, analysisWith({event(analyze::EventKind::roll, 38, 40)}), context());
+    const auto b = rulesv5::apply({}, analysisWith({event(analyze::EventKind::roll, 38, 40)}), context());
+    EXPECT_EQ(a, b);
+}

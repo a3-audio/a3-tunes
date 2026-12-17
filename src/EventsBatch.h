@@ -45,12 +45,14 @@ struct SetResult
 };
 
 // One .a3mkv set, through its sidecar.
+// analysisRules: rules v5 (EventRulesV5.h) over options.rules where the file stores an analysis.
 SetResult prepareA3mkvSet(const StemSet&, const std::optional<BeatGrid>&, const prepareevents::Options&,
-                          juce::AudioFormatManager&, const prepareevents::Progress&);
+                          juce::AudioFormatManager&, const prepareevents::Progress&, bool analysisRules = false);
 
 // One set of any kind, its grid as the library shows it (prepareevents::gridFor).
+// Loose stems have nowhere to keep an analysis: analysisRules changes nothing for them.
 SetResult prepareLibrarySet(const StemSet&, const AnalysisCache&, LibraryGrids&, const prepareevents::Options&,
-                            juce::AudioFormatManager&, const prepareevents::Progress&);
+                            juce::AudioFormatManager&, const prepareevents::Progress&, bool analysisRules = false);
 } // namespace eventsbatch
 
 // The command: a line a set, then a summary line. 0 when no set failed; 2 when any failed, the run

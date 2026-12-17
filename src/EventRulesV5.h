@@ -1,0 +1,46 @@
+// SPDX-FileCopyrightText: 2026 Raphael Eismann
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Event rules v5: v4's prepared shots, then the musical events of the server's analysis (AnalyzeResult.h)
+// laid over them. Tunes-side, beside a3-analysis' rule sets, which it does not change. Every movement it
+// adds is anchored on an analysed event (never on a timer); without an analysis the shots are v4's.
+//
+//   build-up  -> RISE on the music stem from the build-up's first downbeat, as long as the build-up
+//                (at most 8 bars, the rules' RISE_MAX_BARS)
+//   roll      -> ORBIT on the tops stem from the roll's first downbeat, at double speed, as long as the
+//                roll (1 to 4 bars)
+//   drop      -> on the tops stem at the drop's downbeat: CROSS (1 bar) on the first drop, then SCAT
+//                (4 bars) and CROSS by turns
+//   breakdown -> nothing new: a breakdown is room, not a reason to move
+//
+// An event counts at confidence >= 0.5 (the contract's threshold); the analysis' cues are not read here
+// (hot-cue suggestions, not movement). A prepared shot
+// on the same stem whose span meets the new one gives way to it (it is moved onto the event); a hand
+// shot is never touched, and nothing lands within two beats of one on its stem.
+#pragma once
+
+#include "AnalyzeResult.h"
+#include "EventRules/Prepare.h"
+#include "TempoAnalysis.h"
+
+#include <a3t/Events.h>
+
+#include <string>
+#include <vector>
+
+namespace rulesv5
+{
+constexpr double minConfidence = 0.5;
+
+struct Context
+{
+    BeatGrid grid;           // the set's grid: the analysis' times land on its bars
+    double lengthBeats = 0;  // nothing starts at or after the track's end
+    std::string seedName;    // as the prepared shots' seeds are named
+    std::vector<eventrules::KeptSlot> handSlots;
+};
+
+
+// `prepared`: v4's prepared shots (origin prepared) as a3t events. Returns them with the analysis'
+// shots added and the ones they replace removed, in the format's order.
+std::vector<a3t::Event> apply(std::vector<a3t::Event> prepared, const analyze::Result& analysis, const Context& context);
+} // namespace rulesv5

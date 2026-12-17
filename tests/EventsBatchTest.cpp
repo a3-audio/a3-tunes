@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Raphael Eismann
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "AnalyzeStore.h"
 #include "EventsBatch.h"
 #include "Options.h"
 #include "TestAudio.h"
@@ -16,6 +17,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <csignal>
 #include <map>
@@ -824,4 +826,64 @@ TEST_F(Library, SigintStopsTheProgramBetweenWholeFiles)
     EXPECT_LT(written, 6) << text;
     for (const auto& [path, data] : snapshot())
         EXPECT_FALSE(path.containsIgnoreCase("temp")) << "a temporary left behind: " << path;
+}
+
+// ---- rules v5: v4 and the stored analysis -----------------------------------------------------------
+
+namespace
+{
+analyze::Result buildUpAt(int startBar, int endBar)
+{
+    analyze::Result r;
+    r.analyzer.name = "a3-analyze";
+    r.analyzer.version = "1";
+    r.bpm = grooveBpm;
+    analyze::Event e;
+    e.kind = analyze::EventKind::buildUp;
+    e.startBar = startBar;
+    e.endBar = endBar;
+    e.start = grooveFirstBeat + 2.0 * startBar;
+    e.end = grooveFirstBeat + 2.0 * endBar;
+    e.confidence = 0.9;
+    r.events = {e};
+    return r;
+}
+} // namespace
+
+TEST_F(Library, RulesV5WithoutAStoredAnalysisAreV4)
+{
+    const auto track = a3mkv("Track");
+    EXPECT_EQ(run({"--rules", "v5"}), 0) << out << err;
+    EXPECT_EQ(playedEvents(track), expected(track, eventrules::RuleSet::v4));
+}
+
+TEST_F(Library, RulesV5RiseTheMusicOnAStoredBuildUp)
+{
+    const auto track = a3mkv("Track");
+    ASSERT_EQ(analyzestore::store(track, buildUpAt(2, 4)), "");
+    EXPECT_EQ(run({"--rules", "v5"}), 0) << out << err;
+
+    const auto played = playedEvents(track);
+    const auto rise = std::find_if(played.begin(), played.end(), [](const a3t::Event& e) {
+        return e.stem == 2 && e.beat == 8.0 && e.shape == a3t::Shape::rise && e.origin == a3t::Origin::prepared;
+    });
+    ASSERT_NE(rise, played.end());
+    EXPECT_EQ(rise->bars, 2.0);
+    for (const auto& e : played)
+        if (e.stem == 2 && &e != &*rise && e.type == a3t::EventType::shot)
+            EXPECT_FALSE(e.beat < 16.0 && e.beat + e.bars * 4 > 8.0) << "a v4 shot in the rise's way gives way";
+}
+
+TEST(EventsOptions, V5IsV4WithTheAnalysis)
+{
+    juce::String error;
+    const auto options = parseEvents({"/tmp/lib", "--rules", "v5"}, error);
+    ASSERT_TRUE(options.has_value()) << error;
+    EXPECT_TRUE(options->analysisRules);
+    EXPECT_EQ(options->rules, eventrules::RuleSet::v4);
+    const auto v4 = parseEvents({"/tmp/lib", "--rules", "v4"}, error);
+    ASSERT_TRUE(v4.has_value());
+    EXPECT_FALSE(v4->analysisRules);
+    EXPECT_FALSE(parseEvents({"/tmp/lib", "--rules", "v6"}, error).has_value());
+    EXPECT_TRUE(error.contains("v5")) << error;
 }
