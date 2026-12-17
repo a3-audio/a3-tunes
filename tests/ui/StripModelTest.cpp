@@ -468,3 +468,46 @@ TEST(StripModel, TheNowTagIsASmallOutlinedChip)
     EXPECT_NEAR(tag.getCentreY(), 40.0f, 0.01f) << "centred in the block";
     EXPECT_GT(tag.getX(), 100.0f + 200.0f) << "at the block's right end";
 }
+
+// Every waveform view draws a column through this one function, so a silent column is a baseline in all of them.
+TEST(PeakColumnRect, SilenceIsOneWholePixelRowAtTheCentre)
+{
+    const auto r = peakColumnRect(7.0f, 50.4f, 0.5f, 0, 0);
+    EXPECT_FLOAT_EQ(r.getX(), 7.0f);
+    EXPECT_FLOAT_EQ(r.getWidth(), 1.0f);
+    EXPECT_FLOAT_EQ(r.getY(), 50.0f);
+    EXPECT_FLOAT_EQ(r.getHeight(), 1.0f);
+}
+
+TEST(PeakColumnRect, ASpanRunsFromHighToLowAroundTheCentre)
+{
+    const auto r = peakColumnRect(0.0f, 100.0f, 0.5f, -40, 60);
+    EXPECT_FLOAT_EQ(r.getY(), 70.0f);
+    EXPECT_FLOAT_EQ(r.getHeight(), 50.0f);
+}
+
+TEST(PeakColumnRect, ATinyButNonZeroSpanStillGetsOneRow)
+{
+    const auto r = peakColumnRect(0.0f, 100.0f, 0.01f, 0, 1);
+    EXPECT_FLOAT_EQ(r.getHeight(), 1.0f);
+}
+
+TEST(PeakColumnRect, TheFullRangeStaysInsideTheLaneItsScaleDescribes)
+{
+    const float half = 20.0f, centre = 30.0f;
+    const auto r = peakColumnRect(0.0f, centre, half / 127.0f, -127, 127);
+    EXPECT_GE(r.getY(), centre - half - 0.001f);
+    EXPECT_LE(r.getBottom(), centre + half + 0.001f);
+}
+
+TEST(PeakColumnRect, ASilentStemOfAWaveformGivesTheBaselineAndAColumnOutsideTheTrackToo)
+{
+    a3t::Waveform waveform;
+    waveform.tracks = 2;
+    waveform.columnsPerSecond = 10;
+    waveform.peaks.assign((size_t)2 * 4 * 2, 0);
+    const auto [low, high] = peakRange(waveform, 1, 0, 4);
+    EXPECT_EQ(low, 0);
+    EXPECT_EQ(high, 0);
+    EXPECT_FLOAT_EQ(peakColumnRect(0.0f, 10.0f, 1.0f, low, high).getHeight(), 1.0f);
+}

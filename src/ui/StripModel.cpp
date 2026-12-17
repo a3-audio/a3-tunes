@@ -352,6 +352,12 @@ std::pair<int, int> mixedPeakRange(const a3t::Waveform& waveform, long long firs
     return {low, high};
 }
 
+juce::Rectangle<float> peakColumnRect(float x, float centre, float scale, int low, int high)
+{
+    const auto y = low == high ? std::floor(centre) : centre - (float)high * scale;
+    return {x, y, 1.0f, std::max(1.0f, (float)(high - low) * scale)};
+}
+
 double zoomedSpan(double spanSeconds, float wheelDelta)
 {
     constexpr double stepFactor = 1.25;

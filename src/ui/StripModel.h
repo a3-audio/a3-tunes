@@ -154,5 +154,10 @@ std::pair<int, int> peakRange(const a3t::Waveform&, int track, long long firstCo
 // stored waveform has them (track 0, the original, carries no peaks there); the one track a plain file has.
 std::pair<int, int> mixedPeakRange(const a3t::Waveform&, long long firstColumn, long long endColumn);
 
+// The one pixel column of a waveform view for the peak range [low, high] (sample x 127): `scale` is the pixels
+// per sample unit, `centre` the lane's middle. Silence (low == high) is the zero line, one whole pixel row, not a
+// gap, so a silent stem keeps its lane in every view.
+juce::Rectangle<float> peakColumnRect(float x, float centre, float scale, int low, int high);
+
 // The span after a mouse-wheel step: up (positive) zooms in. Stays within the strip's limits.
 double zoomedSpan(double spanSeconds, float wheelDelta);

@@ -124,9 +124,7 @@ void DeckOverview::paintPeaks(juce::Graphics& g) const
         const auto end = std::max(first + 1, (long long)std::ceil(secondsAtX((float)(x + 1)) * columnsPerSecond));
         const auto [low, high] = mixedPeakRange(waveform, first, end);
         g.setColour(x < playedX ? palette::original.withMultipliedAlpha(playedAlpha) : palette::original);
-        // Silence is the zero line (one whole pixel row), not a gap.
-        g.fillRect((float)x, low == high ? std::floor(centre) : centre - (float)high * scale, 1.0f,
-                   std::max(1.0f, (float)(high - low) * scale));
+        g.fillRect(peakColumnRect((float)x, centre, scale, low, high));
     }
 }
 

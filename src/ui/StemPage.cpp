@@ -578,10 +578,7 @@ void StemPage::paintStemRow(juce::Graphics& g, int stem) const
         const auto first = (long long)std::floor(columns * x / wave.getWidth());
         const auto end = std::max(first + 1, (long long)std::floor(columns * (x + 1) / wave.getWidth()));
         const auto [low, high] = peakRange(waveform, stem + 1, first, end);
-        if (low == 0 && high == 0)
-            continue;
-        g.fillRect((float)(wave.getX() + x), centre - (float)high * scale, 1.0f,
-                   std::max(1.0f, (float)(high - low) * scale));
+        g.fillRect(peakColumnRect((float)(wave.getX() + x), centre, scale, low, high));
     }
 }
 

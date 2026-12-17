@@ -120,9 +120,7 @@ void GridView::paintPeaks(juce::Graphics& g, juce::Rectangle<int> area) const
         const auto first = (long long)std::floor(secondsAtX((float)x) * perSecond);
         const auto end = std::max(first + 1, (long long)std::floor(secondsAtX((float)(x + 1)) * perSecond));
         const auto [low, high] = mixedPeakRange(waveform, first, end);
-        // Silence is the zero line (one whole pixel row), not a gap.
-        g.fillRect((float)(area.getX() + x), low == high ? std::floor(centre) : centre - (float)high * scale, 1.0f,
-                   std::max(1.0f, (float)(high - low) * scale));
+        g.fillRect(peakColumnRect((float)(area.getX() + x), centre, scale, low, high));
     }
 }
 

@@ -215,3 +215,31 @@ TEST(StemPage, LookUpIsOffWithoutAnEdit)
     page.setTrack(t.loaded, nullptr);
     EXPECT_FALSE(page.lookUpKey().isEnabled());
 }
+
+// A silent stem keeps its lane: the zero line, one pixel row across the wave, not an empty box.
+TEST(StemPage, ASilentStemShowsItsBaseline)
+{
+    Track t;
+    ASSERT_NE(t.loaded, nullptr);
+    auto silent = std::make_shared<LoadedTrack>(*t.loaded);
+    ASSERT_TRUE(silent->waveform.has_value());
+    auto& waveform = *silent->waveform;
+    ASSERT_GT(waveform.tracks, 2);
+    const auto columns = (size_t)waveform.columns();
+    const auto first = (size_t)2 * columns * 2;
+    std::fill(waveform.peaks.begin() + (long)first, waveform.peaks.begin() + (long)(first + columns * 2), (std::int8_t)0);
+    std::shared_ptr<const LoadedTrack> shown = silent;
+    TrackEdit edit(shown->open.data);
+    StemPage page;
+    page.setLineHeight(line);
+    page.setSize(width, height);
+    page.setTrack(shown, &edit);
+    const auto image = paint(page);
+
+    const auto row = page.stemRowArea(1);
+    ASSERT_FALSE(row.isEmpty());
+    const auto colour = page.stemColour(1);
+    const auto lit = pixelsLike(image, row, colour);
+    EXPECT_GT(lit, row.getWidth() / 2) << "the baseline runs across the lane";
+    EXPECT_LT(lit, row.getWidth() * 2) << "and is one row, not a block";
+}
