@@ -61,6 +61,8 @@
 #include <SeparationServer.h>
 #include <a3t/Events.h>
 #include <algorithm>
+#include <optional>
+#include <utility>
 
 #include <array>
 #include <atomic>
@@ -1999,6 +2001,8 @@ public:
 
     void openTagEditor()
     {
+        if (tagWriteRunning || nextTagWrite)
+            return showStatus("A tag is still being written: EDIT TAGS again in a moment");
         auto& editor = trackPages.tagEditor();
         editor.open(
             vocabulary, [this](const std::vector<tagedit::Change>& changes) { return rewriteTags(changes); },
@@ -2133,33 +2137,81 @@ public:
             showProblem("The tags were not saved: " + error);
     }
 
-    // A tap on the TAGS page: myTags alone into the shown file at once; the deck, the pages and the library's row
-    // take the file as it now is.
+    // A tap on the TAGS page: myTags alone into the shown file; the page shows them at once. Review M4: the write runs
+    // on its own thread (a file whose new head does not fit its reserve is copied whole, which takes seconds), one at
+    // a time; taps made meanwhile are coalesced, the last one asked is written next. The deck, the pages and the
+    // library's row take the file as it now is when the write is back.
+    struct TagWrite
+    {
+        juce::File file;
+        juce::StringArray myTags;
+    };
+
     void writeTags(const juce::StringArray& myTags)
     {
         const auto track = session.track();
         if (track == nullptr)
             return;
-        const auto saved = saveMyTags(saveBase, myTags);
+        nextTagWrite = TagWrite{track->file, myTags};
+        trackPages.tagsPage().setMyTags(myTags);
+        if (!tagWriteRunning)
+            startTagWrite();
+    }
+
+    void startTagWrite()
+    {
+        if (!nextTagWrite)
+            return;
+        const auto write = *std::exchange(nextTagWrite, std::nullopt);
+        if (saveBase.file != write.file)
+            return showProblem("Tags not written: " + write.file.getFileName() + " is no longer the selected track");
+        tagWriteRunning = true;
+        juce::Component::SafePointer<Content> self(this);
+        tagPool.addJob([self, base = saveBase, write] {
+            auto saved = saveMyTags(base, write.myTags);
+            juce::MessageManager::callAsync([self, write, saved = std::move(saved)] {
+                if (self != nullptr)
+                    self->tagWriteDone(write, saved);
+            });
+        });
+    }
+
+    void tagWriteDone(const TagWrite& write, const SaveResult& saved)
+    {
+        tagWriteRunning = false;
+        const auto track = session.track();
+        const auto stillShown = track != nullptr && track->file == write.file;
         if (!saved.ok())
-            return showProblem(saved.error);
-        saveBase.stamp = saved.stamp;
-        const auto deck = session.transport().selected();
-        auto updated = std::make_shared<LoadedTrack>(*track);
-        updated->open.data = a3t::openTrack(track->file).data;
-        updated->stamp = saved.stamp;
-        session.updateTrack(deck, updated);
-        trackPages.trackSaved(deck, updated);
-        trackPages.tagsSaved(updated->open.data.track.myTags);
-        if (index.refreshFile(track->file))
+        {
+            nextTagWrite.reset(); // built on what did not land
+            showProblem(saved.error);
+            if (stillShown && trackPages.edit() != nullptr)
+                trackPages.tagsPage().setMyTags(trackPages.edit()->myTags());
+            return;
+        }
+        if (stillShown)
+        {
+            saveBase.stamp = saved.stamp;
+            const auto deck = session.transport().selected();
+            auto updated = std::make_shared<LoadedTrack>(*track);
+            updated->open.data = a3t::openTrack(track->file).data;
+            updated->stamp = saved.stamp;
+            session.updateTrack(deck, updated);
+            trackPages.trackSaved(deck, updated);
+            trackPages.tagsSaved(updated->open.data.track.myTags);
+            if (nextTagWrite)
+                trackPages.tagsPage().setMyTags(nextTagWrite->myTags); // a tap made meanwhile stays shown
+        }
+        if (index.refreshFile(write.file))
         {
             showLibrary();
             saveIndex();
         }
         showProblem({});
-        const auto set = tags::setTags(myTags, vocabulary);
-        showStatus("Tags of " + track->file.getFileName() + ": "
+        const auto set = tags::setTags(write.myTags, vocabulary);
+        showStatus("Tags of " + write.file.getFileName() + ": "
                    + (set.isEmpty() ? juce::String("none") : set.joinIntoString(", ")));
+        startTagWrite();
     }
 
     // LOOK UP, on its own thread (a request takes seconds and MusicBrainz asks for a pause between two): the
@@ -2464,6 +2516,10 @@ public:
     OriginalOnlyBar originalOnly;
     TrackPages trackPages; // the editor's STEM, GRID and CUE pages
     juce::ThreadPool lookupPool{1}; // LOOK UP's requests: one at a time, joined at quit
+    // The TAGS page's writes (review M4): one at a time, off the message thread; the next one waits here, coalesced.
+    std::optional<TagWrite> nextTagWrite;
+    bool tagWriteRunning = false;
+    juce::ThreadPool tagPool{1};
     // After the bar: it goes first, so a job's last report never reaches a bar that is gone.
     SeparationQueue separation{
         prepareRunner({tokenPlace.home, tokenPlace.environment, tokenPlace.makeClient, workRoot})};

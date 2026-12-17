@@ -205,12 +205,13 @@ TEST(TrackPages, TheTagsKeyShowsTheTagsPageAndATapWritesTheFile)
     ASSERT_NE(page.chip("Deep House"), nullptr) << "the default vocabulary";
 
     page.tap("Deep House");
-    EXPECT_EQ(a3t::openTrack(w.t.file).data.track.myTags, juce::StringArray{"Deep House"}) << "written at once";
-    EXPECT_TRUE(page.chip("Deep House")->isOn());
+    EXPECT_TRUE(page.chip("Deep House")->isOn()) << "shown at once, the file follows";
+    ASSERT_TRUE(uitest::pumpUntil([&] { return pages.edit()->text(Field::myTags) == "Deep House"; }));
+    EXPECT_EQ(a3t::openTrack(w.t.file).data.track.myTags, juce::StringArray{"Deep House"});
     EXPECT_FALSE(pages.dirty()) << "a written tag is no unsaved edit";
-    EXPECT_EQ(pages.edit()->text(Field::myTags), "Deep House");
 
     page.tap("Peak");
+    ASSERT_TRUE(uitest::pumpUntil([&] { return pages.edit()->text(Field::myTags) == "Deep House, Peak"; }));
     EXPECT_EQ(a3t::openTrack(w.t.file).data.track.myTags, (juce::StringArray{"Deep House", "Peak"}))
         << "the second write is not refused as changed on disk";
 
@@ -219,6 +220,26 @@ TEST(TrackPages, TheTagsKeyShowsTheTagsPageAndATapWritesTheFile)
     library.toggleTag("Peak");
     EXPECT_EQ(library.countText(), "1 of 1 tracks") << "the library's entry was read again";
     EXPECT_TRUE(library.tagPanel().chip("Peak")->isOn());
+}
+
+// Review M4: the write runs off the message thread (its result comes back through the message loop), and taps made
+// meanwhile are kept: the last one asked is written next, nothing is lost.
+TEST(TrackPages, TagTapsAreWrittenOffTheMessageThreadAndNoneIsLost)
+{
+    WindowFixture w;
+    ASSERT_TRUE(w.open());
+    w.window->tabBar().select(tabs::Sub::tags);
+    auto& pages = w.window->trackPages();
+    auto& page = pages.tagsPage();
+    page.tap("Deep House");
+    page.tap("Peak");
+    page.tap("Vocal");
+    EXPECT_TRUE(page.chip("Deep House")->isOn());
+    EXPECT_TRUE(page.chip("Vocal")->isOn()) << "every tap shows at once";
+    EXPECT_EQ(pages.edit()->text(Field::myTags), "") << "the result comes back through the message loop, not in the tap";
+    ASSERT_TRUE(uitest::pumpUntil([&] { return pages.edit()->text(Field::myTags) == "Deep House, Peak, Vocal"; }));
+    EXPECT_EQ(a3t::openTrack(w.t.file).data.track.myTags, (juce::StringArray{"Deep House", "Peak", "Vocal"}));
+    EXPECT_FALSE(pages.dirty());
 }
 
 // Review M1: MY TAGS typed on STEM (not saved) is the TAGS page's starting point too, so a tap there writes it along
