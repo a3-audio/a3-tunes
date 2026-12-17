@@ -4,7 +4,8 @@
 # test.sh — build the unit-test runners, then run them; prints when each was built,
 # so a green claim can be checked (ctest runs, it does not build).
 #   ./test.sh [gtest args]
-# JUCE is found via CMAKE_PREFIX_PATH (default ~/local/juce); JOBS sets build parallelism.
+# JUCE is found via CMAKE_PREFIX_PATH (default ~/local/juce); JOBS sets build parallelism; A3TUNES_NICE the
+# build's niceness (default 19, so a build never starves a live Core; 0 on a machine without audio).
 # The GUI runner (built unless the tree was configured with -DA3TUNES_GUI=OFF) needs an X
 # display: DISPLAY defaults to :2, the Xvfb of the build host.
 set -e
@@ -31,7 +32,7 @@ GUI=OFF
 grep -q '^A3TUNES_GUI:BOOL=ON' "$BUILD/CMakeCache.txt" && GUI=ON
 TARGETS=(a3tunes-tests)
 [ "$GUI" = ON ] && TARGETS+=(a3tunes-gui-tests a3tunes-gui)
-nice -n 19 cmake --build "$BUILD" --target "${TARGETS[@]}" -j"${JOBS:-2}"
+nice -n "${A3TUNES_NICE:-19}" cmake --build "$BUILD" --target "${TARGETS[@]}" -j"${JOBS:-2}"
 
 echo "=== a3tunes-tests built $(date -r "$RUNNER" '+%F %T') ==="
 "$RUNNER" "$@"
