@@ -239,7 +239,9 @@ TEST(StemPage, ASilentStemShowsItsBaseline)
     const auto row = page.stemRowArea(1);
     ASSERT_FALSE(row.isEmpty());
     const auto colour = page.stemColour(1);
-    const auto lit = pixelsLike(image, row, colour);
-    EXPECT_GT(lit, row.getWidth() / 2) << "the baseline runs across the lane";
-    EXPECT_LT(lit, row.getWidth() * 2) << "and is one row, not a block";
+    int longRows = 0;
+    for (int y = row.getY(); y < row.getBottom(); ++y)
+        if (pixelsLike(image, row.withY(y).withHeight(1), colour) > row.getWidth() / 2)
+            ++longRows;
+    EXPECT_EQ(longRows, 1) << "the baseline is one pixel row across the lane";
 }
