@@ -647,7 +647,8 @@ void LibraryList::paintCount(juce::Graphics& g) const
     const auto number = juce::String(filter.count(trackTags, filterGroups));
     g.setFont(big);
     g.setColour(palette::selected);
-    const auto numberWidth = juce::roundToInt(juce::GlyphArrangement::getStringWidth(big, number));
+    // A little more than the text: drawText leaves out a glyph that does not fit whole.
+    const auto numberWidth = juce::roundToInt(juce::GlyphArrangement::getStringWidth(big, number) + line * 0.5f);
     g.drawText(number, area.removeFromLeft(numberWidth), juce::Justification::centredLeft, false);
     area.removeFromLeft(juce::roundToInt(line * 0.4f));
     const juce::Font small(juce::FontOptions(line * countWordLines));

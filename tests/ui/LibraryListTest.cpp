@@ -392,6 +392,12 @@ TEST(LibraryList, TheTagsViewShowsTheChipsAndTheCount)
     const auto image = list.createComponentSnapshot(list.getLocalBounds());
     EXPECT_GT(uitest::pixelsUnlike(image, list.tagPanel().getBounds(), palette::panel), 100) << "the chips paint";
     EXPECT_GT(uitest::pixelsUnlike(image, list.countArea(), palette::background), 50) << "the count paints";
+    int orange = 0;
+    for (int y = list.countArea().getY(); y < list.countArea().getBottom(); ++y)
+        for (int x = list.countArea().getX(); x < list.clearKey().getX(); ++x)
+            if (const auto c = image.getPixelAt(x, y); c.getRed() > c.getBlue() + 80)
+                ++orange;
+    EXPECT_GT(orange, 30) << "the big number, in the selection's orange";
 
     list.setView(LibraryList::View::browse);
     EXPECT_FALSE(list.tagPanel().isVisible());

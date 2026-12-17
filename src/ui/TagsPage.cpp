@@ -448,7 +448,7 @@ void TagsPage::paint(juce::Graphics& g)
             continue;
         tileBox(tile.bounds);
         auto row = tile.bounds.reduced(pad, 0).withTrimmedTop(pad).withHeight(head);
-        tagchips::paintGroupDot(g, row.removeFromLeft(juce::roundToInt(dot * 1.8f)).toFloat().withSizeKeepingCentre(dot, dot),
+        tagchips::paintGroupDot(g, row.removeFromLeft(juce::roundToInt(dot * 2.2f)).toFloat().withSizeKeepingCentre(dot, dot),
                                 tile.group);
         const auto& group = words.groups()[(size_t)tile.group];
         int count = 0;

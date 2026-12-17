@@ -124,13 +124,14 @@ void TagFilterPanel::paint(juce::Graphics& g)
         auto head = heads[i];
         if (head.isEmpty())
             continue;
-        tagchips::paintGroupDot(g, head.removeFromLeft(juce::roundToInt(dot * 1.6f)).toFloat().withSizeKeepingCentre(dot, dot),
+        tagchips::paintGroupDot(g, head.removeFromLeft(juce::roundToInt(dot * 2.2f)).toFloat().withSizeKeepingCentre(dot, dot),
                                 (int)i);
         const juce::Font name(juce::FontOptions((float)line * headTextLines, juce::Font::bold));
         const auto title = groups[i].name.toUpperCase();
         g.setFont(name);
         g.setColour(palette::textDim);
-        const auto width = juce::roundToInt(juce::GlyphArrangement::getStringWidth(name, title));
+        // A little more than the text: drawText leaves out a glyph that does not fit whole.
+        const auto width = juce::roundToInt(juce::GlyphArrangement::getStringWidth(name, title) + (float)line * 0.5f);
         g.drawText(title, head.removeFromLeft(width), juce::Justification::centredLeft, false);
         g.setFont(juce::FontOptions((float)line * footerTextLines));
         g.drawText("  any of", head, juce::Justification::centredLeft, false);
