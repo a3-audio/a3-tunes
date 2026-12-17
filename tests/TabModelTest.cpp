@@ -18,12 +18,13 @@ TEST(TabModel, NamesAreLiveAndTheEditorsSubTabs)
     ASSERT_EQ(tabs::tabCount, 2);
     EXPECT_EQ(std::string(TabModel::name(Tab::play)), "LIVE");
     EXPECT_EQ(std::string(TabModel::name(Tab::edit)), "EDIT");
-    ASSERT_EQ(tabs::subCount, 4);
+    ASSERT_EQ(tabs::subCount, 5);
     EXPECT_EQ(std::string(TabModel::name(Sub::stem)), "STEM");
     std::string order;
     for (int i = 0; i < tabs::subCount; ++i)
         order += std::string(i ? " " : "") + TabModel::name(tabs::subAt(i));
-    EXPECT_EQ(order, "3D GRID CUE STEM") << "STEM right of CUE";
+    EXPECT_EQ(order, "3D GRID CUE STEM TAGS") << "STEM right of CUE, TAGS (the track's tags, 2026-12-17) right of STEM";
+    EXPECT_EQ(std::string(TabModel::name(Sub::tags)), "TAGS");
     EXPECT_EQ(std::string(TabModel::name(Sub::threeD)), "3D");
     EXPECT_EQ(std::string(TabModel::name(Sub::grid)), "GRID");
     EXPECT_EQ(std::string(TabModel::name(Sub::cue)), "CUE");
@@ -33,6 +34,7 @@ TEST(TabModel, OnlyTheSubPagesThatExistAreEnabled)
 {
     EXPECT_TRUE(TabModel::enabled(Sub::threeD));
     EXPECT_TRUE(TabModel::enabled(Sub::stem));
+    EXPECT_TRUE(TabModel::enabled(Sub::tags));
     EXPECT_TRUE(TabModel::enabled(Sub::grid));
     EXPECT_TRUE(TabModel::enabled(Sub::cue)) << "the CUE page (loops slice 6)";
 }

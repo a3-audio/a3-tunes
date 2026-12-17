@@ -22,6 +22,7 @@ constexpr std::array<SubInfo, subCount> allSubs{{
     {"GRID", true},
     {"CUE", true},
     {"STEM", true},
+    {"TAGS", true},
 }};
 } // namespace
 

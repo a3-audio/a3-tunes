@@ -39,6 +39,7 @@
 #include "GearKey.h"
 #include "LibraryDivider.h"
 #include "TabBar.h"
+#include "Tags.h"
 #include "TrackPages.h"
 #include "TransportBar.h"
 #include "WaveformStrip.h"
@@ -199,6 +200,7 @@ public:
         else if (libraryRoot != juce::File())
             showProblem(libraryRoot.getFullPathName() + " is not a folder");
         index.setRoots(store.get().libraryRoots);
+        loadVocabulary();
         applyPreviewDefaults();
         showOutput();
         showLibrary();
@@ -1926,6 +1928,7 @@ public:
             case tabs::Sub::stem: return TrackPages::Page::stem;
             case tabs::Sub::grid: return TrackPages::Page::grid;
             case tabs::Sub::cue: return TrackPages::Page::cue;
+            case tabs::Sub::tags: return TrackPages::Page::tags;
             default: return std::nullopt;
         }
     }
@@ -1972,6 +1975,67 @@ public:
             putLoopIntoPlayer(deck, false); // the running loop as edited, the playhead kept inside it
             showLoops(deck);
         };
+        trackPages.onTagsChanged = [this](juce::StringArray myTags) { writeTags(myTags); };
+        trackPages.tagsPage().onVocabularyChanged = [this](const tags::Vocabulary& changed) { vocabularyChanged(changed); };
+    }
+
+    // ---- TAGS (mockup tunes-tags-2026-12-17) ------------------------------------------------------------------
+
+    // The vocabulary lies beside the library index (tags.json); a file that cannot be read is kept as it is and
+    // this run works with the defaults without writing over it.
+    juce::File vocabularyFile() const
+    {
+        return indexFile == juce::File() ? juce::File() : tags::vocabularyFileBeside(indexFile);
+    }
+
+    void loadVocabulary()
+    {
+        juce::String error;
+        if (vocabularyFile() != juce::File() && !vocabulary.load(vocabularyFile(), error))
+        {
+            vocabularyWritable = false;
+            showProblem("Tags not read, the default groups for now: " + error);
+        }
+        library.setVocabulary(vocabulary);
+        trackPages.tagsPage().setVocabulary(vocabulary);
+    }
+
+    void vocabularyChanged(const tags::Vocabulary& changed)
+    {
+        vocabulary = changed;
+        library.setVocabulary(vocabulary);
+        juce::String error;
+        if (vocabularyWritable && vocabularyFile() != juce::File() && !vocabulary.save(vocabularyFile(), error))
+            showProblem("The tags were not saved: " + error);
+    }
+
+    // A tap on the TAGS page: myTags alone into the shown file at once; the deck, the pages and the library's row
+    // take the file as it now is.
+    void writeTags(const juce::StringArray& myTags)
+    {
+        const auto track = session.track();
+        if (track == nullptr)
+            return;
+        const auto saved = saveMyTags(saveBase, myTags);
+        if (!saved.ok())
+            return showProblem(saved.error);
+        saveBase.stamp = saved.stamp;
+        const auto deck = session.transport().selected();
+        auto updated = std::make_shared<LoadedTrack>(*track);
+        updated->open.data = a3t::openTrack(track->file).data;
+        updated->stamp = saved.stamp;
+        session.updateTrack(deck, updated);
+        trackPages.trackSaved(deck, updated);
+        trackPages.tagsSaved(updated->open.data.track.myTags);
+        if (index.refreshFile(track->file))
+        {
+            showLibrary();
+            saveIndex();
+        }
+        showProblem({});
+        const auto set = tags::setTags(myTags, vocabulary);
+        showStatus("Tags of " + track->file.getFileName() + ": "
+                   + (set.isEmpty() ? juce::String("none") : set.joinIntoString(", ")));
     }
 
     // LOOK UP, on its own thread (a request takes seconds and MusicBrainz asks for a pause between two): the
@@ -2220,6 +2284,8 @@ public:
     std::unique_ptr<SettingsWindow> settingsWindow;
     LibraryIndex index;
     bool indexWritable = true;
+    tags::Vocabulary vocabulary;      // the TAGS page's and the library filter's groups and tags
+    bool vocabularyWritable = true;   // false: tags.json could not be read and is not written over
     EditorSession session;
     // After the session, whose preview it hands the decoder to: it goes first.
     std::unique_ptr<ZoneOutputs> output;

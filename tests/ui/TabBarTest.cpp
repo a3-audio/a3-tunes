@@ -47,7 +47,7 @@ TEST(TabBar, ShowsLiveThenTheEditorsSubKeysAndNoEditKey)
     EXPECT_TRUE(const_cast<juce::TextButton&>(live).getTooltip().isNotEmpty());
     EXPECT_FALSE(bar.key(Tab::edit).isVisible()) << "no EDIT key: its sub-keys are the way in";
     int x = live.getRight();
-    for (const auto sub : {Sub::threeD, Sub::grid, Sub::cue, Sub::stem})
+    for (const auto sub : {Sub::threeD, Sub::grid, Sub::cue, Sub::stem, Sub::tags})
     {
         const auto& key = bar.key(sub);
         EXPECT_TRUE(key.isVisible()) << tabs::TabModel::name(sub) << " on every page";

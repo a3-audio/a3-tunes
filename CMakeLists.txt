@@ -129,12 +129,12 @@ add_library(a3tunes-tabs STATIC src/ui/TabModel.cpp)
 target_include_directories(a3tunes-tabs PUBLIC src)
 
 # The STEM and GRID pages' models (TrackEdit, BeatGridEdit): pure on a3t's model, so the CLI's runner tests them.
-add_library(a3tunes-edits STATIC src/ui/BeatGridEdit.cpp src/ui/TrackEdit.cpp src/ui/LookupTake.cpp)
+add_library(a3tunes-edits STATIC src/ui/BeatGridEdit.cpp src/ui/TrackEdit.cpp src/ui/LookupTake.cpp src/ui/Tags.cpp)
 target_include_directories(a3tunes-edits PUBLIC src)
 target_link_libraries(a3tunes-edits PUBLIC a3t-read a3tunes-core)
 
 enable_testing()
-add_executable(a3tunes-tests tests/OptionsTest.cpp tests/TabModelTest.cpp tests/BeatGridEditTest.cpp tests/TrackEditTest.cpp tests/AnalysisSmokeTest.cpp tests/ModalTokenTest.cpp tests/ToolRunnerTest.cpp tests/SeparatorTest.cpp
+add_executable(a3tunes-tests tests/OptionsTest.cpp tests/TabModelTest.cpp tests/TagsTest.cpp tests/BeatGridEditTest.cpp tests/TrackEditTest.cpp tests/AnalysisSmokeTest.cpp tests/ModalTokenTest.cpp tests/ToolRunnerTest.cpp tests/SeparatorTest.cpp
     tests/WaveformPeaksTest.cpp tests/AddWaveformTest.cpp tests/EnrichLibraryTest.cpp tests/AddSectionsTest.cpp tests/AnalysisTest.cpp tests/PreparedEventsTest.cpp tests/InputTagsTest.cpp tests/PrepareTest.cpp tests/EventsBatchTest.cpp tests/EndToEndTest.cpp
     tests/HttpTransportTest.cpp tests/FakeSeparationServer.cpp tests/TlsTestServer.cpp
     tests/SeparationTokenTest.cpp tests/SeparationCostTest.cpp tests/SeparationServiceTest.cpp tests/SeparationClientTest.cpp
@@ -152,7 +152,7 @@ add_test(NAME a3tunes-tests COMMAND a3tunes-tests)
 if(A3TUNES_GUI)
     add_library(a3tunes-ui STATIC src/ui/GuiOptions.cpp src/ui/MainWindow.cpp src/ui/LoadedTrack.cpp
         src/ui/StripModel.cpp src/ui/WaveformStrip.cpp src/ui/TrackAudio.cpp src/ui/PlaybackEngine.cpp
-        src/ui/LibraryIndex.cpp src/ui/LibraryList.cpp src/ui/EditorSession.cpp src/ui/TransportBar.cpp
+        src/ui/LibraryIndex.cpp src/ui/LibraryList.cpp src/ui/TagChip.cpp src/ui/TagFilterPanel.cpp src/ui/TagsPage.cpp src/ui/EditorSession.cpp src/ui/TransportBar.cpp
         src/ui/SaveEvents.cpp src/ui/SpatialPreview.cpp src/ui/ShotKeys.cpp src/ui/DroppedFile.cpp
         src/ui/Settings.cpp src/ui/HeadphoneEq.cpp src/ui/SettingsWindow.cpp src/ui/SeparationSettings.cpp src/ui/DropDecision.cpp
         src/ui/OriginalOnlyBar.cpp src/ui/LibraryPlacement.cpp src/ui/SeparationQueue.cpp
@@ -186,7 +186,7 @@ if(A3TUNES_GUI)
         tests/ui/LoadedTrackTest.cpp
         tests/ui/StripModelTest.cpp tests/ui/WaveformStripTest.cpp
         tests/ui/TrackAudioTest.cpp tests/ui/PlaybackEngineTest.cpp
-        tests/ui/LibraryIndexTest.cpp tests/ui/LibraryListTest.cpp
+        tests/ui/LibraryIndexTest.cpp tests/ui/LibraryListTest.cpp tests/ui/TagsPageTest.cpp
         tests/ui/EditorSessionTest.cpp tests/ui/TransportBarTest.cpp tests/ui/MainWindowFlowTest.cpp
         tests/ui/EditorStyleFromPaletteTest.cpp
         tests/ui/SphereRecTest.cpp tests/ui/SaveEventsTest.cpp tests/ui/SaveTrackEditTest.cpp tests/ui/StemPageTest.cpp tests/ui/GridPageTest.cpp tests/ui/TrackPagesTest.cpp tests/ui/SidecarFoldTest.cpp

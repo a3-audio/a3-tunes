@@ -44,7 +44,13 @@ TrackPages::TrackPages()
         if (onPadsEdited)
             onPadsEdited(selected);
     };
+    tagPage.onStatus = say;
+    tagPage.onTagsChanged = [this](juce::StringArray myTags) {
+        if (onTagsChanged)
+            onTagsChanged(std::move(myTags));
+    };
     addAndMakeVisible(stems);
+    addChildComponent(tagPage);
     addChildComponent(grids);
     addChildComponent(cuesPage);
 }
@@ -55,6 +61,7 @@ void TrackPages::showPage(Page page)
     stems.setVisible(page == Page::stem);
     grids.setVisible(page == Page::grid);
     cuesPage.setVisible(page == Page::cue);
+    tagPage.setVisible(page == Page::tags);
     stems.refresh();
     grids.refresh();
     cuesPage.refresh();
@@ -71,6 +78,7 @@ void TrackPages::setLineHeight(int line)
     stems.setLineHeight(line);
     grids.setLineHeight(line);
     cuesPage.setLineHeight(line);
+    tagPage.setLineHeight(line);
 }
 
 void TrackPages::setTrack(int deck, std::shared_ptr<const LoadedTrack> track)
@@ -110,8 +118,17 @@ void TrackPages::showDeck()
     grids.setTrack(track, shownEdit);
     cuesPage.setTrack(track, shownEdit, shownEdit != nullptr ? padCues[(size_t)selected] : nullptr,
                       shownEdit != nullptr ? padLoops[(size_t)selected] : nullptr);
+    tagPage.setTrack(track, shownEdit != nullptr && track->sidecar.state != RigSidecar::State::applied);
     if (shown == Page::stem && isVisible() && onStatus && track != nullptr)
         onStatus(trackedit::stemSourceText(track->open.data.stemSource));
+}
+
+void TrackPages::tagsSaved(const juce::StringArray& myTags)
+{
+    if (auto* e = edit())
+        e->takeSavedMyTags(myTags);
+    tagPage.setMyTags(myTags);
+    stems.refresh();
 }
 
 void TrackPages::setPlayheadSeconds(double seconds)
@@ -212,4 +229,5 @@ void TrackPages::resized()
     stems.setBounds(getLocalBounds());
     grids.setBounds(getLocalBounds());
     cuesPage.setBounds(getLocalBounds());
+    tagPage.setBounds(getLocalBounds());
 }

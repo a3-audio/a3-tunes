@@ -23,6 +23,7 @@ const char* const subTips[tabs::subCount] = {
     "The beat grid editor",
     "The hot cue and loop editor",
     "The file's stems, its track fields and the original's tags",
+    "The track's tags: tap one to set or clear it",
 };
 
 void styleKey(juce::TextButton& key)

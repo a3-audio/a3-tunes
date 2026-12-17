@@ -7,6 +7,7 @@
 #include "LoadedTrack.h"
 #include "SaveEvents.h"
 #include "StemPage.h"
+#include "TagsPage.h"
 #include "TrackEdit.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -21,7 +22,8 @@
 // in a deck starts a new edit; an original-only or damaged file has none (shown read-only). The pages' SAVE asks
 // the window (onSave: it saves every unsaved edit of the track, the 3D events included), which calls save() with
 // its SaveBase; REVERT goes back to what the file holds. A grid edit tells the window (onGridEdited) so the deck
-// plays to the new grid at once.
+// plays to the new grid at once. TAGS (TagsPage) writes at once instead: a tap asks the window (onTagsChanged), which
+// writes myTags alone (saveMyTags) and then calls tagsSaved; the deck's edit takes them as saved.
 class TrackPages : public juce::Component
 {
 public:
@@ -29,7 +31,8 @@ public:
     {
         stem,
         grid,
-        cue
+        cue,
+        tags
     };
     static constexpr int decks = 2;
 
@@ -66,6 +69,9 @@ public:
     StemPage& stemPage() { return stems; }
     GridPage& gridPage() { return grids; }
     CuePage& cuePage() { return cuesPage; }
+    TagsPage& tagsPage() { return tagPage; }
+    // The tags the window wrote into the selected deck's file: its edit holds them as saved.
+    void tagsSaved(const juce::StringArray& myTags);
 
     std::function<void()> onSave;
     std::function<void(const juce::String&)> onStatus;
@@ -73,6 +79,8 @@ public:
     std::function<void(int deck)> onGridEdited;
     // The CUE page edited `deck`'s pads.
     std::function<void(int deck)> onPadsEdited;
+    // The TAGS page asks for the selected deck's file to hold these myTags.
+    std::function<void(juce::StringArray myTags)> onTagsChanged;
 
     void resized() override;
 
@@ -89,6 +97,7 @@ private:
     StemPage stems;
     GridPage grids;
     CuePage cuesPage;
+    TagsPage tagPage;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(TrackPages)
 };

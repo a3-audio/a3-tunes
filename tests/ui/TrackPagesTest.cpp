@@ -173,3 +173,64 @@ TEST(TrackPages, PicturesWhenAsked)
         ASSERT_TRUE(juce::PNGImageFormat().writeImageToStream(w.snapshot(), stream));
     }
 }
+
+namespace
+{
+// The window with the track's folder as its library, so the library lists the track.
+void withLibrary(WindowFixture& w)
+{
+    w.window = std::make_unique<MainWindow>(w.t.temp.dir, w.t.temp.dir.getChildFile("state/library.json"));
+    w.window->setSize(width, 1080);
+    w.window->askAboutUnsaved = [](std::function<void(MainWindow::UnsavedChoice)> reply) {
+        reply(MainWindow::UnsavedChoice::discard);
+    };
+}
+} // namespace
+
+// EDIT > TAGS (mockup tunes-tags-2026-12-17): a tap writes the tag into the file at once, the library's row and the
+// tag filter know it, and the STEM page's MY TAGS shows it (it is the same myTags).
+TEST(TrackPages, TheTagsKeyShowsTheTagsPageAndATapWritesTheFile)
+{
+    WindowFixture w;
+    withLibrary(w);
+    ASSERT_TRUE(uitest::pumpUntil([&] { return !w.window->scanning(); }));
+    ASSERT_TRUE(w.open());
+    w.window->tabBar().select(tabs::Sub::tags);
+    auto& pages = w.window->trackPages();
+    ASSERT_EQ(pages.page(), TrackPages::Page::tags);
+    auto& page = pages.tagsPage();
+    EXPECT_TRUE(page.isVisible());
+    EXPECT_FALSE(pages.stemPage().isVisible());
+    ASSERT_NE(page.chip("Deep House"), nullptr) << "the default vocabulary";
+
+    page.tap("Deep House");
+    EXPECT_EQ(a3t::openTrack(w.t.file).data.track.myTags, juce::StringArray{"Deep House"}) << "written at once";
+    EXPECT_TRUE(page.chip("Deep House")->isOn());
+    EXPECT_FALSE(pages.dirty()) << "a written tag is no unsaved edit";
+    EXPECT_EQ(pages.edit()->text(Field::myTags), "Deep House");
+
+    page.tap("Peak");
+    EXPECT_EQ(a3t::openTrack(w.t.file).data.track.myTags, (juce::StringArray{"Deep House", "Peak"}))
+        << "the second write is not refused as changed on disk";
+
+    auto& library = w.window->library();
+    ASSERT_EQ(library.rowCount(), 1);
+    library.toggleTag("Peak");
+    EXPECT_EQ(library.countText(), "1 of 1 tracks") << "the library's entry was read again";
+    EXPECT_TRUE(library.tagPanel().chip("Peak")->isOn());
+}
+
+// + tag on the page reaches the library's filter: one vocabulary, saved beside the index.
+TEST(TrackPages, ANewTagIsTheLibrarysToo)
+{
+    WindowFixture w;
+    ASSERT_TRUE(w.open());
+    w.window->tabBar().select(tabs::Sub::tags);
+    auto& page = w.window->trackPages().tagsPage();
+    page.startAdding(1);
+    page.typeName("Sax");
+    EXPECT_NE(w.window->library().tagPanel().chip("Sax"), nullptr);
+    const auto saved = w.t.temp.dir.getChildFile("state/tags.json");
+    ASSERT_TRUE(saved.existsAsFile());
+    EXPECT_TRUE(saved.loadFileAsString().contains("Sax"));
+}
