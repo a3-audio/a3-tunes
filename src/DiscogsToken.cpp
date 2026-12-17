@@ -4,6 +4,7 @@
 
 #include "ModalToken.h"
 #include "OwnerOnlyFile.h"
+#include "SeparationToken.h"
 
 namespace discogs
 {
@@ -35,5 +36,42 @@ std::optional<std::string> readToken(const juce::StringPairArray& environment, c
         return std::nullopt;
     }
     return token.toStdString();
+}
+
+bool saveToken(const juce::File& home, const juce::String& value, juce::String& problem)
+{
+    const auto token = cleanTokenValue(value);
+    // The separation contract's alphabet (visible ASCII, no spaces) holds every Discogs token too.
+    if (!isValidSeparationToken(token))
+    {
+        problem = "a Discogs token is one word of visible characters, no spaces; nothing saved";
+        return false;
+    }
+    if (!home.getFullPathName().startsWithChar('/') || home.getFullPathName() == "/")
+    {
+        problem = "no usable home folder to keep the token in; nothing saved";
+        return false;
+    }
+    const auto file = tokenFile(home);
+    if (!ensureOwnerOnlyDirectory(file.getParentDirectory(), problem))
+        return false;
+    return writeOwnerOnlyFile(file, (token + "\n").toStdString(), problem);
+}
+
+bool removeToken(const juce::File& home, juce::String& problem)
+{
+    const auto file = tokenFile(home);
+    if (!file.exists() || file.deleteFile())
+        return true;
+    problem = "could not remove " + file.getFullPathName();
+    return false;
+}
+
+CurlTransportSettings transportSettings()
+{
+    CurlTransportSettings settings;
+    settings.connectTimeoutMs = 10000;
+    settings.requestTimeoutMs = 20000;
+    return settings;
 }
 } // namespace discogs

@@ -55,6 +55,20 @@ LookupResult lookupMusicBrainz(const TrackIdentity&, HttpTransport&, const Waite
 // `token`: a Discogs personal access token; empty gives an error and no request.
 LookupResult lookupDiscogs(const TrackIdentity&, const std::string& token, HttpTransport&);
 
+// Whether Discogs takes a personal access token: one request to its identity endpoint, the token as a header only.
+struct TokenCheck
+{
+    enum class Outcome
+    {
+        works,
+        refused,   // Discogs answered and did not take it (also: no token given, then nothing is asked)
+        notReached // no answer, or Discogs busy: the token is neither good nor bad yet
+    };
+    Outcome outcome = Outcome::notReached;
+    std::string reason; // empty when it works; never the token
+};
+TokenCheck checkDiscogsToken(const std::string& token, HttpTransport&);
+
 // Both services: MusicBrainz always, Discogs when `discogsToken` is not empty. Candidates of both, best first. `error`
 // joins what a service said (also a missing token), so one failing service does not hide the other's answer.
 LookupResult lookupAll(const TrackIdentity&, const std::string& discogsToken, HttpTransport&, const Waiter&);

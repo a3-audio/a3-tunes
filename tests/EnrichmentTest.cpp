@@ -276,3 +276,45 @@ TEST(Enrichment, OneServiceFailingDoesNotHideTheOther)
     EXPECT_EQ(result.candidates[0].source, "Discogs");
     EXPECT_NE(result.error.find("MusicBrainz"), std::string::npos) << result.error;
 }
+
+// The Settings window's Test key: one request to Discogs' identity endpoint, with the token as a header only.
+TEST(Enrichment, ADiscogsTokenCheckAsksTheIdentityOnce)
+{
+    FakeWeb web;
+    web.answer("/oauth/identity", 200, R"json({"id":1,"username":"someone"})json");
+    const auto check = checkDiscogsToken("tok-check-1", web);
+    EXPECT_EQ(check.outcome, TokenCheck::Outcome::works) << check.reason;
+    ASSERT_EQ(web.seen.size(), 1u);
+    EXPECT_EQ(web.seen[0].url, "https://api.discogs.com/oauth/identity");
+    EXPECT_EQ(web.seen[0].url.find("tok-check-1"), std::string::npos) << "never in the URL";
+    const auto auth = std::find_if(web.seen[0].headers.begin(), web.seen[0].headers.end(),
+                                   [](const auto& h) { return h.first == "Authorization"; });
+    ASSERT_NE(auth, web.seen[0].headers.end());
+    EXPECT_EQ(auth->second, "Discogs token=tok-check-1");
+}
+
+TEST(Enrichment, ARefusedDiscogsTokenCheckSaysWhyWithoutTheToken)
+{
+    FakeWeb web;
+    web.answer("/oauth/identity", 401, R"json({"message":"Invalid consumer token."})json");
+    const auto check = checkDiscogsToken("tok-secret-998", web);
+    EXPECT_EQ(check.outcome, TokenCheck::Outcome::refused);
+    EXPECT_NE(check.reason.find("401"), std::string::npos) << check.reason;
+    EXPECT_EQ(check.reason.find("tok-secret-998"), std::string::npos);
+}
+
+TEST(Enrichment, AnUnreachableDiscogsIsNotARefusedToken)
+{
+    FakeWeb web;
+    HttpResponse down;
+    down.error = TransportError::connectFailed;
+    down.errorText = "could not connect";
+    web.answers.push_back({"/oauth/identity", down});
+    const auto check = checkDiscogsToken("tok", web);
+    EXPECT_EQ(check.outcome, TokenCheck::Outcome::notReached);
+    EXPECT_NE(check.reason.find("could not connect"), std::string::npos) << check.reason;
+
+    FakeWeb none;
+    EXPECT_EQ(checkDiscogsToken("", none).outcome, TokenCheck::Outcome::refused);
+    EXPECT_TRUE(none.seen.empty()) << "no token, no request";
+}

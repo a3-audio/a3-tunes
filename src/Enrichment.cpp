@@ -273,6 +273,18 @@ LookupResult lookupDiscogs(const TrackIdentity& track, const std::string& token,
     return result;
 }
 
+TokenCheck checkDiscogsToken(const std::string& token, HttpTransport& web)
+{
+    if (token.empty())
+        return {TokenCheck::Outcome::refused, "no token set"};
+    const auto response = web.send(get("https://api.discogs.com/oauth/identity", {{"Authorization", "Discogs token=" + token}}));
+    if (answered(response))
+        return {TokenCheck::Outcome::works, {}};
+    if (response.error != TransportError::none || response.status == 429 || response.status >= 500)
+        return {TokenCheck::Outcome::notReached, refusal("Discogs", response)};
+    return {TokenCheck::Outcome::refused, refusal("Discogs", response)};
+}
+
 LookupResult lookupAll(const TrackIdentity& track, const std::string& discogsToken, HttpTransport& web, const Waiter& wait)
 {
     LookupResult all;

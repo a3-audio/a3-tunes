@@ -74,3 +74,42 @@ TEST_F(DiscogsHome, AnEmptyFileIsMissing)
     juce::String problem;
     EXPECT_FALSE(discogs::readToken({}, home, problem));
 }
+
+namespace
+{
+int modeOf(const juce::File& file)
+{
+    struct stat st {};
+    return ::stat(file.getFullPathName().toRawUTF8(), &st) == 0 ? (int)(st.st_mode & 0777) : -1;
+}
+} // namespace
+
+// The Settings window saves the token where readToken (and so `a3tunes enrich`) finds it.
+TEST_F(DiscogsHome, ASavedTokenIsOwnerOnlyAndReadBack)
+{
+    juce::String problem;
+    ASSERT_TRUE(discogs::saveToken(home, "  saved-token-value\n", problem)) << problem;
+    const auto file = discogs::tokenFile(home);
+    EXPECT_EQ(modeOf(file), 0600);
+    EXPECT_EQ(modeOf(file.getParentDirectory()), 0700);
+    EXPECT_EQ(discogs::readToken({}, home, problem), std::optional<std::string>("saved-token-value"));
+}
+
+TEST_F(DiscogsHome, ATokenWithSpacesOrNothingIsRefusedWithoutQuotingIt)
+{
+    juce::String problem;
+    EXPECT_FALSE(discogs::saveToken(home, "two words", problem));
+    EXPECT_FALSE(problem.contains("two words")) << "a problem never carries the value";
+    EXPECT_FALSE(discogs::saveToken(home, "  ", problem));
+    EXPECT_FALSE(discogs::tokenFile(home).exists());
+    EXPECT_FALSE(discogs::saveToken(juce::File(), "token", problem)) << "no home, nowhere to keep it";
+}
+
+TEST_F(DiscogsHome, ARemovedTokenIsGone)
+{
+    juce::String problem;
+    ASSERT_TRUE(discogs::saveToken(home, "saved-token-value", problem));
+    EXPECT_TRUE(discogs::removeToken(home, problem)) << problem;
+    EXPECT_FALSE(discogs::tokenFile(home).exists());
+    EXPECT_TRUE(discogs::removeToken(home, problem)) << "nothing to remove is no failure";
+}
