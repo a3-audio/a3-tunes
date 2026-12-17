@@ -370,3 +370,13 @@ TEST(Tags, FilterGroupsShowTheGroupsOrder)
     EXPECT_EQ(groups[0].tags, list({"Deep House", "Melodic", "Techno"}));
     EXPECT_EQ(groups[1].tags, list({"Pads", "Vocal"}));
 }
+
+TEST(Tags, AGroupsDotColourIsItsOwnOrItsPlace)
+{
+    tags::Group g{"Genre", list({"House"})};
+    EXPECT_EQ(tags::shownColour(g, 3), 3) << "no choice made: its place";
+    g.colour = 5;
+    EXPECT_EQ(tags::shownColour(g, 3), 5);
+    g.colour = tags::noColour;
+    EXPECT_EQ(tags::shownColour(g, 3), tags::noColour);
+}

@@ -189,7 +189,9 @@ void LibraryList::refreshTags()
     auto groups = tags::filterGroups(vocabulary, trackTags);
     const auto same = groups.size() == filterGroups.size()
                       && std::equal(groups.begin(), groups.end(), filterGroups.begin(),
-                                    [](const tags::Group& a, const tags::Group& b) { return a.name == b.name && a.tags == b.tags; });
+                                    [](const tags::Group& a, const tags::Group& b) {
+                                        return a.name == b.name && a.tags == b.tags && a.colour == b.colour;
+                                    });
     if (same)
         return;
     filterGroups = std::move(groups);

@@ -141,10 +141,12 @@ int flowHeight(const std::vector<int>& widths, int width, int height, int gap)
     return placed.back().getBottom();
 }
 
-void paintGroupDot(juce::Graphics& g, juce::Rectangle<float> box, int group)
+void paintGroupDot(juce::Graphics& g, juce::Rectangle<float> box, int colour)
 {
+    if (colour < 0)
+        return; // the group has no colour: no dot
     const auto side = std::min(box.getWidth(), box.getHeight());
-    g.setColour(palette::tagGroup(group));
+    g.setColour(palette::tagGroup(colour));
     g.fillEllipse(box.withSizeKeepingCentre(side, side));
 }
 } // namespace tagchips

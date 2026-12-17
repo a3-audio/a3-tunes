@@ -49,6 +49,12 @@ struct Group
     Order order = Order::manual;
 };
 
+// The colour index a group's dot is painted in, the group standing at `position`; noColour: no dot.
+inline int shownColour(const Group& group, int position)
+{
+    return group.colour == byPosition ? position : group.colour;
+}
+
 class Vocabulary
 {
 public:

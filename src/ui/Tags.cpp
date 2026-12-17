@@ -538,8 +538,7 @@ int Vocabulary::colourOf(int group) const
 {
     if (!validGroup(group))
         return noColour;
-    const auto colour = all[(size_t)group].colour;
-    return colour == byPosition ? group : colour;
+    return shownColour(all[(size_t)group], group);
 }
 
 void Vocabulary::setOrder(int group, Order order)

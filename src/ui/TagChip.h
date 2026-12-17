@@ -49,6 +49,7 @@ namespace tagchips
 std::vector<juce::Rectangle<int>> flow(const std::vector<int>& widths, juce::Rectangle<int> area, int height, int gap);
 // The height `flow` needs for these chips in `width`.
 int flowHeight(const std::vector<int>& widths, int width, int height, int gap);
-// A group's small colour dot (the only place a group's colour shows).
-void paintGroupDot(juce::Graphics&, juce::Rectangle<float> box, int group);
+// A group's small colour dot (the only place a group's colour shows): `colour` an index into palette::tagGroup
+// (tags::shownColour); none for tags::noColour.
+void paintGroupDot(juce::Graphics&, juce::Rectangle<float> box, int colour);
 } // namespace tagchips

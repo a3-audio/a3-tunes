@@ -145,7 +145,7 @@ void TagFilterPanel::paint(juce::Graphics& g)
         if (head.isEmpty())
             continue;
         tagchips::paintGroupDot(g, head.removeFromLeft(juce::roundToInt(dot * 2.2f)).toFloat().withSizeKeepingCentre(dot, dot),
-                                (int)i);
+                                tags::shownColour(groups[i], (int)i));
         const juce::Font name(juce::FontOptions((float)line * headTextLines, juce::Font::bold));
         const auto title = groups[i].name.toUpperCase();
         g.setFont(name);
