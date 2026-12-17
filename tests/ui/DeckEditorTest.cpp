@@ -89,6 +89,11 @@ TEST(DeckEditor, TheWindowPlaysTheEditedStemsThroughTheDeck)
 
     window.transport().pressMode(StripMode::original);
     ASSERT_TRUE(uitest::pumpUntil([&] { return window.session().playingMode() == StripMode::original; }));
+    // The deck switches sets once the original is decoded, at a block: from that block on it plays plain.
+    ASSERT_TRUE(uitest::pumpUntil([&] {
+        blocks(window, 1);
+        return transport.deck().player().switches() > 0;
+    }));
     EXPECT_FALSE(transport.previewHeard()) << "the original plays plain";
     window.refreshTransport();
     EXPECT_FALSE(window.transport().previewEnabled()) << "the button says it does not apply";
