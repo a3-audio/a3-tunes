@@ -14,8 +14,13 @@ RUNNER="$BUILD/a3tunes-tests"
 GUI_RUNNER="$BUILD/a3tunes-gui-tests"
 
 # The Debian recipe needs no build: checked first.
+# It reads git (status, .gitmodules): a mirror of the tree without .git (wt/nuc-test.sh) cannot run it, and says so.
 echo "=== packaging/stage ==="
-"$HERE/tests/packaging/test_stage.sh"
+if git -C "$HERE" rev-parse --git-dir > /dev/null 2>&1; then
+    "$HERE/tests/packaging/test_stage.sh"
+else
+    echo "SKIPPED: $HERE is not a git checkout; run this part where the tree has its .git"
+fi
 
 # A3TUNES_DECK_DIR: another checkout of the deck engine than the submodule third_party/a3-deck;
 # once given, the build keeps it.
