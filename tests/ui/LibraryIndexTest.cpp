@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Raphael Eismann
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/LibraryIndex.h"
+#include "AnalyzeStore.h"
 #include "TinyA3mkv.h"
 
 #include <gtest/gtest.h>
@@ -288,6 +289,7 @@ TEST(LibraryIndex, IndexSurvivesSaveAndLoad)
         EXPECT_EQ(a.info.status, b.info.status);
         EXPECT_EQ(a.tags, b.tags);
         EXPECT_EQ(a.missing, b.missing);
+        EXPECT_EQ(a.analyzed, b.analyzed);
     }
     EXPECT_EQ(loaded.roots(), juce::Array<juce::File>{music});
     ASSERT_EQ(loaded.playlists.size(), 1u);
@@ -558,4 +560,26 @@ TEST(LibraryIndex, RefreshFileReadsOneFileAgain)
     EXPECT_FALSE(index.refreshFile(temp.dir.getChildFile("other.a3mkv"))) << "not in the index";
     ASSERT_TRUE(index.rescan(noCancel));
     EXPECT_EQ(*fakeReader.calls, calls + 1) << "the refreshed entry is current";
+}
+
+TEST(LibraryIndex, AFileWithAStoredAnalysisIsMarkedAnalyzed)
+{
+    tiny::TempDir temp;
+    tiny::Spec spec;
+    spec.seconds = 0.5;
+    const auto file = tiny::write(temp.dir, "real", spec);
+    auto track = readIndexedTrack(file);
+    EXPECT_FALSE(track.analyzed);
+    EXPECT_EQ(statusColumnText(track), "ok");
+
+    analyze::Result analysis;
+    analysis.analyzer.name = "a3-analyze";
+    analysis.analyzer.version = "1";
+    analysis.bpm = 120;
+    ASSERT_EQ(analyzestore::store(file, analysis), "");
+    track = readIndexedTrack(file);
+    EXPECT_TRUE(track.analyzed);
+    EXPECT_EQ(statusColumnText(track), "ok ANALYZED");
+    track.missing = true;
+    EXPECT_EQ(statusColumnText(track), "missing");
 }

@@ -26,10 +26,13 @@ struct IndexedTrack
     juce::StringArray tags;      // the track's own tags (myTags) and its genre, for the search
     juce::StringArray myTags;    // the track's own tags alone, for the TAGS filter
     bool missing = false;        // the file was not found by the last scan
+    bool analyzed = false;       // a3t.json holds a schema-1 analysis (`a3tunes analyze`)
 };
 
 // The list's status word: "ok", "missing", "damaged", "newer format" or "unreadable".
 juce::String statusText(const IndexedTrack&);
+// The list's Status column: statusText, with " ANALYZED" after an "ok" whose file holds an analysis.
+juce::String statusColumnText(const IndexedTrack&);
 
 // What the index stores of one file, from one a3t::openTrack (no sidecar: a listing applies none).
 // Never throws; a file that is no readable .a3mkv comes back with status none.

@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "LibraryIndex.h"
 
+#include "AnalyzeStore.h"
+
 #include <a3t/Reader.h>
 
 #include <algorithm>
@@ -72,6 +74,7 @@ juce::var toJson(const IndexedTrack& track)
     object->setProperty("tags", stringArray(track.tags));
     object->setProperty("myTags", stringArray(track.myTags));
     object->setProperty("missing", track.missing);
+    object->setProperty("analyzed", track.analyzed);
     return juce::var(object);
 }
 
@@ -112,6 +115,10 @@ std::optional<IndexedTrack> trackFromJson(const juce::var& value, juce::String& 
     if (!value.hasProperty("myTags"))
         track.mtimeMs = -1;
     track.missing = (bool)value["missing"];
+    track.analyzed = (bool)value["analyzed"];
+    // Written before the index kept the analysis mark: read again by the next scan, as above.
+    if (!value.hasProperty("analyzed"))
+        track.mtimeMs = -1;
     return track;
 }
 
@@ -156,6 +163,12 @@ juce::String statusText(const IndexedTrack& track)
     return "unreadable";
 }
 
+juce::String statusColumnText(const IndexedTrack& track)
+{
+    const auto text = statusText(track);
+    return text == "ok" && track.analyzed ? text + " ANALYZED" : text;
+}
+
 IndexedTrack readIndexedTrack(const juce::File& file)
 {
     // One open for everything the list needs; the fields as readA3mkvInfo fills them.
@@ -178,6 +191,7 @@ IndexedTrack readIndexedTrack(const juce::File& file)
     }
     track.tags = data.track.myTags;
     track.myTags = data.track.myTags;
+    track.analyzed = analyzestore::read(data).has_value();
     if (data.track.genre.isNotEmpty())
         track.tags.add(data.track.genre);
     return track;

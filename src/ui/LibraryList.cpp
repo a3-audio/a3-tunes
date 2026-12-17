@@ -470,7 +470,7 @@ juce::String LibraryList::textOf(const Row& row, int column) const
         case title: return track.info.title;
         case artist: return track.info.artist;
         case length: return minutesSeconds(track.info.lengthSeconds);
-        case status: return statusText(track);
+        case status: return statusColumnText(track);
         default: return {};
     }
 }
