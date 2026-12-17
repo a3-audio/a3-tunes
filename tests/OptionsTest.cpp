@@ -207,3 +207,21 @@ TEST(ParseEvents, UnknownOptionsSecondLibrariesAndMissingValuesAreErrors)
     EXPECT_FALSE(parseEvents(args({"/tmp/lib", "--only"}), error).has_value());
     EXPECT_TRUE(error.contains("--only")) << error;
 }
+
+TEST(CommandLineArguments, NonAsciiBytesAreReadAsUtf8NotLatin1)
+{
+    const char* argv[] = {"a3tunes", "add-waveform", "/music/Rh\xc3\xbbn.a3mkv"};
+    const auto read = commandLineArguments(3, argv);
+    ASSERT_EQ(read.size(), 2);
+    EXPECT_EQ(read[1].length(), 17) << "one character for the u with a circumflex, not two";
+    EXPECT_EQ((int)read[1][9], 0x00fb);
+}
+
+TEST(CommandLineArguments, APathWithAnUmlautReachesTheOptionsWhole)
+{
+    const char* argv[] = {"a3tunes", "add-sections", "/music/Yagya - Rigning Tv\xc3\xb6.a3mkv"};
+    juce::String error;
+    const auto options = parseAddSections(juce::StringArray(commandLineArguments(3, argv).begin() + 1, 1), error);
+    ASSERT_TRUE(options.has_value()) << error;
+    EXPECT_EQ(options->target.getFileName(), juce::String(juce::CharPointer_UTF8("Yagya - Rigning Tv\xc3\xb6.a3mkv")));
+}

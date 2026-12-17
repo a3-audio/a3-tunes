@@ -25,6 +25,14 @@ juce::File resolvePath(const juce::String& value)
 }
 }
 
+juce::StringArray commandLineArguments(int argc, const char* const* argv)
+{
+    juce::StringArray args;
+    for (int i = 1; i < argc; ++i)
+        args.add(juce::String::fromUTF8(argv[i]));
+    return args;
+}
+
 std::optional<PrepareOptions> parsePrepare(const juce::StringArray& args, juce::String& error)
 {
     PrepareOptions options;

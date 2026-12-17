@@ -221,9 +221,7 @@ int runServer(const juce::StringArray& args)
 
 int main(int argc, char** argv)
 {
-    juce::StringArray args;
-    for (int i = 1; i < argc; ++i)
-        args.add(argv[i]);
+    auto args = commandLineArguments(argc, argv);
 
     if (args.isEmpty())
         return printUsage(stderr, exitFailure);

@@ -8,6 +8,10 @@
 
 #include <optional>
 
+// The words after the program name, as UTF-8 text: a path with an umlaut stays that path (a plain `StringArray::add(char*)`
+// reads the bytes as Latin-1 and the file is then "neither a file nor a folder").
+juce::StringArray commandLineArguments(int argc, const char* const* argv);
+
 struct PrepareOptions
 {
     juce::File input;
