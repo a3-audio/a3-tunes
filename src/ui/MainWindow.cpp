@@ -39,6 +39,7 @@
 #include "GearKey.h"
 #include "LibraryDivider.h"
 #include "TabBar.h"
+#include "TagEdits.h"
 #include "Tags.h"
 #include "TrackPages.h"
 #include "TransportBar.h"
@@ -1979,6 +1980,127 @@ public:
         };
         trackPages.onTagsChanged = [this](juce::StringArray myTags) { writeTags(myTags); };
         trackPages.tagsPage().onVocabularyChanged = [this](const tags::Vocabulary& changed) { vocabularyChanged(changed); };
+        wireTagEditor();
+    }
+
+    // ---- EDIT TAGS (mockup tunes-tag-editor-2026-12-17) ----------------------------------------------------------
+
+    void wireTagEditor()
+    {
+        auto& editor = trackPages.tagEditor();
+        trackPages.onEditTags = [this] { openTagEditor(); };
+        editor.onVocabularyChanged = [this](const tags::Vocabulary& changed) {
+            vocabularyChanged(changed);
+            trackPages.tagsPage().setVocabulary(changed);
+        };
+        editor.onStatus = [this](const juce::String& text) { showStatus(text); };
+        editor.onShowTracks = [this](const juce::String& tag) { showTracksTagged(tag); };
+    }
+
+    void openTagEditor()
+    {
+        auto& editor = trackPages.tagEditor();
+        editor.open(
+            vocabulary, [this](const std::vector<tagedit::Change>& changes) { return rewriteTags(changes); },
+            [this](const std::vector<tagedit::TrackTags>& before) { return restoreTags(before); });
+        editor.setLibrary(libraryTags());
+        trackPages.showTagEditor();
+        showStatus("EDIT TAGS: changes are written into the tracks at once; UNDO until you leave this page");
+    }
+
+    // The present tracks' myTags, as the index holds them (the editor's counts and suggestions).
+    std::vector<juce::StringArray> libraryTags() const
+    {
+        std::vector<juce::StringArray> out;
+        for (const auto& track : index.tracks())
+            if (!track.missing)
+                out.push_back(track.myTags);
+        return out;
+    }
+
+    // Every present track the changes touch: its own myTags through them (rewriteMyTags, in place); the index, the
+    // decks and the editor take the files as they now are.
+    tagedit::WriteReport rewriteTags(const std::vector<tagedit::Change>& changes)
+    {
+        juce::Array<juce::File> files;
+        for (const auto& track : index.tracks())
+            if (!track.missing
+                && std::any_of(changes.begin(), changes.end(), [&](const tagedit::Change& c) { return tagedit::affects(c, track.myTags); }))
+                files.add(track.file);
+        tagedit::WriteReport report;
+        for (const auto& file : files)
+        {
+            juce::StringArray before;
+            const auto saved = rewriteMyTags(file, [&changes](juce::StringArray myTags) {
+                for (const auto& change : changes)
+                    myTags = tagedit::apply(change, myTags);
+                return myTags;
+            }, before);
+            if (saved.ok())
+                report.before.push_back({file, before});
+            else
+                report.refused.add(saved.error.fromFirstOccurrenceOf("Not saved: ", false, false));
+        }
+        tagsWritten(report.before);
+        return report;
+    }
+
+    tagedit::WriteReport restoreTags(const std::vector<tagedit::TrackTags>& before)
+    {
+        tagedit::WriteReport report;
+        for (const auto& track : before)
+        {
+            juce::StringArray was;
+            const auto saved = rewriteMyTags(track.file, [&track](juce::StringArray) { return track.myTags; }, was);
+            if (saved.ok())
+                report.before.push_back({track.file, was});
+            else
+                report.refused.add(saved.error.fromFirstOccurrenceOf("Not saved: ", false, false));
+        }
+        tagsWritten(report.before);
+        if (!report.refused.isEmpty())
+            showProblem("Not undone on " + juce::String(report.refused.size()) + " files: " + report.refused.joinIntoString("; "));
+        return report;
+    }
+
+    // Files the tag editor wrote: the index reads them again, a deck holding one takes it as saved.
+    void tagsWritten(const std::vector<tagedit::TrackTags>& written)
+    {
+        bool indexChanged = false;
+        for (const auto& track : written)
+            indexChanged = index.refreshFile(track.file) || indexChanged;
+        for (int deck = 0; deck < DeckEngine::decks; ++deck)
+        {
+            const auto loaded = session.trackOf(deck);
+            if (loaded == nullptr
+                || std::none_of(written.begin(), written.end(), [&](const tagedit::TrackTags& t) { return t.file == loaded->file; }))
+                continue;
+            auto updated = std::make_shared<LoadedTrack>(*loaded);
+            updated->open.data = a3t::openTrack(loaded->file).data;
+            updated->stamp = stampOf(loaded->file);
+            if (saveBase.file == loaded->file)
+                saveBase.stamp = updated->stamp;
+            session.updateTrack(deck, updated);
+            trackPages.trackSaved(deck, updated);
+            trackPages.tagsSaved(deck, updated->open.data.track.myTags);
+        }
+        if (indexChanged)
+        {
+            showLibrary();
+            saveIndex();
+        }
+        trackPages.tagEditor().setLibrary(libraryTags());
+    }
+
+    // SHOW THE N TRACKS: the editor closes, PLAY's library shows its TAGS view filtered on the tag alone.
+    void showTracksTagged(const juce::String& tag)
+    {
+        trackPages.closeTagEditor();
+        tabBar.select(tabs::Tab::play);
+        library.setView(LibraryList::View::tags);
+        library.clearTags();
+        library.toggleTag(tag);
+        showStatus(tag + ": " + library.countText());
     }
 
     // ---- TAGS (mockup tunes-tags-2026-12-17) ------------------------------------------------------------------

@@ -236,6 +236,103 @@ TEST(TrackPages, ANewTagIsTheLibrarysToo)
     EXPECT_TRUE(saved.loadFileAsString().contains("Sax"));
 }
 
+// EDIT TAGS (mockup tunes-tag-editor-2026-12-17): the editor in the TAGS page's place; a rename rewrites every track
+// that has the tag, the library and the loaded deck follow, UNDO writes them back, DONE goes back to TAGS.
+namespace
+{
+juce::File otherTagged(WindowFixture& w)
+{
+    tiny::Spec spec;
+    spec.stems = 1;
+    spec.seconds = 0.5;
+    spec.myTags = juce::StringArray{"vocal", "rolling"};
+    return tiny::write(w.t.temp.dir, "other", spec);
+}
+
+TagEditor& openEditor(WindowFixture& w)
+{
+    w.window->tabBar().select(tabs::Sub::tags);
+    auto& pages = w.window->trackPages();
+    pages.tagsPage().editTagsKey().triggerClick();
+    juce::MessageManager::getInstance()->runDispatchLoopUntil(50);
+    return pages.tagEditor();
+}
+} // namespace
+
+TEST(TrackPages, TheTagEditorRenamesATagOnEveryTrack)
+{
+    WindowFixture w;
+    const auto other = otherTagged(w);
+    withLibrary(w);
+    ASSERT_TRUE(uitest::pumpUntil([&] { return !w.window->scanning(); }));
+    ASSERT_TRUE(w.open());
+    w.window->tabBar().select(tabs::Sub::tags);
+    auto& pages = w.window->trackPages();
+    pages.tagsPage().tap("Vocal");
+    ASSERT_TRUE(uitest::pumpUntil([&] { return pages.edit()->text(Field::myTags) == "Vocal"; })) << "written";
+    auto& editor = openEditor(w);
+    ASSERT_TRUE(editor.isVisible());
+    ASSERT_TRUE(editor.isOpen());
+    EXPECT_FALSE(pages.tagsPage().isVisible());
+    editor.selectTag("Vocal");
+    EXPECT_EQ(editor.countShown("Vocal"), 2) << "the library's tracks";
+
+    editor.startNaming(TagEditor::Naming::renameTag);
+    editor.nameField().setText("Vocals", false);
+    editor.confirmName();
+    EXPECT_EQ(a3t::openTrack(other).data.track.myTags, (juce::StringArray{"Vocals", "rolling"}));
+    EXPECT_EQ(a3t::openTrack(w.t.file).data.track.myTags, juce::StringArray{"Vocals"});
+    EXPECT_EQ(pages.edit()->text(Field::myTags), "Vocals") << "the loaded deck follows";
+    EXPECT_NE(w.window->library().tagPanel().chip("Vocals"), nullptr);
+    w.window->library().toggleTag("Vocals");
+    EXPECT_EQ(w.window->library().countText(), "2 of 2 tracks") << "the library's rows were read again";
+    w.window->library().clearTags();
+
+    editor.undo();
+    EXPECT_EQ(a3t::openTrack(other).data.track.myTags, (juce::StringArray{"vocal", "rolling"})) << "as it was, case too";
+    EXPECT_EQ(a3t::openTrack(w.t.file).data.track.myTags, juce::StringArray{"Vocal"});
+
+    editor.done();
+    EXPECT_FALSE(editor.isVisible());
+    EXPECT_TRUE(pages.tagsPage().isVisible());
+    EXPECT_TRUE(pages.tagsPage().chip("Vocal")->isOn());
+    const auto saved = w.t.temp.dir.getChildFile("state/tags.json").loadFileAsString();
+    EXPECT_TRUE(saved.contains("\"Vocal\"")) << saved;
+    EXPECT_FALSE(saved.contains("Vocals")) << saved;
+}
+
+TEST(TrackPages, ShowTheTracksOpensTheLibraryOnThatTag)
+{
+    WindowFixture w;
+    otherTagged(w);
+    withLibrary(w);
+    ASSERT_TRUE(uitest::pumpUntil([&] { return !w.window->scanning(); }));
+    ASSERT_TRUE(w.open());
+    auto& editor = openEditor(w);
+    editor.selectTag("Vocal");
+    editor.askDeleteTag();
+    ASSERT_EQ(editor.mode(), TagEditor::Mode::deleting);
+    editor.showTracksKey().triggerClick();
+    juce::MessageManager::getInstance()->runDispatchLoopUntil(50);
+    EXPECT_FALSE(editor.isOpen());
+    EXPECT_EQ(w.window->tabBar().model().active(), tabs::Tab::play);
+    auto& library = w.window->library();
+    EXPECT_EQ(library.view(), LibraryList::View::tags);
+    EXPECT_EQ(library.filterText(), "Vocal");
+    EXPECT_EQ(library.countText(), "1 of 2 tracks");
+}
+
+TEST(TrackPages, LeavingTheTagsPageClosesTheEditor)
+{
+    WindowFixture w;
+    ASSERT_TRUE(w.open());
+    auto& editor = openEditor(w);
+    ASSERT_TRUE(editor.isOpen());
+    w.window->tabBar().select(tabs::Sub::stem);
+    EXPECT_FALSE(editor.isOpen()) << "UNDO ends with the page";
+    EXPECT_FALSE(editor.isVisible());
+}
+
 // Pictures of EDIT > TAGS and LIVE's library on its TAGS page for the review (A3TUNES_TEST_PICTURES: a folder).
 TEST(TrackPages, TagsPicturesForTheReview)
 {

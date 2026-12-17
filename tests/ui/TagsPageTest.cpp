@@ -123,11 +123,16 @@ TEST(TagsPage, PlusTagAndPlusGroupGrowTheVocabulary)
     EXPECT_EQ(p.vocabularies.size(), 2u) << "a duplicate is refused";
 }
 
-TEST(TagsPage, EditTagsIsThereButInactive)
+TEST(TagsPage, EditTagsAsksForTheTagEditor)
 {
     Page p;
+    int asked = 0;
+    p.page.onEditTags = [&] { ++asked; };
     EXPECT_TRUE(p.page.editTagsKey().isVisible());
-    EXPECT_FALSE(p.page.editTagsKey().isEnabled()) << "the tag editor comes later";
+    EXPECT_TRUE(p.page.editTagsKey().isEnabled());
+    p.page.editTagsKey().triggerClick();
+    juce::MessageManager::getInstance()->runDispatchLoopUntil(30);
+    EXPECT_EQ(asked, 1);
 }
 
 // The genre field's styles (Discogs's, from `a3tunes enrich`) are offered in Genre, never set by themselves.

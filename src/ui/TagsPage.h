@@ -19,7 +19,7 @@
 //   themselves; a last tile holds "+ GROUP";
 // - THIS TRACK on the right: how many tags, the lit ones (a tap clears), MY TAGS as free text (the tags of myTags
 //   that are no vocabulary tag, comma separated; Return or leaving the field takes it), EDIT TAGS... (the tag
-//   editor, later: shown, inactive) and CLEAR ALL TAGS (the vocabulary tags; the free text stays).
+//   editor, TagEditor: onEditTags) and CLEAR ALL TAGS (the vocabulary tags; the free text stays).
 // The page writes nothing itself: every change asks the owner (onTagsChanged with the whole new myTags), which
 // writes the file and shows the saved tags (setMyTags). A vocabulary change goes to onVocabularyChanged. A chip's
 // tap is posted, so the chips may be rebuilt by what it causes. A name for "+ tag" or "+ GROUP" is typed in a field
@@ -50,6 +50,8 @@ public:
     std::function<void(juce::StringArray myTags)> onTagsChanged;
     std::function<void(const tags::Vocabulary&)> onVocabularyChanged;
     std::function<void(const juce::String&)> onStatus;
+    // EDIT TAGS: the owner opens the tag editor.
+    std::function<void()> onEditTags;
 
     TagChip* chip(const juce::String& tag);
     TagChip* suggestionChip(const juce::String& tag);

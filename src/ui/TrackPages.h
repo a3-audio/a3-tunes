@@ -7,6 +7,7 @@
 #include "LoadedTrack.h"
 #include "SaveEvents.h"
 #include "StemPage.h"
+#include "TagEditor.h"
 #include "TagsPage.h"
 #include "TrackEdit.h"
 
@@ -70,8 +71,15 @@ public:
     GridPage& gridPage() { return grids; }
     CuePage& cuePage() { return cuesPage; }
     TagsPage& tagsPage() { return tagPage; }
+    // EDIT TAGS: the editor in the TAGS page's place, opened by the window (it holds the library); closed by its own
+    // DONE or ◀ TAGS, or by leaving the TAGS page.
+    TagEditor& tagEditor() { return editor; }
+    void showTagEditor();
+    void closeTagEditor();
     // The tags the window wrote into the selected deck's file: its edit holds them as saved.
     void tagsSaved(const juce::StringArray& myTags);
+    // The tag editor rewrote `deck`'s file: its edit holds these myTags as saved.
+    void tagsSaved(int deck, const juce::StringArray& myTags);
 
     std::function<void()> onSave;
     std::function<void(const juce::String&)> onStatus;
@@ -81,6 +89,8 @@ public:
     std::function<void(int deck)> onPadsEdited;
     // The TAGS page asks for the selected deck's file to hold these myTags.
     std::function<void(juce::StringArray myTags)> onTagsChanged;
+    // The TAGS page's EDIT TAGS.
+    std::function<void()> onEditTags;
 
     void resized() override;
 
@@ -98,6 +108,7 @@ private:
     GridPage grids;
     CuePage cuesPage;
     TagsPage tagPage;
+    TagEditor editor;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(TrackPages)
 };

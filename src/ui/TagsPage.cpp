@@ -56,8 +56,14 @@ TagsPage::TagsPage()
     nameEditor.onFocusLost = nameEditor.onEscapeKey;
     addChildComponent(nameEditor);
 
-    editTags.setEnabled(false);
-    editTags.setTooltip("Rename, move and delete tags: the tag editor comes later");
+    editTags.setTooltip("Rename, merge, move and delete tags and groups, for the whole library");
+    editTags.onClick = [this] {
+        juce::Component::SafePointer<TagsPage> self(this);
+        juce::MessageManager::callAsync([self] {
+            if (self != nullptr && self->onEditTags)
+                self->onEditTags();
+        });
+    };
     clearAllButton.setColour(juce::TextButton::textColourOffId, palette::rec);
     clearAllButton.setTooltip("Clear every tag of this track (the free text stays)");
     clearAllButton.onClick = [this] {

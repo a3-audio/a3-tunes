@@ -49,19 +49,30 @@ TrackPages::TrackPages()
         if (onTagsChanged)
             onTagsChanged(std::move(myTags));
     };
+    tagPage.onEditTags = [this] {
+        if (onEditTags)
+            onEditTags();
+    };
+    editor.onClose = [this] {
+        editor.setVisible(false);
+        tagPage.setVisible(shown == Page::tags);
+    };
     addAndMakeVisible(stems);
     addChildComponent(tagPage);
+    addChildComponent(editor);
     addChildComponent(grids);
     addChildComponent(cuesPage);
 }
 
 void TrackPages::showPage(Page page)
 {
+    if (page != Page::tags)
+        closeTagEditor();
     shown = page;
     stems.setVisible(page == Page::stem);
     grids.setVisible(page == Page::grid);
     cuesPage.setVisible(page == Page::cue);
-    tagPage.setVisible(page == Page::tags);
+    tagPage.setVisible(page == Page::tags && !editor.isVisible());
     stems.refresh();
     grids.refresh();
     cuesPage.refresh();
@@ -79,6 +90,7 @@ void TrackPages::setLineHeight(int line)
     grids.setLineHeight(line);
     cuesPage.setLineHeight(line);
     tagPage.setLineHeight(line);
+    editor.setLineHeight(line);
 }
 
 void TrackPages::setTrack(int deck, std::shared_ptr<const LoadedTrack> track)
@@ -125,8 +137,17 @@ void TrackPages::showDeck()
 
 void TrackPages::tagsSaved(const juce::StringArray& myTags)
 {
-    if (auto* e = edit())
+    tagsSaved(selected, myTags);
+}
+
+void TrackPages::tagsSaved(int deck, const juce::StringArray& myTags)
+{
+    if (deck < 0 || deck >= decks)
+        return;
+    if (auto& e = edits[(size_t)deck])
         e->takeSavedMyTags(myTags);
+    if (deck != selected)
+        return;
     tagPage.setMyTags(myTags);
     stems.refresh();
 }
@@ -230,4 +251,20 @@ void TrackPages::resized()
     grids.setBounds(getLocalBounds());
     cuesPage.setBounds(getLocalBounds());
     tagPage.setBounds(getLocalBounds());
+    editor.setBounds(getLocalBounds());
+}
+
+void TrackPages::showTagEditor()
+{
+    if (!editor.isOpen())
+        return;
+    tagPage.setVisible(false);
+    editor.setVisible(true);
+}
+
+void TrackPages::closeTagEditor()
+{
+    if (editor.isOpen())
+        editor.done(); // its onClose shows the TAGS page again
+    editor.setVisible(false);
 }
