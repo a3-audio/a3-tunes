@@ -311,6 +311,34 @@ TEST(EditorSession, APlainFileNeverOpensAnEmptyStemsView)
     EXPECT_EQ(session.transport().sourceCount(), 1);
 }
 
+// An .a3mkv built from stems alone has a silent track 0: the Original would play silence and show a
+// flat strip. The session plays its stems in either mode and refuses the switch to the original.
+TEST(EditorSession, AFileWithoutAnOriginalPlaysItsStems)
+{
+    tiny::TempDir temp;
+    tiny::Spec spec;
+    spec.noOriginal = true;
+    const auto file = tiny::write(temp.dir, "stemsonly", spec);
+    EditorSession session;
+    session.setMode(StripMode::original);
+    Outcome outcome;
+    session.open(file, recordInto(outcome));
+    ASSERT_TRUE(uitest::pumpUntil([&] { return outcome.done; }));
+    ASSERT_TRUE(outcome.error.isEmpty()) << outcome.error;
+    ASSERT_NE(session.track(), nullptr);
+    EXPECT_FALSE(session.track()->hasOriginal());
+    EXPECT_EQ(session.mode(), StripMode::stems);
+    EXPECT_EQ(session.playingMode(), StripMode::stems);
+    EXPECT_EQ(session.transport().sourceCount(), 4);
+
+    Outcome refused;
+    session.setMode(StripMode::original, recordInto(refused));
+    ASSERT_TRUE(uitest::pumpUntil([&] { return refused.done; }));
+    EXPECT_TRUE(refused.error.contains("no original")) << refused.error;
+    EXPECT_EQ(session.mode(), StripMode::stems);
+    EXPECT_EQ(session.transport().sourceCount(), 4);
+}
+
 TEST(EditorSession, AfterAPlainFileAnA3mkvOpensInTheChosenMode)
 {
     tiny::TempDir temp;

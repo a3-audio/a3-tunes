@@ -12,10 +12,19 @@ juce::String titleOf(const LoadedTrack& track)
 
 bool playsStems(const LoadedTrack& track, StripMode mode)
 {
-    return mode == StripMode::stems && track.hasStems() && !track.originalOnly()
+    return playableMode(track, mode) == StripMode::stems && !track.originalOnly()
            && track.open.status != a3t::Status::damaged;
 }
 } // namespace
+
+StripMode playableMode(const LoadedTrack& track, StripMode requested)
+{
+    if (!track.hasStems())
+        return StripMode::original;
+    if (!track.hasOriginal())
+        return StripMode::stems;
+    return requested;
+}
 
 StemSet stemSetFor(const LoadedTrack& track, StripMode mode)
 {

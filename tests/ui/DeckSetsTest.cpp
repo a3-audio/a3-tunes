@@ -77,3 +77,39 @@ TEST(DeckSets, APlainFileIsSlotZero)
         EXPECT_EQ(set.files[0], track.file);
     }
 }
+
+namespace
+{
+LoadedTrack withoutOriginal(int stems)
+{
+    auto track = a3mkvTrack(stems);
+    track.open.data.track.audio.source = a3t::noOriginalSource;
+    return track;
+}
+} // namespace
+
+TEST(DeckSets, AnA3mkvBuiltWithoutAnOriginalHasNone)
+{
+    EXPECT_FALSE(withoutOriginal(4).hasOriginal()) << "track 0 is the writer's silence";
+    EXPECT_TRUE(a3mkvTrack(4).hasOriginal());
+    auto damaged = withoutOriginal(4);
+    damaged.open.status = a3t::Status::damaged;
+    damaged.open.data = {};
+    EXPECT_TRUE(damaged.hasOriginal()) << "a damaged file plays its track 0: nothing else is known";
+}
+
+TEST(DeckSets, WithoutAnOriginalTheOriginalModePlaysTheStems)
+{
+    const auto track = withoutOriginal(4);
+    const auto set = stemSetFor(track, StripMode::original);
+    EXPECT_FALSE(set.a3mkvOriginal) << "track 0 is silent";
+    EXPECT_EQ(set.numLoaded(), 4);
+}
+
+TEST(DeckSets, PlayableModeFollowsWhatTheTrackHas)
+{
+    EXPECT_EQ(playableMode(a3mkvTrack(4), StripMode::original), StripMode::original);
+    EXPECT_EQ(playableMode(a3mkvTrack(4), StripMode::stems), StripMode::stems);
+    EXPECT_EQ(playableMode(a3mkvTrack(0), StripMode::stems), StripMode::original) << "no stems";
+    EXPECT_EQ(playableMode(withoutOriginal(4), StripMode::original), StripMode::stems) << "no original";
+}

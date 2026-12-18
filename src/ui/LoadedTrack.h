@@ -82,6 +82,10 @@ struct LoadedTrack
     bool originalOnly() const { return source == TrackSource::originalOnly; }
     // Without stems only the original can play, whatever mode was asked for.
     bool hasStems() const { return stemCount() > 0; }
+    // An .a3mkv built from stems alone carries digital silence as track 0 and says so in a3t.json
+    // (a3t::noOriginalSource): it has no original to play. A damaged file's data is empty, so its
+    // track 0 counts as the original.
+    bool hasOriginal() const { return originalOnly() || open.data.track.audio.source != a3t::noOriginalSource; }
     int audioTracks() const { return open.layout.audioTracks; }
     int stemCount() const { return open.layout.stemCount(); }
 };

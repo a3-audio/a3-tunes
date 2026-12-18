@@ -24,7 +24,7 @@ EditorSession::~EditorSession()
 StripMode EditorSession::modeFor(int deck) const
 {
     const auto& held = slots[(size_t)deck].track;
-    return held != nullptr && !held->hasStems() ? StripMode::original : requestedMode;
+    return held != nullptr ? playableMode(*held, requestedMode) : requestedMode;
 }
 
 void EditorSession::stopJob()
@@ -156,8 +156,8 @@ void EditorSession::openInto(int deck, const juce::File& file, Done done)
         std::shared_ptr<const LoadedTrack> ready = std::move(track);
         post([ready, deck, done](EditorSession& s) {
             s.jobKind = JobKind::none;
-            // The mode chosen by now (also while loading); stems mode on a track without stems plays its original.
-            const auto mode = ready->hasStems() ? s.requestedMode : StripMode::original;
+            // The mode chosen by now (also while loading), as far as the track has it (playableMode).
+            const auto mode = playableMode(*ready, s.requestedMode);
             const auto error = s.loadDeck(deck, ready, mode);
             if (done)
                 done(error);
@@ -192,6 +192,12 @@ void EditorSession::setMode(StripMode mode, Done done)
     {
         if (done)
             done("this track is original only: it has no stems");
+        return;
+    }
+    if (!slot.track->hasOriginal() && mode == StripMode::original)
+    {
+        if (done)
+            done("this track has no original: it was built from its stems, which play");
         return;
     }
     if (mode == slot.activeMode)

@@ -13,3 +13,7 @@
 // (StemSet::a3mkvOriginal). A plain WAV, AIFF or FLAC (original only): the file on slot 0, played
 // as StemDeck plays a single stereo file. Pure: no file is opened.
 StemSet stemSetFor(const LoadedTrack&, StripMode);
+
+// The mode a deck can play the track in: the original without stems, the stems without an original
+// (an .a3mkv built from stems alone: its track 0 is silent), else the mode asked for.
+StripMode playableMode(const LoadedTrack&, StripMode requested);

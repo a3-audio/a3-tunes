@@ -37,6 +37,7 @@ struct Spec
     // Every track silent: nothing for a deck's background tempo analysis to find a grid in (a set without a
     // grid stays without one).
     bool silent = false;
+    bool noOriginal = false; // built from stems alone (a3t build --no-original): track 0 is the writer's silence
     std::vector<a3t::Event> events;
     std::vector<a3t::Cue> cues;
     std::vector<a3t::Loop> loops;
@@ -92,7 +93,12 @@ inline juce::File write(const juce::File& dir, const juce::String& name, const S
                                               });
         EXPECT_TRUE(written) << file.getFullPathName();
         if (track == 0)
-            request.original = file;
+        {
+            if (spec.noOriginal)
+                request.noOriginal = true;
+            else
+                request.original = file;
+        }
         else
             request.stems.push_back(file);
     }
