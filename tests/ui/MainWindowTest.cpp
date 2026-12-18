@@ -293,6 +293,10 @@ TEST(MainWindow, TopDragsTheAzimuthSideTheElevationAndTheTiltOnlyShows)
     ASSERT_EQ(window.document()->events().size(), 1u) << "the same beat: the same position, now higher";
     EXPECT_NEAR(events[0].azimuth, 90.0, 1.0) << "SIDE leaves the azimuth";
     EXPECT_NEAR(events[0].elevation, 45.0, 1.0);
+
+    drag(side, side.pointOf(0.0, -30.0));
+    EXPECT_NEAR(events[0].elevation, -30.0, 1.0) << "below the horizon";
+    EXPECT_GT(side.pointOf(90.0, -30.0).y, side.sphereArea().getCentreY()) << "SIDE draws it under the middle";
 }
 
 // The deck select bar is under the header on every EDIT page, and a track page starts under it.
@@ -1200,6 +1204,9 @@ TEST(MainWindow, StartPositionSetsAPositionsStart)
     start.elevationPot().setValue(15.0, juce::sendNotificationSync);
     EXPECT_EQ(window.document()->events().size(), 2u) << "the one there is edited, no second";
     EXPECT_DOUBLE_EQ(window.document()->events()[(size_t)posIndex].elevation, 15.0);
+    start.elevationPot().setValue(-25.0, juce::sendNotificationSync);
+    EXPECT_DOUBLE_EQ(window.document()->events()[(size_t)posIndex].elevation, -25.0) << "below the horizon";
+    EXPECT_EQ(start.elevationText(), "-25" + juce::String::fromUTF8("\xc2\xb0"));
     start.azimuthPot().onDoubleTap();
     EXPECT_DOUBLE_EQ(window.document()->events()[(size_t)posIndex].azimuth, 0.0) << "a double-tap resets";
 
