@@ -510,7 +510,8 @@ juce::String editPageParts(MainWindow& window)
 } // namespace
 
 // At 1920x1080 the EDIT page stays as it was before small displays got their own share (2026-12-18): every part's
-// bounds, and every visible component's under the window, pinned.
+// bounds, and every visible component's under the window, pinned. Tile 1's keys since INVERTED: + NEW DELETE, DUPLICATE
+// INVERTED (the tile's bounds unchanged).
 TEST(MainWindow, TheEditPageAt1920x1080KeepsItsLayout)
 {
     // Taken where the default font's line is 24 px (the nucs' font); another font lays out another page.
@@ -524,7 +525,7 @@ TEST(MainWindow, TheEditPageAt1920x1080KeepsItsLayout)
     EXPECT_EQ(editPageParts(window), "11 53 941 39;968 53 941 39;7 103 114 269;121 103 1792 269;7 379 545 403;559 379 545 403;"
                                      "1111 379 545 403;1663 379 250 403;1672 721 232 52;7 789 279 264;293 789 279 128;"
                                      "293 924 279 129;1551 789 177 264;1735 789 178 264;");
-    EXPECT_EQ(all.hashCode64(), 3355034985021262413LL) << all;
+    EXPECT_EQ(all.hashCode64(), -8073536065073571336LL) << all;
 }
 
 // On small displays the workflow row gives its height back to the lanes and the HOTCUES pads (2026-12-18; at 1366x768
