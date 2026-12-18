@@ -64,14 +64,15 @@ class WaveformStrip;
 // The one window of a3tunes-gui, in pages: a header (LIVE | STEM 3D GRID CUE | SHIFT QUANTIZE step | the output
 // pots | gear) over the page, the separation bar and a slim status line at the very bottom on every page (it
 // reports actions; the loaded file is named by the decks). LIVE is the two decks over the library; EDIT > 3D
-// (mockup tunes-edit-3d, 2026-12-12) is the polar view over its view bar left of the selected deck's stem lanes,
-// the workflow row (tile 1 holds what was the toolbar), the settings box (ShotSettings) with the HOTCUE tile, and the deck select bar;
-// 3D is armed whenever it is shown. The event editor's logic is EventPanel's, its controls hidden. The gear
-// opens the Settings window. It starts on BROWSE; a track that is shown
-// brings the PLAY page up unless it is up already. A shown track's events
-// go into an EventDocument the panel edits; selecting a marker selects its event. Ctrl+S saves the
-// events into the file (SaveEvents) unless the rig has a sidecar beside it (then "Fold sidecar into
-// file" first; the status line says the rig's edits are shown), Ctrl+Z and Ctrl+Shift+Z undo and redo.
+// (mockup tunes-edit-workflow, 2026-12-18) is the deck select bar under the header, the selected deck's stem lanes
+// across the full width, the three fixed viewers TOP, SIDE and 3D side by side with the HOTCUES tile (LISTEN EVENT
+// under its pads) at their right, and the workflow row of tiles (1 EVENT with MOVE, UNDO and REDO, 2 START POSITION
+// over 3 LENGTH, 4 AZIMUTH, 6 ELEVATION, 7 WIDTH, 8 NEXT; editpage has the layout); 3D is armed whenever it is shown.
+// The event editor's logic is EventPanel's, its controls hidden. The gear opens the Settings window. It starts on
+// BROWSE; a track that is shown brings the PLAY page up unless it is up already. A shown track's events go into
+// an EventDocument the panel edits; selecting a marker selects its event. Ctrl+S saves the events into
+// the file (SaveEvents) unless the rig has a sidecar beside it (then "Fold sidecar into file" first;
+// the status line says the rig's edits are shown), Ctrl+Z and Ctrl+Shift+Z undo and redo.
 // Under the transport the shot keys (ShotKeys) fire the deck's shots on the editor's stem, heard
 // through the preview, and with 3D REC record them into the document, one undo step a press. Opening
 // another track or closing with unsaved edits asks first: save, discard or cancel. In stems mode the

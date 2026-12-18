@@ -14,32 +14,13 @@ TEST(ShotDefaults, StartAsTheDecksShot)
     EXPECT_FALSE(defaults.reversed);
 }
 
-TEST(ShotDefaults, TheKeysStepAsTheDecksDo)
-{
-    ShotDefaults defaults;
-    defaults.press(stemevents::ShotKey::longer);
-    EXPECT_DOUBLE_EQ(defaults.bars, 8.0);
-    defaults.press(stemevents::ShotKey::shorter);
-    defaults.press(stemevents::ShotKey::shorter);
-    EXPECT_DOUBLE_EQ(defaults.bars, 2.0);
-    defaults.press(stemevents::ShotKey::faster);
-    EXPECT_DOUBLE_EQ(defaults.speed, 2.0);
-    defaults.press(stemevents::ShotKey::slower);
-    defaults.press(stemevents::ShotKey::slower);
-    EXPECT_DOUBLE_EQ(defaults.speed, 0.5);
-    defaults.press(stemevents::ShotKey::reverse);
-    EXPECT_TRUE(defaults.reversed);
-    defaults.press(stemevents::ShotKey::forward);
-    EXPECT_FALSE(defaults.reversed);
-}
-
 TEST(ShotDefaults, ANewShotTakesThem)
 {
     ShotDefaults defaults;
     defaults.shape = a3t::Shape::rise;
-    defaults.press(stemevents::ShotKey::longer);
-    defaults.press(stemevents::ShotKey::reverse);
-    defaults.press(stemevents::ShotKey::faster);
+    defaults.bars = 8.0;
+    defaults.reversed = true;
+    defaults.speed = 2.0;
     a3t::Event shot;
     shot.type = a3t::EventType::shot;
     shot.beat = 12.0;

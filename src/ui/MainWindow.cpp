@@ -55,6 +55,7 @@
 #include "WidthPair.h"
 #include "WidthTile.h"
 #include "ShotDefaults.h"
+#include "ShotStart.h"
 #include "ShotSettings.h"
 #include "SphereBlobs.h"
 
@@ -783,7 +784,6 @@ public:
             return refreshDual();
         if (document == nullptr)
             return;
-        const auto beat = playheadBeat.value_or(std::numeric_limits<double>::lowest());
         // While the deck plays, the poses its spatial engine plays (the panning, the live shots too); stopped, the
         // events' at the playhead, so an edit shows at once.
         const auto deck = session.transport().selected();
@@ -795,7 +795,6 @@ public:
         // Every viewer shows all four stems in full (2026-12-18) and the selected event's path; the editor's stem
         // (plan 11, Task 5.5) is the strip's, its markers outlined.
         const auto stem = panel.selectedStem();
-        panel.setShownWidth(a3t::poseAt(document->events(), stem, beat, laneDefault(deck, stem)).width);
         showLaneWidths(deck);
         const auto trail = selectedTrail();
         for (auto* viewer : viewers)
@@ -810,7 +809,7 @@ public:
 
     // ---- the EDIT page's bars (mockup tunes-edit-3d) ----------------------------------------------
 
-    // 3D is armed whenever the 3D editor is shown (no REC key): TOP, SIDE and the stems' W record.
+    // 3D is armed whenever the 3D editor is shown (no REC key): TOP and SIDE record positions.
     void armRecForPage()
     {
         panel.setRecArmed(!dualPage() && !readOnly());
@@ -1248,8 +1247,8 @@ public:
             panel.onEdited();
     }
 
-    // A panel edit of the selected shot (LENGTH, MOVE, DELETE) with the shot's width pair kept in step: one undo step,
-    // the shot still selected (none after a delete).
+    // A panel edit of the selected shot (LENGTH, MOVE, DELETE) with the shot's width pair kept in step, and on a MOVE
+    // its start position too (shotstart): one undo step, the shot still selected (none after a delete).
     void withWidthPair(const std::function<void()>& panelEdit)
     {
         const auto* selected = selectedShot();
@@ -1264,6 +1263,8 @@ public:
         {
             const auto now = *after;
             refused = widthpair::follow(*document, before, now, perBar);
+            if (const auto startRefused = shotstart::follow(*document, before, now); !startRefused.empty())
+                panel.showNotice("The shot's start position: " + juce::String(startRefused));
             document->select(document->indexAt(now.stem, now.beat, a3t::EventType::shot));
         }
         else if (document->indexAt(before.stem, before.beat, a3t::EventType::shot) < 0)
@@ -2853,11 +2854,6 @@ private:
             value.elevation = direction.elevation;
             recBlob(phase, value);
         };
-        panel.onWidthGesture = [this](EventPanel::Gesture gesture, double width) {
-            SphereRec::Value value;
-            value.width = width;
-            recGesture(SphereRec::Target::width, gesture, value);
-        };
         // The mixer's S|O and each stem's W work on their own deck: chosen first, as a header press does; a stem's W
         // chooses its stem too and sets its live width (2026-12-18: it records no width events any more; a shot's
         // own width is WIDTH's).
@@ -2946,17 +2942,17 @@ private:
         const auto step = phase == SphereView::Blob::down   ? EventPanel::Gesture::begin
                           : phase == SphereView::Blob::move ? EventPanel::Gesture::move
                                                             : EventPanel::Gesture::end;
-        recGesture(SphereRec::Target::position, step, value);
+        recPosition(step, value);
     }
 
-    void recGesture(SphereRec::Target target, EventPanel::Gesture step, const SphereRec::Value& value,
-                    std::optional<int> stem = std::nullopt)
+    // TOP's and SIDE's drags record positions; only WIDTH gives a shot a width (2026-12-18), so nothing records one.
+    void recPosition(EventPanel::Gesture step, const SphereRec::Value& value)
     {
         if (rec == nullptr || readOnly() || !panel.canAdd())
             return;
         const auto beat = playheadBeat.value_or(std::numeric_limits<double>::quiet_NaN());
         if (step == EventPanel::Gesture::begin)
-            rec->press(target, value, beat, session.transport().playing(), stem.value_or(panel.shownStem()));
+            rec->press(SphereRec::Target::position, value, beat, session.transport().playing(), panel.shownStem());
         else if (step == EventPanel::Gesture::move)
             rec->move(value, beat);
         else

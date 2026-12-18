@@ -9,7 +9,7 @@
 
 // The settings the next new shot gets on the EDIT page (decided 2026-12-12): the settings box shows and edits them
 // while no shot is selected ("(NEW)"); ADD SHOT puts them into the shot it adds. They start as the deck's shot
-// (ORBIT, 4 bars, x1, forward) and step as the deck's keys do (stemevents::afterKey). The seed is not one of them:
+// (ORBIT, 4 bars, x1, forward); EDIT's tiles set them. The seed is not one of them:
 // each new shot draws its own.
 struct ShotDefaults
 {
@@ -22,8 +22,6 @@ struct ShotDefaults
     double elevRate = 1.0;
     bool elevInvert = false;
 
-    // A length, tempo or direction key, as on the deck.
-    void press(stemevents::ShotKey);
     // `shot` with these settings; its type, beat, stem and seed as they were.
     a3t::Event appliedTo(a3t::Event shot) const;
 };

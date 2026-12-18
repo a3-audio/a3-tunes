@@ -8,7 +8,6 @@
 #include "ui/ShiftKey.h"
 #include "ui/DeckHeader.h"
 #include "ui/StemLanes.h"
-#include "ui/ViewKeys.h"
 #include "ui/ShotSettings.h"
 #include "ui/ShotKeys.h"
 #include "ui/EditFlow.h"
@@ -35,6 +34,8 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
+#include <limits>
 #include <tuple>
 
 namespace
@@ -211,9 +212,8 @@ TEST(MainWindow, TheEditPageLaysOutAsTheMockup)
     }
 }
 
-// The three viewers are always visible together, so the Top | Side | 3D tilt keys are gone, and so are the sphere's
-// own tabs; each viewer keeps its one view.
-TEST(MainWindow, TheEditPageHasThreeFixedViewersAndNoViewKeys)
+// The three viewers are always visible together, without the sphere's own tabs; each viewer keeps its one view.
+TEST(MainWindow, TheEditPageHasThreeFixedViewers)
 {
     tiny::TempDir temp;
     MainWindow window(temp.dir, indexIn(temp));
@@ -228,13 +228,6 @@ TEST(MainWindow, TheEditPageHasThreeFixedViewersAndNoViewKeys)
         for (auto* child : viewer.getChildren())
             EXPECT_FALSE(child->isVisible()) << "no view tabs in the viewer";
     }
-    std::function<int(juce::Component&)> viewKeysIn = [&viewKeysIn](juce::Component& c) {
-        int count = dynamic_cast<ViewKeys*>(&c) != nullptr ? 1 : 0;
-        for (auto* child : c.getChildren())
-            count += viewKeysIn(*child);
-        return count;
-    };
-    EXPECT_EQ(viewKeysIn(*window.getContentComponent()), 0) << "no Top | Side | 3D tilt keys";
 }
 
 // Every viewer shows all four stems at the playhead in full (2026-12-18), whichever stem the editor works on.
@@ -408,45 +401,52 @@ TEST(MainWindow, TheTabsSwitchThePages)
     EXPECT_LE(window.outputLevels().getRight(), window.gearKey().getX()) << "the pots left of the gear";
 }
 
-// A GUI test must paint: the EDIT page at the mockup's size (1920 x 1080) draws the header, the toolbar, the three
-// viewers, the lanes, every tile of the workflow row and LISTEN EVENT, and the deck select bar. With
-// A3TUNES_TEST_PICTURES set, the frame is written as tunes-edit-3d.png.
+// A GUI test must paint: the EDIT page at the mockup's size (1920 x 1080) and at the smallest screen (1366 x 768)
+// draws the header, the toolbar, the three viewers, the lanes, every tile of the workflow row and LISTEN EVENT, and
+// the deck select bar. With A3TUNES_TEST_PICTURES set, the frames are written as tunes-edit-3d.png (1920 x 1080) and
+// tunes-edit-3d-1366x768.png.
 TEST(MainWindow, TheEditPagePaintsAtTheMockupsSize)
 {
-    tiny::TempDir temp;
-    MainWindow window(temp.dir, indexIn(temp));
-    window.setSize(1920, 1080);
-    window.tabBar().select(tabs::Tab::edit);
-    window.showTrack(trackWith(temp, {tiny::shot(1, 2.0)}));
-    auto& strip = window.strip();
-    strip.clickAt({strip.xForSeconds(1.5), (float)strip.rowArea(1).getCentreY()});
-    ASSERT_EQ(window.document()->selected(), 0);
-    auto* content = window.getContentComponent();
-    const auto frame = content->createComponentSnapshot(content->getLocalBounds());
-    for (const juce::Component* c :
-         {(juce::Component*)&window.tabBar(), (juce::Component*)&window.strip(),
-          (juce::Component*)&window.viewer(SphereView::View::top),
-          (juce::Component*)&window.viewer(SphereView::View::side),
-          (juce::Component*)&window.viewer(SphereView::View::tilt),
-          (juce::Component*)&window.eventTile(), (juce::Component*)&window.startTile(),
-          (juce::Component*)&window.lengthTile(), (juce::Component*)&window.shotSettings(), (juce::Component*)&window.widthTile(),
-          (juce::Component*)&window.nextTile(), (juce::Component*)&window.hotCuePads(0), (juce::Component*)&window.listenKey(),
-          (juce::Component*)&window.deckHeader(0), (juce::Component*)&window.deckHeader(1)})
-        EXPECT_GT(uitest::pixelsUnlike(frame, c->getBoundsInParent(), juce::Colour(0xff121315)), 500)
-            << c->getBoundsInParent().toString();
-    const auto settings = window.shotSettings().getBoundsInParent();
-    EXPECT_GT(uitest::distinctColours(frame, settings), 4) << "a shot is selected: its shape lit";
-    EXPECT_EQ(window.nextTile().countText(), "event 1 of 1");
-    EXPECT_TRUE(window.eventTile().statusText().contains("Shot")) << window.eventTile().statusText();
+    for (const auto size : {juce::Point<int>{1920, 1080}, juce::Point<int>{1366, 768}})
+    {
+        SCOPED_TRACE(size.toString());
+        tiny::TempDir temp;
+        MainWindow window(temp.dir, indexIn(temp));
+        window.setSize(size.x, size.y);
+        window.tabBar().select(tabs::Tab::edit);
+        window.showTrack(trackWith(temp, {tiny::shot(1, 2.0)}));
+        auto& strip = window.strip();
+        strip.clickAt({strip.xForSeconds(1.5), (float)strip.rowArea(1).getCentreY()});
+        ASSERT_EQ(window.document()->selected(), 0);
+        auto* content = window.getContentComponent();
+        const auto frame = content->createComponentSnapshot(content->getLocalBounds());
+        for (const juce::Component* c :
+             {(juce::Component*)&window.tabBar(), (juce::Component*)&window.strip(),
+              (juce::Component*)&window.viewer(SphereView::View::top),
+              (juce::Component*)&window.viewer(SphereView::View::side),
+              (juce::Component*)&window.viewer(SphereView::View::tilt),
+              (juce::Component*)&window.eventTile(), (juce::Component*)&window.startTile(),
+              (juce::Component*)&window.lengthTile(), (juce::Component*)&window.shotSettings(), (juce::Component*)&window.widthTile(),
+              (juce::Component*)&window.nextTile(), (juce::Component*)&window.hotCuePads(0), (juce::Component*)&window.listenKey(),
+              (juce::Component*)&window.deckHeader(0), (juce::Component*)&window.deckHeader(1)})
+            EXPECT_GT(uitest::pixelsUnlike(frame, c->getBoundsInParent(), juce::Colour(0xff121315)), 500)
+                << c->getBoundsInParent().toString();
+        const auto settings = window.shotSettings().getBoundsInParent();
+        EXPECT_GT(uitest::distinctColours(frame, settings), 4) << "a shot is selected: its shape lit";
+        EXPECT_EQ(window.nextTile().countText(), "event 1 of 1");
+        EXPECT_TRUE(window.eventTile().statusText().contains("Shot")) << window.eventTile().statusText();
 
-    const auto folder = juce::SystemStats::getEnvironmentVariable("A3TUNES_TEST_PICTURES", {});
-    if (folder.isEmpty())
-        return;
-    const auto out = juce::File(folder).getChildFile("tunes-edit-3d.png");
-    out.deleteFile();
-    juce::FileOutputStream stream(out);
-    ASSERT_TRUE(stream.openedOk());
-    EXPECT_TRUE(juce::PNGImageFormat().writeImageToStream(frame, stream));
+        const auto folder = juce::SystemStats::getEnvironmentVariable("A3TUNES_TEST_PICTURES", {});
+        if (folder.isEmpty())
+            continue;
+        const auto name = size.x == 1920 ? juce::String("tunes-edit-3d.png")
+                                         : "tunes-edit-3d-" + juce::String(size.x) + "x" + juce::String(size.y) + ".png";
+        const auto out = juce::File(folder).getChildFile(name);
+        out.deleteFile();
+        juce::FileOutputStream stream(out);
+        ASSERT_TRUE(stream.openedOk());
+        EXPECT_TRUE(juce::PNGImageFormat().writeImageToStream(frame, stream));
+    }
 }
 
 TEST(MainWindow, SelectingAMarkerSelectsTheDocumentEvent)
@@ -1282,6 +1282,57 @@ TEST(MainWindow, TheWidthPairFollowsLengthMoveDuplicateAndDelete)
     EXPECT_EQ(widthEventsOf(document, 0).size(), 2u) << "the shot and its pair come back in one step";
 }
 
+// MOVE takes the shot's start position (the setpos at its beat, tile 2) along with the shot and its width pair, all
+// one undo step.
+TEST(MainWindow, MoveTakesTheShotsStartPositionAndWidthAlong)
+{
+    tiny::TempDir temp;
+    MainWindow window(temp.dir, indexIn(temp));
+    window.setSize(1920, 1080);
+    window.tabBar().select(tabs::Tab::edit);
+    a3t::Event start;
+    start.type = a3t::EventType::setpos;
+    start.stem = 0;
+    start.beat = 2.0;
+    start.azimuth = 45.0;
+    tiny::Spec spec;
+    spec.seconds = 20.0;
+    spec.events = {start, tiny::shot(0, 2.0)};
+    window.openFile(tiny::write(temp.dir, "move", spec));
+    ASSERT_TRUE(uitest::pumpUntil([&] { return window.session().track() != nullptr && !window.session().loading(); }));
+    window.refreshTransport();
+    auto& document = *window.document();
+    selectShot(window, 0, 2.0);
+    window.widthTile().pot().setValue(90.0, juce::sendNotificationSync);
+    ASSERT_EQ(widthEventsOf(document, 0), (std::vector{setAt(2.0, 90.0), resetAt(18.0)}));
+    const auto startAt = [&](double beat) {
+        const auto at = document.indexAt(0, beat, a3t::EventType::setpos);
+        return at >= 0 && document.events()[(size_t)at].type == a3t::EventType::setpos
+                   ? document.events()[(size_t)at].azimuth
+                   : std::numeric_limits<double>::quiet_NaN();
+    };
+
+    window.eventTile().moveKey(EventTile::Move::barForward).onClick();
+    EXPECT_GE(document.indexAt(0, 6.0, a3t::EventType::shot), 0);
+    EXPECT_DOUBLE_EQ(startAt(6.0), 45.0) << "the start went along";
+    EXPECT_TRUE(std::isnan(startAt(2.0))) << "and is gone from the old beat";
+    EXPECT_EQ(widthEventsOf(document, 0), (std::vector{setAt(6.0, 90.0), resetAt(22.0)}));
+    EXPECT_EQ(document.events()[(size_t)document.selected()].type, a3t::EventType::shot) << "the shot stays selected";
+
+    window.eventTile().moveKey(EventTile::Move::beatBack).onClick();
+    EXPECT_DOUBLE_EQ(startAt(5.0), 45.0) << "a beat too";
+    EXPECT_EQ(widthEventsOf(document, 0), (std::vector{setAt(5.0, 90.0), resetAt(21.0)}));
+
+    window.eventTile().undoKey().onClick();
+    EXPECT_DOUBLE_EQ(startAt(6.0), 45.0) << "one undo step per move";
+    window.eventTile().undoKey().onClick();
+    EXPECT_GE(document.indexAt(0, 2.0, a3t::EventType::shot), 0);
+    EXPECT_DOUBLE_EQ(startAt(2.0), 45.0);
+    EXPECT_TRUE(std::isnan(startAt(6.0)));
+    EXPECT_EQ(widthEventsOf(document, 0), (std::vector{setAt(2.0, 90.0), resetAt(18.0)}));
+    EXPECT_EQ(document.events().size(), 4u);
+}
+
 // The lane's W pot (on EDIT and PLAY) is the stem's live width (decided 2026-12-18): it sets the deck's setting, which
 // the stem falls back to where no width event holds, and records nothing. The viewers and WIDTH show it.
 TEST(MainWindow, TheLanesWidthPotSetsTheLiveWidthAndRecordsNothing)
@@ -1315,6 +1366,31 @@ TEST(MainWindow, TheLanesWidthPotSetsTheLiveWidthAndRecordsNothing)
     EXPECT_EQ(window.document()->events().size(), 1u) << "on PLAY neither";
     window.refreshTransport();
     EXPECT_DOUBLE_EQ(window.stemLanes(0).widthPot(2).getValue(), 30.0);
+}
+
+// Only WIDTH records a width (2026-12-18): the editor panel's own width slider, hidden since EDIT's tiles took its
+// controls, is not wired any more, so a drag on it records nothing on EDIT or PLAY.
+TEST(MainWindow, TheHiddenPanelsWidthSliderRecordsNothing)
+{
+    tiny::TempDir temp;
+    MainWindow window(temp.dir, indexIn(temp));
+    window.setSize(1920, 1080);
+    window.tabBar().select(tabs::Tab::edit);
+    window.openFile(tiny::write(temp.dir, "slider", {}));
+    ASSERT_TRUE(uitest::pumpUntil([&] { return window.session().track() != nullptr && !window.session().loading(); }));
+    window.refreshTransport();
+    for (const auto tab : {tabs::Tab::edit, tabs::Tab::play})
+    {
+        window.tabBar().select(tab);
+        auto& panel = window.eventPanel();
+        if (tab == tabs::Tab::edit)
+            ASSERT_TRUE(panel.recArmed()) << "armed, so a drag would reach the window";
+        panel.dragWidth(EventPanel::Gesture::begin, 90.0);
+        panel.dragWidth(EventPanel::Gesture::move, 120.0);
+        panel.dragWidth(EventPanel::Gesture::end, 120.0);
+        EXPECT_EQ(window.document()->events().size(), 0u) << "no width recorded";
+        EXPECT_FALSE(window.document()->canUndo());
+    }
 }
 
 // LISTEN EVENT loops the selected event on its deck until tapped again; the deck's loop goes with the second tap.

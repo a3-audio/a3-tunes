@@ -271,7 +271,7 @@ sphere is the blob:
   box) on the playhead's beat, starting where the blob is, and selected.
 
 A new recording replaces the event's path from where it began: the old rest of the path is removed, never
-mixed with the new one. The Width slider beside it does the same for a Width set and its width path. Points
+mixed with the new one. Nothing records a width: a shot's own width is EDIT's WIDTH tile, until the shot ends. Points
 are kept free, thinned to one per 1/16 beat and degree of change, unless **Snap** is on: then they sit on
 the chosen grid (1/4 = a beat, 1/8, 1/16), the newest value of a step wins. Snap is off by default.
 Recording stops, with a message, at the format's limits (256 points, 4096 beats, 16384 points a file).
