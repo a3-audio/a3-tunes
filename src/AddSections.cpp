@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "AddSections.h"
 
+#include "A3mkvStemSet.h"
 #include "AddWaveform.h"
 #include "Analysis.h"
 #include "A3mkvInfo.h"
@@ -19,17 +20,6 @@ namespace
 SectionsFileResult result(SectionsOutcome outcome, const juce::String& detail = {})
 {
     return {outcome, detail};
-}
-
-StemSet stemSetOf(const juce::File& file, const A3mkvInfo& info)
-{
-    StemSet set;
-    set.a3mkv = true;
-    set.name = info.title;
-    set.files.fill(file);
-    set.stemNames = info.stemNames;
-    set.lengthSeconds = info.lengthSeconds;
-    return set;
 }
 
 const char* wordFor(SectionsOutcome outcome)
@@ -70,7 +60,7 @@ SectionsFileResult addSectionsToFile(const juce::File& file, bool dryRun, const 
 
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();
-    const auto features = SectionAnalysis::analyse(stemSetOf(file, info), formats, grid, cancelled);
+    const auto features = SectionAnalysis::analyse(a3mkvStemSet(file, info), formats, grid, cancelled);
     if (cancelled())
         return result(SectionsOutcome::interrupted);
     if (!features)
