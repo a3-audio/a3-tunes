@@ -52,6 +52,8 @@
 #include "NextTile.h"
 #include "StartTile.h"
 #include "LengthTile.h"
+#include "WidthPair.h"
+#include "WidthTile.h"
 #include "ShotDefaults.h"
 #include "ShotSettings.h"
 #include "SphereBlobs.h"
@@ -788,11 +790,13 @@ public:
         dualview::DeckInput shown{&document->events(), stemCount, playheadBeat};
         if (session.decks().deck(deck).player().isPlaying())
             shown.played = playedPoses(deck);
+        shown.laneWidths = laneWidths(deck);
         editorDirections = dualview::directionsFor(shown);
         // Every viewer shows all four stems in full (2026-12-18) and the selected event's path; the editor's stem
         // (plan 11, Task 5.5) is the strip's, its markers outlined.
         const auto stem = panel.selectedStem();
-        panel.setShownWidth(a3t::poseAt(document->events(), stem, beat, {}).width);
+        panel.setShownWidth(a3t::poseAt(document->events(), stem, beat, laneDefault(deck, stem)).width);
+        showLaneWidths(deck);
         const auto trail = selectedTrail();
         for (auto* viewer : viewers)
         {
@@ -822,7 +826,7 @@ public:
     // EDIT's bars and tiles, shown with the page.
     std::vector<juce::Component*> editBars()
     {
-        return {&eventTile, &startTile, &lengthTile, &shotSettings, &nextTile, &listenKey};
+        return {&eventTile, &startTile, &lengthTile, &shotSettings, &widthTile, &nextTile, &listenKey};
     }
 
     // The workflow row from the document and its selection.
@@ -849,6 +853,7 @@ public:
         startTile.show(startShown(accent, tile.canEdit));
         shotSettings.show(settingsShown(tile.canEdit, canAdd));
         lengthTile.show(lengthShown(shotSettings.shown()));
+        widthTile.show(widthShown(tile.canEdit));
         nextTile.show(nextShown());
         listenKey.setEnabled(listening || event != nullptr);
     }
@@ -941,6 +946,28 @@ public:
         return shown;
     }
 
+    // WIDTH: the selected shot's own width and where it ends, else its lane's live width (not saved with the file).
+    WidthTile::Shown widthShown(bool canEdit)
+    {
+        WidthTile::Shown shown;
+        const auto* shot = selectedShot();
+        const auto stem = shot != nullptr ? shot->stem : panel.selectedStem();
+        shown.accent = palette::stem(stem);
+        shown.degrees = laneDefault(session.transport().selected(), stem).width;
+        shown.foot = "lane W, not saved";
+        if (shot == nullptr)
+            return shown;
+        shown.enabled = canEdit;
+        if (const auto* own = widthpair::widthOf(*document, *shot))
+        {
+            const auto perBar = beatsPerBarShown();
+            shown.own = true;
+            shown.degrees = own->width;
+            shown.foot = "to " + editflow::barText(editflow::endBeat(*shot, perBar), perBar);
+        }
+        return shown;
+    }
+
     // An AZIMUTH or ELEVATION key: the selected shot takes its fields as one undo step, each through the panel as a
     // pot or key always wrote it; with no shot selected the defaults take them (no edit).
     void settingsFields(const ShotFields& fields)
@@ -1025,7 +1052,7 @@ public:
                            : move == EventTile::Move::barForward ? perBar
                            : move == EventTile::Move::beatBack   ? -1.0
                                                                  : 1.0;
-        panel.nudge(beats);
+        withWidthPair([this, beats] { panel.nudge(beats); });
         reportEdit(selectedEvent() != nullptr ? "Moved to " + panel.shownText(EventPanel::Field::bar) : juce::String());
     }
 
@@ -1042,7 +1069,7 @@ public:
         if (selectedEvent() == nullptr)
             return;
         const auto title = panel.shownText(EventPanel::Field::header);
-        panel.pressDeleteEvent();
+        withWidthPair([this] { panel.pressDeleteEvent(); });
         reportEdit(title + " deleted");
     }
 
@@ -1060,7 +1087,7 @@ public:
     void settingsBars(double bars)
     {
         if (selectedShot() != nullptr)
-            return panel.chooseBars(bars);
+            return withWidthPair([this, bars] { panel.chooseBars(bars); });
         shotDefaults.bars = bars;
         showEditBars();
     }
@@ -1081,10 +1108,19 @@ public:
         const auto* event = selectedEvent();
         if (event == nullptr || !panel.canEdit())
             return;
-        const auto result = document->insertEvent(editflow::duplicateOf(*event, beatsPerBarShown()));
+        const auto original = *event;
+        const auto duplicate = editflow::duplicateOf(original, beatsPerBarShown());
+        document->beginGroup(); // the copy and its width pair: one undo step
+        const auto result = document->insertEvent(duplicate);
+        const auto widthRefused = result.ok() && original.type == a3t::EventType::shot
+                                      ? widthpair::copy(*document, original, duplicate, beatsPerBarShown())
+                                      : std::string();
+        document->endGroup();
         if (!result.ok())
             return showProblem(juce::String(result.error));
-        document->select(result.index);
+        document->select(document->indexAt(duplicate.stem, duplicate.beat, duplicate.type));
+        if (!widthRefused.empty())
+            panel.showNotice("The copy's width: " + juce::String(widthRefused));
         panel.refresh();
         if (panel.onEdited)
             panel.onEdited();
@@ -1164,14 +1200,118 @@ public:
             panel.onEdited();
     }
 
-    void startGesture(StartTile::Gesture gesture)
+    // A pot's turn (START POSITION, WIDTH): its edits one undo step.
+    void potGesture(bool begin)
     {
         if (document == nullptr)
             return;
-        if (gesture == StartTile::Gesture::begin)
+        if (begin)
             document->beginGroup();
         else if (document->inGroup())
             document->endGroup();
+    }
+
+    // ---- WIDTH: the selected shot's width pair (widthpair, decided 2026-12-18) ---------------------
+
+    void setShotWidth(double degrees)
+    {
+        editShotWidth([this, degrees](const a3t::Event& shot) {
+            return widthpair::set(*document, shot, degrees, beatsPerBarShown());
+        });
+    }
+
+    // A double-tap: the lane's width, the pair gone.
+    void clearShotWidth()
+    {
+        editShotWidth([this](const a3t::Event& shot) {
+            widthpair::clear(*document, shot, beatsPerBarShown());
+            return std::string();
+        });
+    }
+
+    void editShotWidth(const std::function<std::string(const a3t::Event&)>& edit)
+    {
+        if (readOnly())
+            return refuseReadOnly();
+        const auto* selected = selectedShot();
+        if (selected == nullptr)
+            return;
+        const auto shot = *selected;
+        document->beginGroup();
+        const auto refused = edit(shot);
+        document->endGroup();
+        document->select(document->indexAt(shot.stem, shot.beat, a3t::EventType::shot));
+        if (!refused.empty())
+            panel.showNotice("The width: " + juce::String(refused));
+        panel.refresh();
+        if (panel.onEdited)
+            panel.onEdited();
+    }
+
+    // A panel edit of the selected shot (LENGTH, MOVE, DELETE) with the shot's width pair kept in step: one undo step,
+    // the shot still selected (none after a delete).
+    void withWidthPair(const std::function<void()>& panelEdit)
+    {
+        const auto* selected = selectedShot();
+        if (selected == nullptr)
+            return panelEdit();
+        const auto before = *selected;
+        const auto perBar = beatsPerBarShown();
+        document->beginGroup();
+        panelEdit();
+        std::string refused;
+        if (const auto* after = selectedShot())
+        {
+            const auto now = *after;
+            refused = widthpair::follow(*document, before, now, perBar);
+            document->select(document->indexAt(now.stem, now.beat, a3t::EventType::shot));
+        }
+        else if (document->indexAt(before.stem, before.beat, a3t::EventType::shot) < 0)
+        {
+            widthpair::clear(*document, before, perBar);
+            document->select(-1);
+        }
+        document->endGroup();
+        if (!refused.empty())
+            panel.showNotice("The shot's width: " + juce::String(refused));
+        panel.refresh();
+        if (panel.onEdited)
+            panel.onEdited();
+    }
+
+    // ---- the lanes' W: each stem's live width (decided 2026-12-18) --------------------------------
+
+    // The deck's setting the engine falls back to where no width event holds (StemDeck's width knob's): live, not
+    // saved with the file.
+    a3t::StemPose laneDefault(int deck, int stem)
+    {
+        a3t::StemPose pose;
+        if (stem >= 0 && stem < DeckMotion::stems)
+            pose.width = (double)session.decks().deck(deck).spatialPorts().settings().width[(size_t)stem].load();
+        return pose;
+    }
+
+    std::vector<double> laneWidths(int deck)
+    {
+        std::vector<double> widths;
+        for (int stem = 0; stem < DeckMotion::stems; ++stem)
+            widths.push_back(laneDefault(deck, stem).width);
+        return widths;
+    }
+
+    void showLaneWidths(int deck)
+    {
+        for (int stem = 0; stem < Mixer::stems; ++stem)
+            stemLanes[(size_t)deck]->showWidth(stem, laneDefault(deck, stem).width);
+    }
+
+    // A lane's W turned: the stem's live width; nothing is recorded.
+    void setLaneWidth(int deck, int stem, double degrees)
+    {
+        if (stem < 0 || stem >= DeckMotion::stems)
+            return;
+        session.decks().deck(deck).spatialPorts().settings().width[(size_t)stem].store((float)degrees);
+        refreshEditor();
     }
 
     // ---- LISTEN EVENT: the selected event's span looped on its deck until a second tap ------------
@@ -1244,7 +1384,10 @@ public:
         eventTile.onDuplicate = [this] { duplicateSelectedEvent(); };
         eventTile.onDelete = [this] { deleteSelectedEvent(); };
         startTile.onStart = [this](double azimuth, double elevation) { setStart(azimuth, elevation); };
-        startTile.onGesture = [this](StartTile::Gesture gesture) { startGesture(gesture); };
+        startTile.onGesture = [this](StartTile::Gesture gesture) { potGesture(gesture == StartTile::Gesture::begin); };
+        widthTile.onWidth = [this](double degrees) { setShotWidth(degrees); };
+        widthTile.onLane = [this] { clearShotWidth(); };
+        widthTile.onGesture = [this](WidthTile::Gesture gesture) { potGesture(gesture == WidthTile::Gesture::begin); };
         nextTile.onNext = [this] { stepEvent(true); };
         nextTile.onPrev = [this] { stepEvent(false); };
         lengthTile.onBars = [this](double bars) { settingsBars(bars); };
@@ -1310,30 +1453,25 @@ public:
             dualStrip.setSelectedStem(stemOf(d));
             if (track == nullptr)
                 continue;
-            inputs[(size_t)d] = {events, track->stemCount(), secondsToBeat(track->open.data, seconds), playedPoses(d)};
+            inputs[(size_t)d] = {events, track->stemCount(), secondsToBeat(track->open.data, seconds), playedPoses(d),
+                                 laneWidths(d)};
         }
         for (int d = 0; d < DeckEngine::decks; ++d)
         {
             const auto blobs = dualview::blobsFor(inputs[(size_t)d], d);
             deckBlobs[(size_t)d]->setBlobs(blobs);
             deckBlobs[(size_t)d]->setSelected(d, stemOf(d));
-            showDeckMixer(d, blobs);
+            showDeckMixer(d);
         }
         showSelectedTrail();
     }
 
-    // A deck's S|O switch on the mixer (the mode it plays) and the WIDTH pot of each of its stems (the
-    // width that stem has here).
-    void showDeckMixer(int deck, const std::vector<dualview::Blob>& blobs)
+    // A deck's S|O switch on the mixer (the mode it plays) and the W pot of each of its stems (the stem's live width).
+    void showDeckMixer(int deck)
     {
         const auto track = session.trackOf(deck);
         mixer.showMode(deck, track != nullptr, track != nullptr && track->hasStems(), session.modeFor(deck));
-        for (int stem = 0; stem < Mixer::stems; ++stem)
-        {
-            const auto blob = std::find_if(blobs.begin(), blobs.end(), [stem](const dualview::Blob& b) { return b.stem == stem; });
-            stemLanes[(size_t)deck]->showWidth(stem, blob != blobs.end() ? (double)blob->direction.width
-                                                                          : a3t::defaultWidthDegrees);
-        }
+        showLaneWidths(deck);
     }
 
     // The stem a deck's editor works on: the panel's for the selected deck, the one it was left on for
@@ -1690,6 +1828,8 @@ public:
         lengthTile.setBounds(l.tile(editpage::Tile::length));
         lengthTile.setKeys(l.keys);
         shotSettings.setTiles({l.tile(editpage::Tile::motion), l.tile(editpage::Tile::height)});
+        widthTile.setBounds(l.tile(editpage::Tile::width));
+        widthTile.setKeys(l.keys);
         nextTile.setBounds(l.tile(editpage::Tile::next));
         nextTile.setKeys(l.keys);
         listenKey.setBounds(l.listen);
@@ -2479,7 +2619,8 @@ public:
     StartTile startTile;            // 2 START POSITION
     LengthTile lengthTile;          // 3 LENGTH
     ShotSettings shotSettings;      // 4 AZIMUTH (with SPEED), 6 ELEVATION
-    NextTile nextTile;              // 7 NEXT
+    WidthTile widthTile;            // 7 WIDTH, between 6 ELEVATION and 8 NEXT
+    NextTile nextTile;              // 8 NEXT
     editpage::KeyLook listenLook;   // before the key that uses it: it goes last
     juce::TextButton listenKey;     // LISTEN EVENT, under the hot cue pads
     bool listening = false;         // LISTEN EVENT loops the selected event
@@ -2717,8 +2858,9 @@ private:
             value.width = width;
             recGesture(SphereRec::Target::width, gesture, value);
         };
-        // The mixer's S|O and each stem's WIDTH on PLAY work on their own deck: chosen first, as a header press
-        // does; a stem's width pot chooses its stem too and records for it.
+        // The mixer's S|O and each stem's W work on their own deck: chosen first, as a header press does; a stem's W
+        // chooses its stem too and sets its live width (2026-12-18: it records no width events any more; a shot's
+        // own width is WIDTH's).
         for (int d = 0; d < DeckEngine::decks; ++d)
             stemLanes[(size_t)d]->onWidth = [this, d](int stem, StemLanes::Drag drag, double width) {
                 if (drag == StemLanes::Drag::begin)
@@ -2726,12 +2868,7 @@ private:
                     selectDeck(d);
                     panel.chooseStem(stem);
                 }
-                SphereRec::Value value;
-                value.width = width;
-                const auto step = drag == StemLanes::Drag::begin  ? EventPanel::Gesture::begin
-                                  : drag == StemLanes::Drag::move ? EventPanel::Gesture::move
-                                                                  : EventPanel::Gesture::end;
-                recGesture(SphereRec::Target::width, step, value, stem);
+                setLaneWidth(d, stem, width);
             };
         mixer.onMode = [this](int deck, StripMode mode) {
             selectDeck(deck);
@@ -3160,6 +3297,16 @@ EventTile& MainWindow::eventTile()
 LengthTile& MainWindow::lengthTile()
 {
     return content->lengthTile;
+}
+
+WidthTile& MainWindow::widthTile()
+{
+    return content->widthTile;
+}
+
+const std::vector<StemDirection>& MainWindow::viewerDirections() const
+{
+    return content->editorDirections;
 }
 
 StartTile& MainWindow::startTile()

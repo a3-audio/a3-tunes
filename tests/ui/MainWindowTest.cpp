@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Raphael Eismann
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "EventDocument.h"
 #include "EventPanel.h"
 #include "ui/EditorSession.h"
 #include "ui/GearKey.h"
@@ -15,6 +16,7 @@
 #include "ui/NextTile.h"
 #include "ui/StartTile.h"
 #include "ui/LengthTile.h"
+#include "ui/WidthTile.h"
 #include "ui/QuantizeKeys.h"
 #include "ui/Quantize.h"
 #include "ui/DeckEngine.h"
@@ -32,6 +34,8 @@
 #include "UiTestImages.h"
 
 #include <gtest/gtest.h>
+
+#include <tuple>
 
 namespace
 {
@@ -157,10 +161,11 @@ TEST(MainWindow, TheEditPageLaysOutAsTheMockup)
                    tilt = window.viewer(SphereView::View::tilt).getBounds(),
                    event = window.eventTile().getBounds(), start = window.startTile().getBounds(),
                    length = window.lengthTile().getBounds(), settings = window.shotSettings().getBounds(),
+                   width = window.widthTile().getBounds(),
                    next = window.nextTile().getBounds(), hotcue = window.hotCuePads(0).getBounds(), listen = window.listenKey().getBounds(),
                    deckA = window.deckHeader(0).getBounds(), deckB = window.deckHeader(1).getBounds();
         const auto where = juce::String(size.x) + "x" + juce::String(size.y);
-        for (auto r : {strip, lanes, top, side, tilt, event, start, length, settings, next, hotcue, listen, deckA, deckB})
+        for (auto r : {strip, lanes, top, side, tilt, event, start, length, settings, width, next, hotcue, listen, deckA, deckB})
         {
             ASSERT_FALSE(r.isEmpty()) << where;
             EXPECT_TRUE(page.contains(r)) << r.toString() << " at " << where;
@@ -187,7 +192,7 @@ TEST(MainWindow, TheEditPageLaysOutAsTheMockup)
         EXPECT_TRUE(hotcue.contains(listen)) << "LISTEN EVENT in the HOTCUES tile";
         EXPECT_LT(event.getY() - top.getBottom(), window.eventTile().newKey().getHeight())
             << "no key fits between: the move bar is gone, " << where;
-        for (auto r : {start, settings, next})
+        for (auto r : {start, settings, width, next})
             EXPECT_EQ(r.getY(), event.getY()) << "one row";
         EXPECT_LE(event.getRight(), start.getX());
         EXPECT_LE(start.getRight(), settings.getX());
@@ -196,7 +201,9 @@ TEST(MainWindow, TheEditPageLaysOutAsTheMockup)
         EXPECT_GT(length.getY(), start.getBottom());
         EXPECT_EQ(length.getBottom(), event.getBottom()) << "the two fill the row";
         EXPECT_NEAR(length.getHeight(), start.getHeight(), 1.0) << "half high each";
-        EXPECT_LE(settings.getRight(), next.getX());
+        EXPECT_LE(settings.getRight(), width.getX()) << "WIDTH between 6 and 7, " << where;
+        EXPECT_LE(width.getRight(), next.getX());
+        EXPECT_EQ(width.getHeight(), event.getHeight());
         EXPECT_FALSE(window.eventPanel().isVisible()) << "the panel's controls are the bars now";
         EXPECT_FALSE(window.strip().nameColumn()) << "no lane-name column";
         EXPECT_TRUE(window.stemLanes(0).isVisible());
@@ -422,8 +429,8 @@ TEST(MainWindow, TheEditPagePaintsAtTheMockupsSize)
           (juce::Component*)&window.viewer(SphereView::View::side),
           (juce::Component*)&window.viewer(SphereView::View::tilt),
           (juce::Component*)&window.eventTile(), (juce::Component*)&window.startTile(),
-          (juce::Component*)&window.lengthTile(), (juce::Component*)&window.shotSettings(), (juce::Component*)&window.nextTile(),
-          (juce::Component*)&window.hotCuePads(0), (juce::Component*)&window.listenKey(),
+          (juce::Component*)&window.lengthTile(), (juce::Component*)&window.shotSettings(), (juce::Component*)&window.widthTile(),
+          (juce::Component*)&window.nextTile(), (juce::Component*)&window.hotCuePads(0), (juce::Component*)&window.listenKey(),
           (juce::Component*)&window.deckHeader(0), (juce::Component*)&window.deckHeader(1)})
         EXPECT_GT(uitest::pixelsUnlike(frame, c->getBoundsInParent(), juce::Colour(0xff121315)), 500)
             << c->getBoundsInParent().toString();
@@ -1145,6 +1152,169 @@ TEST(MainWindow, StartPositionOnAShotReplacesAResetAtItsBeat)
     EXPECT_EQ(window.document()->events()[(size_t)window.document()->indexAt(0, 2.0, a3t::EventType::setpos)].type,
               a3t::EventType::resetpos)
         << "the drag was one undo step: the reset is back";
+}
+
+namespace
+{
+// The stem's width events, as (type, beat, width; 0 for a reset).
+std::vector<std::tuple<a3t::EventType, double, double>> widthEventsOf(const EventDocument& document, int stem)
+{
+    std::vector<std::tuple<a3t::EventType, double, double>> out;
+    for (const auto& e : document.events())
+        if (e.stem == stem && (e.type == a3t::EventType::setwidth || e.type == a3t::EventType::resetwidth))
+            out.emplace_back(e.type, e.beat, e.type == a3t::EventType::setwidth ? e.width : 0.0);
+    return out;
+}
+
+std::tuple<a3t::EventType, double, double> setAt(double beat, double width)
+{
+    return {a3t::EventType::setwidth, beat, width};
+}
+
+std::tuple<a3t::EventType, double, double> resetAt(double beat)
+{
+    return {a3t::EventType::resetwidth, beat, 0.0};
+}
+
+void selectShot(MainWindow& window, int stem, double beat)
+{
+    const auto index = window.document()->indexAt(stem, beat, a3t::EventType::shot);
+    ASSERT_GE(index, 0) << beat;
+    window.document()->select(index);
+    window.eventPanel().refresh();
+    window.refreshTransport();
+}
+
+float laneWidth(MainWindow& window, int deck, int stem)
+{
+    return window.session().decks().deck(deck).spatialPorts().settings().width[(size_t)stem].load();
+}
+
+const juce::String degreeSign = juce::String::fromUTF8("\xc2\xb0");
+} // namespace
+
+// WIDTH between 6 and 7 (decided 2026-12-18): its pot gives the selected shot a width of its own, a setwidth at the
+// shot's start and a resetwidth where it ends (after it the stem has its lane's width again); one turn one undo step;
+// a double-tap gives the lane's back (both gone).
+TEST(MainWindow, TheWidthPotGivesTheSelectedShotAWidthUntilItsEnd)
+{
+    tiny::TempDir temp;
+    MainWindow window(temp.dir, indexIn(temp));
+    window.setSize(1920, 1080);
+    window.tabBar().select(tabs::Tab::edit);
+    tiny::Spec spec;
+    spec.seconds = 20.0;
+    spec.events = {tiny::shot(0, 2.0)};
+    window.openFile(tiny::write(temp.dir, "width", spec));
+    ASSERT_TRUE(uitest::pumpUntil([&] { return window.session().track() != nullptr && !window.session().loading(); }));
+    window.refreshTransport();
+    auto& tile = window.widthTile();
+    EXPECT_TRUE(window.widthTile().isVisible());
+    EXPECT_FALSE(tile.pot().isEnabled()) << "no shot selected";
+    EXPECT_EQ(tile.valueText(), "LANE 60" + degreeSign);
+
+    window.nextTile().nextKey().onClick();
+    ASSERT_TRUE(tile.pot().isEnabled());
+    tile.onGesture(WidthTile::Gesture::begin);
+    tile.pot().setValue(80.0, juce::sendNotificationSync);
+    tile.pot().setValue(90.0, juce::sendNotificationSync);
+    tile.onGesture(WidthTile::Gesture::end);
+    auto& document = *window.document();
+    EXPECT_EQ(widthEventsOf(document, 0), (std::vector{setAt(2.0, 90.0), resetAt(18.0)})) << "4 bars of 4 from beat 2";
+    EXPECT_EQ(document.events()[(size_t)document.selected()].type, a3t::EventType::shot) << "the shot stays selected";
+    EXPECT_EQ(tile.valueText(), "90" + degreeSign);
+    EXPECT_TRUE(tile.footText().startsWith("to ")) << tile.footText();
+
+    window.eventTile().undoKey().onClick();
+    EXPECT_TRUE(widthEventsOf(document, 0).empty()) << "the turn was one undo step";
+    window.eventTile().redoKey().onClick();
+    EXPECT_EQ(widthEventsOf(document, 0).size(), 2u);
+    selectShot(window, 0, 2.0);
+    tile.pot().onDoubleTap();
+    EXPECT_TRUE(widthEventsOf(document, 0).empty()) << "a double-tap: the lane's width, no pair";
+    EXPECT_EQ(tile.valueText(), "LANE 60" + degreeSign);
+    EXPECT_EQ(document.events()[(size_t)document.selected()].type, a3t::EventType::shot);
+}
+
+// The pair goes with the shot: LENGTH moves the reset, MOVE both, DUPLICATE gives the copy the width, DELETE takes
+// the shot's pair along (a reset left where the shot before it still ends).
+TEST(MainWindow, TheWidthPairFollowsLengthMoveDuplicateAndDelete)
+{
+    tiny::TempDir temp;
+    MainWindow window(temp.dir, indexIn(temp));
+    window.setSize(1920, 1080);
+    window.tabBar().select(tabs::Tab::edit);
+    tiny::Spec spec;
+    spec.seconds = 20.0;
+    spec.events = {tiny::shot(0, 2.0)};
+    window.openFile(tiny::write(temp.dir, "follow", spec));
+    ASSERT_TRUE(uitest::pumpUntil([&] { return window.session().track() != nullptr && !window.session().loading(); }));
+    window.refreshTransport();
+    window.nextTile().nextKey().onClick();
+    window.widthTile().pot().setValue(90.0, juce::sendNotificationSync);
+    auto& document = *window.document();
+    ASSERT_EQ(widthEventsOf(document, 0), (std::vector{setAt(2.0, 90.0), resetAt(18.0)}));
+
+    window.lengthTile().pot().setValue(3.0, juce::sendNotificationSync); // 2 bars
+    EXPECT_EQ(widthEventsOf(document, 0), (std::vector{setAt(2.0, 90.0), resetAt(10.0)})) << "LENGTH: the reset";
+
+    window.eventTile().moveKey(EventTile::Move::barForward).onClick();
+    EXPECT_EQ(widthEventsOf(document, 0), (std::vector{setAt(6.0, 90.0), resetAt(14.0)})) << "MOVE: both";
+    EXPECT_EQ(document.events()[(size_t)document.selected()].type, a3t::EventType::shot);
+    window.eventTile().undoKey().onClick();
+    EXPECT_EQ(widthEventsOf(document, 0), (std::vector{setAt(2.0, 90.0), resetAt(10.0)})) << "one undo step";
+    window.eventTile().redoKey().onClick();
+    selectShot(window, 0, 6.0);
+
+    window.eventTile().duplicateKey().onClick();
+    EXPECT_EQ(widthEventsOf(document, 0), (std::vector{setAt(6.0, 90.0), setAt(14.0, 90.0), resetAt(22.0)}))
+        << "DUPLICATE: the copy has the width";
+    ASSERT_DOUBLE_EQ(document.events()[(size_t)document.selected()].beat, 14.0);
+
+    window.eventTile().deleteKey().onClick();
+    EXPECT_EQ(widthEventsOf(document, 0), (std::vector{setAt(6.0, 90.0), resetAt(14.0)}))
+        << "DELETE: the copy's pair gone, the original's reset back";
+    selectShot(window, 0, 6.0);
+    window.eventTile().deleteKey().onClick();
+    EXPECT_TRUE(widthEventsOf(document, 0).empty());
+    EXPECT_EQ(document.events().size(), 0u);
+    window.eventTile().undoKey().onClick();
+    EXPECT_EQ(widthEventsOf(document, 0).size(), 2u) << "the shot and its pair come back in one step";
+}
+
+// The lane's W pot (on EDIT and PLAY) is the stem's live width (decided 2026-12-18): it sets the deck's setting, which
+// the stem falls back to where no width event holds, and records nothing. The viewers and WIDTH show it.
+TEST(MainWindow, TheLanesWidthPotSetsTheLiveWidthAndRecordsNothing)
+{
+    tiny::TempDir temp;
+    MainWindow window(temp.dir, indexIn(temp));
+    window.setSize(1920, 1080);
+    window.tabBar().select(tabs::Tab::edit);
+    tiny::Spec spec;
+    spec.seconds = 20.0;
+    spec.events = {tiny::shot(1, 2.0)};
+    window.openFile(tiny::write(temp.dir, "lane", spec));
+    ASSERT_TRUE(uitest::pumpUntil([&] { return window.session().track() != nullptr && !window.session().loading(); }));
+    window.refreshTransport();
+    auto& lanes = window.stemLanes(0);
+    lanes.widthPot(1).setValue(100.0, juce::sendNotificationSync);
+    EXPECT_FLOAT_EQ(laneWidth(window, 0, 1), 100.0f);
+    EXPECT_EQ(window.document()->events().size(), 1u) << "no width recorded";
+    EXPECT_FALSE(window.document()->canUndo());
+    window.refreshTransport();
+    ASSERT_GT(window.viewerDirections().size(), 1u);
+    EXPECT_FLOAT_EQ(window.viewerDirections()[1].width, 100.0f) << "the viewers: the lane's width, not 60";
+    EXPECT_DOUBLE_EQ(lanes.widthPot(1).getValue(), 100.0) << "the pot shows the live width";
+    selectShot(window, 1, 2.0);
+    EXPECT_EQ(window.widthTile().valueText(), "LANE 100" + degreeSign);
+
+    window.tabBar().select(tabs::Tab::play);
+    window.refreshTransport();
+    window.stemLanes(0).widthPot(2).setValue(30.0, juce::sendNotificationSync);
+    EXPECT_FLOAT_EQ(laneWidth(window, 0, 2), 30.0f);
+    EXPECT_EQ(window.document()->events().size(), 1u) << "on PLAY neither";
+    window.refreshTransport();
+    EXPECT_DOUBLE_EQ(window.stemLanes(0).widthPot(2).getValue(), 30.0);
 }
 
 // LISTEN EVENT loops the selected event on its deck until tapped again; the deck's loop goes with the second tap.

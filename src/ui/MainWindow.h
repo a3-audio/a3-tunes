@@ -37,6 +37,7 @@ class EventPanel;
 class EventTile;
 class StartTile;
 class LengthTile;
+class WidthTile;
 class NextTile;
 class HotCuePads;
 class ShiftKey;
@@ -159,11 +160,15 @@ public:
     StartTile& startTile();
     LengthTile& lengthTile();
     ShotSettings& shotSettings();
+    // WIDTH, between 6 and 7: the selected shot's own width, else its lane's.
+    WidthTile& widthTile();
     NextTile& nextTile();
     juce::TextButton& listenKey();
     // The EDIT page's viewers under the lanes, one a view: TOP (a drag sets the azimuth), SIDE (the elevation), 3D
     // (only shows).
     SphereView& viewer(SphereView::View);
+    // What the viewers show: each stem at the playhead.
+    const std::vector<StemDirection>& viewerDirections() const;
     // A deck's own sphere on the PLAY page, and what is laid over it (its blobs' rings and pairs).
     SphereView& deckSphere(int deck);
     SphereBlobs& sphereBlobs(int deck);
