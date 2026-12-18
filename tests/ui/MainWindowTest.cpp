@@ -143,7 +143,7 @@ constexpr SphereView::View allViews[] = {SphereView::View::top, SphereView::View
 // The EDIT page after the feedback of 2026-12-18: the deck select bar under the header; the selected deck's lanes (each
 // stem's G, W, M, S at their left) across the full width; the three viewers TOP, SIDE and 3D side by side under them,
 // as large as each other, HOTCUES with LISTEN EVENT beside them; then the workflow row (1 EVENT, 2 START POSITION
-// over 3 LENGTH, the shot's 4 MOTION and 6 HEIGHT, 7 NEXT), with no move bar over it (its keys are tile 1's). The
+// over 3 LENGTH, the shot's 4 AZIMUTH and 6 ELEVATION, 7 WIDTH, 8 NEXT), with no move bar over it (its keys are tile 1's). The
 // editor's panel is its logic only: hidden.
 TEST(MainWindow, TheEditPageLaysOutAsTheMockup)
 {
@@ -201,7 +201,7 @@ TEST(MainWindow, TheEditPageLaysOutAsTheMockup)
         EXPECT_GT(length.getY(), start.getBottom());
         EXPECT_EQ(length.getBottom(), event.getBottom()) << "the two fill the row";
         EXPECT_NEAR(length.getHeight(), start.getHeight(), 1.0) << "half high each";
-        EXPECT_LE(settings.getRight(), width.getX()) << "WIDTH between 6 and 7, " << where;
+        EXPECT_LE(settings.getRight(), width.getX()) << "7 WIDTH between 6 and 8, " << where;
         EXPECT_LE(width.getRight(), next.getX());
         EXPECT_EQ(width.getHeight(), event.getHeight());
         EXPECT_FALSE(window.eventPanel().isVisible()) << "the panel's controls are the bars now";
@@ -1193,7 +1193,7 @@ float laneWidth(MainWindow& window, int deck, int stem)
 const juce::String degreeSign = juce::String::fromUTF8("\xc2\xb0");
 } // namespace
 
-// WIDTH between 6 and 7 (decided 2026-12-18): its pot gives the selected shot a width of its own, a setwidth at the
+// 7 WIDTH between 6 and 8 (decided 2026-12-18): its pot gives the selected shot a width of its own, a setwidth at the
 // shot's start and a resetwidth where it ends (after it the stem has its lane's width again); one turn one undo step;
 // a double-tap gives the lane's back (both gone).
 TEST(MainWindow, TheWidthPotGivesTheSelectedShotAWidthUntilItsEnd)

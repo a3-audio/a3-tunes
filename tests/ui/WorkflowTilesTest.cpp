@@ -1,10 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Raphael Eismann
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The workflow row's 1 EVENT and 7 NEXT after the feedback of 2026-12-18: tile 1 knows one kind of event (no type row)
-// and holds what was the move bar (the selected event's title, MOVE, UNDO, REDO); tile 7's keys are one size.
+// The workflow row's 1 EVENT and 8 NEXT after the feedback of 2026-12-18: tile 1 knows one kind of event (no type row)
+// and holds what was the move bar (the selected event's title, MOVE, UNDO, REDO); tile 8's keys are one size.
 #include "ui/EditPage.h"
 #include "ui/EventTile.h"
 #include "ui/NextTile.h"
+#include "ui/WidthTile.h"
 
 #include <gtest/gtest.h>
 
@@ -174,6 +175,13 @@ TEST(EventTile, NamesEveryKindOfEvent)
     EXPECT_EQ(EventTile::kindWord(a3t::EventType::resetpos), "Position reset");
     EXPECT_EQ(EventTile::kindWord(a3t::EventType::resetwidth), "Width reset");
     EXPECT_EQ(EventTile::kindWord(a3t::EventType::unknown), "Event");
+}
+
+// The badges count the tiles as the maintainer reads the row (2026-12-18): 1, 2, 3, 4, 6, then WIDTH 7 and NEXT 8.
+TEST(WorkflowBadges, WidthIsSevenAndNextIsEight)
+{
+    EXPECT_STREQ(WidthTile::badge, "7");
+    EXPECT_STREQ(NextTile::badge, "8");
 }
 
 // "7 buttons gleichgroß": NEXT and PREV one size.

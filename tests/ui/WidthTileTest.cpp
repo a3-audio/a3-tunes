@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Raphael Eismann
 // SPDX-License-Identifier: GPL-3.0-or-later
-// EDIT's WIDTH tile between 6 and 7 (decided 2026-12-18): one pot gives the selected shot a width of its own, a
+// EDIT's 7 WIDTH tile between 6 ELEVATION and 8 NEXT (2026-12-18): one pot gives the selected shot a width of its own, a
 // setwidth at its start and a resetwidth at its end, after which the stem falls back to its lane's live width. The
 // pair (widthpair) follows the shot.
 #include "ui/EditPage.h"

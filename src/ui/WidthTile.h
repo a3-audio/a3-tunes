@@ -10,7 +10,7 @@
 
 #include <functional>
 
-// The workflow row's WIDTH, between 6 and 7 (decided 2026-12-18): one pot, the selected shot's own width in degrees
+// The workflow row's 7 WIDTH, between 6 ELEVATION and 8 NEXT (2026-12-18): one pot, the selected shot's own width in degrees
 // (0 to 360, as the lanes' W pots and the format's setwidth). While the shot has none the tile shows LANE and the
 // lane's live width, which the stem falls back to after the shot; a double-tap goes back to LANE. It shows what it is
 // told; the window decides what a turn writes (a setwidth at the shot's start, a resetwidth at its end).
@@ -32,9 +32,8 @@ public:
         bool enabled = false;
     };
 
-    // The badge's sign: the badges are each tile's own literal and 7 is NEXT's, so WIDTH carries a letter, as HOTCUES
-    // carries a sign.
-    static constexpr const char* badge = "W";
+    // The maintainer reads the row 1, 2, 3, 4, 6, 7, 8 (2026-12-18): WIDTH is 7, NEXT moves on to 8.
+    static constexpr const char* badge = "7";
     static constexpr const char* name = "WIDTH";
     // What the value says: "90°", or "LANE 60°".
     static juce::String valueTextFor(const Shown&);

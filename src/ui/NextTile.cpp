@@ -63,7 +63,7 @@ void NextTile::show(const Shown& shown)
 
 void NextTile::paint(juce::Graphics& g)
 {
-    editpage::paintTile(g, getLocalBounds(), keys, "7", "NEXT");
+    editpage::paintTile(g, getLocalBounds(), keys, badge, "NEXT");
     g.setColour(palette::textDim);
     g.setFont(juce::FontOptions((float)keys.foot * countFontShare));
     g.drawFittedText(last.count, countArea, juce::Justification::centredLeft, 1, 0.7f);

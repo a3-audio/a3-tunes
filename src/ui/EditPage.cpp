@@ -28,8 +28,8 @@ constexpr float headFontShare = 0.5f; // the tile's name, of its head
 constexpr float footFontShare = 0.85f; // the foot line's text, of its height
 // The row's columns at 1920 (feedback 2026-12-18): 1 EVENT, as wide as START since its keys are pairs (at the mockup's
 // 176 DUPLICATE shrank every key's letters at 1366); 2 START POSITION over 3 LENGTH (the mockup's START width);
-// 4 MOTION, with the 150 of the SPEED tile whose pot it took; 6 HEIGHT; WIDTH, one pot as NEXT's keys are one column
-// (2026-12-18); 7 NEXT. Each column's share of the row.
+// 4 AZIMUTH, with the 150 of the SPEED tile whose pot it took; 6 ELEVATION; 7 WIDTH, one pot as NEXT's keys are one
+// column (2026-12-18); 8 NEXT. Each column's share of the row.
 constexpr std::array<float, 6> columnWeights{236.0f, 236.0f, 330.0f + 150.0f, 330.0f, 150.0f, 150.0f};
 constexpr std::array<Tile, 6> columnTiles{Tile::event, Tile::start, Tile::motion, Tile::height, Tile::width, Tile::next};
 

@@ -160,7 +160,7 @@ public:
     StartTile& startTile();
     LengthTile& lengthTile();
     ShotSettings& shotSettings();
-    // WIDTH, between 6 and 7: the selected shot's own width, else its lane's.
+    // 7 WIDTH, between 6 ELEVATION and 8 NEXT: the selected shot's own width, else its lane's.
     WidthTile& widthTile();
     NextTile& nextTile();
     juce::TextButton& listenKey();

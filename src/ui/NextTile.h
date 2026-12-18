@@ -8,7 +8,7 @@
 
 #include <functional>
 
-// The workflow row's seventh tile, 7 NEXT (mockup tunes-edit-workflow, 2026-12-17): where the selected event stands
+// The workflow row's last tile, 8 NEXT (mockup tunes-edit-workflow, 2026-12-17): where the selected event stands
 // ("event 3 of 7"), NEXT and PREV, one size, that select the next or the last event in the document's order, and at its
 // foot which one NEXT takes ("next: Stem 2 · bar 38.1"). It shows what it is told; the window decides what a press does.
 class NextTile : public juce::Component
@@ -30,6 +30,8 @@ public:
     juce::TextButton& prevKey() { return prevButton; }
     juce::String countText() const { return last.count; }
     juce::String nextText() const { return last.next; }
+
+    static constexpr const char* badge = "8";
 
     std::function<void()> onNext, onPrev;
 

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The EDIT page under the header (feedback 2026-12-18), top to bottom: the deck select bar; the stem lanes across the
 // full width; the three viewers (TOP, SIDE, 3D) side by side with HOTCUES beside them; the workflow row, no move bar
-// over it (1 EVENT, 2 START POSITION over 3 LENGTH, 4 MOTION, 6 HEIGHT, WIDTH, 7 NEXT). One style for all.
+// over it (1 EVENT, 2 START POSITION over 3 LENGTH, 4 AZIMUTH, 6 ELEVATION, 7 WIDTH, 8 NEXT). One style for all.
 #include "ui/EditPage.h"
 
 #include <gtest/gtest.h>
@@ -26,7 +26,7 @@ std::vector<Rect> parts(const editpage::Layout& l)
     return out;
 }
 
-// The row's columns at 1920 (1 EVENT, 2 START over 3 LENGTH, 4 MOTION, 6 HEIGHT, WIDTH, 7 NEXT; feedback 2026-12-18):
+// The row's columns at 1920 (1 EVENT, 2 START over 3 LENGTH, 4 AZIMUTH, 6 ELEVATION, 7 WIDTH, 8 NEXT; feedback 2026-12-18):
 // the mockup's widths, MOTION with the 150 of the SPEED tile it took in, EVENT as wide as START for its paired keys,
 // WIDTH (one pot) as wide as NEXT. What each column's share is measured against.
 constexpr std::array<double, 6> columnWidths{236, 236, 330 + 150, 330, 150, 150};
@@ -151,7 +151,7 @@ TEST(EditPage, TheColumnsTakeTheMockupsSharesOfTheRow)
     }
     for (size_t i = 0; i < columnTiles.size(); ++i)
         EXPECT_NEAR(l.tile(columnTiles[i]).getWidth() / total, columnWidths[i] / mockupTotal, 0.002) << i;
-    EXPECT_EQ(editpage::tiles, 7) << "no 5 SPEED (its pot went into 4 MOTION), WIDTH between 6 and 7 (2026-12-18)";
+    EXPECT_EQ(editpage::tiles, 7) << "no 5 SPEED (its pot went into 4 AZIMUTH), 7 WIDTH between 6 and 8 (2026-12-18)";
     const auto pads = l.hotcuePads;
     EXPECT_GT(pads.getHeight(), editpage::hotcueRows * l.keys.gap) << "four rows of pads";
     EXPECT_EQ(l.listen.getHeight(), juce::roundToInt(editpage::listenKeys * (float)l.keys.height));
