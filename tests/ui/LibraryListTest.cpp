@@ -489,3 +489,24 @@ TEST(LibraryList, NewTracksKeepTheFilterAndRecount)
     EXPECT_EQ(list.rowCount(), 2);
     EXPECT_EQ(list.countText(), "2 of 3 tracks");
 }
+
+// ANALYZE (2026-12-18): at the strip's right end on the library page, right of the search; greyed until a row is
+// selected; not in the PLAY page's browser.
+TEST(LibraryList, AnalyzeStandsAtTheStripsRightEndAndIsLiveOnlyWithASelection)
+{
+    LibraryList list;
+    list.setSize(1904, 300);
+    auto& key = list.analyzeKey();
+    EXPECT_EQ(key.getButtonText(), "ANALYZE");
+    EXPECT_TRUE(key.isVisible());
+    EXPECT_TRUE(list.stripArea().contains(key.getBounds()));
+    EXPECT_GT(key.getX(), list.searchBox().getRight());
+    EXPECT_FALSE(key.isEnabled()) << "no row selected";
+    juce::Array<juce::File> asked;
+    list.onAnalyze = [&](juce::Array<juce::File> files) { asked = files; };
+    list.pressAnalyze();
+    EXPECT_TRUE(asked.isEmpty());
+
+    list.setPlayBrowser(true);
+    EXPECT_FALSE(key.isVisible()) << "the PLAY browser has no ANALYZE";
+}

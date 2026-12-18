@@ -112,6 +112,13 @@ public:
     juce::Rectangle<int> countArea() const { return countBox; }
     juce::String hintText() const { return hint.getText(); }
 
+    // ANALYZE, at the strip's right end: the selected tracks to the analyze job; greyed without a selection.
+    juce::TextButton& analyzeKey() { return analyzeButton; }
+    std::function<void(juce::Array<juce::File>)> onAnalyze;
+    void pressAnalyze();
+    // The selected rows' files, in row order, missing ones left out.
+    juce::Array<juce::File> selectedFiles() const;
+
     // The PLAY page's browser: taller rows (BROWSE) and the hint line.
     void setPlayBrowser(bool);
     bool isPlayBrowser() const { return playBrowser; }
@@ -169,6 +176,7 @@ private:
     void paintCell(juce::Graphics&, int row, int column, int width, int height, bool selected) override;
     void sortOrderChanged(int column, bool forwards) override;
     void cellDoubleClicked(int row, int column, const juce::MouseEvent&) override;
+    void selectedRowsChanged(int lastRowSelected) override;
     void returnKeyPressed(int lastRowSelected) override;
     juce::var getDragSourceDescription(const juce::SparseSet<int>& rows) override;
 
@@ -202,6 +210,7 @@ private:
     TagFilterPanel tagChips;
     juce::Viewport tagScroller; // review M5: the panel as tall as its chips, scrolled
     juce::TextButton clearButton{"CLEAR"};
+    juce::TextButton analyzeButton{"ANALYZE"};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(LibraryList)
 };

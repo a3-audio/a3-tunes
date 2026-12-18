@@ -131,7 +131,11 @@ in bus order, and the job names the pairs with the server's stem names (api-v1.m
 labels where they are such names (`low`/`bass`, `tops`/`drums`, `music`/`other`, `vocals`, one per
 role), else the names of the model set the file was separated with, else `drums, bass, other,
 vocals`. A file of the original alone goes up as its stereo original, without stem names; any other
-layout is refused. Files already analysed are skipped unless `--force`.
+layout is refused. Files already analysed are skipped unless `--force`. A set built from its stems
+alone (`a3t build --no-original`, its track 0 silent) is an ordinary five-track file here: its stems
+go up like any other's. In the GUI, ANALYZE at the right of the library's strip runs the same for
+the selected tracks (already analysed ones are skipped); the status line follows it, a failure shows
+as the window's problem.
 
 What a `prepare` failure leaves depends on whether the stems were already paid for:
 - before the separator was started (bad input or `--out`, missing tool, no token): nothing;

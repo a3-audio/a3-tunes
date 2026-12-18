@@ -1,0 +1,240 @@
+// SPDX-FileCopyrightText: 2026 Raphael Eismann
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "AnalyzeJob.h"
+
+#include <AnalyzeCommand.h>
+
+#include <juce_events/juce_events.h>
+
+#include <atomic>
+#include <condition_variable>
+#include <mutex>
+#include <ostream>
+#include <streambuf>
+#include <string>
+#include <thread>
+
+namespace
+{
+// How long a destroyed job waits for its stopped run: the stop deletes the server's job, one request.
+constexpr int stopWaitMs = 5000;
+const juce::String cliPrefix = "a3tunes analyze: ";
+
+// An ostream's buffer that hands over every whole line it is given.
+class LineSink : public std::streambuf
+{
+public:
+    explicit LineSink(std::function<void(const juce::String&)> l) : line(std::move(l)) {}
+    ~LineSink() override { flushLine(); }
+
+protected:
+    int overflow(int c) override
+    {
+        if (c == traits_type::eof())
+            return traits_type::not_eof(c);
+        if (c == '\n')
+            flushLine();
+        else
+            pending.push_back((char)c);
+        return c;
+    }
+
+private:
+    void flushLine()
+    {
+        const auto text = juce::String::fromUTF8(pending.data(), (int)pending.size()).trim();
+        pending.clear();
+        if (text.isNotEmpty())
+            line(text);
+    }
+
+    std::function<void(const juce::String&)> line;
+    std::string pending;
+};
+
+// "1 analysed, 0 skipped, 0 refused, 0 failed": the CLI's last line.
+bool isSummary(const juce::String& line)
+{
+    return line.containsWholeWord("analysed") && line.contains(" skipped, ") && line.contains(" failed");
+}
+
+int countBefore(const juce::String& summary, const juce::String& word)
+{
+    const auto at = summary.indexOf(" " + word);
+    if (at < 0)
+        return 0;
+    return summary.substring(0, at).fromLastOccurrenceOf(" ", false, false).getIntValue();
+}
+
+// "failed  /path/x.a3mkv  (why)" -> "x.a3mkv: why"
+juce::String plainFileLine(const juce::String& line)
+{
+    const auto rest = line.fromFirstOccurrenceOf("  ", false, false);
+    const auto path = rest.upToFirstOccurrenceOf("  (", false, false);
+    const auto why = rest.fromFirstOccurrenceOf("  (", false, false).dropLastCharacters(1);
+    return juce::File(path).getFileName() + (why.isNotEmpty() ? ": " + why : juce::String());
+}
+
+// A file's line of the CLI ("ok  /path/x.a3mkv  (detail)") as the window says it: "ok x.a3mkv: detail".
+// The CLI's own hint at --force has no key here.
+juce::String plainLine(const juce::String& line)
+{
+    static const juce::StringArray words{"ok", "skipped", "refused", "failed", "interrupted"};
+    const auto word = line.upToFirstOccurrenceOf("  ", false, false);
+    if (!words.contains(word) || !line.contains("  "))
+        return line;
+    return word + " " + plainFileLine(line).replace("; --force analyses it again", "");
+}
+
+struct RunLines
+{
+    int analysed = 0, skipped = 0;
+    juce::String firstFailure, error;
+};
+
+AnalyzeReport reportOf(int exit, bool stopped, const RunLines& lines)
+{
+    AnalyzeReport report;
+    report.stopped = stopped;
+    report.ok = exit == 0 && !stopped;
+    report.analysed = lines.analysed;
+    report.skipped = lines.skipped;
+    if (stopped)
+        report.message = "cancelled; nothing more was written";
+    else if (lines.error.isNotEmpty())
+        report.message = lines.error;
+    else if (!report.ok && lines.firstFailure.isNotEmpty())
+        report.message = lines.firstFailure;
+    else
+        report.message = juce::String(lines.analysed) + " analysed, " + juce::String(lines.skipped)
+                         + " skipped (already analysed)";
+    return report;
+}
+} // namespace
+
+struct AnalyzeJob::Inbox
+{
+    AnalyzeJob* owner = nullptr;
+};
+
+struct AnalyzeJob::Running
+{
+    std::atomic<bool> stop{false};
+    std::mutex lock;
+    std::condition_variable ended;
+    bool finished = false;
+
+    void markFinished()
+    {
+        {
+            std::lock_guard<std::mutex> guard(lock);
+            finished = true;
+        }
+        ended.notify_all();
+    }
+
+    void waitAtMost(int ms)
+    {
+        std::unique_lock<std::mutex> guard(lock);
+        ended.wait_for(guard, std::chrono::milliseconds(ms), [this] { return finished; });
+    }
+};
+
+AnalyzeJob::AnalyzeJob(AnalyzePlace p) : place(std::move(p)), inbox(std::make_shared<Inbox>())
+{
+    inbox->owner = this;
+}
+
+AnalyzeJob::~AnalyzeJob()
+{
+    inbox.reset(); // from here nothing the worker posts reaches this job
+    if (running == nullptr)
+        return;
+    running->stop = true;
+    running->waitAtMost(stopWaitMs);
+}
+
+bool AnalyzeJob::start(juce::Array<juce::File> files)
+{
+    if (busy() || files.isEmpty())
+        return false;
+    const auto run = ++runNumber;
+    running = std::make_shared<Running>();
+    std::weak_ptr<Inbox> to = inbox;
+    // The thread owns copies of all it uses: the job may be gone before it ends.
+    std::thread([place = place, files, state = running, to, run] {
+        const auto post = [to](std::function<void(AnalyzeJob&)> call) {
+            juce::MessageManager::callAsync([to, call = std::move(call)] {
+                if (auto in = to.lock())
+                    call(*in->owner);
+            });
+        };
+        RunLines lines;
+        int exit = 0;
+        {
+            LineSink outLines([&](const juce::String& line) {
+                if (isSummary(line))
+                {
+                    lines.analysed += countBefore(line, "analysed");
+                    lines.skipped += countBefore(line, "skipped");
+                    return;
+                }
+                if (lines.firstFailure.isEmpty() && (line.startsWith("failed ") || line.startsWith("refused ")))
+                    lines.firstFailure = plainFileLine(line);
+                post([text = plainLine(line)](AnalyzeJob& job) {
+                    if (job.onProgress)
+                        job.onProgress(text);
+                });
+            });
+            LineSink errLines([&](const juce::String& line) {
+                if (lines.error.isEmpty())
+                    lines.error = line.startsWith(cliPrefix) ? line.substring(cliPrefix.length()) : line;
+            });
+            std::ostream out(&outLines), err(&errLines);
+            const auto stop = [state] { return state->stop.load(); };
+            for (const auto& file : files)
+            {
+                if (stop())
+                    break;
+                AnalyzeOptions options;
+                options.target = file;
+                try
+                {
+                    exit = std::max(exit, analyzeLibrary(options, place.environment, place.home, place.makeClient, stop,
+                                                         out, err));
+                }
+                catch (const std::exception& e)
+                {
+                    err << "an unexpected error: " << e.what() << "\n";
+                    exit = 2;
+                }
+                if (lines.error.isNotEmpty())
+                    break; // the server cannot be used: the next set would hear the same
+            }
+        }
+        const auto report = reportOf(exit, state->stop.load(), lines);
+        state->markFinished();
+        post([run, report](AnalyzeJob& job) { job.finished(run, report); });
+    }).detach();
+    return true;
+}
+
+void AnalyzeJob::cancel()
+{
+    if (running != nullptr)
+        running->stop = true;
+}
+
+bool AnalyzeJob::busy() const
+{
+    return running != nullptr;
+}
+
+void AnalyzeJob::finished(int run, const AnalyzeReport& report)
+{
+    if (run != runNumber)
+        return;
+    running.reset();
+    if (onFinished)
+        onFinished(report);
+}

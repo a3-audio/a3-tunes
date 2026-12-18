@@ -157,7 +157,7 @@ if(A3TUNES_GUI)
         src/ui/LibraryIndex.cpp src/ui/LibraryList.cpp src/ui/TagChip.cpp src/ui/TagFilterPanel.cpp src/ui/TagsPage.cpp src/ui/HoldKey.cpp src/ui/OnScreenKeyboard.cpp src/ui/TagEditor.cpp src/ui/EditorSession.cpp src/ui/TransportBar.cpp
         src/ui/SaveEvents.cpp src/ui/SpatialPreview.cpp src/ui/ShotKeys.cpp src/ui/DroppedFile.cpp
         src/ui/Settings.cpp src/ui/HeadphoneEq.cpp src/ui/SettingsWindow.cpp src/ui/SeparationSettings.cpp src/ui/DropDecision.cpp
-        src/ui/OriginalOnlyBar.cpp src/ui/LibraryPlacement.cpp src/ui/SeparationQueue.cpp
+        src/ui/OriginalOnlyBar.cpp src/ui/LibraryPlacement.cpp src/ui/SeparationQueue.cpp src/ui/AnalyzeJob.cpp
         src/ui/SpeakerLayouts.cpp src/ui/SpeakerDecoder.cpp src/ui/ZoneOutputs.cpp src/ui/ZoneClients.cpp src/ui/ZoneRender.cpp
         src/ui/ZoneChapter.cpp src/ui/PhonesEq.cpp
         src/ui/LengthTile.cpp
@@ -199,7 +199,7 @@ if(A3TUNES_GUI)
         tests/ui/DroppedFileTest.cpp tests/ui/SettingsTest.cpp tests/ui/HeadphoneEqTest.cpp tests/ui/SettingsWindowTest.cpp
         tests/ui/DropDecisionTest.cpp tests/ui/DropTest.cpp tests/ui/SeparationSettingsTest.cpp
         tests/ui/LibraryPlacementTest.cpp tests/ui/SeparationQueueTest.cpp tests/ui/OriginalOnlyBarTest.cpp
-        tests/ui/GuiSeparationTest.cpp tests/SimSeparationService.cpp tests/FakeSeparationServer.cpp
+        tests/ui/GuiSeparationTest.cpp tests/ui/GuiAnalyzeTest.cpp tests/SimSeparationService.cpp tests/FakeSeparationServer.cpp
         tests/ui/SpeakerLayoutsTest.cpp tests/ui/SpeakerDecoderTest.cpp tests/ui/SpeakerPreviewTest.cpp
         tests/ui/ZoneOutputsTest.cpp tests/ui/ZoneClientsTest.cpp tests/ui/ZoneRenderTest.cpp tests/ui/ZoneChapterTest.cpp
         tests/ui/PhonesEqTest.cpp tests/ui/LayoutEditorTest.cpp
