@@ -55,7 +55,6 @@
 #include "StartTile.h"
 #include "ShotDefaults.h"
 #include "ShotSettings.h"
-#include "ViewKeys.h"
 #include "SphereBlobs.h"
 
 #include <SeparationServer.h>
@@ -156,8 +155,13 @@ public:
         strip.setNameColumn(false); // EDIT: a lane is chosen by a tap on it (mockup tunes-edit-3d)
         strip.setDeckLanes(true);   // events as the PLAY viewer draws them: each fills its lane, loops over them
         addChildComponent(panel);   // the editor's logic; its controls are EDIT's bars now
-        addAndMakeVisible(sphere);
-        sphere.setTabsShown(false); // its view keys are the bar under it
+        for (const auto view : {SphereView::View::top, SphereView::View::side, SphereView::View::tilt})
+        {
+            auto& viewer = viewerFor(view);
+            addAndMakeVisible(viewer);
+            viewer.setTabsShown(false); // all three are always shown: no view keys
+            viewer.setView(view);
+        }
         for (auto* bar : editBars())
             addChildComponent(bar);
         setUpListenKey();
@@ -414,8 +418,12 @@ public:
             transport.setEnabledForTrack(false);
             transport.setFoldShown(false);
             enableShots();
-            sphere.setDirections({});
-            sphere.setTrails({});
+            editorDirections.clear();
+            for (auto* viewer : viewers)
+            {
+                viewer->setDirections({});
+                viewer->setTrail({});
+            }
             refreshBar();
             refreshTransport();
             return;
@@ -766,7 +774,7 @@ public:
         refreshEditor();
     }
 
-    // The sphere at the playhead and the selection, after any change of either; on the PLAY tab the dual
+    // The viewers at the playhead and the selection, after any change of either; on the PLAY tab the dual
     // view's strips, overviews and blobs.
     void refreshEditor()
     {
@@ -781,19 +789,25 @@ public:
         dualview::DeckInput shown{&document->events(), stemCount, playheadBeat};
         if (session.decks().deck(deck).player().isPlaying())
             shown.played = playedPoses(deck);
-        sphere.setDirections(dualview::directionsFor(shown));
-        // The editor's stem (plan 11, Task 5.5): in full in the sphere, its markers outlined.
+        editorDirections = dualview::directionsFor(shown);
+        // Every viewer shows all four stems in full (2026-12-18) and the selected event's path; the editor's stem
+        // (plan 11, Task 5.5) is the strip's, its markers outlined.
         const auto stem = panel.selectedStem();
         panel.setShownWidth(a3t::poseAt(document->events(), stem, beat, {}).width);
-        sphere.setSelectedStem(stem);
+        const auto trail = selectedTrail();
+        for (auto* viewer : viewers)
+        {
+            viewer->setDirections(editorDirections);
+            viewer->setSelectedStem(-1);
+            viewer->setTrail(trail);
+        }
         strip.setSelectedStem(stem);
-        sphere.setTrails(trailsOfSelection(stem));
         showEditBars();
     }
 
     // ---- the EDIT page's bars (mockup tunes-edit-3d) ----------------------------------------------
 
-    // 3D is armed whenever the 3D editor is shown (no REC key): the sphere and the stems' W record.
+    // 3D is armed whenever the 3D editor is shown (no REC key): TOP, SIDE and the stems' W record.
     void armRecForPage()
     {
         panel.setRecArmed(!dualPage() && !readOnly());
@@ -809,7 +823,7 @@ public:
     // EDIT's bars and tiles, shown with the page.
     std::vector<juce::Component*> editBars()
     {
-        return {&toolbar, &viewKeys, &eventTile, &startTile, &shotSettings, &nextTile, &listenKey};
+        return {&toolbar, &eventTile, &startTile, &shotSettings, &nextTile, &listenKey};
     }
 
     // The toolbar and the workflow row from the document and its selection.
@@ -1276,19 +1290,14 @@ public:
         shotSettings.onInvert = [this](bool invert) { settingsInvert(invert); };
     }
 
-    // One path per stem, the selected event's on the editor's stem.
-    std::vector<std::vector<SphereView::Direction>> trailsOfSelection(int stem) const
+    // The selected event's path, as the viewers draw it.
+    std::vector<SphereView::Direction> selectedTrail() const
     {
-        std::vector<std::vector<SphereView::Direction>> trails((size_t)std::max(stemCount, stem + 1));
-        const auto index = document->selected();
-        if (index < 0)
-            return trails;
-        // The panel keeps the selected event on its stem, so the path is the stem's.
-        const auto& event = document->events()[(size_t)index];
-        if (event.stem == stem)
-            for (const auto& point : trailOf(event))
-                trails[(size_t)stem].push_back({point.azimuth, point.elevation});
-        return trails;
+        std::vector<SphereView::Direction> trail;
+        if (document != nullptr && document->selected() >= 0)
+            for (const auto& point : trailOf(document->events()[(size_t)document->selected()]))
+                trail.push_back({point.azimuth, point.elevation});
+        return trail;
     }
 
     // ---- the dual view (the PLAY tab) -------------------------------------------------------------
@@ -1399,10 +1408,7 @@ public:
     // The selected event's path on the selected deck's sphere, as the editor draws it.
     void showSelectedTrail()
     {
-        std::vector<SphereView::Direction> trail;
-        if (document != nullptr && document->selected() >= 0)
-            for (const auto& point : trailOf(document->events()[(size_t)document->selected()]))
-                trail.push_back({point.azimuth, point.elevation});
+        const auto trail = selectedTrail();
         const auto selected = session.transport().selected();
         for (int d = 0; d < DeckEngine::decks; ++d)
             deckSpheres[(size_t)d]->setTrail(d == selected ? trail : std::vector<SphereView::Direction>{});
@@ -1635,7 +1641,8 @@ public:
         mixer.setVisible(dual);
         showTrackPage();
         strip.setVisible(edit);
-        sphere.setVisible(edit); // the editor's sphere is EDIT's; LIVE has a sphere a deck
+        for (auto* viewer : viewers)
+            viewer->setVisible(edit); // the editor's viewers are EDIT's; LIVE has a sphere a deck
         for (auto* c : editBars())
             c->setVisible(edit);
         listenKey.toFront(false); // over the HOTCUES tile the pads paint
@@ -1696,17 +1703,16 @@ public:
         refreshStemLanes();
     }
 
-    // The EDIT page (editpage::layoutFor, mockup tunes-edit-3d): the polar view over its view bar left of the
-    // selected deck's lanes, the toolbar, the settings box and the HOTCUE tile, the deck select bar last. Also
+    // The EDIT page (editpage::layoutFor, feedback 2026-12-18): the deck select bar, the selected deck's lanes, the
+    // three viewers and the HOTCUE tile, the toolbar, the workflow row. Also
     // done for LIVE (it sets the bounds the editor's parts keep while hidden); layoutDualPage then moves the
     // shared ones.
     void layoutEditPage(juce::Rectangle<int> area, int line)
     {
         editLayout = editpage::layoutFor(area, line);
         const auto& l = editLayout;
-        sphere.setBounds(l.sphere);
-        viewKeys.setBounds(l.viewBar);
-        viewKeys.setKeys(l.keys);
+        for (size_t v = 0; v < viewers.size(); ++v)
+            viewers[v]->setBounds(l.viewers[v]);
         for (auto* stemControls : stemLanes)
             stemControls->setBounds(l.laneControls);
         strip.setBounds(l.strip);
@@ -1728,7 +1734,7 @@ public:
         for (int d = 0; d < DeckEngine::decks; ++d)
         {
             headers[(size_t)d]->setBounds(l.deckBar[d].reduced(border * 2));
-            const auto hotcue = l.tile(editpage::Tile::hotcue);
+            const auto hotcue = l.hotcue;
             padRows[(size_t)d]->setBounds(hotcue);
             padRows[(size_t)d]->setEditTile(l.keys, l.hotcuePads - hotcue.getPosition());
             deckShots[(size_t)d]->setTileGrid(0, 0, 0);
@@ -1959,9 +1965,9 @@ public:
     void layoutTrackPage(juce::Rectangle<int> page, int line)
     {
         trackPages.setLineHeight(line);
-        // The deck select bar (EDIT's, shared) stays last; the pages take what is above it.
-        const auto barTop = std::min(editLayout.deckBar[0].getY(), editLayout.deckBar[1].getY());
-        trackPages.setBounds(page.withBottom(barTop - editLayout.keys.gap));
+        // The deck select bar (EDIT's, shared) stays under the header; the pages take what is under it.
+        const auto barBottom = std::max(editLayout.deckBar[0].getBottom(), editLayout.deckBar[1].getBottom());
+        trackPages.setBounds(page.withTop(barBottom + editLayout.keys.gap).withTrimmedBottom(editLayout.gap));
     }
 
     void wireTrackPages()
@@ -2499,8 +2505,11 @@ public:
     std::optional<double> playheadBeat;
     const EditorStyle editorStyle = editorStyleFromPalette(); // before the widgets that read it
     EventPanel panel{editorStyle};
-    SphereView sphere{editorStyle}; // the editor's (EDIT)
-    ViewKeys viewKeys{sphere};      // its Top | Side | 3D tilt bar under it
+    // The editor's viewers (EDIT), in SphereView::View's and editpage::Viewer's order: TOP, SIDE, 3D.
+    SphereView viewTop{editorStyle}, viewSide{editorStyle}, viewTilt{editorStyle};
+    std::array<SphereView*, editpage::viewerCount> viewers{&viewTop, &viewSide, &viewTilt};
+    std::vector<StemDirection> editorDirections; // what the viewers show: the stems at the playhead
+    SphereView& viewerFor(SphereView::View view) { return *viewers[(size_t)view]; }
     EditToolbar toolbar;            // EDIT: title, MOVE, UNDO REDO
     EventTile eventTile;            // EDIT's workflow row: 1 EVENT
     StartTile startTile{editorStyle}; // 2 START POSITION
@@ -2718,7 +2727,9 @@ private:
         panel.onRecChanged = [this](bool armed) {
             if (!armed && rec != nullptr)
                 rec->release();
-            sphere.setRecArmed(armed);
+            // TOP sets the azimuth, SIDE the elevation; 3D only shows (2026-12-18).
+            viewTop.setRecArmed(armed);
+            viewSide.setRecArmed(armed);
         };
         // The panel's SNAP is QUANTIZE too: one switch, one step.
         panel.onSnapChanged = [this](std::optional<double> division) {
@@ -2726,14 +2737,15 @@ private:
             if (division)
                 quantize.setStep(*division);
         };
-        sphere.onBlob = [this](SphereView::Blob phase, SphereView::Direction direction) {
-            SphereRec::Value value;
+        viewTop.onBlob = [this](SphereView::Blob phase, SphereView::Direction direction) {
+            auto value = recStart();
             value.azimuth = direction.azimuth;
+            recBlob(phase, value);
+        };
+        viewSide.onBlob = [this](SphereView::Blob phase, SphereView::Direction direction) {
+            auto value = recStart();
             value.elevation = direction.elevation;
-            const auto step = phase == SphereView::Blob::down   ? EventPanel::Gesture::begin
-                              : phase == SphereView::Blob::move ? EventPanel::Gesture::move
-                                                                : EventPanel::Gesture::end;
-            recGesture(SphereRec::Target::position, step, value);
+            recBlob(phase, value);
         };
         panel.onWidthGesture = [this](EventPanel::Gesture gesture, double width) {
             SphereRec::Value value;
@@ -2807,6 +2819,34 @@ private:
     }
 
     // One step of a REC gesture at the playhead, then the views.
+    // Where the stem REC works on stands: the selected position's start, else where the viewers show it. A drag in
+    // TOP or SIDE changes one of its two angles and keeps the other.
+    SphereRec::Value recStart() const
+    {
+        SphereRec::Value value;
+        const auto stem = panel.shownStem();
+        const auto* event = selectedEvent();
+        if (event != nullptr && event->stem == stem && event->type == a3t::EventType::setpos)
+        {
+            value.azimuth = event->azimuth;
+            value.elevation = event->elevation;
+        }
+        else if ((size_t)stem < editorDirections.size())
+        {
+            value.azimuth = editorDirections[(size_t)stem].azimuth;
+            value.elevation = editorDirections[(size_t)stem].elevation;
+        }
+        return value;
+    }
+
+    void recBlob(SphereView::Blob phase, const SphereRec::Value& value)
+    {
+        const auto step = phase == SphereView::Blob::down   ? EventPanel::Gesture::begin
+                          : phase == SphereView::Blob::move ? EventPanel::Gesture::move
+                                                            : EventPanel::Gesture::end;
+        recGesture(SphereRec::Target::position, step, value);
+    }
+
     void recGesture(SphereRec::Target target, EventPanel::Gesture step, const SphereRec::Value& value,
                     std::optional<int> stem = std::nullopt)
     {
@@ -3172,19 +3212,14 @@ juce::TextButton& MainWindow::listenKey()
     return content->listenKey;
 }
 
-ViewKeys& MainWindow::viewKeys()
-{
-    return content->viewKeys;
-}
-
 EventPanel& MainWindow::eventPanel()
 {
     return content->panel;
 }
 
-SphereView& MainWindow::sphere()
+SphereView& MainWindow::viewer(SphereView::View view)
 {
-    return content->sphere;
+    return content->viewerFor(view);
 }
 
 SphereBlobs& MainWindow::sphereBlobs(int deck)

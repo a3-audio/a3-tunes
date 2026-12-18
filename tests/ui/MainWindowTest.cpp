@@ -22,6 +22,7 @@
 #include "ui/OutputLevels.h"
 #include "ui/LibraryList.h"
 #include "ui/TabBar.h"
+#include "ui/TrackPages.h"
 #include "ui/TransportBar.h"
 #include "SphereView.h"
 #include "ui/WaveformStrip.h"
@@ -129,10 +130,15 @@ std::shared_ptr<const LoadedTrack> trackWith(const tiny::TempDir& temp, std::vec
 }
 } // namespace
 
-// The EDIT page as the mockup (tunes-edit-workflow, 2026-12-17) draws it: the toolbar over the polar view and the lanes
-// (each stem's G, W, M, S at their left), the view bar under the polar view, then the workflow row left to right (1 EVENT,
-// 2 START POSITION, the shot's 3 to 6, 7 NEXT, HOTCUES with LISTEN EVENT under its pads), the deck select bar last. The
-// editor's panel is its logic only: hidden.
+namespace
+{
+constexpr SphereView::View allViews[] = {SphereView::View::top, SphereView::View::side, SphereView::View::tilt};
+} // namespace
+
+// The EDIT page after the feedback of 2026-12-18: the deck select bar under the header; the selected deck's lanes (each
+// stem's G, W, M, S at their left) across the full width; the three viewers TOP, SIDE and 3D side by side under them,
+// as large as each other, HOTCUES with LISTEN EVENT beside them; then the toolbar and the workflow row (1 EVENT,
+// 2 START POSITION, the shot's 3 to 6, 7 NEXT). The editor's panel is its logic only: hidden.
 TEST(MainWindow, TheEditPageLaysOutAsTheMockup)
 {
     tiny::TempDir temp;
@@ -142,36 +148,156 @@ TEST(MainWindow, TheEditPageLaysOutAsTheMockup)
     {
         window.setSize(size.x, size.y);
         window.showTrack(trackWith(temp, {}));
-        const auto strip = window.strip().getBounds(), sphere = window.sphere().getBounds(),
-                   view = window.viewKeys().getBounds(), lanes = window.stemLanes(0).getBounds(),
-                   bar = window.editToolbar().getBounds(), event = window.eventTile().getBounds(),
-                   start = window.startTile().getBounds(), settings = window.shotSettings().getBounds(),
-                   next = window.nextTile().getBounds(), hotcue = window.hotCuePads(0).getBounds(),
-                   listen = window.listenKey().getBounds(), deckA = window.deckHeader(0).getBounds(),
-                   deckB = window.deckHeader(1).getBounds();
-        for (auto r : {strip, sphere, view, lanes, bar, event, start, settings, next, hotcue, listen, deckA, deckB})
-            ASSERT_FALSE(r.isEmpty()) << size.x << "x" << size.y;
-        EXPECT_LE(bar.getBottom(), std::min(sphere.getY(), strip.getY())) << "the toolbar first";
-        EXPECT_LE(bar.getX(), sphere.getX()) << "the toolbar runs the full width";
-        EXPECT_GE(bar.getRight(), strip.getRight());
-        EXPECT_LE(sphere.getBottom(), view.getY()) << "the view bar under the polar view";
-        EXPECT_LE(view.getRight(), lanes.getX());
-        EXPECT_LE(lanes.getRight(), strip.getX()) << "G W M S at the lanes' left";
-        EXPECT_LE(std::max(strip.getBottom(), view.getBottom()), event.getY()) << "the workflow row under them";
-        for (auto r : {start, settings, next, hotcue})
+        const auto page = window.getContentComponent()->getLocalBounds();
+        const auto strip = window.strip().getBounds(), lanes = window.stemLanes(0).getBounds(),
+                   top = window.viewer(SphereView::View::top).getBounds(),
+                   side = window.viewer(SphereView::View::side).getBounds(),
+                   tilt = window.viewer(SphereView::View::tilt).getBounds(), bar = window.editToolbar().getBounds(),
+                   event = window.eventTile().getBounds(), start = window.startTile().getBounds(),
+                   settings = window.shotSettings().getBounds(), next = window.nextTile().getBounds(),
+                   hotcue = window.hotCuePads(0).getBounds(), listen = window.listenKey().getBounds(),
+                   deckA = window.deckHeader(0).getBounds(), deckB = window.deckHeader(1).getBounds();
+        const auto where = juce::String(size.x) + "x" + juce::String(size.y);
+        for (auto r : {strip, lanes, top, side, tilt, bar, event, start, settings, next, hotcue, listen, deckA, deckB})
+        {
+            ASSERT_FALSE(r.isEmpty()) << where;
+            EXPECT_TRUE(page.contains(r)) << r.toString() << " at " << where;
+        }
+        EXPECT_GT(deckA.getY(), window.tabBar().getBottom()) << "the deck select bar under the header";
+        EXPECT_EQ(deckA.getY(), deckB.getY());
+        EXPECT_LT(deckA.getRight(), deckB.getX());
+        EXPECT_LE(deckA.getBottom(), std::min(lanes.getY(), strip.getY())) << "the lanes under the deck bar";
+        EXPECT_EQ(lanes.getRight(), strip.getX()) << "G W M S at the lanes' left";
+        EXPECT_LE(lanes.getX(), deckA.getX()) << "the lanes run the full width";
+        EXPECT_GE(strip.getRight(), deckB.getRight());
+        for (auto viewer : {top, side, tilt})
+        {
+            EXPECT_GE(viewer.getY(), strip.getBottom()) << "the viewers under the lanes, " << where;
+            EXPECT_EQ(viewer.getY(), top.getY()) << "one row";
+            EXPECT_EQ(viewer.getWidth(), top.getWidth()) << "as large as each other";
+            EXPECT_EQ(viewer.getHeight(), top.getHeight());
+            EXPECT_LE(viewer.getBottom(), bar.getY()) << "the toolbar under them";
+        }
+        EXPECT_LE(top.getRight(), side.getX()) << "TOP, SIDE, 3D left to right";
+        EXPECT_LE(side.getRight(), tilt.getX());
+        EXPECT_LE(tilt.getRight(), hotcue.getX()) << "HOTCUES beside the viewers";
+        EXPECT_EQ(hotcue.getY(), top.getY());
+        EXPECT_TRUE(hotcue.contains(listen)) << "LISTEN EVENT in the HOTCUES tile";
+        EXPECT_LE(bar.getBottom(), event.getY()) << "the workflow row last";
+        for (auto r : {start, settings, next})
             EXPECT_EQ(r.getY(), event.getY()) << "one row";
         EXPECT_LE(event.getRight(), start.getX());
         EXPECT_LE(start.getRight(), settings.getX());
         EXPECT_LE(settings.getRight(), next.getX());
-        EXPECT_LE(next.getRight(), hotcue.getX()) << "HOTCUES last";
-        EXPECT_TRUE(hotcue.contains(listen)) << "LISTEN EVENT in the HOTCUES tile";
-        EXPECT_LE(event.getBottom(), deckA.getY()) << "the deck select bar last";
-        EXPECT_EQ(deckA.getY(), deckB.getY());
-        EXPECT_LT(deckA.getRight(), deckB.getX());
         EXPECT_FALSE(window.eventPanel().isVisible()) << "the panel's controls are the bars now";
         EXPECT_FALSE(window.strip().nameColumn()) << "no lane-name column";
         EXPECT_TRUE(window.stemLanes(0).isVisible());
         EXPECT_FALSE(window.stemLanes(1).isVisible()) << "the selected deck's lanes only";
+    }
+}
+
+// The three viewers are always visible together, so the Top | Side | 3D tilt keys are gone, and so are the sphere's
+// own tabs; each viewer keeps its one view.
+TEST(MainWindow, TheEditPageHasThreeFixedViewersAndNoViewKeys)
+{
+    tiny::TempDir temp;
+    MainWindow window(temp.dir, indexIn(temp));
+    window.setSize(1440, 900);
+    window.tabBar().select(tabs::Tab::edit);
+    window.showTrack(trackWith(temp, {}));
+    for (const auto view : allViews)
+    {
+        auto& viewer = window.viewer(view);
+        EXPECT_TRUE(viewer.isVisible());
+        EXPECT_EQ(viewer.view(), view);
+        for (auto* child : viewer.getChildren())
+            EXPECT_FALSE(child->isVisible()) << "no view tabs in the viewer";
+    }
+    std::function<int(juce::Component&)> viewKeysIn = [&viewKeysIn](juce::Component& c) {
+        int count = dynamic_cast<ViewKeys*>(&c) != nullptr ? 1 : 0;
+        for (auto* child : c.getChildren())
+            count += viewKeysIn(*child);
+        return count;
+    };
+    EXPECT_EQ(viewKeysIn(*window.getContentComponent()), 0) << "no Top | Side | 3D tilt keys";
+}
+
+// Every viewer shows all four stems at the playhead in full (2026-12-18), whichever stem the editor works on.
+TEST(MainWindow, EveryViewerShowsAllStemsInFull)
+{
+    tiny::TempDir temp;
+    MainWindow window(temp.dir, indexIn(temp));
+    window.setSize(1440, 900);
+    window.tabBar().select(tabs::Tab::edit);
+    window.showTrack(trackWith(temp, {tiny::shot(1, 2.0)})); // stem 2 at 1.5 s
+    auto& strip = window.strip();
+    strip.clickAt({strip.xForSeconds(1.5), (float)strip.rowArea(1).getCentreY()});
+    ASSERT_EQ(window.document()->selected(), 0);
+    ASSERT_EQ(window.eventPanel().selectedStem(), 1);
+    for (const auto view : allViews)
+        EXPECT_EQ(window.viewer(view).selectedStemShown(), -1) << "no stem drawn pale";
+    window.eventPanel().chooseStem(3);
+    for (const auto view : allViews)
+        EXPECT_EQ(window.viewer(view).selectedStemShown(), -1);
+}
+
+// TOP sets the azimuth on a drag, SIDE the elevation; 3D only shows (2026-12-18).
+TEST(MainWindow, TopDragsTheAzimuthSideTheElevationAndTheTiltOnlyShows)
+{
+    tiny::TempDir temp;
+    MainWindow window(temp.dir, indexIn(temp));
+    window.setSize(1440, 900);
+    window.tabBar().select(tabs::Tab::edit);
+    window.openFile(tiny::write(temp.dir, "rec", {})); // opened, so the playhead has a beat
+    ASSERT_TRUE(uitest::pumpUntil([&] { return window.session().track() != nullptr && !window.session().loading(); }));
+    ASSERT_NE(window.document(), nullptr);
+    auto& top = window.viewer(SphereView::View::top);
+    auto& side = window.viewer(SphereView::View::side);
+    EXPECT_TRUE(top.recArmed());
+    EXPECT_TRUE(side.recArmed());
+    EXPECT_FALSE(window.viewer(SphereView::View::tilt).recArmed()) << "3D: display only";
+
+    const auto drag = [](SphereView& viewer, juce::Point<float> at) {
+        viewer.dragBlob(SphereView::Blob::down, at);
+        viewer.dragBlob(SphereView::Blob::up, at);
+    };
+    drag(top, top.pointOf(90.0, 30.0));
+    ASSERT_EQ(window.document()->events().size(), 1u);
+    const auto& events = window.document()->events();
+    EXPECT_NEAR(events[0].azimuth, 90.0, 1.0);
+    EXPECT_NEAR(events[0].elevation, 0.0, 1.0) << "TOP leaves the elevation";
+
+    drag(side, side.pointOf(0.0, 45.0));
+    ASSERT_EQ(window.document()->events().size(), 1u) << "the same beat: the same position, now higher";
+    EXPECT_NEAR(events[0].azimuth, 90.0, 1.0) << "SIDE leaves the azimuth";
+    EXPECT_NEAR(events[0].elevation, 45.0, 1.0);
+}
+
+// The deck select bar is under the header on every EDIT page, and a track page starts under it.
+TEST(MainWindow, TheDeckSelectBarIsUnderTheHeaderOnEveryEditPage)
+{
+    tiny::TempDir temp;
+    MainWindow window(temp.dir, indexIn(temp));
+    window.setSize(1440, 900);
+    window.showTrack(trackWith(temp, {}));
+    window.tabBar().select(tabs::Tab::edit);
+    for (const auto sub : {tabs::Sub::threeD, tabs::Sub::grid, tabs::Sub::cue, tabs::Sub::stem, tabs::Sub::tags})
+    {
+        window.tabBar().select(sub);
+        const auto where = juce::String((int)sub);
+        for (int d = 0; d < DeckEngine::decks; ++d)
+        {
+            const auto header = window.deckHeader(d).getBounds();
+            EXPECT_TRUE(window.deckHeader(d).isVisible()) << where;
+            EXPECT_GT(header.getY(), window.tabBar().getBottom()) << where;
+            EXPECT_LT(header.getY(), window.tabBar().getBottom() + 2 * window.tabBar().getHeight())
+                << "right under the header, " << where;
+        }
+        if (sub == tabs::Sub::threeD)
+            continue;
+        EXPECT_TRUE(window.trackPages().isVisible()) << where;
+        EXPECT_GE(window.trackPages().getY(), window.deckHeader(0).getBottom()) << "the page under the bar, " << where;
+        EXPECT_GT(window.trackPages().getHeight(), window.getContentComponent()->getHeight() / 2) << where;
     }
 }
 
@@ -267,8 +393,8 @@ TEST(MainWindow, TheTabsSwitchThePages)
     EXPECT_LE(window.outputLevels().getRight(), window.gearKey().getX()) << "the pots left of the gear";
 }
 
-// A GUI test must paint: the EDIT page at the mockup's size (1920 x 1080) draws the header, the toolbar, the polar
-// view and its bar, the lanes, every tile of the workflow row and LISTEN EVENT, and the deck select bar. With
+// A GUI test must paint: the EDIT page at the mockup's size (1920 x 1080) draws the header, the toolbar, the three
+// viewers, the lanes, every tile of the workflow row and LISTEN EVENT, and the deck select bar. With
 // A3TUNES_TEST_PICTURES set, the frame is written as tunes-edit-3d.png.
 TEST(MainWindow, TheEditPagePaintsAtTheMockupsSize)
 {
@@ -283,8 +409,10 @@ TEST(MainWindow, TheEditPagePaintsAtTheMockupsSize)
     auto* content = window.getContentComponent();
     const auto frame = content->createComponentSnapshot(content->getLocalBounds());
     for (const juce::Component* c :
-         {(juce::Component*)&window.tabBar(), (juce::Component*)&window.strip(), (juce::Component*)&window.sphere(),
-          (juce::Component*)&window.viewKeys(), (juce::Component*)&window.editToolbar(),
+         {(juce::Component*)&window.tabBar(), (juce::Component*)&window.strip(),
+          (juce::Component*)&window.viewer(SphereView::View::top),
+          (juce::Component*)&window.viewer(SphereView::View::side),
+          (juce::Component*)&window.viewer(SphereView::View::tilt), (juce::Component*)&window.editToolbar(),
           (juce::Component*)&window.eventTile(), (juce::Component*)&window.startTile(),
           (juce::Component*)&window.shotSettings(), (juce::Component*)&window.nextTile(),
           (juce::Component*)&window.hotCuePads(0), (juce::Component*)&window.listenKey(),
@@ -319,7 +447,6 @@ TEST(MainWindow, SelectingAMarkerSelectsTheDocumentEvent)
     strip.clickAt({strip.xForSeconds(1.5), (float)strip.rowArea(1).getCentreY()});
     EXPECT_EQ(window.document()->selected(), 0);
     EXPECT_TRUE(window.eventPanel().canEdit());
-    EXPECT_EQ(window.sphere().selectedStemShown(), 1);
 
     // An edit in the panel reaches the strip: the marker moves with the event.
     window.eventPanel().enterBeat("4"); // 2.5 s
@@ -341,7 +468,7 @@ TEST(MainWindow, WithoutAGridThePanelSaysWhy)
 }
 
 // Plan 11, Task 5.5: the editor works on one stem. A marker in the strip selects its stem in the
-// panel, the sphere and the strip; a stem key of another stem clears that selection.
+// panel and the strip (the viewers show every stem in full); a stem key of another stem clears that selection.
 TEST(MainWindow, TunesWiringSelectsStemFromStrip)
 {
     tiny::TempDir temp;
@@ -351,21 +478,18 @@ TEST(MainWindow, TunesWiringSelectsStemFromStrip)
     auto& strip = window.strip();
     auto& panel = window.eventPanel();
     EXPECT_EQ(panel.selectedStem(), 0);
-    EXPECT_EQ(window.sphere().selectedStemShown(), 0) << "a stem is always shown in full";
     EXPECT_EQ(strip.selectedStem(), 0);
 
     strip.clickAt({strip.xForSeconds(1.5), (float)strip.rowArea(1).getCentreY()});
     ASSERT_EQ(window.document()->selected(), 0);
     EXPECT_EQ(panel.selectedStem(), 1);
     EXPECT_TRUE(panel.stemKey(1).getToggleState());
-    EXPECT_EQ(window.sphere().selectedStemShown(), 1);
     EXPECT_EQ(strip.selectedStem(), 1) << "the strip highlights the stem's markers";
 
     panel.chooseStem(3);
     EXPECT_EQ(window.document()->selected(), -1) << "another stem's key clears the selection";
     EXPECT_EQ(strip.selectedEvent(), -1);
     EXPECT_EQ(strip.selectedStem(), 3);
-    EXPECT_EQ(window.sphere().selectedStemShown(), 3);
     EXPECT_FALSE(window.document()->canUndo()) << "selecting is no edit";
 }
 
@@ -386,7 +510,7 @@ TEST(MainWindow, RecActsOnTheSelectedStem)
     ASSERT_NE(window.document(), nullptr);
     auto& strip = window.strip();
     auto& panel = window.eventPanel();
-    auto& sphere = window.sphere();
+    auto& sphere = window.viewer(SphereView::View::top);
 
     // Stem 1's Pos set is selected; then stem 3's key. REC while standing sets a start: for stem 3.
     strip.clickAt({strip.xForSeconds(1.5), strip.blockBounds(0).getCentreY()}); // the pos block, in its lane's top row
@@ -406,13 +530,11 @@ TEST(MainWindow, RecActsOnTheSelectedStem)
     ASSERT_GE(onStem2, 0) << "a Pos set for the selected stem";
     EXPECT_EQ(events[(size_t)onStem2].type, a3t::EventType::setpos);
     EXPECT_NEAR(events[(size_t)onStem2].azimuth, 90.0, 1.0);
-    EXPECT_NEAR(events[(size_t)onStem2].elevation, 30.0, 1.0);
     for (const auto& event : events)
         if (event.stem == 0)
             EXPECT_EQ(event.azimuth, -20.0) << "the other stem's Pos set is untouched";
     EXPECT_EQ(window.document()->selected(), onStem2);
     EXPECT_EQ(panel.selectedStem(), 2);
-    EXPECT_EQ(sphere.selectedStemShown(), 2);
 }
 
 // The mockup has no stem keys: a stem's lane in the strip chooses the stem the editor works on.
@@ -431,7 +553,6 @@ TEST(MainWindow, AClickOnAStemsLaneChoosesThatStem)
     strip.clickAt(strip.rowArea(3).withRight(strip.waveArea().getX()).getCentre().toFloat());
     EXPECT_EQ(panel.selectedStem(), 3);
     EXPECT_EQ(strip.selectedStem(), 3);
-    EXPECT_EQ(window.sphere().selectedStemShown(), 3);
     EXPECT_EQ(window.document()->selected(), -1) << "another stem clears the selection, as its key did";
     EXPECT_FALSE(window.document()->canUndo()) << "choosing is no edit";
 }
@@ -449,7 +570,7 @@ TEST(MainWindow, TheEditPageHasNoTransportListenOrRecKey)
     EXPECT_FALSE(window.transport().listenKeys().isShowing());
     EXPECT_FALSE(window.eventPanel().isShowing()) << "nor the panel's REC, SNAP, LISTEN or SELECTED";
     EXPECT_TRUE(window.eventPanel().recArmed());
-    EXPECT_TRUE(window.sphere().recArmed());
+    EXPECT_TRUE(window.viewer(SphereView::View::top).recArmed());
     window.tabBar().select(tabs::Tab::play);
     EXPECT_FALSE(window.eventPanel().recArmed()) << "LIVE: not armed";
     window.tabBar().select(tabs::Tab::edit);

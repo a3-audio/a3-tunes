@@ -22,7 +22,7 @@ TEST(SphereRec, ArmedWindowDragWithoutSelectionAddsASetpos)
     ASSERT_NE(window.document(), nullptr);
     ASSERT_TRUE(window.document()->events().empty());
 
-    auto& sphere = window.sphere();
+    auto& sphere = window.viewer(SphereView::View::top);
     const auto at = sphere.pointOf(90.0, 0.0);
     sphere.dragBlob(SphereView::Blob::down, at); // REC off: a cursor only
     sphere.dragBlob(SphereView::Blob::up, at);

@@ -26,8 +26,8 @@ constexpr float separatorShare = 0.8f;    // of a key's height
 constexpr float badgeOfHead = 0.85f;  // the number's round badge, of the tile's head
 constexpr float headFontShare = 0.5f; // the tile's name, of its head
 constexpr float footFontShare = 0.85f; // the foot line's text, of its height
-// The mockup's tile widths (1 EVENT .. 7 NEXT, HOTCUES) at 1920: each tile's share of the row.
-constexpr std::array<float, tiles> tileWeights{176.0f, 236.0f, 210.0f, 330.0f, 150.0f, 330.0f, 150.0f, 246.0f};
+// The mockup's tile widths (1 EVENT .. 7 NEXT) at 1920: each tile's share of the row.
+constexpr std::array<float, tiles> tileWeights{176.0f, 236.0f, 210.0f, 330.0f, 150.0f, 330.0f, 150.0f};
 
 // A workflow tile: the head, the key rows each with a gap under it, the foot line, the padding above and below.
 int workflowHeight(const Keys& k)
@@ -67,34 +67,36 @@ Layout layoutFor(Rect page, int line)
     l.barHeight = l.keys.height + 2 * l.keys.gap;
 
     auto body = page.reduced(l.gap, 0).withTrimmedBottom(l.gap);
-    l.toolbar = body.removeFromTop(l.barHeight);
-    body.removeFromTop(l.gap);
-    const auto deckRow = body.removeFromBottom(l.barHeight);
+    const auto deckRow = body.removeFromTop(l.barHeight);
     const auto half = (deckRow.getWidth() - l.gap) / 2;
     l.deckBar[0] = deckRow.withWidth(half);
     l.deckBar[1] = deckRow.withLeft(deckRow.getRight() - half);
-    body.removeFromBottom(l.gap);
+    body.removeFromTop(l.gap);
 
     l.workflow = tilesOf(body.removeFromBottom(workflowHeight(l.keys)), l.gap);
-    auto pads = tileBody(l.tile(Tile::hotcue), l.keys);
+    body.removeFromBottom(l.gap);
+    l.toolbar = body.removeFromBottom(l.barHeight);
+    body.removeFromBottom(l.gap);
+
+    // The lanes across the full width, their share of what is left; the viewers' row under them.
+    auto lanes = body.removeFromTop(std::max(1, juce::roundToInt((float)(body.getHeight() - l.gap) * lanesShare)));
+    body.removeFromTop(l.gap);
+    l.laneControls = lanes.removeFromLeft(juce::roundToInt((float)lanes.getWidth() * laneControlsShare));
+    l.strip = lanes;
+
+    // TOP, SIDE, 3D as wide as each other, HOTCUES at their right with what they leave of its share.
+    const auto hotcueWidth = juce::roundToInt((float)body.getWidth() * hotcueShare);
+    const auto viewerWidth = (body.getWidth() - hotcueWidth - viewerCount * l.gap) / viewerCount;
+    for (auto& viewer : l.viewers)
+    {
+        viewer = body.removeFromLeft(viewerWidth);
+        body.removeFromLeft(l.gap);
+    }
+    l.hotcue = body;
+    auto pads = tileBody(l.hotcue, l.keys);
     l.listen = pads.removeFromBottom(juce::roundToInt(listenKeys * (float)l.keys.height));
     pads.removeFromBottom(l.keys.gap);
     l.hotcuePads = pads;
-    body.removeFromBottom(l.gap);
-
-    // The polar column: its share of the width, no wider than the sphere can be tall over its view bar.
-    const auto room = std::max(0, body.getHeight() - l.barHeight - l.gap);
-    auto column = body.removeFromLeft(std::min(juce::roundToInt((float)page.getWidth() * polarColumnShare), room));
-    body.removeFromLeft(l.gap);
-    l.viewBar = column.removeFromBottom(l.barHeight);
-    column.removeFromBottom(l.gap);
-    const auto side = std::min(column.getWidth(), column.getHeight());
-    l.sphere = column.withSizeKeepingCentre(side, side);
-
-    // The stem tile: the lanes and their controls, half as high as the polar column, from its top.
-    body.setHeight(std::max(1, (l.viewBar.getBottom() - body.getY()) / 2));
-    l.laneControls = body.removeFromLeft(juce::roundToInt((float)body.getWidth() * laneControlsShare));
-    l.strip = body;
     return l;
 }
 

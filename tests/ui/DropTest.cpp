@@ -145,7 +145,7 @@ TEST(Drop, TheWholeWindowTakesFiles)
     auto* target = dropTargetAbove(window.library());
     ASSERT_NE(target, nullptr) << "the library list is part of the drop area";
     for (juce::Component* part : std::initializer_list<juce::Component*>{
-             &window.strip(), &window.transport(), &window.eventPanel(), &window.sphere(), &window.originalOnlyBar()})
+             &window.strip(), &window.transport(), &window.eventPanel(), &window.viewer(SphereView::View::top), &window.originalOnlyBar()})
         EXPECT_EQ(dropTargetAbove(*part), target);
     EXPECT_TRUE(target->isInterestedInFileDrag(pathsOf({library.text("notes.txt")})))
         << "a file it refuses is taken, so the refusal can say why";

@@ -407,7 +407,7 @@ TEST_F(TwoDecksFlow, ThePlayPageIsTheDualView)
 
         EXPECT_FALSE(window->strip().isVisible()) << "the EDIT tab's strip, " << where;
         EXPECT_FALSE(window->eventPanel().isVisible()) << where;
-        EXPECT_FALSE(window->sphere().isVisible()) << "the editor's sphere is EDIT's, " << where;
+        EXPECT_FALSE(window->viewer(SphereView::View::top).isVisible()) << "the editor's sphere is EDIT's, " << where;
         std::vector<juce::Component*> shown{&window->deckHeader(0), &window->deckHeader(1), &window->hotCuePads(0),
                                             &window->hotCuePads(1), &window->dualStrip(0), &window->dualStrip(1),
                                             &window->deckOverview(0), &window->deckOverview(1), &window->deckSphere(0),
@@ -530,13 +530,13 @@ TEST_F(TwoDecksFlow, TheEditPageHasTheSelectedDecksStemControls)
     EXPECT_TRUE(window->stemLanes(1).isVisible());
     EXPECT_FALSE(window->stemLanes(0).isVisible());
     EXPECT_EQ(window->stemLanes(1).getRight(), window->strip().getX()) << "beside the editor's strip";
-    EXPECT_GE(window->stemLanes(1).getX(), window->sphere().getRight());
+    EXPECT_LE(window->stemLanes(1).getBottom(), window->viewer(SphereView::View::top).getY()) << "over the viewers";
     window->selectDeck(0);
     EXPECT_TRUE(window->stemLanes(0).isVisible());
     EXPECT_FALSE(window->stemLanes(1).isVisible());
 }
 
-// EDIT is the editor's page (mockup tunes-edit-3d): the polar view left of the strip, the toolbar under both; no
+// EDIT is the editor's page (feedback 2026-12-18): the viewers under the strip, the toolbar under them; no
 // mixer, no panel controls.
 TEST_F(TwoDecksFlow, TheEditTabIsTheEditorsPage)
 {
@@ -546,14 +546,14 @@ TEST_F(TwoDecksFlow, TheEditTabIsTheEditorsPage)
     EXPECT_TRUE(window->strip().isVisible());
     EXPECT_FALSE(window->eventPanel().isVisible()) << "its logic only; the bars are its face";
     EXPECT_TRUE(window->editToolbar().isVisible());
-    EXPECT_TRUE(window->sphere().isVisible());
+    EXPECT_TRUE(window->viewer(SphereView::View::top).isVisible());
     EXPECT_FALSE(window->dualStrip(0).isVisible());
     EXPECT_FALSE(window->dualStrip(1).isVisible());
     EXPECT_FALSE(window->deckOverview(0).isVisible());
     EXPECT_FALSE(window->sphereBlobs(0).isVisible());
     EXPECT_FALSE(window->deckSphere(1).isVisible());
-    EXPECT_LE(window->sphere().getRight(), window->strip().getX()) << "the sphere left of the strip";
-    EXPECT_LE(window->editToolbar().getBottom(), window->strip().getY()) << "the toolbar over the lanes";
+    EXPECT_GE(window->viewer(SphereView::View::top).getY(), window->strip().getBottom()) << "the viewers under the strip";
+    EXPECT_GE(window->editToolbar().getY(), window->viewer(SphereView::View::top).getBottom()) << "the toolbar under them";
     EXPECT_GE(window->eventTile().getY(), window->strip().getBottom()) << "the workflow row under them";
     EXPECT_FALSE(window->mixerPanel().isVisible()) << "no mixer on EDIT";
 
@@ -655,16 +655,16 @@ TEST_F(TwoDecksFlow, TheSpheresOfTheDualViewDoNotRecord)
 {
     ASSERT_TRUE(loads(0, four));
     window->tabBar().select(tabs::Tab::edit);
-    EXPECT_TRUE(window->sphere().recArmed()) << "armed whenever the 3D editor is shown";
+    EXPECT_TRUE(window->viewer(SphereView::View::top).recArmed()) << "armed whenever the 3D editor is shown";
     window->tabBar().select(tabs::Tab::play);
-    EXPECT_FALSE(window->sphere().isVisible()) << "the editor's sphere stays on EDIT";
+    EXPECT_FALSE(window->viewer(SphereView::View::top).isVisible()) << "the editor's sphere stays on EDIT";
     for (int d = 0; d < DeckEngine::decks; ++d)
     {
         EXPECT_FALSE(window->deckSphere(d).recArmed()) << "no stray press in the middle records a stem";
         EXPECT_EQ(window->deckSphere(d).view(), SphereView::View::top) << "seen from above, as the dual view had it";
     }
     window->tabBar().select(tabs::Tab::edit);
-    EXPECT_TRUE(window->sphere().recArmed()) << "and the EDIT tab is armed as it was left";
+    EXPECT_TRUE(window->viewer(SphereView::View::top).recArmed()) << "and the EDIT tab is armed as it was left";
 }
 
 // Each deck's column has its own row of 3D event keys under its overview (PLAY, DECKS); the selected

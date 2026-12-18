@@ -1,12 +1,14 @@
 // SPDX-FileCopyrightText: 2026 Raphael Eismann
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The EDIT page under the header (mockup tunes-edit-workflow, approved 2026-12-17), top to bottom: the toolbar across
-// the full width (the selected event's title, MOVE, UNDO REDO); at the left the polar view with its Top | Side | 3D tilt
-// bar under it, at the right the selected deck's stem lanes with each stem's G, W over M, S at their left; the workflow
-// row, eight tiles left to right in the order the work goes (1 EVENT, 2 START POSITION, 3 LENGTH, 4 MOTION, 5 SPEED,
-// 6 HEIGHT, 7 NEXT, then HOTCUES with LISTEN EVENT under the pads); the deck select bar (A, B) last. Every bar and tile is
-// one box in the panel's colour; a tile carries its number and name at its top. Keys are a share of the page's width
-// (70 at 1920), the rest are shares of the font line, the tiles' widths shares of the row (the mockup's).
+// The EDIT page under the header (mockup tunes-edit-workflow, approved 2026-12-17; reworked after the feedback of
+// 2026-12-18), top to bottom: the deck select bar (A, B); the selected deck's stem lanes across the full width, each
+// stem's G, W over M, S at their left; the three viewers TOP, SIDE and 3D side by side, as large as each other, with the
+// HOTCUES tile (LISTEN EVENT under its pads) at their right; the toolbar across the full width (the selected event's
+// title, MOVE, UNDO REDO); the workflow row, seven tiles left to right in the order the work goes (1 EVENT, 2 START
+// POSITION, 3 LENGTH, 4 MOTION, 5 SPEED, 6 HEIGHT, 7 NEXT). Every bar and tile is one box in the panel's colour; a tile
+// carries its number and name at its top. Keys are a share of the page's width (70 at 1920), the rest are shares of
+// the font line, the tiles' widths shares of the row (the mockup's), the lanes' and the viewers' heights shares of
+// what the bars leave them.
 // Pure, as DualView: no window, no pixel literals. Also the bars' look (paintBox, paintTile, paintCaption, paintSeparator).
 #pragma once
 
@@ -21,8 +23,9 @@ constexpr int decks = 2;
 // In font lines: the gap between bars (the PLAY page's), a key's height (PLAY's), the gap between keys, the
 // padding inside a box at the ends, and a vertical caption's column.
 constexpr float gapLines = 0.3f, keyLines = 1.46f, keyGapLines = 0.23f, paddingLines = 0.38f, captionLines = 0.62f;
-// Of the page's width: one key (the mockup's 70 at 1920); the polar column at most.
-constexpr float keyWidthShare = 70.0f / 1920.0f, polarColumnShare = 0.29f;
+// Of the page's width: one key (the mockup's 70 at 1920). Of the viewers' row: the HOTCUES tile (the mockup's 246 of
+// its 1884 wide row).
+constexpr float keyWidthShare = 70.0f / 1920.0f, hotcueShare = 246.0f / 1884.0f;
 // Of the lanes' width: the stems' controls at their left.
 constexpr float laneControlsShare = 0.06f;
 // The workflow row's tiles, left to right.
@@ -34,10 +37,19 @@ enum class Tile
     motion,
     speed,
     height,
-    next,
-    hotcue
+    next
 };
-constexpr int tiles = 8;
+constexpr int tiles = 7;
+// The three viewers under the lanes, left to right.
+enum class Viewer
+{
+    top,
+    side,
+    tilt
+};
+constexpr int viewerCount = 3;
+// Of the height between the deck select bar and the toolbar: the lanes'; the viewers take the rest.
+constexpr float lanesShare = 0.4f;
 // A tile's body holds this many key rows (and their gaps); its head and its foot line are shares of the font line.
 constexpr int tileKeyRows = 5;
 constexpr float tileHeadLines = 1.0f, tileFootLines = 0.7f;
@@ -57,16 +69,17 @@ struct Layout
     int gap = 0;       // between bars and at the page's edges
     int barHeight = 0; // a key and a key gap above and below it
     Keys keys;
-    juce::Rectangle<int> toolbar;      // the selected event's title, MOVE, UNDO REDO
-    juce::Rectangle<int> sphere;       // square, centred over the view bar
-    juce::Rectangle<int> viewBar;      // Top | Side | 3D tilt
+    juce::Rectangle<int> deckBar[decks];
     juce::Rectangle<int> laneControls; // the stems' G, W over M, S
     juce::Rectangle<int> strip;        // the ruler over the stem lanes
-    std::array<juce::Rectangle<int>, tiles> workflow; // the tiles, left to right
-    juce::Rectangle<int> hotcuePads, listen;          // inside the HOTCUE tile: the pads, LISTEN EVENT under them
-    juce::Rectangle<int> deckBar[decks];
+    std::array<juce::Rectangle<int>, viewerCount> viewers; // TOP, SIDE, 3D, left to right
+    juce::Rectangle<int> hotcue;                       // the HOTCUES tile, right of the viewers
+    juce::Rectangle<int> hotcuePads, listen;           // inside it: the pads, LISTEN EVENT under them
+    juce::Rectangle<int> toolbar;                      // the selected event's title, MOVE, UNDO REDO
+    std::array<juce::Rectangle<int>, tiles> workflow;  // the tiles, left to right
 
     juce::Rectangle<int> tile(Tile t) const { return workflow[(size_t)t]; }
+    juce::Rectangle<int> viewer(Viewer v) const { return viewers[(size_t)v]; }
 };
 
 // `page`: what the window leaves under its header, less the status line; `lineHeight`: the font's line.

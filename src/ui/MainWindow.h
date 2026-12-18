@@ -5,6 +5,7 @@
 #include "LibraryPlacement.h"
 #include "LoadedTrack.h"
 #include "SettingsWindow.h"
+#include "SphereView.h"
 #include "ZoneOutputs.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -30,7 +31,6 @@ class DeckHeader;
 class DeckOverview;
 class EditToolbar;
 class ShotSettings;
-class ViewKeys;
 class DeckTempoRow;
 class EditorSession;
 class EventDocument;
@@ -52,7 +52,7 @@ class SeparationQueue;
 class ShotKeys;
 class StemLanes;
 class SphereBlobs;
-class SphereView;
+
 class TabBar;
 class TrackPages;
 class GearKey;
@@ -153,7 +153,7 @@ public:
     EditorSession& session();
     // The editor's logic (its controls hidden: EDIT's bars are its face).
     EventPanel& eventPanel();
-    // EDIT's bars: the toolbar, the polar view's Top | Side | 3D tilt; the workflow row's tiles (EVENT, START
+    // EDIT's bars: the toolbar; the workflow row's tiles (EVENT, START
     // POSITION, the shot's four, NEXT) and LISTEN EVENT under the hot cue pads.
     EditToolbar& editToolbar();
     EventTile& eventTile();
@@ -161,9 +161,9 @@ public:
     ShotSettings& shotSettings();
     NextTile& nextTile();
     juce::TextButton& listenKey();
-    ViewKeys& viewKeys();
-    // The EDIT page's sphere (the editor's: its tabs, REC).
-    SphereView& sphere();
+    // The EDIT page's viewers under the lanes, one a view: TOP (a drag sets the azimuth), SIDE (the elevation), 3D
+    // (only shows).
+    SphereView& viewer(SphereView::View);
     // A deck's own sphere on the PLAY page, and what is laid over it (its blobs' rings and pairs).
     SphereView& deckSphere(int deck);
     SphereBlobs& sphereBlobs(int deck);
