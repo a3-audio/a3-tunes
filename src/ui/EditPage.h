@@ -5,7 +5,7 @@
 // stem's G, W over M, S at their left; the three viewers TOP, SIDE and 3D side by side, as large as each other, with the
 // HOTCUES tile (LISTEN EVENT under its pads) at their right; the workflow row (no move bar over it: its title, MOVE,
 // UNDO REDO are tile 1's since 2026-12-18), its tiles left to right in the order the work goes (1 EVENT, 2 START
-// POSITION over 3 LENGTH, 4 MOTION with SPEED's pot, 6 HEIGHT, 7 NEXT). Every bar and tile is one box in the panel's
+// POSITION over 3 LENGTH, 4 MOTION with SPEED's pot, 6 HEIGHT, WIDTH, 7 NEXT). Every bar and tile is one box in the panel's
 // colour; a tile carries its number and name at its top. Keys are a share of the page's width (70 at 1920), the rest
 // are shares of the font line, the tiles' widths shares of the row (the mockup's), the lanes' and the viewers' heights
 // shares of what the bars leave them.
@@ -29,7 +29,8 @@ constexpr float keyWidthShare = 70.0f / 1920.0f, hotcueShare = 246.0f / 1884.0f;
 // Of the lanes' width: the stems' controls at their left.
 constexpr float laneControlsShare = 0.06f;
 // The workflow row's tiles, left to right; 2 START POSITION stands over 3 LENGTH in one column, half high each, and
-// 5 SPEED is gone, its pot in 4 MOTION (feedback 2026-12-18; the badges keep their numbers).
+// 5 SPEED is gone, its pot in 4 MOTION (feedback 2026-12-18; the badges keep their numbers). WIDTH stands between
+// 6 and 7 (2026-12-18).
 enum class Tile
 {
     event,
@@ -37,9 +38,10 @@ enum class Tile
     length,
     motion,
     height,
+    width,
     next
 };
-constexpr int tiles = 6;
+constexpr int tiles = 7;
 // The three viewers under the lanes, left to right.
 enum class Viewer
 {
