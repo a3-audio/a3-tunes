@@ -59,17 +59,29 @@ constexpr float tileHeadLines = 1.0f, tileFootLines = 0.7f;
 constexpr int hotcueColumns = 2, hotcueRows = 4;
 constexpr float listenKeys = 1.5f;
 
+// Small displays (2026-12-18): on a page lower than the one under the 1920x1080 window, the workflow row's keys give
+// back height, so the stem lanes and the HOTCUES pads get it. Measured in font lines, so every font sees the same page:
+// at referencePageLines and above a key is full (keyLines), under it its share of a full key falls by keysSlope for
+// each share of the reference the page loses, down to keysFloor. A ramp, not a switch: 1600x900 and 1280x720 lie on it.
+constexpr float referencePageLines = 38.0f, keysSlope = 2.0f, keysFloor = 0.45f;
+// The share of a full key the tiles' keys have on a page `pageHeight` high at a font line of `lineHeight`.
+float keyShareFor(int pageHeight, int lineHeight);
+// A lower key keeps more of its letters: up to this many times its own share of a lower key (keyFont), never more
+// than a full key's.
+constexpr float lettersGainLimit = 1.6f;
+
 // The one key size and spacing every bar uses.
 struct Keys
 {
     int width = 0, height = 0, gap = 0, padding = 0, caption = 0;
-    int head = 0, foot = 0; // a tile's head (its number and name) and its foot line
+    int head = 0, foot = 0;    // a tile's head (its number and name) and its foot line
+    float lettersGain = 1.0f; // a lowered key's letters, of its own share (keyFont); 1 at the full key
 };
 
 struct Layout
 {
     int gap = 0;       // between bars and at the page's edges
-    int barHeight = 0; // a key and a key gap above and below it
+    int barHeight = 0; // a full key and a key gap above and below it: the deck select bar keeps its keys whole
     Keys keys;
     juce::Rectangle<int> deckBar[decks];
     juce::Rectangle<int> laneControls; // the stems' G, W over M, S

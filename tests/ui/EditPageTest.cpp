@@ -15,8 +15,32 @@ struct Size
     int width, height;
 };
 // What the window leaves the page under its header (less the status line) at the laptop's sizes.
-const Size sizes[] = {{1366, 680}, {1440, 800}, {1920, 990}};
+const Size sizes[] = {{1366, 680}, {1440, 800}, {1920, 990}, {1920, 1004}, {1600, 824}, {1366, 692}, {1280, 644}};
 constexpr int line = 26;
+std::vector<Rect> parts(const editpage::Layout& l);
+// The displays the page is laid out for (2026-12-18), large to small: what each window (1920x1080, 1600x900, 1366x768,
+// 1280x720) leaves the page at a line of 26, less the header and the status line.
+constexpr Size screens[] = {{1920, 1004}, {1600, 824}, {1366, 692}, {1280, 644}};
+constexpr Size reference = screens[0], laptop = screens[2];
+// A key's full height, the one the PLAY page has: what the tiles' keys are at the reference.
+const int fullKey = juce::roundToInt((float)line * editpage::keyLines);
+
+editpage::Layout layoutAt(Size size)
+{
+    return editpage::layoutFor(Rect(0, 0, size.width, size.height), line);
+}
+
+juce::String rectsOf(const editpage::Layout& l)
+{
+    juce::String out;
+    for (const auto& r : parts(l))
+        out << r.toString() << ";";
+    out << l.hotcuePads.toString() << ";" << l.listen.toString() << ";";
+    const auto& k = l.keys;
+    out << k.width << " " << k.height << " " << k.gap << " " << k.padding << " " << k.caption << " " << k.head << " "
+        << k.foot << " " << l.barHeight << " " << l.gap;
+    return out;
+}
 
 std::vector<Rect> parts(const editpage::Layout& l)
 {
@@ -127,7 +151,7 @@ TEST(EditPage, AllBarsShareOneStyle)
     {
         const auto l = editpage::layoutFor(Rect(0, 0, size.width, size.height), line);
         EXPECT_EQ(l.deckBar[0].getHeight(), l.barHeight);
-        EXPECT_EQ(l.barHeight, l.keys.height + 2 * l.keys.gap) << "a key and a key gap above and below it";
+        EXPECT_EQ(l.barHeight, fullKey + 2 * l.keys.gap) << "a full key and a key gap above and below it, at every size";
         const auto& k = l.keys;
         EXPECT_EQ(l.workflow[0].getHeight(),
                   2 * k.padding + k.head + editpage::tileKeyRows * k.height + editpage::tileKeyRows * k.gap + k.foot)
@@ -197,5 +221,59 @@ TEST(EditPage, NoMoveBarTheViewersTakeItsHeight)
         EXPECT_EQ(l.workflow[0].getY(), l.viewers[0].getBottom() + l.gap) << "the row right under the viewers, " << size.width;
         EXPECT_EQ(l.hotcue.getBottom(), l.viewers[0].getBottom());
         EXPECT_EQ(l.strip.getY(), l.deckBar[0].getBottom() + l.gap) << "the lanes right under the deck bar";
+    }
+}
+
+// At 1920x1080 the page is as it was before small displays (2026-12-18): every rect and every key size pinned.
+TEST(EditPage, TheReferencePageKeepsItsLayout)
+{
+    EXPECT_EQ(rectsOf(layoutAt(reference)),
+              "8 0 948 50;964 0 948 50;8 58 114 255;122 58 1790 255;1661 321 251 383;8 321 543 383;559 321 543 383;"
+              "1110 321 543 383;8 712 278 284;294 712 278 138;294 858 278 138;580 712 566 284;1154 712 389 284;"
+              "1551 712 177 284;1736 712 176 284;1671 363 231 268;1671 637 231 57;70 38 6 10 16 26 18 50 8");
+}
+
+// Down to the reference's height in font lines the tiles' keys keep their full height; under it they give back
+// height as the page loses it, a key at a time, never a jump, down to a floor.
+TEST(EditPage, TheTilesKeysShrinkSmoothlyUnderTheReference)
+{
+    for (int h = reference.height + 100; h >= reference.height - 10; --h)
+        EXPECT_EQ(layoutAt({reference.width, h}).keys.height, fullKey) << h;
+    int previous = fullKey;
+    for (int h = reference.height; h >= 500; --h)
+    {
+        const auto key = layoutAt({1366, h}).keys.height;
+        EXPECT_LE(key, previous) << "never taller on a lower page: " << h;
+        EXPECT_GE(key, previous - 1) << "no jump: " << h;
+        EXPECT_GE(key, juce::roundToInt(0.4f * (float)fullKey)) << "a floor: " << h;
+        previous = key;
+    }
+    EXPECT_LE(layoutAt(laptop).keys.height, juce::roundToInt(0.6f * (float)fullKey)) << "1366x768 gives back";
+}
+
+// The workflow row's share of the page falls under the reference's: it is the row that gives the height back.
+TEST(EditPage, TheTileRowGivesItsHeightBackOnSmallDisplays)
+{
+    const auto share = [](Size size) { return (double)layoutAt(size).workflow[0].getHeight() / size.height; };
+    const auto atReference = share(reference);
+    for (const auto size : screens)
+        EXPECT_LE(share(size), atReference + 1e-9) << size.width << "x" << size.height;
+    EXPECT_LE(layoutAt(laptop).workflow[0].getHeight(), 0.7 * layoutAt(reference).workflow[0].getHeight())
+        << "1366x768: the row a good part lower";
+}
+
+// At 1366x768 the lanes and the HOTCUES pads take what the row gave back (2026-12-18: the lanes were 33 px a stem, the
+// pads 22 high): four stems at least a full key high each, a pad row close to a full key.
+TEST(EditPage, OnTheLaptopTheLanesAndPadsComeCloseToAKey)
+{
+    const auto l = layoutAt(laptop);
+    EXPECT_GE(l.strip.getHeight(), 4 * fullKey) << "four lanes";
+    const auto padRow = (l.hotcuePads.getHeight() - (editpage::hotcueRows - 1) * l.keys.gap) / editpage::hotcueRows;
+    EXPECT_GE(padRow, juce::roundToInt(0.9f * (float)fullKey)) << "a pad row";
+    for (const auto size : screens)
+    {
+        const auto at = layoutAt(size);
+        EXPECT_GE(at.strip.getHeight(), 3 * fullKey) << size.width;
+        EXPECT_GE(at.hotcuePads.getHeight(), editpage::hotcueRows * at.keys.height) << size.width;
     }
 }

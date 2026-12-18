@@ -11,6 +11,7 @@
 #include "ui/ShotSettings.h"
 #include "ui/ShotKeys.h"
 #include "ui/EditFlow.h"
+#include "ui/EditPage.h"
 #include "ui/EventTile.h"
 #include "ui/NextTile.h"
 #include "ui/StartTile.h"
@@ -35,6 +36,7 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <iostream>
 #include <limits>
 #include <tuple>
 
@@ -446,6 +448,107 @@ TEST(MainWindow, TheEditPagePaintsAtTheMockupsSize)
         juce::FileOutputStream stream(out);
         ASSERT_TRUE(stream.openedOk());
         EXPECT_TRUE(juce::PNGImageFormat().writeImageToStream(frame, stream));
+    }
+}
+
+namespace
+{
+// The EDIT page at `size` with a shot selected, as the screenshots above have it.
+void openEditPage(MainWindow& window, const tiny::TempDir& temp, juce::Point<int> size)
+{
+    window.setSize(size.x, size.y);
+    window.tabBar().select(tabs::Tab::edit);
+    window.showTrack(trackWith(temp, {tiny::shot(1, 2.0)}));
+    auto& strip = window.strip();
+    strip.clickAt({strip.xForSeconds(1.5), (float)strip.rowArea(1).getCentreY()});
+}
+
+// Every visible component's bounds under `parent`, depth first, and each key's letter size: one string that changes
+// when any part moves or any key's letters change.
+void collectBounds(juce::Component& parent, juce::String& out)
+{
+    for (auto* child : parent.getChildren())
+    {
+        if (!child->isVisible())
+            continue;
+        out << child->getBounds().toString() << ";";
+        if (auto* key = dynamic_cast<juce::TextButton*>(child))
+            out << "letters " << key->getLookAndFeel().getTextButtonFont(*key, key->getHeight()).getHeight() << ";";
+        collectBounds(*child, out);
+    }
+}
+
+juce::String editPageParts(MainWindow& window)
+{
+    std::vector<juce::Component*> parts{&window.deckHeader(0), &window.deckHeader(1), &window.stemLanes(0),
+                                        &window.strip(), &window.viewer(SphereView::View::top),
+                                        &window.viewer(SphereView::View::side), &window.viewer(SphereView::View::tilt),
+                                        &window.hotCuePads(0), &window.listenKey(), &window.eventTile(),
+                                        &window.startTile(), &window.lengthTile(), &window.widthTile(),
+                                        &window.nextTile()};
+    juce::String out;
+    for (const auto* c : parts)
+        out << c->getBoundsInParent().toString() << ";";
+    return out;
+}
+} // namespace
+
+// At 1920x1080 the EDIT page stays as it was before small displays got their own share (2026-12-18): every part's
+// bounds, and every visible component's under the window, pinned.
+TEST(MainWindow, TheEditPageAt1920x1080KeepsItsLayout)
+{
+    // Taken where the default font's line is 24 px (the nucs' font); another font lays out another page.
+    if (juce::roundToInt(juce::FontOptions().getHeight() * 1.7f) != 24)
+        GTEST_SKIP() << "pinned at a line of 24 px";
+    tiny::TempDir temp;
+    MainWindow window(temp.dir, indexIn(temp));
+    openEditPage(window, temp, {1920, 1080});
+    juce::String all;
+    collectBounds(*window.getContentComponent(), all);
+    EXPECT_EQ(editPageParts(window), "11 53 941 39;968 53 941 39;7 103 114 269;121 103 1792 269;7 379 545 403;559 379 545 403;"
+                                     "1111 379 545 403;1663 379 250 403;1672 721 232 52;7 789 279 264;293 789 279 128;"
+                                     "293 924 279 129;1551 789 177 264;1735 789 178 264;");
+    EXPECT_EQ(all.hashCode64(), 3355034985021262413LL) << all;
+}
+
+// On small displays the workflow row gives its height back to the lanes and the HOTCUES pads (2026-12-18; at 1366x768
+// they were 32 and 23 px high, M and S 12): at 1366x768 a lane and a pad at least about a full key high. At every
+// display the page's parts lie in the window, none on another.
+TEST(MainWindow, OnSmallDisplaysTheLanesAndPadsTakeTheTilesHeight)
+{
+    const auto line = juce::roundToInt(juce::FontOptions().getHeight() * 1.7f); // MainWindow's lineHeight
+    const auto fullKey = juce::roundToInt((float)line * editpage::keyLines);
+    for (const auto size : {juce::Point<int>{1920, 1080}, juce::Point<int>{1600, 900}, juce::Point<int>{1366, 768},
+                            juce::Point<int>{1280, 720}})
+    {
+        SCOPED_TRACE(size.toString());
+        tiny::TempDir temp;
+        MainWindow window(temp.dir, indexIn(temp));
+        openEditPage(window, temp, size);
+        auto& lanes = window.stemLanes(0);
+        const auto lane = window.strip().rowArea(0).getHeight();
+        const auto pad = window.hotCuePads(0).padArea(0).getHeight();
+        std::cout << "MEASURE " << size.toString() << " lane " << lane << " pot " << lanes.pot(0).getHeight()
+                  << " mute " << lanes.muteKey(0).getHeight() << " pad " << pad << " tiles "
+                  << window.eventTile().getHeight() << " key " << fullKey << std::endl;
+        const std::vector<juce::Component*> parts{&window.deckHeader(0), &window.strip(), &lanes,
+                                                  &window.viewer(SphereView::View::top),
+                                                  &window.viewer(SphereView::View::side),
+                                                  &window.viewer(SphereView::View::tilt), &window.hotCuePads(0),
+                                                  &window.eventTile(), &window.startTile(), &window.lengthTile(),
+                                                  &window.widthTile(), &window.nextTile()};
+        const auto content = window.getContentComponent()->getLocalBounds();
+        for (size_t i = 0; i < parts.size(); ++i)
+        {
+            EXPECT_TRUE(content.contains(parts[i]->getBoundsInParent())) << i;
+            for (size_t j = i + 1; j < parts.size(); ++j)
+                EXPECT_FALSE(parts[i]->getBoundsInParent().intersects(parts[j]->getBoundsInParent())) << i << " on " << j;
+        }
+        if (size.y > 768)
+            continue;
+        EXPECT_GE(lane, size.y == 768 ? fullKey : juce::roundToInt(0.9f * (float)fullKey)) << "a lane";
+        EXPECT_GE(pad, juce::roundToInt(0.9f * (float)fullKey)) << "a pad";
+        EXPECT_GE(lanes.muteKey(0).getHeight(), juce::roundToInt(0.4f * (float)fullKey)) << "M and S";
     }
 }
 

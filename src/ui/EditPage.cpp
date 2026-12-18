@@ -63,18 +63,30 @@ std::array<Rect, tiles> tilesOf(Rect row, int gap)
 }
 } // namespace
 
+float keyShareFor(int pageHeight, int lineHeight)
+{
+    const auto ofReference = (float)pageHeight / ((float)lineHeight * referencePageLines);
+    if (ofReference >= 1.0f)
+        return 1.0f;
+    return std::max(keysFloor, 1.0f - keysSlope * (1.0f - ofReference));
+}
+
 Layout layoutFor(Rect page, int line)
 {
     Layout l;
     l.gap = linesOf(line, gapLines);
-    l.keys.height = linesOf(line, keyLines);
+    const auto fullKey = linesOf(line, keyLines);
+    const auto share = keyShareFor(page.getHeight(), line);
+    l.keys.height = share < 1.0f ? linesOf(line, keyLines * share) : fullKey;
+    if (l.keys.height < fullKey)
+        l.keys.lettersGain = std::min(lettersGainLimit, (float)fullKey / (float)l.keys.height);
     l.keys.gap = std::max(1, linesOf(line, keyGapLines));
     l.keys.padding = std::max(l.keys.gap + 1, linesOf(line, paddingLines));
     l.keys.caption = linesOf(line, captionLines);
     l.keys.head = linesOf(line, tileHeadLines);
     l.keys.foot = linesOf(line, tileFootLines);
     l.keys.width = juce::roundToInt((float)page.getWidth() * keyWidthShare);
-    l.barHeight = l.keys.height + 2 * l.keys.gap;
+    l.barHeight = fullKey + 2 * l.keys.gap;
 
     auto body = page.reduced(l.gap, 0).withTrimmedBottom(l.gap);
     const auto deckRow = body.removeFromTop(l.barHeight);
@@ -178,7 +190,7 @@ void paintSeparator(juce::Graphics& g, Rect slot, const Keys& keys)
 
 juce::FontOptions keyFont(const Keys& keys, const juce::String& widest, int keyWidth)
 {
-    const juce::FontOptions own((float)keys.height * keyFontShare);
+    const juce::FontOptions own((float)keys.height * keyFontShare * keys.lettersGain);
     const auto need = juce::GlyphArrangement::getStringWidth(juce::Font(own), widest) + own.getHeight() * keyIndentShare;
     if (need <= (float)keyWidth || need <= 0.0f)
         return own;
