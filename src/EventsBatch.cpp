@@ -105,7 +105,7 @@ juce::String whySidecarIsLeftAlone(const a3t::LoadedSidecar& sidecar, const a3t:
         case a3t::Status::newer: return "newer sidecar";
         case a3t::Status::ok: break;
     }
-    // A v1 file names no track: it may be a loose or NI set's of the same name (TrackEvents::siblingOwning),
+    // A v1 file names no track: it may be a loose set's of the same name (TrackEvents::siblingOwning),
     // and it holds shots only, so a rewrite would decide whose it is. The DJ's to sort out.
     if (sidecar.sidecar.basedOnUuid.isEmpty())
         return "a v1 events file has the sidecar's name";

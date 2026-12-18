@@ -13,7 +13,7 @@
 
 // `a3tunes events <library>`: StemDeck's `stemdeck-prepare-events <library>` in C++. Every set of a
 // library gets its prepared events, one set at a time, by a3-analysis' rules:
-//   - loose stems and NI Stems: their .a3events.json beside the first stem (prepareevents::prepareSet,
+//   - loose stems: their .a3events.json beside the first stem (prepareevents::prepareSet,
 //     the Python's rules: damaged or newer files left alone, a file with events kept unless --replace,
 //     hand events always kept, a replace that leaves no event deletes the file);
 //   - an .a3mkv: the same rules on the events it plays (its sidecar's, else its own), written into its
