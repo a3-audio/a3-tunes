@@ -58,6 +58,15 @@ struct AddSectionsOptions
 // Arguments after the "add-sections" word. On failure returns nullopt and sets `error`.
 std::optional<AddSectionsOptions> parseAddSections(const juce::StringArray& args, juce::String& error);
 
+struct RephaseOptions
+{
+    juce::File target; // one .a3mkv, or a directory scanned recursively
+    bool write = false; // without it a dry run
+};
+
+// Arguments after the "rephase" word. On failure returns nullopt and sets `error`.
+std::optional<RephaseOptions> parseRephase(const juce::StringArray& args, juce::String& error);
+
 struct AnalyzeOptions
 {
     juce::File target; // one .a3mkv, or a directory scanned recursively

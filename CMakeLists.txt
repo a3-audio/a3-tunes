@@ -110,7 +110,7 @@ target_link_libraries(a3tunes-http PRIVATE PkgConfig::A3TUNES_CURL)
 # separates through it, and it builds on core's own types (Separator.h's job and result, the
 # owner-only files). So every program linking core links libcurl through a3tunes-http.
 add_library(a3tunes-core STATIC src/Options.cpp src/OwnerOnlyFile.cpp src/ModalToken.cpp src/TokenCommand.cpp src/ToolRunner.cpp src/Separator.cpp
-    src/InputTags.cpp src/AddWaveform.cpp src/EnrichLibrary.cpp src/AddSections.cpp src/EventsBatch.cpp src/Analysis.cpp src/PreparedEvents.cpp src/Prepare.cpp
+    src/InputTags.cpp src/AddWaveform.cpp src/EnrichLibrary.cpp src/AddSections.cpp src/Rephase.cpp src/EventsBatch.cpp src/Analysis.cpp src/PreparedEvents.cpp src/Prepare.cpp
     src/Enrichment.cpp src/DiscogsToken.cpp src/SeparationToken.cpp src/SeparationCost.cpp src/SeparationService.cpp src/SeparationServer.cpp src/ServerCommand.cpp
     src/AnalyzeResult.cpp src/AnalyzeStore.cpp src/AnalyzeCommand.cpp src/EventRulesV5.cpp)
 target_include_directories(a3tunes-core PUBLIC src)
@@ -136,7 +136,7 @@ target_link_libraries(a3tunes-edits PUBLIC a3t-read a3tunes-core)
 
 enable_testing()
 add_executable(a3tunes-tests tests/OptionsTest.cpp tests/TabModelTest.cpp tests/TagsTest.cpp tests/TagEditsTest.cpp tests/BeatGridEditTest.cpp tests/TrackEditTest.cpp tests/AnalysisSmokeTest.cpp tests/ModalTokenTest.cpp tests/ToolRunnerTest.cpp tests/SeparatorTest.cpp
-    tests/WaveformPeaksTest.cpp tests/AddWaveformTest.cpp tests/EnrichLibraryTest.cpp tests/AddSectionsTest.cpp tests/AnalysisTest.cpp tests/PreparedEventsTest.cpp tests/InputTagsTest.cpp tests/PrepareTest.cpp tests/EventsBatchTest.cpp tests/EndToEndTest.cpp
+    tests/WaveformPeaksTest.cpp tests/AddWaveformTest.cpp tests/EnrichLibraryTest.cpp tests/AddSectionsTest.cpp tests/RephaseTest.cpp tests/AnalysisTest.cpp tests/PreparedEventsTest.cpp tests/InputTagsTest.cpp tests/PrepareTest.cpp tests/EventsBatchTest.cpp tests/EndToEndTest.cpp
     tests/HttpTransportTest.cpp tests/FakeSeparationServer.cpp tests/TlsTestServer.cpp
     tests/SeparationTokenTest.cpp tests/SeparationCostTest.cpp tests/SeparationServiceTest.cpp tests/SeparationClientTest.cpp
     tests/EnrichmentTest.cpp tests/DiscogsTokenTest.cpp tests/LookupTakeTest.cpp tests/SeparationSocketTest.cpp tests/SimSeparationService.cpp tests/SeparationServerTest.cpp

@@ -32,8 +32,10 @@ struct Spec
     bool waveform = true;
     bool flatWaveform = false; // the stored peaks all 0: a silent track's picture
     int columnsPerSecond = 50;
-    bool grid = true; // at `bpm`, first beat at 0.5 s
+    bool grid = true; // at `bpm`, first beat at `firstBeat`
     double bpm = 120.0;
+    double firstBeat = 0.5;
+    bool gridCorrected = false;
     // Every track silent: nothing for a deck's background tempo analysis to find a grid in (a set without a
     // grid stays without one).
     bool silent = false;
@@ -118,7 +120,8 @@ inline juce::File write(const juce::File& dir, const juce::String& name, const S
     {
         a3t::Grid grid;
         grid.bpm = spec.bpm;
-        grid.firstBeat = 0.5;
+        grid.firstBeat = spec.firstBeat;
+        grid.corrected = spec.gridCorrected;
         request.data.analysis.grid = grid;
     }
     request.data.events = spec.events;

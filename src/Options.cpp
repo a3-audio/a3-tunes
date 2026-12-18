@@ -369,3 +369,35 @@ std::optional<EventsOptions> parseEvents(const juce::StringArray& args, juce::St
     }
     return options;
 }
+
+std::optional<RephaseOptions> parseRephase(const juce::StringArray& args, juce::String& error)
+{
+    RephaseOptions options;
+    bool haveTarget = false;
+    for (const auto& arg : args)
+    {
+        if (arg == "--write")
+            options.write = true;
+        else if (arg.startsWith("--"))
+        {
+            error = "unknown option " + arg;
+            return std::nullopt;
+        }
+        else if (haveTarget)
+        {
+            error = "only one file or folder is allowed, got a second: " + arg;
+            return std::nullopt;
+        }
+        else
+        {
+            options.target = resolvePath(arg);
+            haveTarget = true;
+        }
+    }
+    if (!haveTarget)
+    {
+        error = "missing <file-or-dir>";
+        return std::nullopt;
+    }
+    return options;
+}

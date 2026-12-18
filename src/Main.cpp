@@ -9,6 +9,7 @@
 #include "EventsBatch.h"
 #include "Options.h"
 #include "Prepare.h"
+#include "Rephase.h"
 #include "Separator.h"
 #include "ServerCommand.h"
 #include "TokenCommand.h"
@@ -34,6 +35,10 @@ const char* usage =
     "                  store the waveform in .a3mkv files that lack one (rewrites each file)\n"
     "  add-sections <file-or-dir> [--dry-run]\n"
     "                  compute the section features of .a3mkv files from their stems and the grid they store\n"
+    "  rephase <file-or-dir> [--write]\n"
+    "                  move a stored grid's bar 1 onto a downbeat just before the start (analysed before\n"
+    "                  that counted); only the grid's first beat changes; without --write it only says what\n"
+    "                  it would move\n"
     "  analyze <file-or-dir> [--force]\n"
     "                  analyse beats and events (build-up, roll, drop, breakdown) of .a3mkv files on the\n"
     "                  separation server, from their four stems as one 8-channel upload (no new separation;\n"
@@ -158,6 +163,19 @@ int runAddSections(const juce::StringArray& args)
     return addSections(*options, interruptRequested, std::cout, std::cerr);
 }
 
+int runRephase(const juce::StringArray& args)
+{
+    juce::String error;
+    const auto options = parseRephase(args, error);
+    if (!options)
+    {
+        std::fprintf(stderr, "a3tunes rephase: %s\n", error.toRawUTF8());
+        return exitFailure;
+    }
+    installInterruptHandlers();
+    return rephase(*options, interruptRequested, std::cout, std::cerr);
+}
+
 int runEnrich(const juce::StringArray& args)
 {
     juce::String error;
@@ -264,6 +282,8 @@ int main(int argc, char** argv)
         return runAddWaveform(args);
     if (command == "add-sections")
         return runAddSections(args);
+    if (command == "rephase")
+        return runRephase(args);
     if (command == "enrich")
         return runEnrich(args);
     if (command == "analyze")
