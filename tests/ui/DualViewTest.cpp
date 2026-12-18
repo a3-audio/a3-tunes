@@ -409,6 +409,33 @@ TEST(DualView, TheDirectionsAreThePlayedPosesWhileThereAreAndTheEventsOtherwise)
     EXPECT_TRUE(dualview::directionsFor({nullptr, 2, 8.0}).empty()) << "without events: none";
 }
 
+// Without a width event in force a stem stands at its lane's live width (the W pot, 2026-12-18), not at 60; a setwidth
+// in force wins, a resetwidth falls back to the lane's again. The engine's played poses carry it themselves.
+TEST(DualView, WithoutAWidthEventAStemHasItsLanesWidth)
+{
+    a3t::Event wide, back;
+    wide.type = a3t::EventType::setwidth;
+    wide.stem = 1;
+    wide.beat = 2.0;
+    wide.width = 200.0;
+    back = wide;
+    back.type = a3t::EventType::resetwidth;
+    back.beat = 6.0;
+    const std::vector<a3t::Event> events{wide, back};
+    dualview::DeckInput input{&events, 2, 4.0};
+    input.laneWidths = {100.0, 30.0};
+    auto directions = dualview::directionsFor(input);
+    ASSERT_EQ(directions.size(), 2u);
+    EXPECT_FLOAT_EQ(directions[0].width, 100.0f) << "no width event: the lane's";
+    EXPECT_FLOAT_EQ(directions[1].width, 200.0f) << "the setwidth in force";
+    input.beat = 8.0;
+    directions = dualview::directionsFor(input);
+    EXPECT_FLOAT_EQ(directions[1].width, 30.0f) << "after the reset: the lane's again";
+    input.laneWidths.clear();
+    directions = dualview::directionsFor(input);
+    EXPECT_FLOAT_EQ(directions[1].width, (float)a3t::defaultWidthDegrees) << "no lanes given: the format's default";
+}
+
 TEST(DualView, ThePairSitsAHalfWidthEitherSideOfTheCentre)
 {
     const auto front = dualview::pairEnds({0.0f, 0.0f, 60.0f});

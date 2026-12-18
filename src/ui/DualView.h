@@ -109,6 +109,9 @@ struct DeckInput
     int stemCount = 0;
     std::optional<double> beat;
     std::vector<StemDirection> played;
+    // Each stem's lane width (its W pot, the live setting the engine falls back to): the width where no width event
+    // is in force. Empty: the format's default.
+    std::vector<double> laneWidths;
 };
 
 // Deck A's stems, then deck B's, each where its deck plays it (or its own events put it at its own

@@ -208,11 +208,21 @@ std::vector<StemDirection> directionsFor(const DeckInput& input)
 {
     if (input.events == nullptr || input.stemCount <= 0)
         return {};
-    auto directions = input.played.empty()
-                          ? directionsAt(*input.events, input.stemCount,
-                                         input.beat.value_or(std::numeric_limits<double>::lowest()))
-                          : input.played;
+    if (!input.played.empty())
+    {
+        auto played = input.played;
+        played.resize(std::min((size_t)input.stemCount, played.size()));
+        return played;
+    }
+    const auto beat = input.beat.value_or(std::numeric_limits<double>::lowest());
+    auto directions = directionsAt(*input.events, input.stemCount, beat);
     directions.resize(std::min((size_t)input.stemCount, directions.size()));
+    // Where no width event holds, the lane's width (the engine's fallback) instead of the format's default.
+    for (size_t stem = 0; stem < directions.size() && stem < input.laneWidths.size(); ++stem)
+    {
+        const a3t::StemPose lane{0.0, 0.0, input.laneWidths[stem]};
+        directions[stem].width = (float)a3t::poseAt(*input.events, (int)stem, beat, lane).width;
+    }
     return directions;
 }
 
