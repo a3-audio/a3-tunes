@@ -4,11 +4,11 @@
 // 2026-12-18), top to bottom: the deck select bar (A, B); the selected deck's stem lanes across the full width, each
 // stem's G, W over M, S at their left; the three viewers TOP, SIDE and 3D side by side, as large as each other, with the
 // HOTCUES tile (LISTEN EVENT under its pads) at their right; the workflow row (no move bar over it: its title, MOVE,
-// UNDO REDO are tile 1's since 2026-12-18), seven tiles left to right in the order the work goes (1 EVENT, 2 START
-// POSITION, 3 LENGTH, 4 MOTION, 5 SPEED, 6 HEIGHT, 7 NEXT). Every bar and tile is one box in the panel's colour; a tile
-// carries its number and name at its top. Keys are a share of the page's width (70 at 1920), the rest are shares of
-// the font line, the tiles' widths shares of the row (the mockup's), the lanes' and the viewers' heights shares of
-// what the bars leave them.
+// UNDO REDO are tile 1's since 2026-12-18), its tiles left to right in the order the work goes (1 EVENT, 2 START
+// POSITION over 3 LENGTH, 4 MOTION with SPEED's pot, 6 HEIGHT, 7 NEXT). Every bar and tile is one box in the panel's
+// colour; a tile carries its number and name at its top. Keys are a share of the page's width (70 at 1920), the rest
+// are shares of the font line, the tiles' widths shares of the row (the mockup's), the lanes' and the viewers' heights
+// shares of what the bars leave them.
 // Pure, as DualView: no window, no pixel literals. Also the bars' look (paintBox, paintTile, paintCaption, paintSeparator).
 #pragma once
 
