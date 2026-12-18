@@ -6,6 +6,8 @@
 
 #include <gtest/gtest.h>
 
+#include <optional>
+
 TEST(EditFlow, NextAndPrevWalkTheEventsAndStopAtTheEnds)
 {
     EXPECT_EQ(editflow::step(-1, 3, true), 0) << "nothing selected: NEXT takes the first";
@@ -60,4 +62,40 @@ TEST(EditFlow, ADuplicateLandsWhereTheOriginalEnds)
     EXPECT_EQ(copy.stem, 2);
     EXPECT_EQ(copy.seed, 7u) << "the same pattern";
     EXPECT_EQ(copy.origin, a3t::Origin::hand);
+}
+
+// LISTEN EVENT's loop (maintainer, 2026-12-18): from the bar line at or before the event, whole bars (4 beats in 4/4),
+// at least one, as many as hold the whole event; at the track's end the whole bars that still fit.
+namespace
+{
+void expectLoop(std::optional<editflow::BeatSpan> loop, double start, double end, const char* what)
+{
+    ASSERT_TRUE(loop.has_value()) << what;
+    EXPECT_DOUBLE_EQ(loop->start, start) << what;
+    EXPECT_DOUBLE_EQ(loop->end, end) << what;
+}
+} // namespace
+
+TEST(EditFlow, TheListenLoopStartsOnTheBarLineAndRunsWholeBars)
+{
+    const double from = 0.0, to = 400.0;
+    expectLoop(editflow::listenLoop(5.0, 7.0, from, to, 4), 4.0, 8.0, "inside one bar, mid-bar: that bar");
+    expectLoop(editflow::listenLoop(6.0, 10.0, from, to, 4), 4.0, 12.0, "over a bar line: both bars");
+    expectLoop(editflow::listenLoop(8.0, 12.0, from, to, 4), 8.0, 12.0, "4 beats on a downbeat: as it is");
+    expectLoop(editflow::listenLoop(8.0, 13.0, from, to, 4), 8.0, 16.0, "5 beats: 8");
+    expectLoop(editflow::listenLoop(8.0, 17.0, from, to, 4), 8.0, 20.0, "9 beats: 12");
+    expectLoop(editflow::listenLoop(5.5, 6.0, from, to, 4), 4.0, 8.0, "shorter than a beat: one bar");
+    expectLoop(editflow::listenLoop(9.0, 9.0, from, to, 4), 8.0, 12.0, "no length at all: one bar");
+    expectLoop(editflow::listenLoop(8.0 - 1e-9, 12.0 + 1e-9, from, to, 4), 8.0, 12.0, "a rounding hair is no bar");
+}
+
+TEST(EditFlow, TheListenLoopKeepsToTheTrack)
+{
+    expectLoop(editflow::listenLoop(16.0, 23.0, 0.0, 22.0, 4), 16.0, 20.0, "past the end: the whole bars that fit");
+    expectLoop(editflow::listenLoop(20.5, 23.0, 0.0, 22.5, 4), 20.0, 22.5,
+               "not one whole bar left: to the end, never before the event");
+    EXPECT_FALSE(editflow::listenLoop(23.0, 24.0, 0.0, 22.5, 4).has_value()) << "after the track: nothing to loop";
+    // The grid's first beat at 0.5 s and 120 bpm: the track starts at beat -1, before the first bar line.
+    expectLoop(editflow::listenLoop(0.0, 3.0, -1.0, 400.0, 4), 0.0, 4.0, "the first beat is a downbeat");
+    expectLoop(editflow::listenLoop(-0.5, 1.0, -1.0, 400.0, 4), -1.0, 3.0, "before the first bar: from the track's start");
 }

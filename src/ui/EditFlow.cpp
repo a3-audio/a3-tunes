@@ -43,6 +43,22 @@ double endBeat(const a3t::Event& event, int beatsPerBar)
     return event.beat + perBar;
 }
 
+std::optional<BeatSpan> listenLoop(double eventStart, double eventEnd, double trackStart, double trackEnd,
+                                   int beatsPerBar)
+{
+    // A grid's beats are doubles: a hair off a bar line is on it, not a bar more.
+    constexpr double hair = 1e-6;
+    const auto bar = (double)std::max(1, beatsPerBar);
+    if (eventStart >= trackEnd - hair)
+        return std::nullopt;
+    const auto start = std::max(std::floor(eventStart / bar + hair) * bar, trackStart);
+    const auto wanted = std::max(1.0, std::ceil((eventEnd - start) / bar - hair));
+    const auto fitting = std::floor((trackEnd - start) / bar + hair);
+    if (fitting < 1.0)
+        return BeatSpan{start, trackEnd};
+    return BeatSpan{start, start + std::min(wanted, fitting) * bar};
+}
+
 a3t::Event duplicateOf(const a3t::Event& event, int beatsPerBar)
 {
     auto copy = event;

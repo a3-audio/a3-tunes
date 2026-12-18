@@ -1205,11 +1205,18 @@ public:
         if (track == nullptr || event == nullptr)
             return showProblem("Select an event to listen to");
         const auto& data = track->open.data;
-        const auto in = beatToSeconds(data, event->beat);
-        const auto out = beatToSeconds(data, editflow::endBeat(*event, beatsPerBarShown()));
-        if (!in || !out || *out <= *in)
-            return showProblem("No beat grid to loop the event on");
         auto& player = session.decks().deck(session.transport().selected()).player();
+        const auto trackStart = secondsToBeat(data, 0.0);
+        const auto trackEnd = secondsToBeat(data, player.getLength());
+        if (!trackStart || !trackEnd)
+            return showProblem("No beat grid to loop the event on");
+        const auto perBar = beatsPerBarShown();
+        const auto span =
+            editflow::listenLoop(event->beat, editflow::endBeat(*event, perBar), *trackStart, *trackEnd, perBar);
+        const auto in = span ? beatToSeconds(data, span->start) : std::nullopt;
+        const auto out = span ? beatToSeconds(data, span->end) : std::nullopt;
+        if (!in || !out || *out <= *in)
+            return showProblem("The event lies outside the track: nothing to loop");
         player.restoreLoop(*in, *out);
         if (!player.hasLoop())
             return showProblem("The event lies outside the track: nothing to loop");

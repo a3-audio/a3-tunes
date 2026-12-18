@@ -844,6 +844,32 @@ TEST(MainWindow, ListenEventLoopsTheSelectedEvent)
     player.pause();
 }
 
+// The listen loop runs whole bars from the bar line (maintainer, 2026-12-18): a one-bar shot from beat 5 (5 to 9)
+// loops beats 4 to 12. The fixture's grid: 120 bpm, first beat (a downbeat) at 0.5 s, so 2.5 s to 6.5 s.
+TEST(MainWindow, ListenEventLoopsWholeBarsFromTheBarLine)
+{
+    tiny::TempDir temp;
+    MainWindow window(temp.dir, indexIn(temp));
+    window.setSize(1920, 1080);
+    window.tabBar().select(tabs::Tab::edit);
+    tiny::Spec spec;
+    spec.seconds = 12.0;
+    auto shot = tiny::shot(0, 5.0);
+    shot.bars = 1.0;
+    spec.events = {shot};
+    window.openFile(tiny::write(temp.dir, "listen", spec));
+    ASSERT_TRUE(uitest::pumpUntil([&] { return window.session().track() != nullptr && !window.session().loading(); }));
+    window.refreshTransport();
+    auto& player = window.session().decks().deck(window.session().transport().selected()).player();
+    window.nextTile().nextKey().onClick();
+    window.listenKey().onClick();
+    ASSERT_TRUE(player.hasLoop());
+    EXPECT_NEAR(player.getLoop().getStart(), 2.5, 1e-3) << "the bar line before the event";
+    EXPECT_NEAR(player.getLoop().getEnd(), 6.5, 1e-3) << "two whole bars: the event's 5 beats rounded up to 8";
+    window.listenKey().onClick();
+    player.pause();
+}
+
 // Review M2: the listen loop belongs to the deck it was started on; switching decks ends it there.
 TEST(MainWindow, SwitchingDecksEndsTheListenLoop)
 {
