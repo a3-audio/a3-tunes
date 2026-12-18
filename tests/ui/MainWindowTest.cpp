@@ -251,6 +251,18 @@ TEST(MainWindow, EveryViewerShowsAllStemsInFull)
         EXPECT_EQ(window.viewer(view).selectedStemShown(), -1);
 }
 
+// "For all blobs the width must always be visible" (2026-12-18): every viewer draws every stem's L and
+// R, not only a selected stem's from above. The deck spheres on PLAY keep their own look.
+TEST(MainWindow, EveryEditViewerShowsEveryStemsWidth)
+{
+    tiny::TempDir temp;
+    MainWindow window(temp.dir, indexIn(temp));
+    for (const auto view : {SphereView::View::top, SphereView::View::side, SphereView::View::tilt})
+        EXPECT_TRUE(window.viewer(view).allWidthsShown()) << "viewer " << (int)view;
+    for (int deck = 0; deck < 2; ++deck)
+        EXPECT_FALSE(window.deckSphere(deck).allWidthsShown()) << "deck " << deck;
+}
+
 // TOP sets the azimuth on a drag, SIDE the elevation; 3D only shows (2026-12-18).
 TEST(MainWindow, TopDragsTheAzimuthSideTheElevationAndTheTiltOnlyShows)
 {
