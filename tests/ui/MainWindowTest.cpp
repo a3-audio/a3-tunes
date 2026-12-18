@@ -603,6 +603,7 @@ TEST(MainWindow, QuantizeIsTheEditorsSnap)
 // + NEW (SHOT chosen) puts the defaults into the shot it adds.
 TEST(MainWindow, TheSettingsBoxEditsTheSelectedShotOrTheNextNewOne)
 {
+    using Azimuth = ShotSettings::Azimuth;
     tiny::TempDir temp;
     MainWindow window(temp.dir, indexIn(temp));
     window.tabBar().select(tabs::Tab::edit);
@@ -614,45 +615,54 @@ TEST(MainWindow, TheSettingsBoxEditsTheSelectedShotOrTheNextNewOne)
     ASSERT_EQ(window.document()->selected(), -1);
     EXPECT_TRUE(box.shown().isNew);
     EXPECT_TRUE(box.captions()[0].contains("(NEW)")) << box.captions()[0];
-    EXPECT_TRUE(box.shapeKey(a3t::Shape::orbit).getToggleState()) << "the default shape lit";
-    EXPECT_TRUE(box.shapeKey(a3t::Shape::scat).isEnabled()) << "the defaults can be edited";
+    EXPECT_TRUE(box.azimuthKey(Azimuth::circleRight).getToggleState()) << "the default pattern lit";
+    EXPECT_TRUE(box.azimuthKey(Azimuth::scatter).isEnabled()) << "the defaults can be edited";
 
     auto& length = window.lengthTile();
     EXPECT_TRUE(length.caption().contains("(NEW)")) << length.caption();
-    box.shapeKey(a3t::Shape::scat).onClick();
+    box.azimuthKey(Azimuth::circleLeft).onClick();
     length.pot().setValue(5.0, juce::sendNotificationSync); // the last of 1/4 1/2 1 2 4 8
-    box.reverseKey().onClick();
-    EXPECT_TRUE(box.shapeKey(a3t::Shape::scat).getToggleState());
+    EXPECT_TRUE(box.azimuthKey(Azimuth::circleLeft).getToggleState());
     EXPECT_EQ(length.lengthText(), "8 BARS");
     EXPECT_FALSE(window.document()->canUndo()) << "a default is no edit";
 
     window.eventTile().newKey().onClick();
     ASSERT_EQ(window.document()->events().size(), 1u);
     const auto added = window.document()->events()[0];
-    EXPECT_EQ(added.shape, a3t::Shape::scat);
+    EXPECT_EQ(added.shape, a3t::Shape::orbit);
     EXPECT_DOUBLE_EQ(added.bars, 8.0);
-    EXPECT_TRUE(added.reversed);
+    EXPECT_TRUE(added.reversed) << "CIRCLE left";
     EXPECT_EQ(window.document()->selected(), 0) << "the new shot is selected";
     EXPECT_FALSE(box.shown().isNew);
     EXPECT_FALSE(box.captions()[0].contains("(NEW)"));
     EXPECT_FALSE(length.caption().contains("(NEW)"));
 
-    box.shapeKey(a3t::Shape::rise).onClick();
-    EXPECT_EQ(window.document()->events()[0].shape, a3t::Shape::rise) << "selected: a tap edits the shot";
+    box.speedPot().setValue(3.0, juce::sendNotificationSync); // x2
+    box.azimuthKey(Azimuth::steady).onClick();
+    const auto steady = window.document()->events()[0];
+    EXPECT_EQ(steady.shape, a3t::Shape::rise) << "selected: a tap edits the shot";
+    EXPECT_FALSE(steady.reversed);
+    EXPECT_DOUBLE_EQ(steady.speed, 1.0);
+    EXPECT_EQ(steady.elevDepth, std::optional<double>(0.0)) << "the height held as it was";
     window.eventTile().undoKey().onClick();
-    EXPECT_EQ(window.document()->events()[0].shape, a3t::Shape::scat) << "undoable";
+    const auto undone = window.document()->events()[0];
+    EXPECT_EQ(undone.shape, a3t::Shape::orbit) << "the key's four fields are one undo step";
+    EXPECT_TRUE(undone.reversed);
+    EXPECT_DOUBLE_EQ(undone.speed, 2.0);
+    EXPECT_FALSE(undone.elevDepth.has_value());
 
     window.document()->select(-1);
     window.eventPanel().refresh();
     window.refreshTransport();
     EXPECT_TRUE(box.shown().isNew);
-    EXPECT_TRUE(box.shapeKey(a3t::Shape::scat).getToggleState()) << "the defaults as they were left";
+    EXPECT_TRUE(box.azimuthKey(Azimuth::circleLeft).getToggleState()) << "the defaults as they were left";
 }
 
-// Feedback 2026-12-18: 5 SPEED is gone, its pot (the speed set 1/4 to 4, a double-tap x1) sits in 4 MOTION beside the
-// shapes, over REVERSE and NEW SEED; the 1/2x and 2x keys went with the tile (the pot spans the same set).
-TEST(MainWindow, TheSpeedPotLivesInMotion)
+// Feedback 2026-12-18: 5 SPEED is gone, its pot (the speed set 1/4 to 4, a double-tap x1) sits in 4 AZIMUTH beside the
+// patterns, over STEADY and NEW SEED; the 1/2x and 2x keys went with the tile (the pot spans the same set).
+TEST(MainWindow, TheSpeedPotLivesInAzimuth)
 {
+    using Azimuth = ShotSettings::Azimuth;
     tiny::TempDir temp;
     MainWindow window(temp.dir, indexIn(temp));
     window.tabBar().select(tabs::Tab::edit);
@@ -663,13 +673,12 @@ TEST(MainWindow, TheSpeedPotLivesInMotion)
     ASSERT_TRUE(uitest::pumpUntil([&] { return window.session().track() != nullptr && !window.session().loading(); }));
     window.refreshTransport();
     auto& box = window.shotSettings();
-    EXPECT_EQ(box.captions(), juce::StringArray({"MOTION (NEW)", "HEIGHT (NEW)"})) << "no SPEED tile";
-    const auto motion = box.tileArea(0);
-    EXPECT_TRUE(motion.contains(box.speedPot().getBounds())) << "the pot in MOTION";
-    EXPECT_GT(box.speedPot().getX(), box.shapeKey(a3t::Shape::ping).getRight()) << "beside the shapes";
-    EXPECT_LT(box.speedPot().getBottom(), box.reverseKey().getY()) << "over REVERSE and NEW SEED";
-    EXPECT_TRUE(motion.contains(box.reverseKey().getBounds())) << "REVERSE stays";
-    EXPECT_TRUE(motion.contains(box.newSeedKey().getBounds())) << "NEW SEED stays";
+    EXPECT_EQ(box.captions(), juce::StringArray({"AZIMUTH (NEW)", "ELEVATION (NEW)"})) << "no SPEED tile";
+    const auto azimuth = box.tileArea(0);
+    EXPECT_TRUE(azimuth.contains(box.speedPot().getBounds())) << "the pot in AZIMUTH";
+    EXPECT_GT(box.speedPot().getX(), box.azimuthKey(Azimuth::circleLeft).getRight()) << "beside the patterns";
+    EXPECT_LT(box.speedPot().getBottom(), box.azimuthKey(Azimuth::steady).getY()) << "over STEADY and NEW SEED";
+    EXPECT_TRUE(azimuth.contains(box.newSeedKey().getBounds())) << "NEW SEED stays";
 
     const auto times = juce::String::fromUTF8("\xc3\x97");
     EXPECT_EQ(box.speedText(), times + "1");
@@ -751,11 +760,12 @@ TEST(MainWindow, StartPositionHasNoViewerOnlyItsPots)
     EXPECT_EQ(start.azimuthPot().getY(), start.elevationPot().getY());
 }
 
-// The height modulation (2026-12-15; mockup tunes-edit-workflow 2026-12-17): BASE, DEPTH and RATE pots and INVERT. Each
-// pot shows the value in force: dimmed while it is the shape's own, bright once set; a double-tap resets it. With a
-// shot selected they edit it (one undo step each); with nothing selected they set the next new shot's defaults.
-TEST(MainWindow, TheHeightPotsEditTheSelectedShotOrTheNextNewOne)
+// 6 ELEVATION (decided 2026-12-18): LIFT, SWELL, HIGH, DIVE and STEADY are values of the height fields, the RATE pot
+// their cycles; no curve. With a shot selected a key edits it (one undo step for all its fields); with nothing selected
+// it sets the next new shot's defaults.
+TEST(MainWindow, TheElevationKeysEditTheSelectedShotOrTheNextNewOne)
 {
+    using Elevation = ShotSettings::Elevation;
     tiny::TempDir temp;
     MainWindow window(temp.dir, indexIn(temp));
     window.tabBar().select(tabs::Tab::edit);
@@ -764,48 +774,91 @@ TEST(MainWindow, TheHeightPotsEditTheSelectedShotOrTheNextNewOne)
     ASSERT_TRUE(uitest::pumpUntil([&] { return window.session().track() != nullptr && !window.session().loading(); }));
     window.refreshTransport();
     auto& box = window.shotSettings();
-    using Pot = ShotSettings::Pot;
-    const auto degree = juce::String::fromUTF8("\xc2\xb0");
-    EXPECT_EQ(box.potText(Pot::base), "0" + degree) << "unset: the shape's own value in force, no AUTO";
-    EXPECT_EQ(box.potText(Pot::depth), "0" + degree);
-    EXPECT_TRUE(box.potDimmed(Pot::base));
-    EXPECT_TRUE(box.potDimmed(Pot::depth));
-    EXPECT_TRUE(box.potDimmed(Pot::rate));
-    EXPECT_EQ(box.captions().size(), 2) << "MOTION and HEIGHT (3 LENGTH its own, 5 SPEED gone: 2026-12-18)";
-    EXPECT_TRUE(box.captions()[1].startsWith("HEIGHT"));
+    EXPECT_TRUE(box.elevationKey(Elevation::steady).getToggleState()) << "nothing set on CIRCLE: the height holds";
+    EXPECT_EQ(box.captions().size(), 2);
+    EXPECT_TRUE(box.captions()[1].startsWith("ELEVATION"));
 
-    box.pot(Pot::base).setValue(35.0, juce::sendNotificationSync);
-    box.pot(Pot::depth).setValue(25.0, juce::sendNotificationSync);
-    box.pot(Pot::rate).setValue(3.0, juce::sendNotificationSync); // the fourth step of 0.25 0.5 1 2 4
-    box.invertKey().onClick();
-    EXPECT_EQ(box.potText(Pot::base), "35" + degree);
-    EXPECT_FALSE(box.potDimmed(Pot::base)) << "set by the user: bright";
-    EXPECT_EQ(box.potText(Pot::rate), juce::String::fromUTF8("\xc3\x97") + "2");
-    EXPECT_TRUE(box.invertKey().getToggleState());
+    box.elevationKey(Elevation::lift).onClick();
+    box.ratePot().setValue(3.0, juce::sendNotificationSync); // the fourth step of 0.25 0.5 1 2 4
+    EXPECT_TRUE(box.elevationKey(Elevation::lift).getToggleState());
+    EXPECT_EQ(box.rateText(), juce::String::fromUTF8("\xc3\x97") + "2");
     EXPECT_FALSE(window.document()->canUndo()) << "defaults are no edit";
 
     window.eventTile().newKey().onClick();
     ASSERT_EQ(window.document()->events().size(), 1u);
     const auto added = window.document()->events()[0];
-    EXPECT_EQ(added.elevBase, std::optional<double>(35.0));
-    EXPECT_EQ(added.elevDepth, std::optional<double>(25.0));
+    EXPECT_FALSE(added.elevBase.has_value());
+    EXPECT_EQ(added.elevDepth, std::optional<double>(30.0));
     EXPECT_DOUBLE_EQ(added.elevRate, 2.0);
-    EXPECT_TRUE(added.elevInvert);
+    EXPECT_FALSE(added.elevInvert);
 
-    box.pot(Pot::depth).setValue(40.0, juce::sendNotificationSync);
-    EXPECT_EQ(window.document()->events()[0].elevDepth, std::optional<double>(40.0)) << "selected: a pot edits the shot";
-    box.invertKey().onClick();
-    EXPECT_FALSE(window.document()->events()[0].elevInvert);
+    box.elevationKey(Elevation::dive).onClick();
+    const auto dive = window.document()->events()[0];
+    EXPECT_EQ(dive.elevBase, std::optional<double>(60.0)) << "selected: a key edits the shot";
+    EXPECT_EQ(dive.elevDepth, std::optional<double>(60.0));
+    EXPECT_TRUE(dive.elevInvert);
+    EXPECT_DOUBLE_EQ(dive.elevRate, 2.0) << "a preset leaves the rate";
     window.eventTile().undoKey().onClick();
-    EXPECT_TRUE(window.document()->events()[0].elevInvert) << "undoable";
-    EXPECT_DOUBLE_EQ(box.pot(Pot::depth).getValue(), 40.0);
+    const auto undone = window.document()->events()[0];
+    EXPECT_FALSE(undone.elevBase.has_value()) << "base, depth and invert in one undo step";
+    EXPECT_EQ(undone.elevDepth, std::optional<double>(30.0));
+    EXPECT_FALSE(undone.elevInvert);
+    EXPECT_TRUE(box.elevationKey(Elevation::lift).getToggleState());
 
-    box.pot(Pot::base).onDoubleTap();
-    EXPECT_FALSE(window.document()->events()[0].elevBase.has_value()) << "a double-tap: the shape's own again";
-    box.pot(Pot::rate).onDoubleTap();
-    EXPECT_DOUBLE_EQ(window.document()->events()[0].elevRate, 1.0);
-    EXPECT_TRUE(box.potDimmed(Pot::base));
-    EXPECT_FALSE(box.shown().curve.empty()) << "the curve to draw";
+    box.elevationKey(Elevation::steady).onClick();
+    const auto steady = window.document()->events()[0];
+    EXPECT_FALSE(steady.elevBase.has_value());
+    EXPECT_EQ(steady.elevDepth, std::optional<double>(0.0));
+    EXPECT_DOUBLE_EQ(steady.elevRate, 1.0);
+    EXPECT_FALSE(steady.elevInvert);
+    box.ratePot().setValue(4.0, juce::sendNotificationSync);
+    box.ratePot().onDoubleTap();
+    EXPECT_DOUBLE_EQ(window.document()->events()[0].elevRate, 1.0) << "a double-tap: x1 again";
+}
+
+// A file from before the presets (a reversed CROSS with BASE 35, DEPTH 25, INVERT and RATE x2) loads, shows its real
+// values, keeps them until a key is pressed, and the keys take it over.
+TEST(MainWindow, AShotWithOldHeightValuesLoadsAndStaysEditable)
+{
+    using Azimuth = ShotSettings::Azimuth;
+    using Elevation = ShotSettings::Elevation;
+    tiny::TempDir temp;
+    MainWindow window(temp.dir, indexIn(temp));
+    window.tabBar().select(tabs::Tab::edit);
+    window.setSize(1366, 768);
+    auto old = tiny::shot(0, 2.0);
+    old.shape = a3t::Shape::ping;
+    old.reversed = true;
+    old.elevBase = 35.0;
+    old.elevDepth = 25.0;
+    old.elevInvert = true;
+    old.elevRate = 2.0;
+    tiny::Spec spec;
+    spec.events = {old};
+    window.openFile(tiny::write(temp.dir, "old", spec));
+    ASSERT_TRUE(uitest::pumpUntil([&] { return window.session().track() != nullptr && !window.session().loading(); }));
+    window.refreshTransport();
+    window.nextTile().nextKey().onClick();
+    ASSERT_EQ(window.document()->selected(), 0);
+    auto& box = window.shotSettings();
+    EXPECT_TRUE(box.azimuthKey(Azimuth::cross).getToggleState());
+    for (auto key : {Elevation::lift, Elevation::swell, Elevation::high, Elevation::dive, Elevation::steady})
+        EXPECT_FALSE(box.elevationKey(key).getToggleState()) << box.elevationKey(key).getButtonText();
+    EXPECT_TRUE(box.elevationFoot().contains("35")) << box.elevationFoot();
+    const auto loaded = window.document()->events()[0];
+    EXPECT_EQ(loaded.elevBase, std::optional<double>(35.0)) << "nothing rewritten by showing it";
+    EXPECT_TRUE(loaded.reversed);
+
+    box.elevationKey(Elevation::swell).onClick();
+    const auto swell = window.document()->events()[0];
+    EXPECT_FALSE(swell.elevBase.has_value());
+    EXPECT_EQ(swell.elevDepth, std::optional<double>(60.0));
+    EXPECT_FALSE(swell.elevInvert);
+    EXPECT_DOUBLE_EQ(swell.elevRate, 2.0);
+    EXPECT_TRUE(swell.reversed) << "the azimuth is the other tile's";
+    box.azimuthKey(Azimuth::circleRight).onClick();
+    EXPECT_EQ(window.document()->events()[0].shape, a3t::Shape::orbit);
+    EXPECT_FALSE(window.document()->events()[0].reversed);
 }
 
 // ADD lands on the beat while QUANTIZE is on, at the playhead while it is off.

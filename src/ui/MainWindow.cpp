@@ -49,7 +49,6 @@
 #include "EditPage.h"
 #include "EditFlow.h"
 #include "EventTile.h"
-#include "HeightCurve.h"
 #include "NextTile.h"
 #include "StartTile.h"
 #include "LengthTile.h"
@@ -925,13 +924,6 @@ public:
         shown.enabled = shot != nullptr ? canEdit : canAdd;
         shown.accent = palette::stem(values.stem);
         const auto perBar = beatsPerBarShown();
-        if (document != nullptr)
-        {
-            const auto home = a3t::poseAt(document->events(), values.stem, values.beat, {});
-            shown.height = heightcurve::inForce(values, home, perBar);
-            constexpr int curveSamples = 96; // the HEIGHT tile's curve: smooth at any tile width
-            shown.curve = heightcurve::elevations(values, home, perBar, curveSamples);
-        }
         if (shot != nullptr)
             shown.lengthFoot = "ends " + editflow::barText(editflow::endBeat(*shot, perBar), perBar);
         return shown;
@@ -949,53 +941,39 @@ public:
         return shown;
     }
 
-    // A settings key: the selected shot changes (one undo step), or the defaults do (no edit).
-    void settingsKey(stemevents::ShotKey key)
+    // An AZIMUTH or ELEVATION key: the selected shot takes its fields as one undo step, each through the panel as a
+    // pot or key always wrote it; with no shot selected the defaults take them (no edit).
+    void settingsFields(const ShotFields& fields)
     {
-        if (selectedShot() != nullptr)
-            return panel.pressShotKey(key);
-        shotDefaults.press(key);
-        showEditBars();
+        if (selectedShot() == nullptr)
+        {
+            applyFields(fields, shotDefaults);
+            return showEditBars();
+        }
+        document->beginGroup();
+        if (fields.shape)
+            panel.chooseShape(*fields.shape);
+        if (fields.reversed)
+            panel.pressShotKey(*fields.reversed ? stemevents::ShotKey::reverse : stemevents::ShotKey::forward);
+        if (fields.speed)
+            panel.chooseSpeed(*fields.speed);
+        if (fields.elevBase)
+            panel.chooseElevationBase(*fields.elevBase);
+        if (fields.elevDepth)
+            panel.chooseElevationDepth(*fields.elevDepth);
+        if (fields.elevRate)
+            panel.chooseElevationRate(*fields.elevRate);
+        if (fields.elevInvert)
+            panel.chooseElevationInvert(*fields.elevInvert);
+        document->endGroup();
     }
 
-    void settingsShape(a3t::Shape shape)
-    {
-        if (selectedShot() != nullptr)
-            return panel.chooseShape(shape);
-        shotDefaults.shape = shape;
-        showEditBars();
-    }
-
-    // A height pot or INVERT: the selected shot changes (one undo step), or the defaults do (no edit).
-    void settingsHeight(std::optional<double> degrees)
-    {
-        if (selectedShot() != nullptr)
-            return panel.chooseElevationBase(degrees);
-        shotDefaults.elevBase = degrees;
-        showEditBars();
-    }
-
-    void settingsDepth(std::optional<double> degrees)
-    {
-        if (selectedShot() != nullptr)
-            return panel.chooseElevationDepth(degrees);
-        shotDefaults.elevDepth = degrees;
-        showEditBars();
-    }
-
+    // The RATE pot: the selected shot changes (one undo step), or the defaults do (no edit).
     void settingsRate(double rate)
     {
         if (selectedShot() != nullptr)
             return panel.chooseElevationRate(rate);
         shotDefaults.elevRate = rate;
-        showEditBars();
-    }
-
-    void settingsInvert(bool invert)
-    {
-        if (selectedShot() != nullptr)
-            return panel.chooseElevationInvert(invert);
-        shotDefaults.elevInvert = invert;
         showEditBars();
     }
 
@@ -1273,15 +1251,9 @@ public:
         shotSettings.onSpeedChoice = [this](double speed) { settingsSpeed(speed); };
         eventTile.onUndo = [this] { undoOrRedo(false); };
         eventTile.onRedo = [this] { undoOrRedo(true); };
-        shotSettings.onShape = [this](a3t::Shape shape) { settingsShape(shape); };
-        shotSettings.onDirection = [this](bool reversed) {
-            settingsKey(reversed ? stemevents::ShotKey::reverse : stemevents::ShotKey::forward);
-        };
+        shotSettings.onFields = [this](const ShotFields& fields) { settingsFields(fields); };
         shotSettings.onNewSeed = [this] { panel.pressNewSeed(); };
-        shotSettings.onBase = [this](std::optional<double> degrees) { settingsHeight(degrees); };
-        shotSettings.onDepth = [this](std::optional<double> degrees) { settingsDepth(degrees); };
         shotSettings.onRate = [this](double rate) { settingsRate(rate); };
-        shotSettings.onInvert = [this](bool invert) { settingsInvert(invert); };
     }
 
     // The selected event's path, as the viewers draw it.
@@ -2506,7 +2478,7 @@ public:
     EventTile eventTile;            // EDIT's workflow row: 1 EVENT (with MOVE, UNDO, REDO)
     StartTile startTile;            // 2 START POSITION
     LengthTile lengthTile;          // 3 LENGTH
-    ShotSettings shotSettings;      // 4 MOTION (with SPEED), 6 HEIGHT
+    ShotSettings shotSettings;      // 4 AZIMUTH (with SPEED), 6 ELEVATION
     NextTile nextTile;              // 7 NEXT
     editpage::KeyLook listenLook;   // before the key that uses it: it goes last
     juce::TextButton listenKey;     // LISTEN EVENT, under the hot cue pads
