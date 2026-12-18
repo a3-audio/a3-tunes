@@ -37,6 +37,7 @@ More: [installing A³](https://a3-audio.github.io/a3-doc/configuration/install.h
 a3tunes prepare <audio> --out <dir> [--models <set>] [--dry-run] [--force] [--tools-dir <dir>]
 a3tunes add-waveform <file-or-dir> [--dry-run] [--columns-per-second N]
 a3tunes events <library> [--replace] [--dry-run] [--rules v1|v2|v3|v4] [--only <set>] [--cache <analysis.xml>]
+a3tunes analyze <file-or-dir> [--force]
 a3tunes setup --separator <a3-stem-separator checkout> [--venv <dir>] [--tools-dir <dir>]
 a3tunes token set  # store the Modal token id and secret, typed without echo
 a3tunes token check
@@ -122,6 +123,15 @@ length, a refused write, an interrupt. Exit 0 when none failed, 2 otherwise (and
 is no folder, or `--only` naming no set). Ctrl-C or SIGTERM stops the run: every file is written
 whole through a temporary and a rename or not at all, and the sets not visited are counted. Try
 `--dry-run` on a library first.
+
+`analyze` has the separation server (`a3tunes server set`) find the beats, downbeats, tempo and
+events (build-up, roll, drop, breakdown) of `.a3mkv` files, and stores the answer in each file
+without rewriting its audio. A five-track file goes up as one 8-channel FLAC, a stereo pair per stem
+in bus order, and the job names the pairs with the server's stem names (api-v1.md 3.10): the stem
+labels where they are such names (`low`/`bass`, `tops`/`drums`, `music`/`other`, `vocals`, one per
+role), else the names of the model set the file was separated with, else `drums, bass, other,
+vocals`. A file of the original alone goes up as its stereo original, without stem names; any other
+layout is refused. Files already analysed are skipped unless `--force`.
 
 What a `prepare` failure leaves depends on whether the stems were already paid for:
 - before the separator was started (bad input or `--out`, missing tool, no token): nothing;
