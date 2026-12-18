@@ -53,6 +53,7 @@
 #include "StartTile.h"
 #include "LengthTile.h"
 #include "WidthPair.h"
+#include "InvertedCopy.h"
 #include "WidthTile.h"
 #include "ShotDefaults.h"
 #include "ShotSettings.h"
@@ -840,6 +841,7 @@ public:
         tile.accent = accent;
         tile.canAdd = canAdd;
         tile.canEdit = writable && panel.canEdit();
+        tile.canInvert = event != nullptr && event->type == a3t::EventType::shot;
         tile.canUndo = canAdd && document->canUndo();
         tile.canRedo = canAdd && document->canRedo();
         if (event != nullptr)
@@ -1100,31 +1102,39 @@ public:
         showEditBars();
     }
 
-    // DUPLICATE: a copy of the selected event where it ends, selected.
-    void duplicateSelectedEvent()
+    // DUPLICATE: a copy of the selected event where it ends, selected. INVERTED (`inverted`, a shot only): the copy
+    // runs it back (invertedcopy), with the positions around it.
+    void duplicateSelectedEvent(bool inverted = false)
     {
         if (readOnly())
             return refuseReadOnly();
         const auto* event = selectedEvent();
-        if (event == nullptr || !panel.canEdit())
+        if (event == nullptr || !panel.canEdit() || (inverted && event->type != a3t::EventType::shot))
             return;
         const auto original = *event;
-        const auto duplicate = editflow::duplicateOf(original, beatsPerBarShown());
-        document->beginGroup(); // the copy and its width pair: one undo step
-        const auto result = document->insertEvent(duplicate);
-        const auto widthRefused = result.ok() && original.type == a3t::EventType::shot
+        document->beginGroup(); // the copy, its positions and its width pair: one undo step
+        auto made = inverted ? invertedcopy::insert(*document, original,
+                                                    laneDefault(session.transport().selected(), original.stem),
+                                                    beatsPerBarShown())
+                             : invertedcopy::Result{editflow::duplicateOf(original, beatsPerBarShown())};
+        if (!inverted)
+            made.error = document->insertEvent(made.copy).error;
+        const auto duplicate = made.copy;
+        const auto widthRefused = made.error.empty() && original.type == a3t::EventType::shot
                                       ? widthpair::copy(*document, original, duplicate, beatsPerBarShown())
                                       : std::string();
         document->endGroup();
-        if (!result.ok())
-            return showProblem(juce::String(result.error));
+        if (!made.error.empty())
+            return showProblem(juce::String(made.error));
+        if (!made.notice.empty())
+            panel.showNotice("The copy's position: " + juce::String(made.notice));
         document->select(document->indexAt(duplicate.stem, duplicate.beat, duplicate.type));
         if (!widthRefused.empty())
             panel.showNotice("The copy's width: " + juce::String(widthRefused));
         panel.refresh();
         if (panel.onEdited)
             panel.onEdited();
-        reportEdit(panel.shownText(EventPanel::Field::header) + " duplicated");
+        reportEdit(panel.shownText(EventPanel::Field::header) + (inverted ? " duplicated inverted" : " duplicated"));
     }
 
     // NEXT and PREV: the next or the last event in the document's order, selected as a tap on its block selects it.
@@ -1382,6 +1392,7 @@ public:
         eventTile.onMove = [this](EventTile::Move move) { moveEvent(move); };
         eventTile.onNew = [this] { addShot(); };
         eventTile.onDuplicate = [this] { duplicateSelectedEvent(); };
+        eventTile.onDuplicateInverted = [this] { duplicateSelectedEvent(true); };
         eventTile.onDelete = [this] { deleteSelectedEvent(); };
         startTile.onStart = [this](double azimuth, double elevation) { setStart(azimuth, elevation); };
         startTile.onGesture = [this](StartTile::Gesture gesture) { potGesture(gesture == StartTile::Gesture::begin); };

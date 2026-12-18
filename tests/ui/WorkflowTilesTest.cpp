@@ -68,7 +68,7 @@ TEST(EventTile, HoldsMoveUndoAndRedo)
         EXPECT_EQ(tile.moveKey(move).getParentComponent(), &tile);
     EXPECT_EQ(tile.undoKey().getParentComponent(), &tile);
     EXPECT_EQ(tile.redoKey().getParentComponent(), &tile);
-    EXPECT_EQ(keysOf(tile).size(), 9u) << "+ NEW, DUPLICATE, DELETE, four MOVE keys, UNDO, REDO";
+    EXPECT_EQ(keysOf(tile).size(), 10u) << "+ NEW, DELETE, DUPLICATE, INVERTED, four MOVE keys, UNDO, REDO";
 
     std::vector<Move> moved;
     int undone = 0, redone = 0;
@@ -165,6 +165,32 @@ TEST(EventTile, EveryWordFitsItsKeyAtTheKeysOwnLetterSize)
                 << text << ": one letter size for every key, " << size.x;
         }
     }
+}
+
+// DUPLICATE INVERTED (2026-12-18): INVERTED beside DUPLICATE, + NEW beside DELETE above them; only a shot runs back.
+TEST(EventTile, InvertedSitsBesideDuplicate)
+{
+    const auto l = layoutAt(1366, 768);
+    EventTile tile;
+    tile.setBounds(l.tile(editpage::Tile::event).withZeroOrigin());
+    tile.setKeys(l.keys);
+    EXPECT_EQ(tile.invertedKey().getButtonText(), "INVERTED");
+    EXPECT_EQ(tile.invertedKey().getY(), tile.duplicateKey().getY()) << "DUPLICATE | INVERTED in one row";
+    EXPECT_LT(tile.duplicateKey().getRight(), tile.invertedKey().getX());
+    EXPECT_NEAR(tile.invertedKey().getWidth(), tile.duplicateKey().getWidth(), 1) << "a pair: one key's width each";
+    EXPECT_EQ(tile.deleteKey().getY(), tile.newKey().getY()) << "+ NEW | DELETE above";
+    EXPECT_LT(tile.newKey().getY(), tile.duplicateKey().getY());
+
+    int inverted = 0;
+    tile.onDuplicateInverted = [&inverted] { ++inverted; };
+    auto shown = shownWith(true, true, false, false);
+    tile.show(shown);
+    EXPECT_FALSE(tile.invertedKey().isEnabled()) << "not a shot";
+    shown.canInvert = true;
+    tile.show(shown);
+    ASSERT_TRUE(tile.invertedKey().isEnabled());
+    tile.invertedKey().onClick();
+    EXPECT_EQ(inverted, 1);
 }
 
 TEST(EventTile, NamesEveryKindOfEvent)

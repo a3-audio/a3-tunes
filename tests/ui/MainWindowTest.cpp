@@ -1282,6 +1282,51 @@ TEST(MainWindow, TheWidthPairFollowsLengthMoveDuplicateAndDelete)
     EXPECT_EQ(widthEventsOf(document, 0).size(), 2u) << "the shot and its pair come back in one step";
 }
 
+// DUPLICATE INVERTED (2026-12-18): the selected shot's copy where it ends runs back: a half-lap ORBIT goes on from
+// where it ended (its start position, which tile 2 shows) the other way round, the stem stands on its default again
+// after it, the copy has the shot's width; one undo step.
+TEST(MainWindow, DuplicateInvertedRunsTheShotBack)
+{
+    tiny::TempDir temp;
+    MainWindow window(temp.dir, indexIn(temp));
+    window.setSize(1920, 1080);
+    window.tabBar().select(tabs::Tab::edit);
+    tiny::Spec spec;
+    spec.seconds = 20.0;
+    auto shot = tiny::shot(0, 2.0);
+    shot.speed = 0.5;
+    shot.bars = 2.0;
+    spec.events = {shot};
+    window.openFile(tiny::write(temp.dir, "inverted", spec));
+    ASSERT_TRUE(uitest::pumpUntil([&] { return window.session().track() != nullptr && !window.session().loading(); }));
+    window.refreshTransport();
+    auto& tile = window.eventTile();
+    EXPECT_FALSE(tile.invertedKey().isEnabled()) << "nothing selected";
+    window.nextTile().nextKey().onClick();
+    window.widthTile().pot().setValue(90.0, juce::sendNotificationSync);
+    auto& document = *window.document();
+    const auto before = document.events();
+    ASSERT_TRUE(tile.invertedKey().isEnabled());
+
+    tile.invertedKey().onClick();
+    const auto& copy = document.events()[(size_t)document.selected()];
+    EXPECT_EQ(copy.type, a3t::EventType::shot);
+    EXPECT_DOUBLE_EQ(copy.beat, 10.0) << "where the 2-bar original ends";
+    EXPECT_TRUE(copy.reversed);
+    const auto start = document.indexAt(0, 10.0, a3t::EventType::setpos);
+    ASSERT_GE(start, 0);
+    EXPECT_NEAR(std::abs(document.events()[(size_t)start].azimuth), 180.0, 1e-3) << "half a lap on from 0";
+    EXPECT_NEAR(std::abs(window.startTile().azimuthPot().getValue()), 180.0, 1e-3) << "tile 2 shows it";
+    const auto end = document.indexAt(0, 18.0, a3t::EventType::resetpos);
+    ASSERT_GE(end, 0);
+    EXPECT_EQ(document.events()[(size_t)end].type, a3t::EventType::resetpos) << "back on the stem's default";
+    EXPECT_EQ(widthEventsOf(document, 0), (std::vector{setAt(2.0, 90.0), setAt(10.0, 90.0), resetAt(18.0)}))
+        << "the copy has the width";
+
+    tile.undoKey().onClick();
+    EXPECT_EQ(document.events(), before) << "one undo step";
+}
+
 // The lane's W pot (on EDIT and PLAY) is the stem's live width (decided 2026-12-18): it sets the deck's setting, which
 // the stem falls back to where no width event holds, and records nothing. The viewers and WIDTH show it.
 TEST(MainWindow, TheLanesWidthPotSetsTheLiveWidthAndRecordsNothing)

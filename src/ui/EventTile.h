@@ -14,8 +14,8 @@
 // The workflow row's first tile, 1 EVENT (mockup tunes-edit-workflow, 2026-12-17; reworked after the feedback of
 // 2026-12-18): the editor knows one kind of event, a shot that also carries its start position and width, so there is
 // no type to choose. Under the head the selected event's title with its stem's colour ("Stem 3 · Shot · bar 34.1", or
-// "No event selected"); then + NEW (a shot at the playhead, on the editor's stem), DUPLICATE and DELETE (the selected
-// event), MOVE (the selected event a bar or a beat earlier or later) and UNDO REDO: what was the move bar over the tiles.
+// "No event selected"); then + NEW (a shot at the playhead, on the editor's stem) and DELETE, DUPLICATE and INVERTED
+// (DUPLICATE INVERTED: the selected shot's copy that runs it back, invertedcopy), MOVE (the selected event a bar or a beat earlier or later) and UNDO REDO: what was the move bar over the tiles.
 // Position-only and width events a file brings are still shown and edited; + NEW just makes none.
 // It shows what it is told; the window decides what a press does.
 class EventTile : public juce::Component
@@ -35,6 +35,7 @@ public:
         std::optional<juce::Colour> stem; // the selected event's stem colour
         juce::Colour accent;              // the editor's stem: + NEW
         bool canAdd = false, canEdit = false, canUndo = false, canRedo = false;
+        bool canInvert = false; // a shot is selected and editable
     };
 
     EventTile();
@@ -45,6 +46,7 @@ public:
 
     juce::TextButton& newKey() { return newButton; }
     juce::TextButton& duplicateKey() { return duplicateButton; }
+    juce::TextButton& invertedKey() { return invertedButton; }
     juce::TextButton& deleteKey() { return deleteButton; }
     juce::TextButton& moveKey(Move);
     juce::TextButton& undoKey() { return undoButton; }
@@ -52,7 +54,7 @@ public:
     juce::String statusText() const;
     juce::Rectangle<int> statusArea() const { return statusLine; }
 
-    std::function<void()> onNew, onDuplicate, onDelete, onUndo, onRedo;
+    std::function<void()> onNew, onDuplicate, onDuplicateInverted, onDelete, onUndo, onRedo;
     std::function<void(Move)> onMove;
 
     // "No event selected": the title without a selection.
@@ -69,7 +71,7 @@ private:
     editpage::Keys keys;
     editpage::KeyLook keyLook; // before the keys that use it: they go last
     Shown last;
-    juce::TextButton newButton{"+ NEW"}, duplicateButton{"DUPLICATE"}, deleteButton{"DELETE"};
+    juce::TextButton newButton{"+ NEW"}, duplicateButton{"DUPLICATE"}, invertedButton{"INVERTED"}, deleteButton{"DELETE"};
     std::array<juce::TextButton, 4> moveButtons;
     juce::TextButton undoButton{"UNDO"}, redoButton{"REDO"};
     juce::Rectangle<int> statusLine, stemMark;
