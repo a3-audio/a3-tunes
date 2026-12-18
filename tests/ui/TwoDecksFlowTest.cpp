@@ -12,7 +12,6 @@
 #include "ui/LibraryList.h"
 #include "ui/MainWindow.h"
 #include "ui/EventTile.h"
-#include "ui/EditToolbar.h"
 #include "ui/MixerPanel.h"
 #include "ui/ShotKeys.h"
 #include "ui/StemLanes.h"
@@ -536,7 +535,7 @@ TEST_F(TwoDecksFlow, TheEditPageHasTheSelectedDecksStemControls)
     EXPECT_FALSE(window->stemLanes(1).isVisible());
 }
 
-// EDIT is the editor's page (feedback 2026-12-18): the viewers under the strip, the toolbar under them; no
+// EDIT is the editor's page (feedback 2026-12-18): the viewers under the strip, the workflow row under them; no
 // mixer, no panel controls.
 TEST_F(TwoDecksFlow, TheEditTabIsTheEditorsPage)
 {
@@ -545,7 +544,7 @@ TEST_F(TwoDecksFlow, TheEditTabIsTheEditorsPage)
     window->tabBar().select(tabs::Tab::edit);
     EXPECT_TRUE(window->strip().isVisible());
     EXPECT_FALSE(window->eventPanel().isVisible()) << "its logic only; the bars are its face";
-    EXPECT_TRUE(window->editToolbar().isVisible());
+    EXPECT_TRUE(window->eventTile().isVisible());
     EXPECT_TRUE(window->viewer(SphereView::View::top).isVisible());
     EXPECT_FALSE(window->dualStrip(0).isVisible());
     EXPECT_FALSE(window->dualStrip(1).isVisible());
@@ -553,8 +552,7 @@ TEST_F(TwoDecksFlow, TheEditTabIsTheEditorsPage)
     EXPECT_FALSE(window->sphereBlobs(0).isVisible());
     EXPECT_FALSE(window->deckSphere(1).isVisible());
     EXPECT_GE(window->viewer(SphereView::View::top).getY(), window->strip().getBottom()) << "the viewers under the strip";
-    EXPECT_GE(window->editToolbar().getY(), window->viewer(SphereView::View::top).getBottom()) << "the toolbar under them";
-    EXPECT_GE(window->eventTile().getY(), window->strip().getBottom()) << "the workflow row under them";
+    EXPECT_GE(window->eventTile().getY(), window->viewer(SphereView::View::top).getBottom()) << "the workflow row under them";
     EXPECT_FALSE(window->mixerPanel().isVisible()) << "no mixer on EDIT";
 
     window->tabBar().select(tabs::Tab::play);

@@ -29,7 +29,6 @@ struct SettingsPlace
 
 class DeckHeader;
 class DeckOverview;
-class EditToolbar;
 class ShotSettings;
 class DeckTempoRow;
 class EditorSession;
@@ -65,7 +64,7 @@ class WaveformStrip;
 // pots | gear) over the page, the separation bar and a slim status line at the very bottom on every page (it
 // reports actions; the loaded file is named by the decks). LIVE is the two decks over the library; EDIT > 3D
 // (mockup tunes-edit-3d, 2026-12-12) is the polar view over its view bar left of the selected deck's stem lanes,
-// the toolbar (EditToolbar), the settings box (ShotSettings) with the HOTCUE tile, and the deck select bar;
+// the workflow row (tile 1 holds what was the toolbar), the settings box (ShotSettings) with the HOTCUE tile, and the deck select bar;
 // 3D is armed whenever it is shown. The event editor's logic is EventPanel's, its controls hidden. The gear
 // opens the Settings window. It starts on BROWSE; a track that is shown
 // brings the PLAY page up unless it is up already. A shown track's events
@@ -154,9 +153,8 @@ public:
     EditorSession& session();
     // The editor's logic (its controls hidden: EDIT's bars are its face).
     EventPanel& eventPanel();
-    // EDIT's bars: the toolbar; the workflow row's tiles (EVENT, START
-    // POSITION, the shot's four, NEXT) and LISTEN EVENT under the hot cue pads.
-    EditToolbar& editToolbar();
+    // EDIT's bars: the workflow row's tiles (EVENT with MOVE, UNDO, REDO; START POSITION over LENGTH; the shot's
+    // MOTION with SPEED and HEIGHT; NEXT) and LISTEN EVENT under the hot cue pads.
     EventTile& eventTile();
     StartTile& startTile();
     LengthTile& lengthTile();

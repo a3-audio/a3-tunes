@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Raphael Eismann
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The EDIT page under the header (feedback 2026-12-18), top to bottom: the deck select bar; the stem lanes across the
-// full width; the three viewers (TOP, SIDE, 3D) side by side with HOTCUES beside them; the toolbar; the workflow row
-// (1 EVENT, 2 START POSITION over 3 LENGTH, 4 MOTION, 6 HEIGHT, 7 NEXT). One style for all.
+// full width; the three viewers (TOP, SIDE, 3D) side by side with HOTCUES beside them; the workflow row, no move bar
+// over it (1 EVENT, 2 START POSITION over 3 LENGTH, 4 MOTION, 6 HEIGHT, 7 NEXT). One style for all.
 #include "ui/EditPage.h"
 
 #include <gtest/gtest.h>
@@ -20,7 +20,7 @@ constexpr int line = 26;
 
 std::vector<Rect> parts(const editpage::Layout& l)
 {
-    std::vector<Rect> out{l.deckBar[0], l.deckBar[1], l.laneControls, l.strip, l.hotcue, l.toolbar};
+    std::vector<Rect> out{l.deckBar[0], l.deckBar[1], l.laneControls, l.strip, l.hotcue};
     out.insert(out.end(), l.viewers.begin(), l.viewers.end());
     out.insert(out.end(), l.workflow.begin(), l.workflow.end());
     return out;
@@ -71,7 +71,7 @@ TEST(EditPage, TheDeckSelectBarComesFirst)
 }
 
 // The lanes run the full width under the deck bar; the three viewers sit side by side under them, as large as each
-// other, with HOTCUES at their right; then the toolbar and the workflow row.
+// other, with HOTCUES at their right; then the workflow row.
 TEST(EditPage, TheLanesRunTheFullWidthOverTheViewersAndTheHotCues)
 {
     for (const auto size : sizes)
@@ -103,11 +103,10 @@ TEST(EditPage, TheLanesRunTheFullWidthOverTheViewersAndTheHotCues)
         EXPECT_EQ(l.hotcue.getHeight(), v[0].getHeight());
         EXPECT_EQ(l.hotcue.getRight(), page.getRight() - l.gap);
 
-        EXPECT_GE(l.toolbar.getY(), v[0].getBottom() + l.gap) << "the tile area under the viewers";
         const auto row = l.tile(Tile::event);
         for (const auto t : columnTiles)
         {
-            EXPECT_GE(l.tile(t).getY(), l.toolbar.getBottom() + l.gap);
+            EXPECT_GE(l.tile(t).getY(), v[0].getBottom() + l.gap) << "the tile area under the viewers";
             EXPECT_EQ(l.tile(t).getY(), row.getY()) << "one row";
         }
         for (const auto t : {Tile::motion, Tile::height, Tile::next})
@@ -125,10 +124,8 @@ TEST(EditPage, AllBarsShareOneStyle)
     for (const auto size : sizes)
     {
         const auto l = editpage::layoutFor(Rect(0, 0, size.width, size.height), line);
-        EXPECT_EQ(l.toolbar.getHeight(), l.barHeight);
         EXPECT_EQ(l.deckBar[0].getHeight(), l.barHeight);
         EXPECT_EQ(l.barHeight, l.keys.height + 2 * l.keys.gap) << "a key and a key gap above and below it";
-        EXPECT_EQ(l.toolbar.getWidth(), size.width - 2 * l.gap) << "the toolbar runs the full width";
         const auto& k = l.keys;
         EXPECT_EQ(l.workflow[0].getHeight(),
                   2 * k.padding + k.head + editpage::tileKeyRows * k.height + editpage::tileKeyRows * k.gap + k.foot)
@@ -176,7 +173,7 @@ TEST(EditPage, StartPositionStandsOverLengthEachHalfTheRow)
     }
 }
 
-// Between the deck bar and the toolbar, the lanes take their share of the height and the viewers the rest.
+// Between the deck bar and the workflow row, the lanes take their share of the height and the viewers the rest.
 TEST(EditPage, TheLanesAndTheViewersShareTheHeight)
 {
     for (const auto size : sizes)
@@ -185,5 +182,18 @@ TEST(EditPage, TheLanesAndTheViewersShareTheHeight)
         const auto room = l.viewers[0].getBottom() - l.strip.getY() - l.gap;
         EXPECT_NEAR((double)l.strip.getHeight() / room, editpage::lanesShare, 0.01) << size.width;
         EXPECT_GT(l.viewers[0].getHeight(), l.strip.getHeight()) << "the viewers the larger part";
+    }
+}
+
+// The move bar is dissolved into tile 1 (2026-12-18): no bar between the viewers and the workflow row, the lanes and the
+// viewers take its height.
+TEST(EditPage, NoMoveBarTheViewersTakeItsHeight)
+{
+    for (const auto size : sizes)
+    {
+        const auto l = editpage::layoutFor(Rect(0, 0, size.width, size.height), line);
+        EXPECT_EQ(l.workflow[0].getY(), l.viewers[0].getBottom() + l.gap) << "the row right under the viewers, " << size.width;
+        EXPECT_EQ(l.hotcue.getBottom(), l.viewers[0].getBottom());
+        EXPECT_EQ(l.strip.getY(), l.deckBar[0].getBottom() + l.gap) << "the lanes right under the deck bar";
     }
 }

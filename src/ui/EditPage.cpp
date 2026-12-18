@@ -83,8 +83,6 @@ Layout layoutFor(Rect page, int line)
 
     l.workflow = tilesOf(body.removeFromBottom(workflowHeight(l.keys)), l.gap);
     body.removeFromBottom(l.gap);
-    l.toolbar = body.removeFromBottom(l.barHeight);
-    body.removeFromBottom(l.gap);
 
     // The lanes across the full width, their share of what is left; the viewers' row under them.
     auto lanes = body.removeFromTop(std::max(1, juce::roundToInt((float)(body.getHeight() - l.gap) * lanesShare)));

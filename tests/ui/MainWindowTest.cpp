@@ -10,7 +10,6 @@
 #include "ui/ViewKeys.h"
 #include "ui/ShotSettings.h"
 #include "ui/ShotKeys.h"
-#include "ui/EditToolbar.h"
 #include "ui/EditFlow.h"
 #include "ui/EventTile.h"
 #include "ui/NextTile.h"
@@ -139,8 +138,9 @@ constexpr SphereView::View allViews[] = {SphereView::View::top, SphereView::View
 
 // The EDIT page after the feedback of 2026-12-18: the deck select bar under the header; the selected deck's lanes (each
 // stem's G, W, M, S at their left) across the full width; the three viewers TOP, SIDE and 3D side by side under them,
-// as large as each other, HOTCUES with LISTEN EVENT beside them; then the toolbar and the workflow row (1 EVENT,
-// 2 START POSITION over 3 LENGTH, the shot's 4 MOTION and 6 HEIGHT, 7 NEXT). The editor's panel is its logic only: hidden.
+// as large as each other, HOTCUES with LISTEN EVENT beside them; then the workflow row (1 EVENT, 2 START POSITION
+// over 3 LENGTH, the shot's 4 MOTION and 6 HEIGHT, 7 NEXT), with no move bar over it (its keys are tile 1's). The
+// editor's panel is its logic only: hidden.
 TEST(MainWindow, TheEditPageLaysOutAsTheMockup)
 {
     tiny::TempDir temp;
@@ -154,13 +154,13 @@ TEST(MainWindow, TheEditPageLaysOutAsTheMockup)
         const auto strip = window.strip().getBounds(), lanes = window.stemLanes(0).getBounds(),
                    top = window.viewer(SphereView::View::top).getBounds(),
                    side = window.viewer(SphereView::View::side).getBounds(),
-                   tilt = window.viewer(SphereView::View::tilt).getBounds(), bar = window.editToolbar().getBounds(),
+                   tilt = window.viewer(SphereView::View::tilt).getBounds(),
                    event = window.eventTile().getBounds(), start = window.startTile().getBounds(),
                    length = window.lengthTile().getBounds(), settings = window.shotSettings().getBounds(),
                    next = window.nextTile().getBounds(), hotcue = window.hotCuePads(0).getBounds(), listen = window.listenKey().getBounds(),
                    deckA = window.deckHeader(0).getBounds(), deckB = window.deckHeader(1).getBounds();
         const auto where = juce::String(size.x) + "x" + juce::String(size.y);
-        for (auto r : {strip, lanes, top, side, tilt, bar, event, start, length, settings, next, hotcue, listen, deckA, deckB})
+        for (auto r : {strip, lanes, top, side, tilt, event, start, length, settings, next, hotcue, listen, deckA, deckB})
         {
             ASSERT_FALSE(r.isEmpty()) << where;
             EXPECT_TRUE(page.contains(r)) << r.toString() << " at " << where;
@@ -178,14 +178,15 @@ TEST(MainWindow, TheEditPageLaysOutAsTheMockup)
             EXPECT_EQ(viewer.getY(), top.getY()) << "one row";
             EXPECT_EQ(viewer.getWidth(), top.getWidth()) << "as large as each other";
             EXPECT_EQ(viewer.getHeight(), top.getHeight());
-            EXPECT_LE(viewer.getBottom(), bar.getY()) << "the toolbar under them";
+            EXPECT_LT(viewer.getBottom(), event.getY()) << "the workflow row under them";
         }
         EXPECT_LE(top.getRight(), side.getX()) << "TOP, SIDE, 3D left to right";
         EXPECT_LE(side.getRight(), tilt.getX());
         EXPECT_LE(tilt.getRight(), hotcue.getX()) << "HOTCUES beside the viewers";
         EXPECT_EQ(hotcue.getY(), top.getY());
         EXPECT_TRUE(hotcue.contains(listen)) << "LISTEN EVENT in the HOTCUES tile";
-        EXPECT_LE(bar.getBottom(), event.getY()) << "the workflow row last";
+        EXPECT_LT(event.getY() - top.getBottom(), window.eventTile().newKey().getHeight())
+            << "no key fits between: the move bar is gone, " << where;
         for (auto r : {start, settings, next})
             EXPECT_EQ(r.getY(), event.getY()) << "one row";
         EXPECT_LE(event.getRight(), start.getX());
@@ -377,7 +378,7 @@ TEST(MainWindow, TheTabsSwitchThePages)
 
     bar.select(tabs::Tab::edit);
     EXPECT_TRUE(window.strip().isVisible()) << "EDIT > 3D is the editor's page, as it was";
-    EXPECT_TRUE(window.editToolbar().isVisible()) << "its bars (mockup tunes-edit-3d)";
+    EXPECT_TRUE(window.eventTile().isVisible()) << "its bars (mockup tunes-edit-3d)";
     EXPECT_FALSE(window.eventPanel().isVisible()) << "the panel is their logic only";
     EXPECT_FALSE(window.dualStrip(0).isVisible());
     window.showTrack(trackWith(temp, {}));
@@ -419,7 +420,7 @@ TEST(MainWindow, TheEditPagePaintsAtTheMockupsSize)
          {(juce::Component*)&window.tabBar(), (juce::Component*)&window.strip(),
           (juce::Component*)&window.viewer(SphereView::View::top),
           (juce::Component*)&window.viewer(SphereView::View::side),
-          (juce::Component*)&window.viewer(SphereView::View::tilt), (juce::Component*)&window.editToolbar(),
+          (juce::Component*)&window.viewer(SphereView::View::tilt),
           (juce::Component*)&window.eventTile(), (juce::Component*)&window.startTile(),
           (juce::Component*)&window.lengthTile(), (juce::Component*)&window.shotSettings(), (juce::Component*)&window.nextTile(),
           (juce::Component*)&window.hotCuePads(0), (juce::Component*)&window.listenKey(),
@@ -429,7 +430,7 @@ TEST(MainWindow, TheEditPagePaintsAtTheMockupsSize)
     const auto settings = window.shotSettings().getBoundsInParent();
     EXPECT_GT(uitest::distinctColours(frame, settings), 4) << "a shot is selected: its shape lit";
     EXPECT_EQ(window.nextTile().countText(), "event 1 of 1");
-    EXPECT_TRUE(window.editToolbar().titleText().contains("Shot")) << window.editToolbar().titleText();
+    EXPECT_TRUE(window.eventTile().statusText().contains("Shot")) << window.eventTile().statusText();
 
     const auto folder = juce::SystemStats::getEnvironmentVariable("A3TUNES_TEST_PICTURES", {});
     if (folder.isEmpty())
@@ -638,7 +639,7 @@ TEST(MainWindow, TheSettingsBoxEditsTheSelectedShotOrTheNextNewOne)
 
     box.shapeKey(a3t::Shape::rise).onClick();
     EXPECT_EQ(window.document()->events()[0].shape, a3t::Shape::rise) << "selected: a tap edits the shot";
-    window.editToolbar().undoKey().onClick();
+    window.eventTile().undoKey().onClick();
     EXPECT_EQ(window.document()->events()[0].shape, a3t::Shape::scat) << "undoable";
 
     window.document()->select(-1);
@@ -684,7 +685,7 @@ TEST(MainWindow, TheSpeedPotLivesInMotion)
     ASSERT_EQ(window.document()->selected(), 0);
     box.speedPot().setValue(3.0, juce::sendNotificationSync);
     EXPECT_DOUBLE_EQ(window.document()->events()[0].speed, 2.0) << "selected: the pot sets the shot's speed";
-    window.editToolbar().undoKey().onClick();
+    window.eventTile().undoKey().onClick();
     EXPECT_DOUBLE_EQ(window.document()->events()[0].speed, 1.0) << "one undo step";
 }
 
@@ -724,7 +725,7 @@ TEST(MainWindow, TheLengthPotStepsThroughThePresets)
         EXPECT_DOUBLE_EQ(window.document()->events()[0].bars, presets[i]) << i;
         EXPECT_EQ(length.lengthText(), ShotKeys::lengthName(presets[i])) << i;
     }
-    window.editToolbar().undoKey().onClick();
+    window.eventTile().undoKey().onClick();
     EXPECT_DOUBLE_EQ(window.document()->events()[0].bars, 4.0) << "a detent is one undo step";
     pot.setValue(0.0, juce::sendNotificationSync);
     pot.onDoubleTap();
@@ -795,7 +796,7 @@ TEST(MainWindow, TheHeightPotsEditTheSelectedShotOrTheNextNewOne)
     EXPECT_EQ(window.document()->events()[0].elevDepth, std::optional<double>(40.0)) << "selected: a pot edits the shot";
     box.invertKey().onClick();
     EXPECT_FALSE(window.document()->events()[0].elevInvert);
-    window.editToolbar().undoKey().onClick();
+    window.eventTile().undoKey().onClick();
     EXPECT_TRUE(window.document()->events()[0].elevInvert) << "undoable";
     EXPECT_DOUBLE_EQ(box.pot(Pot::depth).getValue(), 40.0);
 
@@ -843,7 +844,7 @@ TEST(MainWindow, ShiftAndATapOnAnEventDeletesIt)
     EXPECT_TRUE(window.document()->events().empty()) << "SHIFT + tap deletes";
     EXPECT_FALSE(window.shiftKey().state().latched()) << "the tap used SHIFT up";
     EXPECT_TRUE(window.status().contains("deleted")) << window.status();
-    window.editToolbar().undoKey().onClick();
+    window.eventTile().undoKey().onClick();
     ASSERT_EQ(window.document()->events().size(), 1u) << "undoable";
 
     strip.clickAt(onTheBlock);
@@ -851,7 +852,7 @@ TEST(MainWindow, ShiftAndATapOnAnEventDeletesIt)
     EXPECT_EQ(window.document()->events().size(), 1u);
     window.eventTile().deleteKey().onClick();
     EXPECT_TRUE(window.document()->events().empty()) << "DELETE deletes the selected one";
-    window.editToolbar().undoKey().onClick();
+    window.eventTile().undoKey().onClick();
     EXPECT_EQ(window.document()->events().size(), 1u);
 }
 
@@ -870,7 +871,7 @@ TEST(MainWindow, TheEditStripShowsEventsLikeThePlayViewer)
     EXPECT_EQ(window.strip().showsDeckLanes(), window.dualStrip(0).showsDeckLanes());
 }
 
-// The workflow row (mockup tunes-edit-workflow, 2026-12-17): + NEW adds the chosen type, DUPLICATE copies the selected
+// The workflow row (mockup tunes-edit-workflow, 2026-12-17): + NEW adds a shot, DUPLICATE copies the selected
 // event to where it ends, NEXT and PREV walk the events in order and say which one is selected.
 TEST(MainWindow, TheWorkflowRowAddsDuplicatesAndWalksTheEvents)
 {
@@ -898,7 +899,7 @@ TEST(MainWindow, TheWorkflowRowAddsDuplicatesAndWalksTheEvents)
     EXPECT_EQ(window.document()->selected(), 0);
 
     auto& tile = window.eventTile();
-    EXPECT_TRUE(tile.footText().startsWith("Stem 1")) << tile.footText();
+    EXPECT_TRUE(tile.statusText().startsWith("Stem 1")) << tile.statusText();
     tile.duplicateKey().onClick();
     ASSERT_EQ(window.document()->events().size(), 3u);
     const auto& copy = window.document()->events()[(size_t)window.document()->selected()];
@@ -907,23 +908,94 @@ TEST(MainWindow, TheWorkflowRowAddsDuplicatesAndWalksTheEvents)
 
     window.session().transport().seekFrames(juce::int64(44100 * 1.0)); // beat 1
     window.refreshTransport();
-    tile.typeKey(a3t::EventType::setpos).onClick();
-    EXPECT_EQ(tile.chosenType(), a3t::EventType::setpos);
-    EXPECT_TRUE(tile.typeKey(a3t::EventType::setpos).getToggleState());
     tile.newKey().onClick();
     ASSERT_EQ(window.document()->events().size(), 4u);
-    EXPECT_EQ(window.document()->events()[(size_t)window.document()->selected()].type, a3t::EventType::setpos)
-        << "+ NEW adds the chosen type";
+    EXPECT_EQ(window.document()->events()[(size_t)window.document()->selected()].type, a3t::EventType::shot)
+        << "+ NEW adds a shot: the one kind of event the editor makes";
+}
 
-    window.session().transport().seekFrames(juce::int64(44100 * 1.5)); // beat 2: the position slot there is free
+// The move bar is dissolved into tile 1 (2026-12-18): its MOVE keys move the selected event a bar or a beat, UNDO and
+// REDO step through the edits, as the bar's did.
+TEST(MainWindow, TileOneMovesTheSelectedEventAndUndoes)
+{
+    tiny::TempDir temp;
+    MainWindow window(temp.dir, indexIn(temp));
+    window.setSize(1920, 1080);
+    window.tabBar().select(tabs::Tab::edit);
+    tiny::Spec spec;
+    spec.seconds = 12.0;
+    spec.events = {tiny::shot(0, 8.0)};
+    window.openFile(tiny::write(temp.dir, "move", spec));
+    ASSERT_TRUE(uitest::pumpUntil([&] { return window.session().track() != nullptr && !window.session().loading(); }));
     window.refreshTransport();
-    tile.typeKey(a3t::EventType::setpos).onDoubleTap();
-    ASSERT_EQ(window.document()->events().size(), 5u);
-    EXPECT_EQ(window.document()->events()[(size_t)window.document()->selected()].type, a3t::EventType::resetpos)
-        << "a double-tap on POS: a position reset at the playhead";
-    tile.typeKey(a3t::EventType::setwidth).onDoubleTap();
-    ASSERT_EQ(window.document()->events().size(), 6u);
-    EXPECT_EQ(window.document()->events()[(size_t)window.document()->selected()].type, a3t::EventType::resetwidth);
+    auto& tile = window.eventTile();
+    using Move = EventTile::Move;
+    EXPECT_FALSE(tile.moveKey(Move::barForward).isEnabled()) << "nothing selected: nothing to move";
+    EXPECT_FALSE(tile.undoKey().isEnabled());
+    EXPECT_EQ(tile.statusText(), EventTile::nothingSelected);
+
+    window.nextTile().nextKey().onClick();
+    ASSERT_EQ(window.document()->selected(), 0);
+    ASSERT_TRUE(tile.moveKey(Move::barForward).isEnabled());
+    EXPECT_TRUE(tile.statusText().contains("Shot")) << tile.statusText();
+    const auto beat = [&window] { return window.document()->events()[(size_t)window.document()->selected()].beat; };
+    tile.moveKey(Move::barForward).onClick();
+    EXPECT_DOUBLE_EQ(beat(), 12.0) << "a bar of 4 later";
+    tile.moveKey(Move::beatBack).onClick();
+    EXPECT_DOUBLE_EQ(beat(), 11.0);
+    tile.moveKey(Move::beatForward).onClick();
+    tile.moveKey(Move::barBack).onClick();
+    EXPECT_DOUBLE_EQ(beat(), 8.0);
+    ASSERT_TRUE(tile.undoKey().isEnabled());
+    EXPECT_FALSE(tile.redoKey().isEnabled());
+    tile.undoKey().onClick();
+    EXPECT_DOUBLE_EQ(beat(), 12.0) << "UNDO takes the last move back";
+    ASSERT_TRUE(tile.redoKey().isEnabled());
+    tile.redoKey().onClick();
+    EXPECT_DOUBLE_EQ(beat(), 8.0) << "REDO does it again";
+}
+
+// One kind of event (2026-12-18): a file's position-only and width-only events still load, show and select; + NEW
+// makes a shot whatever is selected.
+TEST(MainWindow, PositionAndWidthEventsInAFileStillShow)
+{
+    tiny::TempDir temp;
+    MainWindow window(temp.dir, indexIn(temp));
+    window.setSize(1920, 1080);
+    window.tabBar().select(tabs::Tab::edit);
+    a3t::Event position;
+    position.type = a3t::EventType::setpos;
+    position.stem = 0;
+    position.beat = 2.0;
+    position.azimuth = 40.0;
+    a3t::Event width;
+    width.type = a3t::EventType::setwidth;
+    width.stem = 1;
+    width.beat = 4.0;
+    width.width = 90.0;
+    tiny::Spec spec;
+    spec.seconds = 6.0;
+    spec.events = {position, width};
+    window.openFile(tiny::write(temp.dir, "legacy", spec));
+    ASSERT_TRUE(uitest::pumpUntil([&] { return window.session().track() != nullptr && !window.session().loading(); }));
+    window.refreshTransport();
+    ASSERT_EQ(window.document()->events().size(), 2u);
+    auto& tile = window.eventTile();
+    window.nextTile().nextKey().onClick();
+    ASSERT_EQ(window.document()->selected(), 0);
+    EXPECT_TRUE(tile.statusText().contains("Position")) << tile.statusText();
+    EXPECT_TRUE(tile.moveKey(EventTile::Move::barForward).isEnabled()) << "it can be moved";
+    window.nextTile().nextKey().onClick();
+    ASSERT_EQ(window.document()->selected(), 1);
+    EXPECT_TRUE(tile.statusText().contains("Width")) << tile.statusText();
+    EXPECT_TRUE(tile.deleteKey().isEnabled());
+
+    window.session().transport().seekFrames(juce::int64(44100 * 1.0)); // beat 1
+    window.refreshTransport();
+    tile.newKey().onClick();
+    ASSERT_EQ(window.document()->events().size(), 3u);
+    EXPECT_EQ(window.document()->events()[(size_t)window.document()->selected()].type, a3t::EventType::shot)
+        << "+ NEW a shot, though a width was selected";
 }
 
 // START POSITION sets where a selected position starts (pots and the small sphere), a drag one undo step; for a shot
@@ -958,8 +1030,15 @@ TEST(MainWindow, StartPositionSetsAPositionsStart)
 
     window.session().transport().seekFrames(juce::int64(44100 * 1.0)); // beat 1
     window.refreshTransport();
-    window.eventTile().typeKey(a3t::EventType::setpos).onClick();
-    window.eventTile().newKey().onClick();
+    a3t::Event position; // a position as a file brings it (2026-12-18: + NEW makes shots only)
+    position.type = a3t::EventType::setpos;
+    position.stem = 0;
+    position.beat = 1.0;
+    const auto inserted = window.document()->insertEvent(position);
+    ASSERT_TRUE(inserted.ok());
+    window.document()->select(inserted.index);
+    window.eventPanel().refresh();
+    window.refreshTransport();
     ASSERT_TRUE(start.azimuthPot().isEnabled());
     start.onGesture(StartTile::Gesture::begin);
     start.azimuthPot().setValue(30.0, juce::sendNotificationSync);
@@ -969,7 +1048,7 @@ TEST(MainWindow, StartPositionSetsAPositionsStart)
     EXPECT_DOUBLE_EQ(pos.azimuth, 30.0);
     EXPECT_DOUBLE_EQ(pos.elevation, 20.0);
     EXPECT_EQ(start.azimuthText(), "30" + juce::String::fromUTF8("\xc2\xb0"));
-    window.editToolbar().undoKey().onClick();
+    window.eventTile().undoKey().onClick();
     const auto& undone = window.document()->events()[(size_t)window.document()->selected()];
     EXPECT_DOUBLE_EQ(undone.azimuth, 0.0) << "the gesture was one undo step";
     EXPECT_DOUBLE_EQ(undone.elevation, 0.0);
@@ -1009,7 +1088,7 @@ TEST(MainWindow, StartPositionOnAShotReplacesAResetAtItsBeat)
     EXPECT_DOUBLE_EQ(position.azimuth, 45.0);
     EXPECT_DOUBLE_EQ(position.elevation, 15.0);
     EXPECT_EQ(window.document()->events()[(size_t)window.document()->selected()].type, a3t::EventType::shot);
-    window.editToolbar().undoKey().onClick();
+    window.eventTile().undoKey().onClick();
     EXPECT_EQ(window.document()->events()[(size_t)window.document()->indexAt(0, 2.0, a3t::EventType::setpos)].type,
               a3t::EventType::resetpos)
         << "the drag was one undo step: the reset is back";

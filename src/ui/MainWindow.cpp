@@ -48,7 +48,6 @@
 #include "DualView.h"
 #include "EditPage.h"
 #include "EditFlow.h"
-#include "EditToolbar.h"
 #include "EventTile.h"
 #include "HeightCurve.h"
 #include "NextTile.h"
@@ -824,37 +823,32 @@ public:
     // EDIT's bars and tiles, shown with the page.
     std::vector<juce::Component*> editBars()
     {
-        return {&toolbar, &eventTile, &startTile, &lengthTile, &shotSettings, &nextTile, &listenKey};
+        return {&eventTile, &startTile, &lengthTile, &shotSettings, &nextTile, &listenKey};
     }
 
-    // The toolbar and the workflow row from the document and its selection.
+    // The workflow row from the document and its selection.
     void showEditBars()
     {
-        EditToolbar::Shown bar;
         const auto* event = selectedEvent();
         const auto writable = document != nullptr && !readOnly();
-        if (event != nullptr)
-        {
-            bar.title = panel.shownText(EventPanel::Field::header);
-            bar.stem = palette::stem(event->stem);
-        }
         const auto canAdd = writable && panel.canAdd();
-        bar.canEdit = writable && panel.canEdit();
-        bar.canUndo = canAdd && document->canUndo();
-        bar.canRedo = canAdd && document->canRedo();
-        toolbar.show(bar);
-
         const auto accent = palette::stem(panel.selectedStem());
         EventTile::Shown tile;
         tile.accent = accent;
         tile.canAdd = canAdd;
-        tile.canEdit = bar.canEdit;
+        tile.canEdit = writable && panel.canEdit();
+        tile.canUndo = canAdd && document->canUndo();
+        tile.canRedo = canAdd && document->canRedo();
         if (event != nullptr)
-            tile.foot = "Stem " + juce::String(event->stem + 1) + juce::String::fromUTF8(" \xc2\xb7 ")
-                        + editflow::barText(event->beat, beatsPerBarShown());
+        {
+            const auto dot = juce::String::fromUTF8(" \xc2\xb7 ");
+            tile.status = "Stem " + juce::String(event->stem + 1) + dot + EventTile::kindWord(event->type) + dot
+                          + editflow::barText(event->beat, beatsPerBarShown());
+            tile.stem = palette::stem(event->stem);
+        }
         eventTile.show(tile);
-        startTile.show(startShown(accent, bar.canEdit));
-        shotSettings.show(settingsShown(bar.canEdit, canAdd));
+        startTile.show(startShown(accent, tile.canEdit));
+        shotSettings.show(settingsShown(tile.canEdit, canAdd));
         lengthTile.show(lengthShown(shotSettings.shown()));
         nextTile.show(nextShown());
         listenKey.setEnabled(listening || event != nullptr);
@@ -1005,7 +999,7 @@ public:
         showEditBars();
     }
 
-    // A toolbar or settings press went through the panel: a refusal goes to the status line, else what it did.
+    // A workflow tile press went through the panel: a refusal goes to the status line, else what it did.
     void reportEdit(const juce::String& done)
     {
         if (panel.notice().isNotEmpty())
@@ -1014,9 +1008,10 @@ public:
         showStatus(done);
     }
 
-    // ADD: an event of `type` on the editor's stem at the playhead (on the beat while QUANTIZE is on), at the
-    // pose the stem has there; a shot with the defaults. Selected, as the deck selects what it places.
-    void addEvent(a3t::EventType type)
+    // + NEW: a shot with the defaults on the editor's stem at the playhead (on the beat while QUANTIZE is on), at the
+    // pose the stem has there. Selected, as the deck selects what it places. The editor makes no other kind
+    // (2026-12-18); position and width events a file brings stay editable.
+    void addShot()
     {
         if (readOnly())
             return refuseReadOnly();
@@ -1025,7 +1020,7 @@ public:
         if (!playheadBeat)
             return showProblem("No playhead beat to add at");
         a3t::Event event;
-        event.type = type;
+        event.type = a3t::EventType::shot;
         event.stem = panel.selectedStem();
         event.beat = quantize.placeBeat(*playheadBeat);
         event.origin = a3t::Origin::hand;
@@ -1034,8 +1029,7 @@ public:
         event.elevation = pose.elevation;
         event.width = pose.width;
         event.seed = (std::uint64_t)juce::Random::getSystemRandom().nextInt64();
-        if (type == a3t::EventType::shot)
-            event = shotDefaults.appliedTo(event);
+        event = shotDefaults.appliedTo(event);
         const auto result = document->insertEvent(event);
         if (!result.ok())
             return showProblem(juce::String(result.error));
@@ -1046,13 +1040,13 @@ public:
         reportEdit(panel.shownText(EventPanel::Field::header) + " added");
     }
 
-    void moveEvent(EditToolbar::Move move)
+    void moveEvent(EventTile::Move move)
     {
         const auto perBar = (double)beatsPerBarShown();
-        const auto beats = move == EditToolbar::Move::barBack      ? -perBar
-                           : move == EditToolbar::Move::barForward ? perBar
-                           : move == EditToolbar::Move::beatBack   ? -1.0
-                                                                   : 1.0;
+        const auto beats = move == EventTile::Move::barBack      ? -perBar
+                           : move == EventTile::Move::barForward ? perBar
+                           : move == EventTile::Move::beatBack   ? -1.0
+                                                                 : 1.0;
         panel.nudge(beats);
         reportEdit(selectedEvent() != nullptr ? "Moved to " + panel.shownText(EventPanel::Field::bar) : juce::String());
     }
@@ -1267,19 +1261,18 @@ public:
 
     void wireEditBars()
     {
-        toolbar.onMove = [this](EditToolbar::Move move) { moveEvent(move); };
-        eventTile.onNew = [this](a3t::EventType type) { addEvent(type); };
+        eventTile.onMove = [this](EventTile::Move move) { moveEvent(move); };
+        eventTile.onNew = [this] { addShot(); };
         eventTile.onDuplicate = [this] { duplicateSelectedEvent(); };
         eventTile.onDelete = [this] { deleteSelectedEvent(); };
-        eventTile.onReset = [this](a3t::EventType reset) { addEvent(reset); };
         startTile.onStart = [this](double azimuth, double elevation) { setStart(azimuth, elevation); };
         startTile.onGesture = [this](StartTile::Gesture gesture) { startGesture(gesture); };
         nextTile.onNext = [this] { stepEvent(true); };
         nextTile.onPrev = [this] { stepEvent(false); };
         lengthTile.onBars = [this](double bars) { settingsBars(bars); };
         shotSettings.onSpeedChoice = [this](double speed) { settingsSpeed(speed); };
-        toolbar.onUndo = [this] { undoOrRedo(false); };
-        toolbar.onRedo = [this] { undoOrRedo(true); };
+        eventTile.onUndo = [this] { undoOrRedo(false); };
+        eventTile.onRedo = [this] { undoOrRedo(true); };
         shotSettings.onShape = [this](a3t::Shape shape) { settingsShape(shape); };
         shotSettings.onDirection = [this](bool reversed) {
             settingsKey(reversed ? stemevents::ShotKey::reverse : stemevents::ShotKey::forward);
@@ -1705,7 +1698,7 @@ public:
     }
 
     // The EDIT page (editpage::layoutFor, feedback 2026-12-18): the deck select bar, the selected deck's lanes, the
-    // three viewers and the HOTCUE tile, the toolbar, the workflow row. Also
+    // three viewers and the HOTCUE tile, the workflow row. Also
     // done for LIVE (it sets the bounds the editor's parts keep while hidden); layoutDualPage then moves the
     // shared ones.
     void layoutEditPage(juce::Rectangle<int> area, int line)
@@ -1717,8 +1710,6 @@ public:
         for (auto* stemControls : stemLanes)
             stemControls->setBounds(l.laneControls);
         strip.setBounds(l.strip);
-        toolbar.setBounds(l.toolbar);
-        toolbar.setKeys(l.keys);
         eventTile.setBounds(l.tile(editpage::Tile::event));
         eventTile.setKeys(l.keys);
         startTile.setBounds(l.tile(editpage::Tile::start));
@@ -2512,8 +2503,7 @@ public:
     std::array<SphereView*, editpage::viewerCount> viewers{&viewTop, &viewSide, &viewTilt};
     std::vector<StemDirection> editorDirections; // what the viewers show: the stems at the playhead
     SphereView& viewerFor(SphereView::View view) { return *viewers[(size_t)view]; }
-    EditToolbar toolbar;            // EDIT: title, MOVE, UNDO REDO
-    EventTile eventTile;            // EDIT's workflow row: 1 EVENT
+    EventTile eventTile;            // EDIT's workflow row: 1 EVENT (with MOVE, UNDO, REDO)
     StartTile startTile;            // 2 START POSITION
     LengthTile lengthTile;          // 3 LENGTH
     ShotSettings shotSettings;      // 4 MOTION (with SPEED), 6 HEIGHT
@@ -3183,11 +3173,6 @@ LibraryDivider& MainWindow::libraryDivider()
 WaveformStrip& MainWindow::strip()
 {
     return content->strip;
-}
-
-EditToolbar& MainWindow::editToolbar()
-{
-    return content->toolbar;
 }
 
 ShotSettings& MainWindow::shotSettings()
