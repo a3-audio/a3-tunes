@@ -100,12 +100,12 @@ beside it and an atomic rename. Make a copy of the library before the first run,
 
 `events` prepares the A³ Motion events of every set in a StemDeck library, one set at a time, in
 process (a3-analysis' rules, the C++ port of StemDeck's `stemdeck-prepare-events`; no Python, no
-ffmpeg). The library is scanned as StemDeck scans it (loose stems, NI Stems, `.a3mkv`; an `originals`
-folder is no set). Each set needs a grid: an `.a3mkv` carries its own, a loose or NI set takes it
+ffmpeg). The library is scanned as StemDeck scans it (loose stems and `.a3mkv`; an `originals` folder is
+no set). Each set needs a grid: an `.a3mkv` carries its own, a loose set takes it
 from StemDeck's analysis cache (`--cache`, default `~/.config/StemDeck/analysis.xml`); without one
 it is skipped. The rules (`--rules`, default `v3`) read the stems' levels from
 `<name>.a3analysis.json` beside the set, or measure them and store that file.
-- A loose or NI set's events go to `<first stem>.a3events.json`; an `.a3mkv`'s go into its
+- A loose set's events go to `<first stem>.a3events.json`; an `.a3mkv`'s go into its
   sidecar `<name>.a3events.json` beside it, **never into the `.a3mkv`** (only the sidecar's events
   section changes; its other sections stay).
 - A set that has events is kept as it is; `--replace` redoes the prepared events and keeps every
