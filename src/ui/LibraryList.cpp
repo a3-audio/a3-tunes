@@ -148,7 +148,8 @@ LibraryList::LibraryList()
     addChildComponent(clearButton);
     analyzeButton.setWantsKeyboardFocus(false);
     analyzeButton.setColour(juce::TextButton::buttonColourId, palette::key);
-    analyzeButton.setTooltip("Analyse the selected tracks on the separation server: beats, tempo and events");
+    analyzeButton.setTooltip("Analyse the selected tracks on the separation server: beats, tempo and events, then "
+                             "their 3D events and hot cues on free pads; SHIFT analyses analysed ones again");
     analyzeButton.setEnabled(false);
     analyzeButton.onClick = [this] { pressAnalyze(); };
     addAndMakeVisible(analyzeButton);

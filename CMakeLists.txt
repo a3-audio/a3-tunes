@@ -112,7 +112,7 @@ target_link_libraries(a3tunes-http PRIVATE PkgConfig::A3TUNES_CURL)
 add_library(a3tunes-core STATIC src/Options.cpp src/OwnerOnlyFile.cpp src/ModalToken.cpp src/TokenCommand.cpp src/ToolRunner.cpp src/Separator.cpp
     src/InputTags.cpp src/AddWaveform.cpp src/EnrichLibrary.cpp src/AddSections.cpp src/Rephase.cpp src/EventsBatch.cpp src/Analysis.cpp src/PreparedEvents.cpp src/Prepare.cpp
     src/Enrichment.cpp src/DiscogsToken.cpp src/SeparationToken.cpp src/SeparationCost.cpp src/SeparationService.cpp src/SeparationServer.cpp src/ServerCommand.cpp
-    src/AnalyzeResult.cpp src/AnalyzeStore.cpp src/AnalyzeCommand.cpp src/EventRulesV5.cpp)
+    src/AnalyzeResult.cpp src/AnalyzeStore.cpp src/AnalyzeCommand.cpp src/EventRulesV5.cpp src/AnalyzeCues.cpp src/AnalyzeFinish.cpp)
 target_include_directories(a3tunes-core PUBLIC src)
 target_link_libraries(a3tunes-core PUBLIC a3tunes-juce a3tunes-waveform a3tunes-http a3t a3-analysis)
 
@@ -140,7 +140,7 @@ add_executable(a3tunes-tests tests/OptionsTest.cpp tests/TabModelTest.cpp tests/
     tests/HttpTransportTest.cpp tests/FakeSeparationServer.cpp tests/TlsTestServer.cpp
     tests/SeparationTokenTest.cpp tests/SeparationCostTest.cpp tests/SeparationServiceTest.cpp tests/SeparationClientTest.cpp
     tests/EnrichmentTest.cpp tests/DiscogsTokenTest.cpp tests/LookupTakeTest.cpp tests/SeparationSocketTest.cpp tests/SimSeparationService.cpp tests/SeparationServerTest.cpp
-    tests/AnalyzeResultTest.cpp tests/AnalyzeClientTest.cpp tests/AnalyzeCommandTest.cpp tests/EventRulesV5Test.cpp)
+    tests/AnalyzeResultTest.cpp tests/AnalyzeClientTest.cpp tests/AnalyzeCommandTest.cpp tests/EventRulesV5Test.cpp tests/AnalyzeCuesTest.cpp)
 target_include_directories(a3tunes-tests PRIVATE tests)
 target_link_libraries(a3tunes-tests PRIVATE a3tunes-core a3tunes-tabs a3tunes-edits a3-analysis a3t-read GTest::gtest_main)
 target_compile_definitions(a3tunes-tests PRIVATE A3T_FAKE_TOOLS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fake-tools"

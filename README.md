@@ -134,8 +134,15 @@ vocals`. A file of the original alone goes up as its stereo original, without st
 layout is refused. Files already analysed are skipped unless `--force`. A set built from its stems
 alone (`a3t build --no-original`, its track 0 silent) is an ordinary five-track file here: its stems
 go up like any other's. In the GUI, ANALYZE at the right of the library's strip runs the same for
-the selected tracks (already analysed ones are skipped); the status line follows it, a failure shows
-as the window's problem.
+the selected tracks (already analysed ones are skipped; SHIFT and ANALYZE analyses them again, as
+`--force`); the status line follows it, a failure shows as the window's problem. The GUI then
+finishes each set it analysed, in its sidecar: its 3D events are made again by rules v5 (what
+`a3tunes events --rules v5 --replace --only <set>` does: hand events stay, prepared shots are
+redone), and the analysis' cue points go onto the hot cue pads the set leaves free. Those are the
+server's `cues` when it sends any, else the first downbeat (INTRO) and the start of each drop
+(DROP), breakdown (BREAK) and build-up (BUILD), each on the set's nearest bar line; a pad that holds
+a cue is never touched, nothing lands within 4 bars of a cue the set holds, suggestions keep 8 bars
+apart, and when pads run short drops go first, then phrase starts, then breakdowns, then build-ups.
 
 What a `prepare` failure leaves depends on whether the stems were already paid for:
 - before the separator was started (bad input or `--out`, missing tool, no token): nothing;

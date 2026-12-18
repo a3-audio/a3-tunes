@@ -2550,14 +2550,17 @@ public:
         showStatus("Separating " + file.getFileName() + " into " + folder.getFullPathName());
     }
 
+    // SHIFT (the header's key or the keyboard's) and ANALYZE: sets that hold an analysis are analysed again,
+    // as SHIFT turns a pad press into its other action.
     void analyse(juce::Array<juce::File> files)
     {
-        if (!analyzeJob.start(files))
+        const auto force = shiftKey.state().take(juce::ModifierKeys::currentModifiers.isShiftDown());
+        if (!analyzeJob.start(files, force))
             return showStatus("ANALYZE: one run at a time; the running one goes on");
         analysing = std::move(files);
         showProblem({});
         showStatus("ANALYZE: " + juce::String(analysing.size()) + (analysing.size() == 1 ? " track" : " tracks")
-                   + " to the separation server");
+                   + (force ? " to the separation server, analysed again" : " to the separation server"));
     }
 
     void analysisFinished(const AnalyzeReport& report)

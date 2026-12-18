@@ -3,6 +3,7 @@
 #include "AnalyzeJob.h"
 
 #include <AnalyzeCommand.h>
+#include <AnalyzeFinish.h>
 
 #include <juce_events/juce_events.h>
 
@@ -89,8 +90,20 @@ juce::String plainLine(const juce::String& line)
 struct RunLines
 {
     int analysed = 0, skipped = 0;
+    int eventsRenewed = 0, cuesSet = 0;
     juce::String firstFailure, error;
 };
+
+// "1 analysed, 0 skipped (already analysed); 3D events renewed on 1; 2 hot cues set"
+juce::String doneMessage(const RunLines& lines)
+{
+    auto message = juce::String(lines.analysed) + " analysed, " + juce::String(lines.skipped)
+                   + " skipped (already analysed)";
+    if (lines.analysed == 0)
+        return message;
+    return message + "; 3D events renewed on " + juce::String(lines.eventsRenewed) + "; "
+           + juce::String(lines.cuesSet) + (lines.cuesSet == 1 ? " hot cue set" : " hot cues set");
+}
 
 AnalyzeReport reportOf(int exit, bool stopped, const RunLines& lines)
 {
@@ -99,6 +112,8 @@ AnalyzeReport reportOf(int exit, bool stopped, const RunLines& lines)
     report.ok = exit == 0 && !stopped;
     report.analysed = lines.analysed;
     report.skipped = lines.skipped;
+    report.eventsRenewed = lines.eventsRenewed;
+    report.cuesSet = lines.cuesSet;
     if (stopped)
         report.message = "cancelled; nothing more was written";
     else if (lines.error.isNotEmpty())
@@ -106,8 +121,7 @@ AnalyzeReport reportOf(int exit, bool stopped, const RunLines& lines)
     else if (!report.ok && lines.firstFailure.isNotEmpty())
         report.message = lines.firstFailure;
     else
-        report.message = juce::String(lines.analysed) + " analysed, " + juce::String(lines.skipped)
-                         + " skipped (already analysed)";
+        report.message = doneMessage(lines);
     return report;
 }
 } // namespace
@@ -154,7 +168,7 @@ AnalyzeJob::~AnalyzeJob()
     running->waitAtMost(stopWaitMs);
 }
 
-bool AnalyzeJob::start(juce::Array<juce::File> files)
+bool AnalyzeJob::start(juce::Array<juce::File> files, bool force)
 {
     if (busy() || files.isEmpty())
         return false;
@@ -162,11 +176,17 @@ bool AnalyzeJob::start(juce::Array<juce::File> files)
     running = std::make_shared<Running>();
     std::weak_ptr<Inbox> to = inbox;
     // The thread owns copies of all it uses: the job may be gone before it ends.
-    std::thread([place = place, files, state = running, to, run] {
+    std::thread([place = place, files, force, state = running, to, run] {
         const auto post = [to](std::function<void(AnalyzeJob&)> call) {
             juce::MessageManager::callAsync([to, call = std::move(call)] {
                 if (auto in = to.lock())
                     call(*in->owner);
+            });
+        };
+        const auto say = [&post](const juce::String& text) {
+            post([text](AnalyzeJob& job) {
+                if (job.onProgress)
+                    job.onProgress(text);
             });
         };
         RunLines lines;
@@ -181,10 +201,7 @@ bool AnalyzeJob::start(juce::Array<juce::File> files)
                 }
                 if (lines.firstFailure.isEmpty() && (line.startsWith("failed ") || line.startsWith("refused ")))
                     lines.firstFailure = plainFileLine(line);
-                post([text = plainLine(line)](AnalyzeJob& job) {
-                    if (job.onProgress)
-                        job.onProgress(text);
-                });
+                say(plainLine(line));
             });
             LineSink errLines([&](const juce::String& line) {
                 if (lines.error.isEmpty())
@@ -198,10 +215,22 @@ bool AnalyzeJob::start(juce::Array<juce::File> files)
                     break;
                 AnalyzeOptions options;
                 options.target = file;
+                options.force = force;
+                const auto analysedBefore = lines.analysed;
                 try
                 {
                     exit = std::max(exit, analyzeLibrary(options, place.environment, place.home, place.makeClient, stop,
                                                          out, err));
+                    // Only a set this run analysed is finished: a skipped one keeps what it has.
+                    if (lines.analysed > analysedBefore && !stop())
+                    {
+                        const auto finished = analyzefinish::finishSet(file, stop);
+                        lines.eventsRenewed += finished.eventsRenewed ? 1 : 0;
+                        lines.cuesSet += finished.cuesSet;
+                        say("3D events: " + finished.eventsLine);
+                        if (finished.cuesLine.isNotEmpty())
+                            say(file.getFileName() + ": " + finished.cuesLine);
+                    }
                 }
                 catch (const std::exception& e)
                 {
