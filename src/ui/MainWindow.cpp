@@ -27,6 +27,7 @@
 #include "Palette.h"
 #include "SaveEvents.h"
 #include "SeparationQueue.h"
+#include "AnalyzeJob.h"
 #include "SeparationSettings.h"
 #include "ShiftKey.h"
 #include "ShotKeys.h"
@@ -433,6 +434,7 @@ public:
         strip.setMode(session.mode());
         transport.setEnabledForTrack(true);
         transport.setStemsAvailable(track->hasStems());
+        transport.setOriginalAvailable(track->hasOriginal());
         transport.setMode(session.mode());
         transport.setFoldShown(saveBase.sidecar.state == RigSidecar::State::applied);
         enableShots();
@@ -2548,6 +2550,33 @@ public:
         showStatus("Separating " + file.getFileName() + " into " + folder.getFullPathName());
     }
 
+    // SHIFT (the header's key or the keyboard's) and ANALYZE: sets that hold an analysis are analysed again,
+    // as SHIFT turns a pad press into its other action.
+    void analyse(juce::Array<juce::File> files)
+    {
+        const auto force = shiftKey.state().take(juce::ModifierKeys::currentModifiers.isShiftDown());
+        if (!analyzeJob.start(files, force))
+            return showStatus("ANALYZE: one run at a time; the running one goes on");
+        analysing = std::move(files);
+        showProblem({});
+        showStatus("ANALYZE: " + juce::String(analysing.size()) + (analysing.size() == 1 ? " track" : " tracks")
+                   + (force ? " to the separation server, analysed again" : " to the separation server"));
+    }
+
+    void analysisFinished(const AnalyzeReport& report)
+    {
+        // The analysed files were rewritten in place: the index and a deck holding one take them as saved.
+        std::vector<tagedit::TrackTags> rewritten;
+        for (const auto& file : analysing)
+            rewritten.push_back({file, {}});
+        analysing.clear();
+        if (report.analysed > 0)
+            tagsWritten(rewritten);
+        if (!report.ok)
+            return showProblem("ANALYZE failed: " + report.message);
+        showStatus("ANALYZE: " + report.message);
+    }
+
     void separationFinished(const SeparationSnapshot& job)
     {
         if (job.state != SeparationState::done)
@@ -2646,6 +2675,9 @@ public:
     // After the bar: it goes first, so a job's last report never reaches a bar that is gone.
     SeparationQueue separation{
         prepareRunner({tokenPlace.home, tokenPlace.environment, tokenPlace.makeClient, workRoot})};
+    // The library's ANALYZE: `a3tunes analyze` on the selected sets, one run at a time.
+    AnalyzeJob analyzeJob{AnalyzePlace{tokenPlace.home, tokenPlace.environment, tokenPlace.makeClient}};
+    juce::Array<juce::File> analysing; // the running run's sets
     juce::String refusal;  // why the last Separate press was refused before any job
     juce::File refusedFile; // the original it was refused for
     ShotKeys shotsA{shotHost(0)}, shotsB{shotHost(1)};
@@ -2761,6 +2793,9 @@ private:
         };
         separation.onChange = [this] { refreshBar(); };
         separation.onFinished = [this](const SeparationSnapshot& job) { separationFinished(job); };
+        library.onAnalyze = [this](juce::Array<juce::File> files) { analyse(std::move(files)); };
+        analyzeJob.onProgress = [this](const juce::String& line) { showStatus("ANALYZE: " + line); };
+        analyzeJob.onFinished = [this](const AnalyzeReport& report) { analysisFinished(report); };
         library.onNewPlaylist = [this] { newPlaylist(); };
         outputLevels.onMixChosen = [this](float mix) { store.update([mix](Settings& s) { s.phonesMix = mix; }); };
         library.onAddToPlaylist = [this](int playlist, std::vector<int> tracks) { addToPlaylist(playlist, tracks); };

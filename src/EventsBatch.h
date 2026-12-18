@@ -6,6 +6,8 @@
 
 #include "PrepareEvents.h"
 
+#include <a3t/Sidecar.h>
+
 #include <functional>
 #include <iosfwd>
 
@@ -48,6 +50,16 @@ struct SetResult
 // analysisRules: rules v5 (EventRulesV5.h) over options.rules where the file stores an analysis.
 SetResult prepareA3mkvSet(const StemSet&, const std::optional<BeatGrid>&, const prepareevents::Options&,
                           juce::AudioFormatManager&, const prepareevents::Progress&, bool analysisRules = false);
+
+// One .a3mkv file by itself, as `a3tunes events --only <it>` visits it in its folder: its grid its own
+// (or its sidecar's). A file that is no five-track .a3mkv is a damaged set.
+SetResult prepareA3mkvFile(const juce::File&, const prepareevents::Options&, juce::AudioFormatManager&,
+                           const prepareevents::Progress&, bool analysisRules = false);
+
+// Why the sidecar `found` beside `track` is not a run's to write; empty when it is (or there is none yet).
+juce::String whySidecarIsLeftAlone(const a3t::LoadedSidecar& found, const a3t::A3tData& track);
+// The sidecar a run writes over `found`: as found (a new one based on `track` when there was none).
+a3t::Sidecar sidecarToWrite(const a3t::LoadedSidecar& found, const a3t::A3tData& track);
 
 // One set of any kind, its grid as the library shows it (prepareevents::gridFor).
 // Loose stems have nowhere to keep an analysis: analysisRules changes nothing for them.

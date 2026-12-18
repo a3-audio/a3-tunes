@@ -112,7 +112,7 @@ target_link_libraries(a3tunes-http PRIVATE PkgConfig::A3TUNES_CURL)
 add_library(a3tunes-core STATIC src/Options.cpp src/OwnerOnlyFile.cpp src/ModalToken.cpp src/TokenCommand.cpp src/ToolRunner.cpp src/Separator.cpp
     src/InputTags.cpp src/AddWaveform.cpp src/EnrichLibrary.cpp src/AddSections.cpp src/Rephase.cpp src/EventsBatch.cpp src/Analysis.cpp src/PreparedEvents.cpp src/Prepare.cpp
     src/Enrichment.cpp src/DiscogsToken.cpp src/SeparationToken.cpp src/SeparationCost.cpp src/SeparationService.cpp src/SeparationServer.cpp src/ServerCommand.cpp
-    src/AnalyzeResult.cpp src/AnalyzeStore.cpp src/AnalyzeCommand.cpp src/EventRulesV5.cpp)
+    src/AnalyzeResult.cpp src/AnalyzeStore.cpp src/AnalyzeCommand.cpp src/EventRulesV5.cpp src/AnalyzeCues.cpp src/AnalyzeFinish.cpp)
 target_include_directories(a3tunes-core PUBLIC src)
 target_link_libraries(a3tunes-core PUBLIC a3tunes-juce a3tunes-waveform a3tunes-http a3t a3-analysis)
 
@@ -140,7 +140,7 @@ add_executable(a3tunes-tests tests/OptionsTest.cpp tests/TabModelTest.cpp tests/
     tests/HttpTransportTest.cpp tests/FakeSeparationServer.cpp tests/TlsTestServer.cpp
     tests/SeparationTokenTest.cpp tests/SeparationCostTest.cpp tests/SeparationServiceTest.cpp tests/SeparationClientTest.cpp
     tests/EnrichmentTest.cpp tests/DiscogsTokenTest.cpp tests/LookupTakeTest.cpp tests/SeparationSocketTest.cpp tests/SimSeparationService.cpp tests/SeparationServerTest.cpp
-    tests/AnalyzeResultTest.cpp tests/AnalyzeClientTest.cpp tests/AnalyzeCommandTest.cpp tests/EventRulesV5Test.cpp)
+    tests/AnalyzeResultTest.cpp tests/AnalyzeClientTest.cpp tests/AnalyzeCommandTest.cpp tests/EventRulesV5Test.cpp tests/AnalyzeCuesTest.cpp)
 target_include_directories(a3tunes-tests PRIVATE tests)
 target_link_libraries(a3tunes-tests PRIVATE a3tunes-core a3tunes-tabs a3tunes-edits a3-analysis a3t-read GTest::gtest_main)
 target_compile_definitions(a3tunes-tests PRIVATE A3T_FAKE_TOOLS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fake-tools"
@@ -157,7 +157,7 @@ if(A3TUNES_GUI)
         src/ui/LibraryIndex.cpp src/ui/LibraryList.cpp src/ui/TagChip.cpp src/ui/TagFilterPanel.cpp src/ui/TagsPage.cpp src/ui/HoldKey.cpp src/ui/OnScreenKeyboard.cpp src/ui/TagEditor.cpp src/ui/EditorSession.cpp src/ui/TransportBar.cpp
         src/ui/SaveEvents.cpp src/ui/SpatialPreview.cpp src/ui/ShotKeys.cpp src/ui/DroppedFile.cpp
         src/ui/Settings.cpp src/ui/HeadphoneEq.cpp src/ui/SettingsWindow.cpp src/ui/SeparationSettings.cpp src/ui/DropDecision.cpp
-        src/ui/OriginalOnlyBar.cpp src/ui/LibraryPlacement.cpp src/ui/SeparationQueue.cpp
+        src/ui/OriginalOnlyBar.cpp src/ui/LibraryPlacement.cpp src/ui/SeparationQueue.cpp src/ui/AnalyzeJob.cpp
         src/ui/SpeakerLayouts.cpp src/ui/SpeakerDecoder.cpp src/ui/ZoneOutputs.cpp src/ui/ZoneClients.cpp src/ui/ZoneRender.cpp
         src/ui/ZoneChapter.cpp src/ui/PhonesEq.cpp
         src/ui/LengthTile.cpp
@@ -199,7 +199,7 @@ if(A3TUNES_GUI)
         tests/ui/DroppedFileTest.cpp tests/ui/SettingsTest.cpp tests/ui/HeadphoneEqTest.cpp tests/ui/SettingsWindowTest.cpp
         tests/ui/DropDecisionTest.cpp tests/ui/DropTest.cpp tests/ui/SeparationSettingsTest.cpp
         tests/ui/LibraryPlacementTest.cpp tests/ui/SeparationQueueTest.cpp tests/ui/OriginalOnlyBarTest.cpp
-        tests/ui/GuiSeparationTest.cpp tests/SimSeparationService.cpp tests/FakeSeparationServer.cpp
+        tests/ui/GuiSeparationTest.cpp tests/ui/GuiAnalyzeTest.cpp tests/SimSeparationService.cpp tests/FakeSeparationServer.cpp
         tests/ui/SpeakerLayoutsTest.cpp tests/ui/SpeakerDecoderTest.cpp tests/ui/SpeakerPreviewTest.cpp
         tests/ui/ZoneOutputsTest.cpp tests/ui/ZoneClientsTest.cpp tests/ui/ZoneRenderTest.cpp tests/ui/ZoneChapterTest.cpp
         tests/ui/PhonesEqTest.cpp tests/ui/LayoutEditorTest.cpp

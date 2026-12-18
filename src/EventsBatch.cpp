@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "EventsBatch.h"
 
+#include "A3mkvStemSet.h"
 #include "AnalyzeStore.h"
 #include "EventRulesV5.h"
 #include "EventSaveTarget.h"
@@ -81,7 +82,20 @@ std::vector<a3t::Event> sortedEvents(std::vector<a3t::Event> events)
     return events;
 }
 
-// Why the sidecar is not this run's to write; empty when it is (or there is none yet).
+// What the run writes over the sidecar it found: only the events section changes. Equal to the file's
+// own events, the section goes, so the sidecar says nothing about events (and, then empty, goes too).
+a3t::Sidecar nextSidecar(const a3t::LoadedSidecar& found, const a3t::A3tData& track,
+                         const std::vector<a3t::Event>& events, const std::vector<a3t::Event>& ownEvents)
+{
+    auto next = sidecarToWrite(found, track);
+    if (events == ownEvents)
+        next.events.reset();
+    else
+        next.events = events;
+    return next;
+}
+} // namespace
+
 juce::String whySidecarIsLeftAlone(const a3t::LoadedSidecar& sidecar, const a3t::A3tData& track)
 {
     switch (sidecar.status)
@@ -100,10 +114,7 @@ juce::String whySidecarIsLeftAlone(const a3t::LoadedSidecar& sidecar, const a3t:
     return {};
 }
 
-// What the run writes over the sidecar it found: only the events section changes. Equal to the file's
-// own events, the section goes, so the sidecar says nothing about events (and, then empty, goes too).
-a3t::Sidecar nextSidecar(const a3t::LoadedSidecar& found, const a3t::A3tData& track,
-                         const std::vector<a3t::Event>& events, const std::vector<a3t::Event>& ownEvents)
+a3t::Sidecar sidecarToWrite(const a3t::LoadedSidecar& found, const a3t::A3tData& track)
 {
     auto next = found.status == a3t::Status::ok ? found.sidecar : a3t::Sidecar{};
     next.version = a3t::sidecarVersion;
@@ -112,13 +123,8 @@ a3t::Sidecar nextSidecar(const a3t::LoadedSidecar& found, const a3t::A3tData& tr
         next.basedOnUuid = track.uuid;
         next.basedOnRevision = track.revision;
     }
-    if (events == ownEvents)
-        next.events.reset();
-    else
-        next.events = events;
     return next;
 }
-} // namespace
 
 Group groupOf(Outcome outcome)
 {
@@ -252,6 +258,18 @@ SetResult prepareA3mkvSet(const StemSet& set, const std::optional<BeatGrid>& gri
     const bool removed = !sidecarFile.existsAsFile();
     return {removed ? Outcome::removed : Outcome::wrote,
             set.name + (removed ? ": removed " : ": wrote ") + fileName + " " + counted(kept, shots, " kept")};
+}
+
+SetResult prepareA3mkvFile(const juce::File& file, const prepareevents::Options& options,
+                           juce::AudioFormatManager& formats, const prepareevents::Progress& progress, bool analysisRules)
+{
+    const auto info = readA3mkvInfo(file);
+    const auto set = a3mkvStemSet(file, info);
+    if (!info.fiveTrack)
+        return skippedSet(Outcome::damaged, set, "not a five-track .a3mkv, left alone");
+    const AnalysisCache noCache{juce::File()};
+    LibraryGrids grids;
+    return prepareA3mkvSet(set, prepareevents::gridFor(set, noCache, grids), options, formats, progress, analysisRules);
 }
 
 SetResult prepareLibrarySet(const StemSet& set, const AnalysisCache& cache, LibraryGrids& grids,

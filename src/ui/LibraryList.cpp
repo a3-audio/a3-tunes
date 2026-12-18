@@ -31,6 +31,7 @@ constexpr float countNumberLines = 1.7f;   // the big number's height
 constexpr float countWordLines = 0.62f;    // "of N" and "tracks"
 constexpr float filterTextLines = 0.75f;   // the active filter
 constexpr float clearKeyLines = 3.6f;      // CLEAR's width
+constexpr float analyzeKeyLines = 4.2f;    // ANALYZE's width, as a view key's
 const juce::String defaultHint = "double-click a row, drag it onto a deck, or press LOAD under a deck";
 
 juce::String minutesSeconds(double seconds)
@@ -145,6 +146,13 @@ LibraryList::LibraryList()
     clearButton.setTooltip("Every tag off: the whole library again");
     clearButton.onClick = [this] { clearTags(); };
     addChildComponent(clearButton);
+    analyzeButton.setWantsKeyboardFocus(false);
+    analyzeButton.setColour(juce::TextButton::buttonColourId, palette::key);
+    analyzeButton.setTooltip("Analyse the selected tracks on the separation server: beats, tempo and events, then "
+                             "their 3D events and hot cues on free pads; SHIFT analyses analysed ones again");
+    analyzeButton.setEnabled(false);
+    analyzeButton.onClick = [this] { pressAnalyze(); };
+    addAndMakeVisible(analyzeButton);
 
     table.setModel(this);
     table.setColour(juce::ListBox::backgroundColourId, palette::background);
@@ -565,6 +573,31 @@ void LibraryList::setDeckLoads(const DeckLoads& newLoads)
     table.repaint();
 }
 
+juce::Array<juce::File> LibraryList::selectedFiles() const
+{
+    juce::Array<juce::File> files;
+    const auto selected = table.getSelectedRows();
+    for (int i = 0; i < selected.size(); ++i)
+    {
+        const auto row = selected[i];
+        if (row >= 0 && row < (int)rows.size() && !rowIsMissing(rows[(size_t)row]))
+            files.addIfNotAlreadyThere(tracks[(size_t)rows[(size_t)row].track].file);
+    }
+    return files;
+}
+
+void LibraryList::pressAnalyze()
+{
+    const auto files = selectedFiles();
+    if (!files.isEmpty() && onAnalyze)
+        onAnalyze(files);
+}
+
+void LibraryList::selectedRowsChanged(int)
+{
+    analyzeButton.setEnabled(!selectedFiles().isEmpty());
+}
+
 const IndexedTrack* LibraryList::trackOfRow(int row) const
 {
     if (row < 0 || row >= (int)rows.size() || rows[(size_t)row].track < 0)
@@ -698,6 +731,12 @@ void LibraryList::resized()
     row.removeFromLeft(gap);
     searchField.setBounds(row.removeFromLeft(std::min(row.getWidth(), juce::roundToInt((float)lineHeight * searchLines))));
     row.removeFromLeft(gap);
+    analyzeButton.setVisible(!playBrowser); // the library page's, not the PLAY browser's
+    if (!playBrowser)
+    {
+        analyzeButton.setBounds(row.removeFromRight(juce::roundToInt((float)lineHeight * analyzeKeyLines)));
+        row.removeFromRight(gap);
+    }
     showHint();
     hint.setFont(juce::FontOptions((float)lineHeight * textShare));
     hint.setBounds(row);

@@ -212,6 +212,25 @@ TEST_F(AnalyzeCommand, AnOriginalOnlyFileUploadsTheOriginalAsAStereoMixWithoutSt
         EXPECT_NEAR(uploaded.getSample(0, i), expected.getSample(0, i), 1.0e-3f);
 }
 
+TEST_F(AnalyzeCommand, ASetBuiltWithoutAnOriginalGoesUpAsItsFourStemsLikeAnyOtherAndNothingSaysFault)
+{
+    tiny::Spec spec;
+    spec.seconds = 3.0;
+    spec.noOriginal = true;
+    const auto file = tiny::write(library, "stems-only", spec);
+    ASSERT_EQ(run(file), 0) << out.str() << err.str();
+    EXPECT_EQ(sim.jobsCreated(), 1);
+    const auto reader = uploadedFlac();
+    ASSERT_NE(reader, nullptr);
+    EXPECT_EQ(reader->numChannels, 8u);
+    EXPECT_EQ(sentStemNames(), (juce::StringArray{"drums", "bass", "other", "vocals"}));
+    EXPECT_TRUE(analyzestore::read(a3t::openTrack(file).data).has_value());
+    const juce::String said(out.str() + err.str());
+    for (const auto* word : {"silent", "no original", "warning", "error", "\nrefused", "\nfailed"})
+        EXPECT_FALSE(("\n" + said).containsIgnoreCase(word)) << said;
+    EXPECT_NE(said.indexOf("ok  "), -1) << said;
+}
+
 TEST(AnalyzeStemNames, LabelsThatNameTheRolesAreUsedAsTheServerSpellsThem)
 {
     EXPECT_EQ(analyzeStemNames({" Low", "TOPS", "Music ", "vocals"}, {}),

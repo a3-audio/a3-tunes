@@ -31,7 +31,8 @@ struct Event
     bool operator==(const Event& other) const;
 };
 
-// A point a DJ would set a hot cue on (a phrase start, a drop). Only ever offered as a suggestion.
+// A point a DJ would set a hot cue on (a phrase start, a drop). ANALYZE puts it on a free pad only, never over
+// a cue the set holds (AnalyzeCues.h).
 struct Cue
 {
     double time = 0;      // seconds from the track's start

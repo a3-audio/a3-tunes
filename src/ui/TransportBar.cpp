@@ -15,6 +15,7 @@ constexpr float textShare = 0.45f;        // of the height
 constexpr float listenGapShare = 0.15f;   // between the LISTEN keys, of their height
 constexpr int listenKeyCount = 4;
 const char* const stemsTip = "Hear and show the stems (the strip's lanes, the 3D preview)";
+const char* const originalTip = "Hear and show the original mix (no stems, no 3D preview)";
 } // namespace
 
 TransportBar::TransportBar()
@@ -30,7 +31,7 @@ TransportBar::TransportBar()
         listenGroup.addAndMakeVisible(button);
     }
     stemsButton.setTooltip(stemsTip);
-    originalButton.setTooltip("Hear and show the original mix (no stems, no 3D preview)");
+    originalButton.setTooltip(originalTip);
     stemsButton.setToggleState(true, juce::dontSendNotification);
     stemsButton.onClick = [this] { pressMode(StripMode::stems); };
     originalButton.onClick = [this] { pressMode(StripMode::original); };
@@ -223,6 +224,12 @@ void TransportBar::pressPreviewMode()
     setPreviewMode(shownPreviewMode() == PreviewMode::full ? PreviewMode::deck : PreviewMode::full);
     if (onPreviewMode)
         onPreviewMode(shownPreviewMode());
+}
+
+void TransportBar::setOriginalAvailable(bool available)
+{
+    originalButton.setEnabled(available);
+    originalButton.setTooltip(available ? juce::String(originalTip) : "Built from its stems: this set has no original");
 }
 
 void TransportBar::setStemsAvailable(bool available)

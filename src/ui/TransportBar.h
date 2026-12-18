@@ -27,6 +27,9 @@ public:
     // An original-only track: the Stems key greys.
     void setStemsAvailable(bool);
     bool stemsAvailable() const { return stemsButton.isEnabled(); }
+    // A set built from its stems alone (no original): the Original key greys.
+    void setOriginalAvailable(bool);
+    bool originalAvailable() const { return originalButton.isEnabled(); }
     void setFoldShown(bool);
     bool foldShown() const { return foldButton.isVisible(); }
     // The 3D preview switch: on or off, and whether it applies to what plays (stems, not the original).

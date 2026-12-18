@@ -1,0 +1,417 @@
+// SPDX-FileCopyrightText: 2026 Raphael Eismann
+// SPDX-License-Identifier: GPL-3.0-or-later
+// ANALYZE in the library: the selected sets go through `a3tunes analyze`'s own path (analyzeLibrary) against
+// the simulated server, one job a set with its four stems as one upload; the answer lands under "analyze"
+// in the file, the list says ANALYZED, a failure comes back in plain words. A set built without an
+// original (its track 0 silent) is an ordinary set here: analysed like any other, never a problem.
+#include "ui/AnalyzeJob.h"
+#include "ui/EditorSession.h"
+#include "ui/LibraryList.h"
+#include "ui/MainWindow.h"
+#include "ui/Settings.h"
+#include "ui/ShiftKey.h"
+#include "ui/TransportBar.h"
+#include "MessagePump.h"
+#include "SeparationTestKit.h"
+#include "TinyA3mkv.h"
+
+#include <AnalyzeStore.h>
+#include <SeparationServer.h>
+#include <SeparationToken.h>
+
+#include <a3t/Reader.h>
+#include <a3t/Sidecar.h>
+
+#include <gtest/gtest.h>
+
+namespace
+{
+const juce::String serverToken = "sep-GuiAnalyzeToken-51f0e";
+
+const char* analysisJson = R"({"schema": 1, "analyzer": {"name": "a3-analyze", "version": "1"},
+  "tempo": {"bpm": 120.0, "confidence": 0.9}, "beats": [0.5, 1.0, 1.5, 2.0], "downbeats": [0.5],
+  "events": [{"kind": "drop", "start": 2.5, "end": 4.5, "start_bar": 1, "end_bar": 2, "confidence": 0.95}],
+  "cues": []})";
+
+// 240 bpm, first beat at 0.5 s: bar n starts at 0.5 + n seconds. A drop at bar 10 in a 20 second set.
+const char* dropAtBarTenJson = R"({"schema": 1, "analyzer": {"name": "a3-analyze", "version": "1"},
+  "tempo": {"bpm": 240.0, "confidence": 0.9}, "beats": [0.5, 0.75, 1.0, 1.25], "downbeats": [0.5, 1.5, 2.5],
+  "events": [{"kind": "drop", "start": 10.5, "end": 14.5, "start_bar": 10, "end_bar": 14, "confidence": 0.95}]})";
+
+double barSeconds(int bar)
+{
+    return 0.5 + bar;
+}
+
+a3t::Event handShot(int stem, double beat)
+{
+    auto e = tiny::shot(stem, beat);
+    e.origin = a3t::Origin::hand;
+    return e;
+}
+
+a3t::Cue handCue(int slot, double seconds, const juce::String& name)
+{
+    a3t::Cue c;
+    c.kind = a3t::Cue::Kind::hot;
+    c.slot = slot;
+    c.time = seconds;
+    c.name = name;
+    return c;
+}
+
+const a3t::Cue* hotCueOn(const std::vector<a3t::Cue>& cues, int slot)
+{
+    for (const auto& c : cues)
+        if (c.kind == a3t::Cue::Kind::hot && c.slot == slot)
+            return &c;
+    return nullptr;
+}
+
+struct Rig
+{
+    tiny::TempDir temp;
+    juce::File home = temp.dir.getChildFile("home");
+    juce::File music = temp.dir.getChildFile("music");
+    juce::File index = home.getChildFile(".local/share/a3-tunes/library.json");
+    std::unique_ptr<SimSeparationService> sim =
+        std::make_unique<SimSeparationService>(serverToken.toStdString(), separationkit::stems(), 1 << 20);
+    separationkit::FakeClock clock;
+    std::unique_ptr<MainWindow> window;
+
+    Rig()
+    {
+        home.createDirectory();
+        music.createDirectory();
+        juce::String stored, problem;
+        EXPECT_TRUE(saveSeparationEndpoint(home, "https://sep.example.org", stored, problem)) << problem;
+        EXPECT_TRUE(saveSeparationToken(home, {serverToken}, problem)) << problem;
+        sim->apiMinor = 1;
+        sim->analysisJson = analysisJson;
+    }
+
+    ~Rig()
+    {
+        window.reset();
+        uitest::pumpFor(20);
+    }
+
+    AnalyzePlace place()
+    {
+        AnalyzePlace p;
+        p.home = home;
+        p.makeClient = [this](const ServiceEndpoint& endpoint) -> std::unique_ptr<SeparationClient> {
+            return std::make_unique<separationkit::SimClient>(*sim, endpoint, clock.timing(0));
+        };
+        return p;
+    }
+
+    juce::File set(const juce::String& name, bool noOriginal = false)
+    {
+        tiny::Spec spec;
+        spec.seconds = 3.0;
+        spec.noOriginal = noOriginal;
+        return tiny::write(music, name, spec);
+    }
+
+    MainWindow& open()
+    {
+        SettingsPlace settings;
+        settings.folder = settingsFolderIn(home);
+        const auto p = place();
+        settings.token.home = p.home;
+        settings.token.makeClient = p.makeClient;
+        settings.workRoot = temp.dir.getChildFile("work");
+        window = std::make_unique<MainWindow>(music, index, settings);
+        EXPECT_TRUE(uitest::pumpUntil([&] { return !window->scanning() && window->library().rowCount() > 0; }, 10000));
+        return *window;
+    }
+
+    // A 20 second set at 240 bpm with a hand shot (stem 2, beat 20) and a hand cue on pad A at bar 16;
+    // the server answers a drop at bar 10.
+    juce::File handMadeSet(const juce::String& name)
+    {
+        sim->analysisJson = dropAtBarTenJson;
+        tiny::Spec spec;
+        spec.seconds = 20.0;
+        spec.bpm = 240.0;
+        spec.firstBeat = 0.5;
+        spec.events = {handShot(2, 20.0)};
+        spec.cues = {handCue(0, barSeconds(16), "MINE")};
+        return tiny::write(music, name, spec);
+    }
+
+    // The set as a deck plays it: the file with its sidecar laid over it.
+    static a3t::A3tData played(const juce::File& file) { return a3t::openTrackWithSidecar(file).data; }
+
+    bool analysed(const juce::File& file) const
+    {
+        return analyzestore::read(a3t::openTrack(file).data).has_value();
+    }
+};
+
+struct Heard
+{
+    juce::StringArray progress;
+    std::optional<AnalyzeReport> report;
+
+    void listen(AnalyzeJob& job)
+    {
+        job.onProgress = [this](const juce::String& line) { progress.add(line); };
+        job.onFinished = [this](const AnalyzeReport& r) { report = r; };
+    }
+
+    bool ended() { return uitest::pumpUntil([&] { return report.has_value(); }, 20000); }
+};
+
+bool soundsLikeAFault(const juce::String& text)
+{
+    for (const auto* word : {"silent", "silence", "no original", "without an original", "refused", "failed", "error",
+                             "warning", "problem"})
+        if (text.containsIgnoreCase(word))
+            return true;
+    return false;
+}
+} // namespace
+
+TEST(AnalyzeJobTest, ASetIsAnalysedByOneJobAndItsAnswerStoredUnderAnalyze)
+{
+    Rig rig;
+    const auto file = rig.set("a");
+    AnalyzeJob job(rig.place());
+    Heard heard;
+    heard.listen(job);
+    ASSERT_TRUE(job.start({file}));
+    EXPECT_TRUE(job.busy());
+    ASSERT_TRUE(heard.ended());
+    EXPECT_FALSE(job.busy());
+    EXPECT_TRUE(heard.report->ok) << heard.report->message;
+    EXPECT_EQ(heard.report->analysed, 1);
+    EXPECT_TRUE(rig.analysed(file));
+    EXPECT_EQ(rig.sim->jobsCreated(), 1);
+    EXPECT_FALSE(heard.progress.isEmpty()) << "the stages are reported while it runs";
+    EXPECT_FALSE(heard.report->message.contains(serverToken));
+}
+
+TEST(AnalyzeJobTest, ANewlyAnalysedSetGetsItsThreeDEventsByRulesVFiveAndKeepsItsHandEvents)
+{
+    Rig rig;
+    const auto file = rig.handMadeSet("a");
+    AnalyzeJob job(rig.place());
+    Heard heard;
+    heard.listen(job);
+    ASSERT_TRUE(job.start({file}));
+    ASSERT_TRUE(heard.ended());
+    ASSERT_TRUE(heard.report->ok) << heard.report->message;
+    EXPECT_EQ(heard.report->eventsRenewed, 1);
+
+    const auto events = Rig::played(file).events;
+    const auto hand = std::find_if(events.begin(), events.end(), [](const a3t::Event& e) {
+        return e.origin == a3t::Origin::hand && e.stem == 2 && e.beat == 20.0;
+    });
+    EXPECT_NE(hand, events.end()) << "the hand shot is kept";
+    const auto drop = std::find_if(events.begin(), events.end(), [](const a3t::Event& e) {
+        return e.origin == a3t::Origin::prepared && e.stem == 1 && e.beat == 40.0 && e.shape == a3t::Shape::ping;
+    });
+    EXPECT_NE(drop, events.end()) << "rules v5 put a CROSS (ping) on the tops at the drop (bar 10)";
+    EXPECT_TRUE(heard.progress.joinIntoString("\n").contains("1 hand kept")) << heard.progress.joinIntoString("\n");
+    EXPECT_TRUE(heard.report->message.contains("3D events")) << heard.report->message;
+}
+
+TEST(AnalyzeJobTest, ANewlyAnalysedSetGetsHotCuesOnItsFreePadsAndItsOwnCueStays)
+{
+    Rig rig;
+    const auto file = rig.handMadeSet("a");
+    AnalyzeJob job(rig.place());
+    Heard heard;
+    heard.listen(job);
+    ASSERT_TRUE(job.start({file}));
+    ASSERT_TRUE(heard.ended());
+    ASSERT_TRUE(heard.report->ok) << heard.report->message;
+    EXPECT_EQ(heard.report->cuesSet, 2);
+
+    const auto cues = Rig::played(file).cues;
+    const auto* mine = hotCueOn(cues, 0);
+    ASSERT_NE(mine, nullptr);
+    EXPECT_EQ(mine->name, "MINE");
+    EXPECT_DOUBLE_EQ(mine->time, barSeconds(16));
+    const auto* intro = hotCueOn(cues, 1);
+    const auto* drop = hotCueOn(cues, 2);
+    ASSERT_NE(intro, nullptr);
+    ASSERT_NE(drop, nullptr);
+    EXPECT_EQ(intro->name, "INTRO");
+    EXPECT_DOUBLE_EQ(intro->time, barSeconds(0));
+    EXPECT_EQ(drop->name, "DROP");
+    EXPECT_DOUBLE_EQ(drop->time, barSeconds(10));
+    EXPECT_EQ(hotCueOn(cues, 3), nullptr);
+    EXPECT_TRUE(heard.report->message.contains("2 hot cues")) << heard.report->message;
+}
+
+TEST(AnalyzeJobTest, AnAlreadyAnalysedSetIsSkippedAndKeepsItsEventsUnlessForced)
+{
+    Rig rig;
+    const auto file = rig.handMadeSet("a");
+    AnalyzeJob job(rig.place());
+    Heard first;
+    first.listen(job);
+    ASSERT_TRUE(job.start({file}));
+    ASSERT_TRUE(first.ended());
+    ASSERT_EQ(rig.sim->jobsCreated(), 1);
+
+    Heard skipped;
+    skipped.listen(job);
+    ASSERT_TRUE(job.start({file}));
+    ASSERT_TRUE(skipped.ended());
+    EXPECT_EQ(rig.sim->jobsCreated(), 1);
+    EXPECT_EQ(skipped.report->skipped, 1);
+    EXPECT_EQ(skipped.report->eventsRenewed, 0);
+    EXPECT_EQ(skipped.report->cuesSet, 0);
+
+    Heard forced;
+    forced.listen(job);
+    ASSERT_TRUE(job.start({file}, true));
+    ASSERT_TRUE(forced.ended());
+    EXPECT_TRUE(forced.report->ok) << forced.report->message;
+    EXPECT_EQ(rig.sim->jobsCreated(), 2);
+    EXPECT_EQ(forced.report->analysed, 1);
+    EXPECT_EQ(forced.report->eventsRenewed, 1);
+    EXPECT_EQ(forced.report->cuesSet, 0) << "every place the analysis offers holds a cue already";
+    const auto cues = Rig::played(file).cues;
+    EXPECT_EQ(hotCueOn(cues, 3), nullptr) << "no cue twice";
+}
+
+TEST(AnalyzeJobTest, ASetBuiltWithoutAnOriginalIsAnalysedLikeAnyOtherWithoutAWordOfAFault)
+{
+    Rig rig;
+    const auto file = rig.set("stems-only", true);
+    AnalyzeJob job(rig.place());
+    Heard heard;
+    heard.listen(job);
+    ASSERT_TRUE(job.start({file}));
+    ASSERT_TRUE(heard.ended());
+    EXPECT_TRUE(heard.report->ok) << heard.report->message;
+    EXPECT_TRUE(rig.analysed(file));
+    EXPECT_EQ(rig.sim->jobsCreated(), 1);
+    EXPECT_FALSE(soundsLikeAFault(heard.report->message)) << heard.report->message;
+    for (const auto& line : heard.progress)
+        EXPECT_FALSE(soundsLikeAFault(line)) << line;
+}
+
+TEST(AnalyzeJobTest, WithoutAServerSetTheFailureIsInPlainWordsAndTheFileStaysAsItWas)
+{
+    Rig rig;
+    const auto file = rig.set("a");
+    separationEndpointFile(rig.home).deleteFile();
+    juce::MemoryBlock before;
+    file.loadFileAsData(before);
+    AnalyzeJob job(rig.place());
+    Heard heard;
+    heard.listen(job);
+    ASSERT_TRUE(job.start({file}));
+    ASSERT_TRUE(heard.ended());
+    EXPECT_FALSE(heard.report->ok);
+    EXPECT_TRUE(heard.report->message.isNotEmpty());
+    EXPECT_FALSE(heard.report->message.contains("a3tunes analyze:")) << heard.report->message;
+    juce::MemoryBlock after;
+    file.loadFileAsData(after);
+    EXPECT_EQ(before, after);
+}
+
+TEST(AnalyzeJobTest, AServerThatDoesNotAnswerSaysSo)
+{
+    Rig rig;
+    const auto file = rig.set("a");
+    rig.sim->before = [](const SimRequest&, int) -> std::optional<SimResponse> {
+        SimResponse gone;
+        gone.dropBeforeAnswer = true;
+        return gone;
+    };
+    AnalyzeJob job(rig.place());
+    Heard heard;
+    heard.listen(job);
+    ASSERT_TRUE(job.start({file}));
+    ASSERT_TRUE(heard.ended());
+    EXPECT_FALSE(heard.report->ok);
+    EXPECT_TRUE(heard.report->message.isNotEmpty());
+    EXPECT_FALSE(rig.analysed(file));
+}
+
+TEST(AnalyzeJobTest, ASecondStartWhileOneRunsIsRefusedAndNothingIsEmpty)
+{
+    Rig rig;
+    const auto file = rig.set("a");
+    AnalyzeJob job(rig.place());
+    Heard heard;
+    heard.listen(job);
+    EXPECT_FALSE(job.start({})) << "nothing to analyse";
+    ASSERT_TRUE(job.start({file}));
+    EXPECT_FALSE(job.start({file}));
+    ASSERT_TRUE(heard.ended());
+}
+
+TEST(GuiAnalyze, TheLibrarysAnalyzeKeyAnalysesTheSelectedSetAndTheListSaysAnalyzed)
+{
+    Rig rig;
+    const auto file = rig.set("a");
+    auto& window = rig.open();
+    auto& library = window.library();
+    EXPECT_FALSE(library.analyzeKey().isEnabled()) << "nothing selected";
+    library.selectRow(0);
+    ASSERT_TRUE(library.analyzeKey().isEnabled());
+    library.analyzeKey().triggerClick();
+    ASSERT_TRUE(uitest::pumpUntil([&] { return window.status().contains("1 analysed"); }, 20000)) << window.status();
+    EXPECT_TRUE(rig.analysed(file));
+    ASSERT_TRUE(uitest::pumpUntil([&] { return library.textAt(0, LibraryList::status).contains("ANALYZED"); }, 10000))
+        << library.textAt(0, LibraryList::status);
+}
+
+TEST(GuiAnalyze, ShiftAndAnalyzeAnalysesASetAgainThatHoldsAnAnalysis)
+{
+    Rig rig;
+    rig.set("a");
+    auto& window = rig.open();
+    auto& library = window.library();
+    library.selectRow(0);
+    library.analyzeKey().triggerClick();
+    ASSERT_TRUE(uitest::pumpUntil([&] { return window.status().contains("1 analysed"); }, 20000)) << window.status();
+    ASSERT_EQ(rig.sim->jobsCreated(), 1);
+
+    library.analyzeKey().triggerClick();
+    ASSERT_TRUE(uitest::pumpUntil([&] { return window.status().contains("1 skipped"); }, 20000)) << window.status();
+    EXPECT_EQ(rig.sim->jobsCreated(), 1) << "without SHIFT an analysed set is skipped";
+
+    window.shiftKey().state().toggle();
+    library.analyzeKey().triggerClick();
+    ASSERT_TRUE(uitest::pumpUntil([&] { return rig.sim->jobsCreated() == 2 && window.status().contains("1 analysed"); },
+                                  20000))
+        << window.status();
+    EXPECT_FALSE(window.shiftKey().state().latched()) << "the press used SHIFT up";
+}
+
+TEST(GuiAnalyze, AFailureShowsAsTheWindowsProblemInPlainWords)
+{
+    Rig rig;
+    rig.set("a");
+    auto& window = rig.open();
+    separationEndpointFile(rig.home).deleteFile();
+    window.library().selectRow(0);
+    window.library().analyzeKey().triggerClick();
+    ASSERT_TRUE(uitest::pumpUntil([&] { return window.status().contains("ANALYZE"); }, 20000)) << window.status();
+    ASSERT_TRUE(uitest::pumpUntil([&] { return window.status().contains(" | "); }, 20000)) << window.status();
+    EXPECT_FALSE(window.status().contains("a3tunes analyze:")) << window.status();
+}
+
+TEST(GuiAnalyze, ASetWithoutAnOriginalOpensWithoutAProblemAndOriginalIsGreyed)
+{
+    Rig rig;
+    const auto file = rig.set("stems-only", true);
+    auto& window = rig.open();
+    window.openFile(file);
+    ASSERT_TRUE(uitest::pumpUntil([&] { return window.session().track() != nullptr && !window.session().loading(); }));
+    uitest::pumpFor(50);
+    EXPECT_FALSE(window.status().contains(" | ")) << window.status();
+    EXPECT_FALSE(soundsLikeAFault(window.status())) << window.status();
+    EXPECT_FALSE(window.transport().originalAvailable());
+    EXPECT_TRUE(window.transport().stemsAvailable());
+    EXPECT_EQ(window.transport().shownMode(), StripMode::stems);
+}
