@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Raphael Eismann
 // SPDX-License-Identifier: GPL-3.0-or-later
-// `a3tunes analyze` on tiny .a3mkv files against the simulated service: the mix goes up, the answer
+// `a3tunes analyze` on tiny .a3mkv files against the simulated service: the four stems go up as one
+// 8-channel FLAC (an original-only file as its stereo original), the answer
 // lands in a3t.json's analysis under "analyze", and nothing else of the file changes.
 #include "AnalyzeCommand.h"
 #include "AnalyzeStore.h"
@@ -12,6 +13,8 @@
 #include <a3t/Reader.h>
 #include <a3t/Writer.h>
 
+#include <algorithm>
+#include <cmath>
 #include <sstream>
 
 namespace
@@ -66,6 +69,38 @@ protected:
         return analyzeLibrary(options, environment, home, factory, [this] { return stop; }, out, err);
     }
 
+    std::unique_ptr<juce::AudioFormatReader> uploadedFlac() const
+    {
+        const auto uploads = sim.uploads();
+        if (uploads.size() != 1)
+            return nullptr;
+        const auto& data = uploads.begin()->second;
+        if (data.size() < 4 || data.substr(0, 4) != "fLaC")
+            return nullptr;
+        auto* stream = new juce::MemoryInputStream(data.data(), data.size(), true);
+        juce::FlacAudioFormat flac;
+        return std::unique_ptr<juce::AudioFormatReader>(flac.createReaderFor(stream, true));
+    }
+
+    std::vector<juce::var> createBodies() const
+    {
+        std::vector<juce::var> bodies;
+        for (const auto& request : sim.requests())
+            if (request.method == "POST" && request.path == "/v1/jobs")
+                bodies.push_back(juce::JSON::parse(juce::String(request.body)));
+        return bodies;
+    }
+
+    juce::StringArray sentStemNames() const
+    {
+        juce::StringArray names;
+        const auto bodies = createBodies();
+        if (bodies.size() == 1 && bodies[0]["stems"].isArray())
+            for (const auto& name : *bodies[0]["stems"].getArray())
+                names.add(name.toString());
+        return names;
+    }
+
     static juce::MemoryBlock bytesOf(const juce::File& file)
     {
         juce::MemoryBlock data;
@@ -98,26 +133,101 @@ TEST_F(AnalyzeCommand, AFileGetsItsAnalysisStoredAndKeepsEverythingElse)
     EXPECT_NE(out.str().find("1 analysed"), std::string::npos) << out.str();
 }
 
-TEST_F(AnalyzeCommand, TheUploadIsAStereoFlacMixOfTheStemsAsLongAsTheTrack)
+TEST_F(AnalyzeCommand, TheUploadIsTheFourStemsAsAnEightChannelFlacOnePairEach)
 {
     const auto file = track("a");
     ASSERT_EQ(run(file), 0) << out.str() << err.str();
-    const auto uploads = sim.uploads();
-    ASSERT_EQ(uploads.size(), 1u);
-    const auto& data = uploads.begin()->second;
-    ASSERT_GE(data.size(), 4u);
-    EXPECT_EQ(data.substr(0, 4), "fLaC");
+    const auto reader = uploadedFlac();
+    ASSERT_NE(reader, nullptr);
+    ASSERT_EQ(reader->numChannels, 8u);
+    const auto first = a3t::TrackDecoder::open(file, 1);
+    ASSERT_NE(first, nullptr);
+    EXPECT_EQ(reader->sampleRate, (double) first->sampleRate());
+    EXPECT_NEAR((double) reader->lengthInSamples / reader->sampleRate, 6.0, 0.05);
 
-    juce::MemoryBlock block(data.data(), data.size());
-    juce::FlacAudioFormat flac;
-    std::unique_ptr<juce::AudioFormatReader> reader(
-        flac.createReaderFor(new juce::MemoryInputStream(block, false), true));
+    constexpr int frames = 4096;
+    juce::AudioBuffer<float> uploaded(8, frames);
+    ASSERT_TRUE(reader->read(&uploaded, 0, frames, 0, true, true));
+    for (int stem = 1; stem <= 4; ++stem)
+    {
+        const auto decoder = a3t::TrackDecoder::open(file, stem);
+        ASSERT_NE(decoder, nullptr);
+        juce::AudioBuffer<float> expected(decoder->channels(), frames);
+        ASSERT_EQ(decoder->read(expected.getArrayOfWritePointers(), frames), frames);
+        for (int channel = 0; channel < 2; ++channel)
+        {
+            const auto source = std::min(channel, decoder->channels() - 1);
+            float worst = 0;
+            for (int i = 0; i < frames; ++i)
+                worst = std::max(worst, std::abs(uploaded.getSample(2 * (stem - 1) + channel, i) - expected.getSample(source, i)));
+            EXPECT_LT(worst, 1.0e-3f) << "pair " << stem << " channel " << channel << " is not stem " << stem;
+        }
+    }
+}
+
+TEST_F(AnalyzeCommand, TheJobNamesTheStemsByTheirLabelsInBusOrder)
+{
+    const auto file = track("a");
+    ASSERT_EQ(run(file), 0) << out.str() << err.str();
+    EXPECT_EQ(sentStemNames(), (juce::StringArray{"drums", "bass", "other", "vocals"}));
+}
+
+TEST_F(AnalyzeCommand, LabelsThatNameNoRoleTakeTheNamesOfTheFilesModelSet)
+{
+    tiny::Spec spec;
+    spec.seconds = 3.0;
+    spec.stemLabels = {"Kick+Bass", "Hats", "Synths", "Voice"};
+    a3t::StemSource source;
+    source.method = a3t::separatorMethod;
+    source.modelSet = "space4";
+    spec.stemSource = source;
+    const auto file = tiny::write(library, "b", spec);
+    ASSERT_EQ(run(file), 0) << out.str() << err.str();
+    EXPECT_EQ(sentStemNames(), (juce::StringArray{"low", "tops", "music", "vocals"}));
+}
+
+TEST_F(AnalyzeCommand, AnOriginalOnlyFileUploadsTheOriginalAsAStereoMixWithoutStemNames)
+{
+    tiny::Spec spec;
+    spec.seconds = 3.0;
+    spec.stems = 0;
+    const auto file = tiny::write(library, "original", spec);
+    ASSERT_EQ(run(file), 0) << out.str() << err.str();
+    const auto reader = uploadedFlac();
     ASSERT_NE(reader, nullptr);
     EXPECT_EQ(reader->numChannels, 2u);
-    const auto stem = a3t::TrackDecoder::open(file, 1);
-    ASSERT_NE(stem, nullptr);
-    EXPECT_EQ(reader->sampleRate, (double) stem->sampleRate());
-    EXPECT_NEAR((double) reader->lengthInSamples / reader->sampleRate, 6.0, 0.05);
+    EXPECT_NEAR((double) reader->lengthInSamples / reader->sampleRate, 3.0, 0.05);
+    const auto posts = createBodies();
+    ASSERT_EQ(posts.size(), 1u);
+    EXPECT_TRUE(posts[0]["stems"].isVoid() || posts[0]["stems"].isUndefined());
+
+    constexpr int frames = 4096;
+    juce::AudioBuffer<float> uploaded(2, frames);
+    ASSERT_TRUE(reader->read(&uploaded, 0, frames, 0, true, true));
+    const auto original = a3t::TrackDecoder::open(file, 0);
+    ASSERT_NE(original, nullptr);
+    juce::AudioBuffer<float> expected(original->channels(), frames);
+    ASSERT_EQ(original->read(expected.getArrayOfWritePointers(), frames), frames);
+    for (int i = 0; i < frames; i += 97)
+        EXPECT_NEAR(uploaded.getSample(0, i), expected.getSample(0, i), 1.0e-3f);
+}
+
+TEST(AnalyzeStemNames, LabelsThatNameTheRolesAreUsedAsTheServerSpellsThem)
+{
+    EXPECT_EQ(analyzeStemNames({" Low", "TOPS", "Music ", "vocals"}, {}),
+              (juce::StringArray{"low", "tops", "music", "vocals"}));
+    EXPECT_EQ(analyzeStemNames({"Bass", "Drums", "Vocals", "Other"}, {}),
+              (juce::StringArray{"bass", "drums", "vocals", "other"}));
+}
+
+TEST(AnalyzeStemNames, OtherwiseTheModelSetsNamesThenTheStemCreatorsBusOrder)
+{
+    const juce::StringArray space4{"low", "tops", "music", "vocals"};
+    EXPECT_EQ(analyzeStemNames({"A", "B", "C", "D"}, space4), space4);
+    EXPECT_EQ(analyzeStemNames({"low", "bass", "music", "vocals"}, space4), space4) << "two bass roles are no answer";
+    EXPECT_EQ(analyzeStemNames({"A", "B", "C", "D"}, {}), (juce::StringArray{"drums", "bass", "other", "vocals"}));
+    EXPECT_EQ(analyzeStemNames({"A", "B", "C", "D"}, {"piano", "x", "y", "z"}),
+              (juce::StringArray{"drums", "bass", "other", "vocals"}));
 }
 
 TEST_F(AnalyzeCommand, ASecondRunSkipsTheFileAndAsksNoServer)

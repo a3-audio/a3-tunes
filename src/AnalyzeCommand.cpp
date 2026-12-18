@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "AnalyzeCommand.h"
 
-#include "A3mkvInfo.h"
 #include "AddWaveform.h"
 #include "AnalyzeStore.h"
 
@@ -11,46 +10,107 @@
 
 #include <juce_audio_formats/juce_audio_formats.h>
 
+#include <map>
+#include <optional>
 #include <ostream>
 
 namespace
 {
 constexpr int exitOk = 0;
 constexpr int exitFailure = 2;
-constexpr int stemTracks = 4;
-constexpr int mixChannels = 2;
-constexpr int mixBits = 16; // beats and events need no more; it keeps the upload small
+constexpr int originalTrack = 0;
+constexpr int pairChannels = 2;
+constexpr int uploadBits = 16; // beats and events need no more; it keeps the 8-channel upload small
 constexpr int blockFrames = 8192;
 
-juce::String mixStems(std::vector<std::unique_ptr<a3t::TrackDecoder>>& decoders, juce::AudioFormatWriter& writer,
-                      const std::function<bool()>& cancelled)
+// The server's ROLE_OF_STEM (a3-stem-separator analysis/track.py, api-v1.md 3.10): every name an analysis
+// of stems takes, and the role it stands for. One stem per role.
+const std::map<juce::String, juce::String>& roleOfStem()
 {
-    juce::AudioBuffer<float> mix(mixChannels, blockFrames), piece;
+    static const std::map<juce::String, juce::String> roles{{"low", "bass"},     {"bass", "bass"},   {"tops", "drums"},
+                                                            {"drums", "drums"}, {"music", "music"}, {"other", "music"},
+                                                            {"vocals", "vocals"}};
+    return roles;
+}
+
+// The stem creator's bus order (stem 1 drums, 2 bass, 3 other, 4 vocals): the separator's naming.STEM_NAMES
+// and a3-analysis's StemRoles default, for a set whose labels and model set name no role.
+const juce::StringArray& busOrderNames()
+{
+    static const juce::StringArray names{"drums", "bass", "other", "vocals"};
+    return names;
+}
+
+bool coversEveryRole(const juce::StringArray& names)
+{
+    if (names.size() != a3t::numStems)
+        return false;
+    juce::StringArray roles;
+    for (const auto& name : names)
+    {
+        const auto role = roleOfStem().find(name);
+        if (role == roleOfStem().end())
+            return false;
+        roles.addIfNotAlreadyThere(role->second);
+    }
+    return roles.size() == names.size();
+}
+
+// Each decoder becomes one stereo pair of `writer`, in order; a mono track fills both channels of its
+// pair, a shorter one ends in silence.
+juce::String writePairs(std::vector<std::unique_ptr<a3t::TrackDecoder>>& decoders, juce::AudioFormatWriter& writer,
+                        const std::function<bool()>& cancelled)
+{
+    const auto channels = (int) decoders.size() * pairChannels;
+    juce::AudioBuffer<float> pairs(channels, blockFrames), piece;
     const auto longest = (juce::int64) a3t::maxCountedSeconds * decoders.front()->sampleRate();
     for (juce::int64 done = 0; done < longest; done += blockFrames)
     {
         if (cancelled())
             return "interrupted";
-        mix.clear();
+        pairs.clear();
         int frames = 0;
-        for (auto& decoder : decoders)
+        for (size_t d = 0; d < decoders.size(); ++d)
         {
-            piece.setSize(decoder->channels(), blockFrames, false, false, true);
-            const auto got = decoder->read(piece.getArrayOfWritePointers(), blockFrames);
-            if (decoder->failed())
-                return "a stem does not decode";
-            for (int channel = 0; channel < mixChannels; ++channel)
-                mix.addFrom(channel, 0, piece, std::min(channel, decoder->channels() - 1), 0, got);
+            auto& decoder = *decoders[d];
+            piece.setSize(decoder.channels(), blockFrames, false, false, true);
+            const auto got = decoder.read(piece.getArrayOfWritePointers(), blockFrames);
+            if (decoder.failed())
+                return "a track does not decode";
+            for (int channel = 0; channel < pairChannels; ++channel)
+                pairs.copyFrom((int) d * pairChannels + channel, 0, piece, std::min(channel, decoder.channels() - 1), 0, got);
             frames = std::max(frames, got);
         }
         if (frames == 0)
             return {};
-        for (int channel = 0; channel < mixChannels; ++channel)
-            juce::FloatVectorOperations::clip(mix.getWritePointer(channel), mix.getReadPointer(channel), -1.0f, 1.0f, frames);
-        if (!writer.writeFromAudioSampleBuffer(mix, 0, frames))
-            return "cannot write the mix";
+        for (int channel = 0; channel < channels; ++channel)
+            juce::FloatVectorOperations::clip(pairs.getWritePointer(channel), pairs.getReadPointer(channel), -1.0f, 1.0f, frames);
+        if (!writer.writeFromAudioSampleBuffer(pairs, 0, frames))
+            return "cannot write the upload";
     }
     return {};
+}
+
+// What goes up for a file: its four stems as 8 channels, or (a file of the original alone) the original.
+enum class Upload { stems, original };
+
+std::optional<Upload> uploadFor(const a3t::TrackLayout& layout)
+{
+    if (layout.audioTracks == 1 + a3t::numStems)
+        return Upload::stems;
+    if (layout.audioTracks == 1)
+        return Upload::original;
+    return std::nullopt;
+}
+
+std::vector<int> tracksOf(Upload upload)
+{
+    if (upload == Upload::original)
+        return {originalTrack};
+    std::vector<int> stems;
+    for (int stem = 1; stem <= a3t::numStems; ++stem)
+        stems.push_back(stem);
+    return stems;
 }
 
 struct FileTally
@@ -91,9 +151,9 @@ Plan planFor(const juce::File& file, bool force, juce::String& why)
         why = opened.error.isNotEmpty() ? opened.error : juce::String("not a readable .a3mkv");
         return Plan::refuse;
     }
-    if (!readA3mkvInfo(file).fiveTrack)
+    if (!uploadFor(opened.layout))
     {
-        why = "not a five-track file (original and four stems)";
+        why = "neither a five-track file (original and four stems) nor an original alone";
         return Plan::refuse;
     }
     if (!force && analyzestore::read(opened.data))
@@ -107,17 +167,29 @@ Plan planFor(const juce::File& file, bool force, juce::String& why)
 class LibraryRun
 {
 public:
-    LibraryRun(SeparationClient& c, const std::function<bool()>& stop, std::ostream& o) : client(c), cancelled(stop), out(o) {}
+    LibraryRun(SeparationClient& c, const ServiceInfo& i, const std::function<bool()>& stop, std::ostream& o)
+        : client(c), info(i), cancelled(stop), out(o)
+    {
+    }
 
     void analyse(const juce::File& file)
     {
-        juce::TemporaryFile mix(".flac");
-        out << "  mixing the stems of " << file.getFileName() << "\n" << std::flush;
-        if (const auto problem = renderStemMix(file, mix.getFile(), cancelled); problem.isNotEmpty())
+        const auto opened = a3t::openTrack(file);
+        const auto upload = uploadFor(opened.layout);
+        if (opened.status != a3t::Status::ok || !upload)
+            return finish(file, "refused", "the file changed since it was planned");
+
+        juce::StringArray stems;
+        if (*upload == Upload::stems)
+            stems = analyzeStemNames(labelsOf(opened.data), modelSetStemsOf(opened.data));
+        juce::TemporaryFile audio(".flac");
+        out << "  " << (stems.isEmpty() ? "the original of " : "the four stems of ") << file.getFileName()
+            << (stems.isEmpty() ? "" : " (" + stems.joinIntoString(", ") + ")") << "\n" << std::flush;
+        if (const auto problem = renderAnalyzeUpload(file, tracksOf(*upload), audio.getFile(), cancelled); problem.isNotEmpty())
             return finish(file, problem == "interrupted" ? "interrupted" : "refused", problem);
 
         stage.clear();
-        const auto outcome = client.analyze(mix.getFile(), [this](const SeparationProgress& p) { show(p); }, cancelled);
+        const auto outcome = client.analyze(audio.getFile(), stems, [this](const SeparationProgress& p) { show(p); }, cancelled);
         if (!outcome.ok)
             return finish(file, outcome.errorCode == serviceerror::cancelled ? "interrupted" : "failed",
                           outcome.error + " (" + outcome.errorCode + ")");
@@ -145,6 +217,23 @@ public:
     FileTally tally;
 
 private:
+    static std::array<juce::String, a3t::numStems> labelsOf(const a3t::A3tData& data)
+    {
+        std::array<juce::String, a3t::numStems> labels;
+        for (size_t s = 0; s < labels.size(); ++s)
+            labels[s] = data.stems[s].label;
+        return labels;
+    }
+
+    // The bus-order names of the model set the file's stems were separated with, when this server offers it.
+    juce::StringArray modelSetStemsOf(const a3t::A3tData& data) const
+    {
+        if (!data.stemSource || !data.stemSource->modelSet)
+            return {};
+        const auto* set = info.findModelSet(*data.stemSource->modelSet);
+        return set != nullptr ? set->stems : juce::StringArray();
+    }
+
     // One line per stage and per new word from the server, as prepare prints a separation.
     void show(const SeparationProgress& progress)
     {
@@ -156,6 +245,7 @@ private:
     }
 
     SeparationClient& client;
+    const ServiceInfo& info;
     const std::function<bool()>& cancelled;
     std::ostream& out;
     juce::String stage;
@@ -173,18 +263,21 @@ int exitFor(const FileTally& tally)
 }
 } // namespace
 
-juce::String renderStemMix(const juce::File& a3mkv, const juce::File& out, const std::function<bool()>& cancelled)
+juce::String renderAnalyzeUpload(const juce::File& a3mkv, const std::vector<int>& tracks, const juce::File& out,
+                                 const std::function<bool()>& cancelled)
 {
     std::vector<std::unique_ptr<a3t::TrackDecoder>> decoders;
-    for (int track = 1; track <= stemTracks; ++track)
+    for (const auto track : tracks)
     {
         auto decoder = a3t::TrackDecoder::open(a3mkv, track);
         if (decoder == nullptr || decoder->channels() < 1)
-            return "stem " + juce::String(track) + " does not open";
+            return "track " + juce::String(track) + " does not open";
         if (!decoders.empty() && decoder->sampleRate() != decoders.front()->sampleRate())
-            return "the stems differ in sample rate";
+            return "the tracks differ in sample rate";
         decoders.push_back(std::move(decoder));
     }
+    if (decoders.empty())
+        return "no track to upload";
 
     out.deleteFile();
     juce::String problem;
@@ -195,16 +288,28 @@ juce::String renderStemMix(const juce::File& a3mkv, const juce::File& out, const
         juce::FlacAudioFormat flac;
         const auto options = juce::AudioFormatWriterOptions{}
                                  .withSampleRate(decoders.front()->sampleRate())
-                                 .withNumChannels(mixChannels)
-                                 .withBitsPerSample(mixBits);
+                                 .withNumChannels((int) decoders.size() * pairChannels)
+                                 .withBitsPerSample(uploadBits);
         auto writer = flac.createWriterFor(stream, options);
         if (writer == nullptr)
             return "cannot write FLAC to " + out.getFullPathName();
-        problem = mixStems(decoders, *writer, cancelled);
+        problem = writePairs(decoders, *writer, cancelled);
     }
     if (problem.isNotEmpty())
         out.deleteFile();
     return problem;
+}
+
+juce::StringArray analyzeStemNames(const std::array<juce::String, 4>& labels, const juce::StringArray& modelSetStems)
+{
+    juce::StringArray named;
+    for (const auto& label : labels)
+        named.add(label.trim().toLowerCase());
+    if (coversEveryRole(named))
+        return named;
+    if (coversEveryRole(modelSetStems))
+        return modelSetStems;
+    return busOrderNames();
 }
 
 int analyzeLibrary(const AnalyzeOptions& options, const juce::StringPairArray& environment, const juce::File& home,
@@ -265,7 +370,7 @@ int analyzeLibrary(const AnalyzeOptions& options, const juce::StringPairArray& e
         << " to analyse (GPU time is billed by the server; Tunes has no estimate for the analyze job)\n"
         << std::flush;
 
-    LibraryRun run(*client, cancelled, out);
+    LibraryRun run(*client, info, cancelled, out);
     run.tally.skipped = early.skipped;
     run.tally.refused = early.refused;
     for (const auto& file : toAnalyse)

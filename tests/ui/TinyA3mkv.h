@@ -11,6 +11,7 @@
 
 #include <cmath>
 #include <functional>
+#include <optional>
 
 namespace tiny
 {
@@ -44,6 +45,8 @@ struct Spec
     std::vector<a3t::SourceTag> tags; // the original's tags, verbatim
     juce::StringArray myTags;         // the DJ's own (the TAGS page's)
     juce::String genre;
+    juce::StringArray stemLabels{"Drums", "Bass", "Other", "Vocals"};
+    std::optional<a3t::StemSource> stemSource;
 };
 
 // The waveform the fixture stores: track t's columns all span -(20 + 20 t) .. 20 + 20 t (capped
@@ -103,7 +106,8 @@ inline juce::File write(const juce::File& dir, const juce::String& name, const S
     if (spec.artist.isEmpty() && spec.tags.empty())
         request.data.track.artist = "Fixture"; // the default; a spec that sets artist or tags decides itself
     for (int s = 0; s < std::min(spec.stems, a3t::numStems); ++s)
-        request.data.stems[(size_t)s].label = juce::StringArray{"Drums", "Bass", "Other", "Vocals"}[s];
+        request.data.stems[(size_t)s].label = spec.stemLabels[s];
+    request.data.stemSource = spec.stemSource;
     if (spec.grid)
     {
         a3t::Grid grid;

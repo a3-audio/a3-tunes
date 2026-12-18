@@ -642,8 +642,9 @@ struct CreatedJob
 class Run
 {
 public:
-    Run(Session& s, const SeparationJob& j, const ClientTiming& t, const ProgressFn& p, JobKind k = JobKind::separate)
-        : session(s), job(j), timing(t), progress(p), kind(k)
+    Run(Session& s, const SeparationJob& j, const ClientTiming& t, const ProgressFn& p, JobKind k = JobKind::separate,
+        juce::StringArray stems = {})
+        : session(s), job(j), timing(t), progress(p), kind(k), analyzeStems(std::move(stems))
     {
     }
 
@@ -763,7 +764,16 @@ private:
     {
         auto body = std::make_unique<juce::DynamicObject>();
         if (kind == JobKind::analyze)
+        {
             body->setProperty("kind", "analyze");
+            if (!analyzeStems.isEmpty())
+            {
+                juce::Array<juce::var> names;
+                for (const auto& name : analyzeStems)
+                    names.add(name);
+                body->setProperty("stems", names);
+            }
+        }
         else
             body->setProperty("model_set", job.models);
         body->setProperty("bytes", size);
@@ -1079,6 +1089,7 @@ private:
     int64 downloadTotal = 1, downloaded = 0;
     std::vector<juce::File> written;
     JobKind kind;
+    juce::StringArray analyzeStems; // analyze only: the upload's channel pairs by name; empty for the mix
     analyze::Result analysisResult;
     std::optional<double> doneGpuSeconds;
 };
@@ -1112,7 +1123,7 @@ SeparationResult HttpSeparationClient::separate(const SeparationJob& job, const 
     return Run(session, job, timing, progress).go();
 }
 
-AnalyzeOutcome SeparationClient::analyze(const juce::File&, const ProgressFn&, const StopFn&)
+AnalyzeOutcome SeparationClient::analyze(const juce::File&, const juce::StringArray&, const ProgressFn&, const StopFn&)
 {
     AnalyzeOutcome outcome;
     outcome.errorCode = serviceerror::incompatible;
@@ -1120,12 +1131,13 @@ AnalyzeOutcome SeparationClient::analyze(const juce::File&, const ProgressFn&, c
     return outcome;
 }
 
-AnalyzeOutcome HttpSeparationClient::analyze(const juce::File& input, const ProgressFn& progress, const StopFn& stop)
+AnalyzeOutcome HttpSeparationClient::analyze(const juce::File& input, const juce::StringArray& stems,
+                                             const ProgressFn& progress, const StopFn& stop)
 {
     Session session(transport, endpoint, timing, log, stop);
     SeparationJob job;
     job.input = input;
-    Run run(session, job, timing, progress, JobKind::analyze);
+    Run run(session, job, timing, progress, JobKind::analyze, stems);
     const auto separation = run.go();
 
     AnalyzeOutcome outcome;

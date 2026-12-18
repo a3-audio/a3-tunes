@@ -24,9 +24,9 @@ constexpr int separationApiMinor = 0;
 extern const char* const minimumSeparationImage;
 
 // The analyze job (its JSON: AnalyzeResult.h) is additive: API 1.1. A 1.0 server still
-// separates; only `analyze` asks for the minor. The HTTP shape follows the contract's design sketch
-// (job kind "analyze" on POST /v1/jobs, the same upload, the JSON at GET /v1/jobs/{job}/analysis);
-// a3-stem-separator's api-v1.md is the authority once it documents it.
+// separates; only `analyze` asks for the minor. The contract is api-v1.md section 3.10: job kind
+// "analyze" on POST /v1/jobs (with `stems` for an upload of four stems), the same upload, the JSON at
+// GET /v1/jobs/{job}/analysis.
 constexpr int analyzeApiMinor = 1;
 
 struct ServiceEndpoint
@@ -181,9 +181,12 @@ public:
     // On failure (and on stop) the work dir holds nothing this call wrote; result.error is the
     // message and result.errorCode the code ("cancelled" after a stop). job.separator is unused.
     virtual SeparationResult separate(const SeparationJob& job, const ProgressFn& progress, const StopFn& stop) = 0;
-    // Analyses `input` (FLAC, WAV or AIFF: the mixed track) on a server of API 1.1 or later. Writes
-    // nothing locally. The default refuses: a client that does not speak the analyze job.
-    virtual AnalyzeOutcome analyze(const juce::File& input, const ProgressFn& progress, const StopFn& stop);
+    // Analyses `input` (FLAC, WAV or AIFF) on a server of API 1.1 or later. `stems` empty: the input is
+    // the mix (1 or 2 channels). Otherwise the input holds the four stems as 8 channels, one stereo pair
+    // each, and `stems` names them in that pair order (api-v1.md 3.10). Writes nothing locally. The
+    // default refuses: a client that does not speak the analyze job.
+    virtual AnalyzeOutcome analyze(const juce::File& input, const juce::StringArray& stems, const ProgressFn& progress,
+                                   const StopFn& stop);
 };
 
 // Time, as the client sees it; tests replace both so retries and polls cost no real seconds.
@@ -212,7 +215,8 @@ public:
 
     std::variant<ServiceInfo, ServiceError> info() override;
     SeparationResult separate(const SeparationJob& job, const ProgressFn& progress, const StopFn& stop) override;
-    AnalyzeOutcome analyze(const juce::File& input, const ProgressFn& progress, const StopFn& stop) override;
+    AnalyzeOutcome analyze(const juce::File& input, const juce::StringArray& stems, const ProgressFn& progress,
+                           const StopFn& stop) override;
 
 private:
     HttpTransport& transport;

@@ -22,11 +22,11 @@ protected:
         sim.analysisJson = analysisJson;
     }
 
-    AnalyzeOutcome analyse(const StopFn& stop = {})
+    AnalyzeOutcome analyse(const StopFn& stop = {}, const juce::StringArray& stems = {})
     {
         HttpSeparationClient client(*transport, ServiceEndpoint{juce::String(base), token}, clock.timing(chunkCap),
                                     [this](const juce::String& line) { logLines.push_back(line); });
-        return client.analyze(input, [this](const SeparationProgress& p) { progress.push_back(p); }, stop);
+        return client.analyze(input, stems, [this](const SeparationProgress& p) { progress.push_back(p); }, stop);
     }
 };
 } // namespace
@@ -59,6 +59,31 @@ TEST_F(AnalyzeRun, TheJobIsCreatedAsAnalyzeWithItsOwnIdempotencyKey)
     const auto body = juce::JSON::parse(juce::String(posts[0].body));
     EXPECT_EQ(body["kind"].toString(), "analyze");
     EXPECT_FALSE(body.getDynamicObject()->hasProperty("model_set"));
+    EXPECT_EQ(posts[0].header("idempotency-key").value_or(""), sha256Hex(input) + ":analyze");
+}
+
+TEST_F(AnalyzeRun, AMixUploadSendsNoStemNames)
+{
+    ASSERT_TRUE(analyse().ok);
+    const auto posts = requestsTo("POST", "/v1/jobs");
+    ASSERT_FALSE(posts.empty());
+    const auto body = juce::JSON::parse(juce::String(posts[0].body));
+    EXPECT_TRUE(body["stems"].isVoid() || body["stems"].isUndefined()) << posts[0].body;
+}
+
+TEST_F(AnalyzeRun, AStemsUploadNamesTheStemsInChannelPairOrder)
+{
+    const juce::StringArray names{"low", "tops", "music", "vocals"};
+    const auto outcome = analyse({}, names);
+    ASSERT_TRUE(outcome.ok) << outcome.error;
+    const auto posts = requestsTo("POST", "/v1/jobs");
+    ASSERT_FALSE(posts.empty());
+    const auto body = juce::JSON::parse(juce::String(posts[0].body));
+    ASSERT_TRUE(body["stems"].isArray()) << posts[0].body;
+    juce::StringArray sent;
+    for (const auto& name : *body["stems"].getArray())
+        sent.add(name.toString());
+    EXPECT_EQ(sent, names);
     EXPECT_EQ(posts[0].header("idempotency-key").value_or(""), sha256Hex(input) + ":analyze");
 }
 
@@ -120,7 +145,7 @@ TEST(AnalyzeClientDefault, AClientWithoutTheAnalyzeJobRefuses)
         std::variant<ServiceInfo, ServiceError> info() override { return ServiceError{}; }
         SeparationResult separate(const SeparationJob&, const ProgressFn&, const StopFn&) override { return {}; }
     } plain;
-    const auto outcome = plain.analyze(juce::File(), {}, {});
+    const auto outcome = plain.analyze(juce::File(), {}, {}, {});
     EXPECT_FALSE(outcome.ok);
     EXPECT_EQ(outcome.errorCode, serviceerror::incompatible);
 }

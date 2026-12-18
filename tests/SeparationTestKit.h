@@ -72,9 +72,10 @@ public:
     {
         return client.separate(job, progress, stop);
     }
-    AnalyzeOutcome analyze(const juce::File& input, const ProgressFn& progress, const StopFn& stop) override
+    AnalyzeOutcome analyze(const juce::File& input, const juce::StringArray& stems, const ProgressFn& progress,
+                           const StopFn& stop) override
     {
-        return client.analyze(input, progress, stop);
+        return client.analyze(input, stems, progress, stop);
     }
 
 private:

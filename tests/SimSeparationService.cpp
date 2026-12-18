@@ -219,6 +219,27 @@ SimResponse SimSeparationService::route(const SimRequest& request)
     return simError(404, "not_found", false);
 }
 
+// api-v1.md 3.10: `stems` is absent or null, or (analyze only) four names, one for each role.
+static bool stemNamesFit(const juce::var& stems, const std::string& kind)
+{
+    if (stems.isVoid() || stems.isUndefined())
+        return true;
+    if (kind != "analyze" || !stems.isArray() || stems.size() != 4)
+        return false;
+    const std::map<juce::String, juce::String> roleOf{{"low", "bass"},  {"bass", "bass"},   {"tops", "drums"},
+                                                      {"drums", "drums"}, {"music", "music"}, {"other", "music"},
+                                                      {"vocals", "vocals"}};
+    juce::StringArray roles;
+    for (const auto& name : *stems.getArray())
+    {
+        const auto role = roleOf.find(name.toString());
+        if (!name.isString() || role == roleOf.end())
+            return false;
+        roles.addIfNotAlreadyThere(role->second);
+    }
+    return roles.size() == 4;
+}
+
 SimResponse SimSeparationService::create(const SimRequest& request)
 {
     const auto body = juce::JSON::parse(juce::String(request.body));
@@ -229,7 +250,7 @@ SimResponse SimSeparationService::create(const SimRequest& request)
     const auto format = body["format"].toString().toStdString();
     if (lowerCase(request.header("content-type").value_or("")) != "application/json" || sha.size() != 64 || bytes <= 0
         || (kind != "separate" && kind != "analyze") || (kind == "analyze" && apiMinor < 1)
-        || (kind == "analyze") == !set.empty())
+        || (kind == "analyze") == !set.empty() || !stemNamesFit(body["stems"], kind))
         return simError(400, "bad_request", false);
     const auto key = sha + ":" + (kind == "analyze" ? std::string("analyze") : set);
     if (request.header("idempotency-key").value_or("") != key)
