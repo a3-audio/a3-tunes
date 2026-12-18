@@ -6,10 +6,9 @@
 
 namespace
 {
-// In the body: the count line, NEXT, PREV (the mockup's 96 and 56 against a 40 key).
-constexpr float nextKeys = 2.4f, prevKeys = 1.4f;
-constexpr float nextLetterShare = 1.4f; // NEXT's letters against PREV's
-constexpr float countFontShare = 0.85f;  // of the foot line's height
+// In the body: the count line, then NEXT over PREV, one size (feedback 2026-12-18: "7 buttons gleichgroß").
+constexpr float countFontShare = 0.85f; // of the foot line's height
+constexpr float letterShare = 1.4f;     // the keys' letters against a plain key's: they are taller
 } // namespace
 
 NextTile::NextTile()
@@ -36,7 +35,7 @@ NextTile::NextTile()
     // NEXT is the tile's big light key (the mockup's): the text colour as its face.
     nextButton.setColour(juce::TextButton::buttonColourId, palette::text);
     nextButton.setColour(juce::TextButton::textColourOffId, palette::background);
-    nextButton.setLookAndFeel(&nextLook);
+    nextButton.setLookAndFeel(&keyLook);
     prevButton.setLookAndFeel(&keyLook);
     show({});
 }
@@ -78,13 +77,15 @@ void NextTile::resized()
     auto body = editpage::tileBody(getLocalBounds(), keys).withTrimmedBottom(keys.foot + keys.gap);
     countArea = body.removeFromTop(keys.foot);
     body.removeFromTop(keys.gap);
-    nextButton.setBounds(body.removeFromTop(juce::roundToInt(nextKeys * (float)keys.height)));
+    const auto keyHeight = (body.getHeight() - keys.gap) / 2;
+    nextButton.setBounds(body.removeFromTop(keyHeight));
     body.removeFromTop(keys.gap);
-    prevButton.setBounds(body.removeFromTop(std::min(body.getHeight(), juce::roundToInt(prevKeys * (float)keys.height))));
-    keyLook.letterHeight = editpage::keyFont(keys, prevButton.getButtonText(), prevButton.getWidth()).getHeight();
-    auto big = keys; // NEXT's letters as a taller key's, still fitting its width
-    big.height = juce::roundToInt((float)keys.height * nextLetterShare);
-    nextLook.letterHeight = editpage::keyFont(big, nextButton.getButtonText(), nextButton.getWidth()).getHeight();
+    prevButton.setBounds(body.removeFromTop(keyHeight));
+    // One letter size for both, a taller key's, still fitting the wider word.
+    const auto& wider = nextButton.getButtonText().length() >= prevButton.getButtonText().length() ? nextButton : prevButton;
+    auto big = keys;
+    big.height = juce::roundToInt((float)keys.height * letterShare);
+    keyLook.letterHeight = editpage::keyFont(big, wider.getButtonText(), wider.getWidth()).getHeight();
     nextButton.repaint();
     prevButton.repaint();
 }

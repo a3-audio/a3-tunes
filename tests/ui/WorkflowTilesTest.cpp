@@ -1,9 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Raphael Eismann
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The workflow row's 1 EVENT and 7 NEXT after the feedback of 2026-12-18: tile 1 knows one kind of event (no type row)
-// and holds what was the move bar (the selected event's title, MOVE, UNDO, REDO).
+// and holds what was the move bar (the selected event's title, MOVE, UNDO, REDO); tile 7's keys are one size.
 #include "ui/EditPage.h"
 #include "ui/EventTile.h"
+#include "ui/NextTile.h"
 
 #include <gtest/gtest.h>
 
@@ -149,4 +150,25 @@ TEST(EventTile, NamesEveryKindOfEvent)
     EXPECT_EQ(EventTile::kindWord(a3t::EventType::resetpos), "Position reset");
     EXPECT_EQ(EventTile::kindWord(a3t::EventType::resetwidth), "Width reset");
     EXPECT_EQ(EventTile::kindWord(a3t::EventType::unknown), "Event");
+}
+
+// "7 buttons gleichgroß": NEXT and PREV one size.
+TEST(NextTile, NextAndPrevAreOneSize)
+{
+    for (const auto size : {juce::Point<int>{1366, 680}, juce::Point<int>{1440, 800}, juce::Point<int>{1920, 990}})
+    {
+        const auto l = layoutAt(size.x, size.y);
+        NextTile tile;
+        tile.setBounds(l.tile(editpage::Tile::next).withZeroOrigin());
+        tile.setKeys(l.keys);
+        const auto next = tile.nextKey().getBounds(), prev = tile.prevKey().getBounds();
+        ASSERT_FALSE(next.isEmpty());
+        EXPECT_EQ(next.getWidth(), prev.getWidth()) << size.x;
+        EXPECT_EQ(next.getHeight(), prev.getHeight()) << size.x;
+        EXPECT_LT(next.getBottom(), prev.getY()) << "NEXT over PREV";
+        const auto body = editpage::tileBody(tile.getLocalBounds(), l.keys);
+        EXPECT_TRUE(body.contains(next));
+        EXPECT_TRUE(body.contains(prev));
+        EXPECT_LE(prev.getBottom(), editpage::tileFoot(tile.getLocalBounds(), l.keys).getY()) << "over the foot line";
+    }
 }
