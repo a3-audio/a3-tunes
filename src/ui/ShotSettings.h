@@ -16,10 +16,10 @@
 #include <optional>
 #include <vector>
 
-// The shot's four tiles of the EDIT page's workflow row (mockup tunes-edit-workflow, 2026-12-17), left to right:
-// 3 LENGTH (< bars > and the lengths 1/4 to 8, the foot saying where the shot ends), 4 MOTION (ORBIT CROSS RISE SCAT;
-// under a line REVERSE and NEW SEED, the foot naming the motion), 5 SPEED (a pot over the speed set, 1/2x and 2x keys)
-// and 6 HEIGHT (the curve the stem's elevation follows, the BASE, DEPTH and RATE pots and INVERT). A pot shows the value
+// The shot's two full-high tiles of the EDIT page's workflow row (mockup tunes-edit-workflow, 2026-12-17; feedback
+// 2026-12-18: 3 LENGTH is its own half-high tile, LengthTile, and 5 SPEED's pot went into MOTION), left to right:
+// 4 MOTION (ORBIT CROSS RISE SCAT with the SPEED pot over the speed set beside them; under a line REVERSE and NEW SEED,
+// the foot naming the motion) and 6 HEIGHT (the curve the stem's elevation follows, the BASE, DEPTH and RATE pots and INVERT). A pot shows the value
 // in force: dimmed while it is the shape's own, bright once the user set it; a double-tap on a pot gives its default
 // back (SPEED x1, BASE and DEPTH the shape's own, RATE x1). Its fields never change: it shows the selected shot's values, or (`isNew`) the defaults the next new shot gets,
 // the tiles' names then saying (NEW). It shows what it is told; the window decides what a press changes.
@@ -55,22 +55,19 @@ public:
     ~ShotSettings() override;
 
     void setKeys(const editpage::Keys&);
-    // The four tiles in the parent's coordinates: the component takes the area they span.
-    void setTiles(const std::array<juce::Rectangle<int>, 4>&);
+    // MOTION and HEIGHT in the parent's coordinates: the component takes the area they span.
+    void setTiles(const std::array<juce::Rectangle<int>, 2>&);
     void show(const Shown&);
     const Shown& shown() const { return last; }
+    // A tile's area in the component, left to right.
+    juce::Rectangle<int> tileArea(size_t tile) const { return tiles[tile]; }
 
-    // The lengths the preset keys give, shortest first (1/4 to 8 bars).
+    // The lengths 3 LENGTH's pot steps through, shortest first (1/4 to 8 bars): LengthTile's.
     static std::vector<double> lengthPresets();
     // The speed set the SPEED and RATE pots step through (1/4 to 4).
     static std::vector<double> speedSteps();
 
     juce::TextButton& shapeKey(a3t::Shape shape) { return shapeButtons[(size_t)shape]; }
-    juce::TextButton& slowerKey() { return slowerButton; } // 1/2x
-    juce::TextButton& fasterKey() { return fasterButton; } // 2x
-    juce::TextButton& shorterKey() { return shorterButton; }
-    juce::TextButton& longerKey() { return longerButton; }
-    juce::TextButton& lengthKey(size_t preset) { return presetButtons[preset]; }
     juce::TextButton& reverseKey() { return reverseButton; }
     juce::TextButton& newSeedKey() { return newSeedButton; }
     juce::TextButton& invertKey() { return invertButton; }
@@ -79,17 +76,14 @@ public:
     juce::String potText(Pot p) const { return potValues[(size_t)p].getText(); }
     // The pot shows the shape's own value (dimmed).
     bool potDimmed(Pot) const;
-    juce::String lengthText() const { return lengthLabel.getText(); }
     juce::String speedText() const { return speedLabel.getText(); }
     juce::String motionText() const; // MOTION's foot: "ORBIT · forward · seed 4821"
-    // The four tiles' names, left to right ("LENGTH (NEW)" for the defaults).
+    // The two tiles' names, left to right ("MOTION (NEW)" for the defaults).
     juce::StringArray captions() const;
 
     std::function<void(a3t::Shape)> onShape;
-    std::function<void(bool slower)> onSpeed;
     std::function<void(double speed)> onSpeedChoice;
-    std::function<void(double bars)> onBars;
-    std::function<void()> onShorter, onLonger, onNewSeed;
+    std::function<void()> onNewSeed;
     std::function<void(bool reversed)> onDirection;
     std::function<void(std::optional<double> degrees)> onBase, onDepth; // none: back to the shape's own
     std::function<void(double speedStep)> onRate;
@@ -103,24 +97,22 @@ private:
     std::array<ResetPot*, 3> pots() { return {&baseSlider, &depthSlider, &rateSlider}; }
     void setUpPot(juce::Slider&, const juce::String& tip, double maximum);
     void paintCurve(juce::Graphics&) const;
-    void layLength(juce::Rectangle<int> body);
     void layMotion(juce::Rectangle<int> body);
-    void laySpeed(juce::Rectangle<int> body);
+    void laySpeed(juce::Rectangle<int> column);
     void layHeight(juce::Rectangle<int> body);
 
     editpage::Keys keys;
     editpage::KeyLook keyLook; // before the keys that use it: it goes last
     Shown last;
     desk::KnobLook knobLook; // before the pots that use it: it goes last
-    std::array<juce::Rectangle<int>, 4> tiles; // local
+    std::array<juce::Rectangle<int>, 2> tiles; // local: MOTION, HEIGHT
     ResetPot speedSlider, baseSlider, depthSlider, rateSlider;
     std::array<juce::Label, 3> potNames;
     std::array<juce::Label, 3> potValues;
     juce::TextButton invertButton{"INVERT"};
     std::array<juce::TextButton, 4> shapeButtons;
-    std::array<juce::TextButton, 6> presetButtons;
-    juce::TextButton slowerButton, fasterButton, shorterButton, longerButton, reverseButton, newSeedButton{"NEW SEED"};
-    juce::Label speedName, speedLabel, lengthLabel, barsLabel;
+    juce::TextButton reverseButton, newSeedButton{"NEW SEED"};
+    juce::Label speedName, speedLabel;
     juce::Rectangle<int> curveArea, motionLine;
 
     JUCE_DECLARE_NON_COPYABLE(ShotSettings)

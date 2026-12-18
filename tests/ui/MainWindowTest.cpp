@@ -9,11 +9,13 @@
 #include "ui/StemLanes.h"
 #include "ui/ViewKeys.h"
 #include "ui/ShotSettings.h"
+#include "ui/ShotKeys.h"
 #include "ui/EditToolbar.h"
 #include "ui/EditFlow.h"
 #include "ui/EventTile.h"
 #include "ui/NextTile.h"
 #include "ui/StartTile.h"
+#include "ui/LengthTile.h"
 #include "ui/QuantizeKeys.h"
 #include "ui/Quantize.h"
 #include "ui/DeckEngine.h"
@@ -138,7 +140,7 @@ constexpr SphereView::View allViews[] = {SphereView::View::top, SphereView::View
 // The EDIT page after the feedback of 2026-12-18: the deck select bar under the header; the selected deck's lanes (each
 // stem's G, W, M, S at their left) across the full width; the three viewers TOP, SIDE and 3D side by side under them,
 // as large as each other, HOTCUES with LISTEN EVENT beside them; then the toolbar and the workflow row (1 EVENT,
-// 2 START POSITION, the shot's 3 to 6, 7 NEXT). The editor's panel is its logic only: hidden.
+// 2 START POSITION over 3 LENGTH, the shot's 4 MOTION and 6 HEIGHT, 7 NEXT). The editor's panel is its logic only: hidden.
 TEST(MainWindow, TheEditPageLaysOutAsTheMockup)
 {
     tiny::TempDir temp;
@@ -154,11 +156,11 @@ TEST(MainWindow, TheEditPageLaysOutAsTheMockup)
                    side = window.viewer(SphereView::View::side).getBounds(),
                    tilt = window.viewer(SphereView::View::tilt).getBounds(), bar = window.editToolbar().getBounds(),
                    event = window.eventTile().getBounds(), start = window.startTile().getBounds(),
-                   settings = window.shotSettings().getBounds(), next = window.nextTile().getBounds(),
-                   hotcue = window.hotCuePads(0).getBounds(), listen = window.listenKey().getBounds(),
+                   length = window.lengthTile().getBounds(), settings = window.shotSettings().getBounds(),
+                   next = window.nextTile().getBounds(), hotcue = window.hotCuePads(0).getBounds(), listen = window.listenKey().getBounds(),
                    deckA = window.deckHeader(0).getBounds(), deckB = window.deckHeader(1).getBounds();
         const auto where = juce::String(size.x) + "x" + juce::String(size.y);
-        for (auto r : {strip, lanes, top, side, tilt, bar, event, start, settings, next, hotcue, listen, deckA, deckB})
+        for (auto r : {strip, lanes, top, side, tilt, bar, event, start, length, settings, next, hotcue, listen, deckA, deckB})
         {
             ASSERT_FALSE(r.isEmpty()) << where;
             EXPECT_TRUE(page.contains(r)) << r.toString() << " at " << where;
@@ -188,6 +190,11 @@ TEST(MainWindow, TheEditPageLaysOutAsTheMockup)
             EXPECT_EQ(r.getY(), event.getY()) << "one row";
         EXPECT_LE(event.getRight(), start.getX());
         EXPECT_LE(start.getRight(), settings.getX());
+        EXPECT_EQ(length.getX(), start.getX()) << "LENGTH under START POSITION, " << where;
+        EXPECT_EQ(length.getWidth(), start.getWidth());
+        EXPECT_GT(length.getY(), start.getBottom());
+        EXPECT_EQ(length.getBottom(), event.getBottom()) << "the two fill the row";
+        EXPECT_NEAR(length.getHeight(), start.getHeight(), 1.0) << "half high each";
         EXPECT_LE(settings.getRight(), next.getX());
         EXPECT_FALSE(window.eventPanel().isVisible()) << "the panel's controls are the bars now";
         EXPECT_FALSE(window.strip().nameColumn()) << "no lane-name column";
@@ -414,7 +421,7 @@ TEST(MainWindow, TheEditPagePaintsAtTheMockupsSize)
           (juce::Component*)&window.viewer(SphereView::View::side),
           (juce::Component*)&window.viewer(SphereView::View::tilt), (juce::Component*)&window.editToolbar(),
           (juce::Component*)&window.eventTile(), (juce::Component*)&window.startTile(),
-          (juce::Component*)&window.shotSettings(), (juce::Component*)&window.nextTile(),
+          (juce::Component*)&window.lengthTile(), (juce::Component*)&window.shotSettings(), (juce::Component*)&window.nextTile(),
           (juce::Component*)&window.hotCuePads(0), (juce::Component*)&window.listenKey(),
           (juce::Component*)&window.deckHeader(0), (juce::Component*)&window.deckHeader(1)})
         EXPECT_GT(uitest::pixelsUnlike(frame, c->getBoundsInParent(), juce::Colour(0xff121315)), 500)
@@ -609,11 +616,13 @@ TEST(MainWindow, TheSettingsBoxEditsTheSelectedShotOrTheNextNewOne)
     EXPECT_TRUE(box.shapeKey(a3t::Shape::orbit).getToggleState()) << "the default shape lit";
     EXPECT_TRUE(box.shapeKey(a3t::Shape::scat).isEnabled()) << "the defaults can be edited";
 
+    auto& length = window.lengthTile();
+    EXPECT_TRUE(length.caption().contains("(NEW)")) << length.caption();
     box.shapeKey(a3t::Shape::scat).onClick();
-    box.longerKey().onClick();
+    length.pot().setValue(5.0, juce::sendNotificationSync); // the last of 1/4 1/2 1 2 4 8
     box.reverseKey().onClick();
     EXPECT_TRUE(box.shapeKey(a3t::Shape::scat).getToggleState());
-    EXPECT_EQ(box.lengthText(), "8") << "the bare number: no BAR(S)";
+    EXPECT_EQ(length.lengthText(), "8 BARS");
     EXPECT_FALSE(window.document()->canUndo()) << "a default is no edit";
 
     window.eventTile().newKey().onClick();
@@ -625,6 +634,7 @@ TEST(MainWindow, TheSettingsBoxEditsTheSelectedShotOrTheNextNewOne)
     EXPECT_EQ(window.document()->selected(), 0) << "the new shot is selected";
     EXPECT_FALSE(box.shown().isNew);
     EXPECT_FALSE(box.captions()[0].contains("(NEW)"));
+    EXPECT_FALSE(length.caption().contains("(NEW)"));
 
     box.shapeKey(a3t::Shape::rise).onClick();
     EXPECT_EQ(window.document()->events()[0].shape, a3t::Shape::rise) << "selected: a tap edits the shot";
@@ -638,40 +648,87 @@ TEST(MainWindow, TheSettingsBoxEditsTheSelectedShotOrTheNextNewOne)
     EXPECT_TRUE(box.shapeKey(a3t::Shape::scat).getToggleState()) << "the defaults as they were left";
 }
 
-// SPEED (mockup tunes-edit-workflow, 2026-12-17): a pot over the speed set, its value under it, and the 1/2x and 2x keys;
-// LENGTH: < the number > and the lengths 1/4 to 8, the one in force lit.
-TEST(MainWindow, SpeedIsAPotAndLengthHasItsPresets)
+// Feedback 2026-12-18: 5 SPEED is gone, its pot (the speed set 1/4 to 4, a double-tap x1) sits in 4 MOTION beside the
+// shapes, over REVERSE and NEW SEED; the 1/2x and 2x keys went with the tile (the pot spans the same set).
+TEST(MainWindow, TheSpeedPotLivesInMotion)
 {
     tiny::TempDir temp;
     MainWindow window(temp.dir, indexIn(temp));
     window.tabBar().select(tabs::Tab::edit);
     window.setSize(1440, 900);
-    window.openFile(tiny::write(temp.dir, "speed", {}));
+    tiny::Spec spec;
+    spec.events = {tiny::shot(0, 2.0)};
+    window.openFile(tiny::write(temp.dir, "speed", spec));
     ASSERT_TRUE(uitest::pumpUntil([&] { return window.session().track() != nullptr && !window.session().loading(); }));
     window.refreshTransport();
     auto& box = window.shotSettings();
+    EXPECT_EQ(box.captions(), juce::StringArray({"MOTION (NEW)", "HEIGHT (NEW)"})) << "no SPEED tile";
+    const auto motion = box.tileArea(0);
+    EXPECT_TRUE(motion.contains(box.speedPot().getBounds())) << "the pot in MOTION";
+    EXPECT_GT(box.speedPot().getX(), box.shapeKey(a3t::Shape::ping).getRight()) << "beside the shapes";
+    EXPECT_LT(box.speedPot().getBottom(), box.reverseKey().getY()) << "over REVERSE and NEW SEED";
+    EXPECT_TRUE(motion.contains(box.reverseKey().getBounds())) << "REVERSE stays";
+    EXPECT_TRUE(motion.contains(box.newSeedKey().getBounds())) << "NEW SEED stays";
+
     const auto times = juce::String::fromUTF8("\xc3\x97");
     EXPECT_EQ(box.speedText(), times + "1");
-    box.fasterKey().onClick();
-    EXPECT_EQ(box.speedText(), times + "2") << "2x doubles";
-    box.slowerKey().onClick();
-    box.slowerKey().onClick();
-    EXPECT_EQ(box.speedText(), times + juce::String::fromUTF8("\xc2\xbd")) << "1/2x halves";
     box.speedPot().setValue(4.0, juce::sendNotificationSync); // the last of 1/4 1/2 1 2 4
     EXPECT_EQ(box.speedText(), times + "4") << "the pot steps through the set";
+    box.speedPot().setValue(0.0, juce::sendNotificationSync);
+    EXPECT_EQ(box.speedText(), times + juce::String::fromUTF8("\xc2\xbc")) << "down to 1/4, as 1/2x went";
     box.speedPot().onDoubleTap();
     EXPECT_EQ(box.speedText(), times + "1") << "a double-tap: x1 again";
-    EXPECT_LT(box.speedPot().getBottom(), box.slowerKey().getY()) << "the pot over its keys";
+    EXPECT_FALSE(window.document()->canUndo()) << "a default is no edit";
 
-    const auto presets = ShotSettings::lengthPresets();
-    ASSERT_EQ(presets.size(), 6u);
-    EXPECT_TRUE(box.lengthKey(4).getToggleState()) << "4 bars, the default, lit";
-    box.lengthKey(5).onClick();
-    EXPECT_EQ(box.lengthText(), "8");
-    EXPECT_TRUE(box.lengthKey(5).getToggleState());
-    EXPECT_FALSE(box.lengthKey(4).getToggleState());
-    EXPECT_LT(box.shorterKey().getBottom(), box.lengthKey(0).getY()) << "the stepper over the presets";
-    EXPECT_EQ(box.captions()[0], "LENGTH (NEW)");
+    window.nextTile().nextKey().onClick();
+    ASSERT_EQ(window.document()->selected(), 0);
+    box.speedPot().setValue(3.0, juce::sendNotificationSync);
+    EXPECT_DOUBLE_EQ(window.document()->events()[0].speed, 2.0) << "selected: the pot sets the shot's speed";
+    window.editToolbar().undoKey().onClick();
+    EXPECT_DOUBLE_EQ(window.document()->events()[0].speed, 1.0) << "one undo step";
+}
+
+// Feedback 2026-12-18: 3 LENGTH is a pot instead of the stepper and the six keys. Its detents are the lengths 1/4 to 8
+// bars, shortest first; it shows the length ("4 BARS") and where the shot ends, and sets the shot's length as the keys
+// did (one undo step); a double-tap gives the default, 4 bars.
+TEST(MainWindow, TheLengthPotStepsThroughThePresets)
+{
+    tiny::TempDir temp;
+    MainWindow window(temp.dir, indexIn(temp));
+    window.tabBar().select(tabs::Tab::edit);
+    window.setSize(1440, 900);
+    tiny::Spec spec;
+    spec.events = {tiny::shot(0, 2.0)};
+    window.openFile(tiny::write(temp.dir, "length", spec));
+    ASSERT_TRUE(uitest::pumpUntil([&] { return window.session().track() != nullptr && !window.session().loading(); }));
+    window.refreshTransport();
+    auto& length = window.lengthTile();
+    const auto presets = LengthTile::presets();
+    ASSERT_EQ(presets, (std::vector<double>{0.25, 0.5, 1.0, 2.0, 4.0, 8.0}));
+    EXPECT_EQ(ShotSettings::lengthPresets(), presets) << "one set";
+    auto& pot = length.pot();
+    EXPECT_DOUBLE_EQ(pot.getMinimum(), 0.0);
+    EXPECT_DOUBLE_EQ(pot.getMaximum(), (double)presets.size() - 1.0) << "a detent a preset";
+    EXPECT_DOUBLE_EQ(pot.getInterval(), 1.0);
+    EXPECT_DOUBLE_EQ(pot.getValue(), 4.0) << "4 bars, the default";
+    EXPECT_EQ(length.lengthText(), "4 BARS");
+    EXPECT_EQ(length.caption(), "LENGTH (NEW)");
+
+    window.nextTile().nextKey().onClick();
+    ASSERT_EQ(window.document()->selected(), 0);
+    EXPECT_EQ(length.caption(), "LENGTH");
+    EXPECT_TRUE(length.footText().startsWith("ends ")) << length.footText();
+    for (size_t i = 0; i < presets.size(); ++i)
+    {
+        pot.setValue((double)i, juce::sendNotificationSync);
+        EXPECT_DOUBLE_EQ(window.document()->events()[0].bars, presets[i]) << i;
+        EXPECT_EQ(length.lengthText(), ShotKeys::lengthName(presets[i])) << i;
+    }
+    window.editToolbar().undoKey().onClick();
+    EXPECT_DOUBLE_EQ(window.document()->events()[0].bars, 4.0) << "a detent is one undo step";
+    pot.setValue(0.0, juce::sendNotificationSync);
+    pot.onDoubleTap();
+    EXPECT_DOUBLE_EQ(window.document()->events()[0].bars, 4.0) << "a double-tap: 4 bars again";
 }
 
 // Feedback 2026-12-18: the small polar viewer is out of 2 START POSITION (the three viewers under the lanes show the
@@ -713,8 +770,8 @@ TEST(MainWindow, TheHeightPotsEditTheSelectedShotOrTheNextNewOne)
     EXPECT_TRUE(box.potDimmed(Pot::base));
     EXPECT_TRUE(box.potDimmed(Pot::depth));
     EXPECT_TRUE(box.potDimmed(Pot::rate));
-    EXPECT_EQ(box.captions().size(), 4) << "four tiles";
-    EXPECT_TRUE(box.captions()[3].startsWith("HEIGHT"));
+    EXPECT_EQ(box.captions().size(), 2) << "MOTION and HEIGHT (3 LENGTH its own, 5 SPEED gone: 2026-12-18)";
+    EXPECT_TRUE(box.captions()[1].startsWith("HEIGHT"));
 
     box.pot(Pot::base).setValue(35.0, juce::sendNotificationSync);
     box.pot(Pot::depth).setValue(25.0, juce::sendNotificationSync);

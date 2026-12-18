@@ -28,18 +28,18 @@ constexpr float gapLines = 0.3f, keyLines = 1.46f, keyGapLines = 0.23f, paddingL
 constexpr float keyWidthShare = 70.0f / 1920.0f, hotcueShare = 246.0f / 1884.0f;
 // Of the lanes' width: the stems' controls at their left.
 constexpr float laneControlsShare = 0.06f;
-// The workflow row's tiles, left to right.
+// The workflow row's tiles, left to right; 2 START POSITION stands over 3 LENGTH in one column, half high each, and
+// 5 SPEED is gone, its pot in 4 MOTION (feedback 2026-12-18; the badges keep their numbers).
 enum class Tile
 {
     event,
     start,
     length,
     motion,
-    speed,
     height,
     next
 };
-constexpr int tiles = 7;
+constexpr int tiles = 6;
 // The three viewers under the lanes, left to right.
 enum class Viewer
 {

@@ -26,8 +26,10 @@ constexpr float separatorShare = 0.8f;    // of a key's height
 constexpr float badgeOfHead = 0.85f;  // the number's round badge, of the tile's head
 constexpr float headFontShare = 0.5f; // the tile's name, of its head
 constexpr float footFontShare = 0.85f; // the foot line's text, of its height
-// The mockup's tile widths (1 EVENT .. 7 NEXT) at 1920: each tile's share of the row.
-constexpr std::array<float, tiles> tileWeights{176.0f, 236.0f, 210.0f, 330.0f, 150.0f, 330.0f, 150.0f};
+// The row's columns at 1920 (feedback 2026-12-18): 1 EVENT; 2 START POSITION over 3 LENGTH (the mockup's START
+// width); 4 MOTION, with the 150 of the SPEED tile whose pot it took; 6 HEIGHT; 7 NEXT. Each column's share of the row.
+constexpr std::array<float, 5> columnWeights{176.0f, 236.0f, 330.0f + 150.0f, 330.0f, 150.0f};
+constexpr std::array<Tile, 5> columnTiles{Tile::event, Tile::start, Tile::motion, Tile::height, Tile::next};
 
 // A workflow tile: the head, the key rows each with a gap under it, the foot line, the padding above and below.
 int workflowHeight(const Keys& k)
@@ -35,20 +37,26 @@ int workflowHeight(const Keys& k)
     return 2 * k.padding + k.head + tileKeyRows * (k.height + k.gap) + k.foot;
 }
 
-// The row cut into the tiles by their weights; the last takes what rounding leaves.
+// The row cut into its columns by their weights, the last taking what rounding leaves; START POSITION's column is
+// cut once more, START over LENGTH, half high each.
 std::array<Rect, tiles> tilesOf(Rect row, int gap)
 {
     float total = 0.0f;
-    for (const auto w : tileWeights)
+    for (const auto w : columnWeights)
         total += w;
-    const auto room = (float)(row.getWidth() - (tiles - 1) * gap);
+    const auto columns = columnWeights.size();
+    const auto room = (float)(row.getWidth() - (int)(columns - 1) * gap);
     std::array<Rect, tiles> out;
-    for (size_t i = 0; i < out.size(); ++i)
+    for (size_t i = 0; i < columns; ++i)
     {
-        const auto width = i + 1 == out.size() ? row.getWidth() : juce::roundToInt(room * tileWeights[i] / total);
-        out[i] = row.removeFromLeft(width);
+        const auto width = i + 1 == columns ? row.getWidth() : juce::roundToInt(room * columnWeights[i] / total);
+        out[(size_t)columnTiles[i]] = row.removeFromLeft(width);
         row.removeFromLeft(gap);
     }
+    auto& start = out[(size_t)Tile::start];
+    auto column = start;
+    start = column.removeFromTop((column.getHeight() - gap) / 2);
+    out[(size_t)Tile::length] = column.withTrimmedTop(gap);
     return out;
 }
 } // namespace

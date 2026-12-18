@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ShotSettings.h"
 
+#include "LengthTile.h"
 #include "Palette.h"
 #include "ShotKeys.h"
 
@@ -11,18 +12,15 @@
 namespace
 {
 const std::array<const char*, 4> shapeWords{"ORBIT", "CROSS", "RISE", "SCAT"}; // CROSS is the file's ping
-const std::array<const char*, 4> tileWords{"LENGTH", "MOTION", "SPEED", "HEIGHT"};
+const std::array<const char*, 2> tileWords{"MOTION", "HEIGHT"};
+const std::array<const char*, 2> tileBadges{"4", "6"}; // the numbers keep their places: 5 SPEED went into MOTION
 const std::array<const char*, 3> potWords{"BASE", "DEPTH", "RATE"};
-const std::vector<double> presets{0.25, 0.5, 1.0, 2.0, 4.0, 8.0};
 const std::vector<double> steps{0.25, 0.5, 1.0, 2.0, 4.0}; // the speed set: the SPEED and RATE pots are its index
 constexpr double maxHeightDegrees = 90.0;
 constexpr float dimAlpha = 0.45f;      // a pot at the shape's own value
-constexpr float stepperKeys = 1.6f;    // LENGTH's < > and its number, in keys
-constexpr float stepperKeyShare = 0.27f; // < and >, of the row's width
-constexpr float barsWordShare = 0.25f; // BARS under the number, of the stepper's height
 constexpr float shapeKeys = 1.4f;      // MOTION's shape keys, in keys
-constexpr float speedPotKeys = 2.2f;   // SPEED's pot, in keys at most
-constexpr float speedPotOfWidth = 0.62f;
+constexpr float speedColumnShare = 0.3f; // MOTION's SPEED pot column, of its body's width
+constexpr float speedPotKeys = 2.2f;   // the SPEED pot, in keys at most
 constexpr float curveKeys = 1.4f;      // HEIGHT's curve, in keys
 constexpr float heightPotKeys = 1.3f;  // HEIGHT's pots, in keys at most
 constexpr float invertShare = 0.24f;   // INVERT, of HEIGHT's body
@@ -49,7 +47,7 @@ juce::String timesText(double speed)
 
 std::vector<double> ShotSettings::lengthPresets()
 {
-    return presets;
+    return LengthTile::presets();
 }
 
 std::vector<double> ShotSettings::speedSteps()
@@ -71,39 +69,6 @@ ShotSettings::ShotSettings()
                 onShape((a3t::Shape)i);
         };
     }
-    for (size_t i = 0; i < presetButtons.size(); ++i)
-    {
-        presetButtons[i].setButtonText(ShotKeys::bareLength(presets[i]));
-        presetButtons[i].setTooltip("The shot lasts " + ShotKeys::lengthName(presets[i]));
-        presetButtons[i].onClick = [this, i] {
-            if (onBars)
-                onBars(presets[i]);
-        };
-    }
-    slowerButton.setButtonText(juce::String::fromUTF8("\xc2\xbd\xc3\x97"));
-    fasterButton.setButtonText(juce::String::fromUTF8("2\xc3\x97"));
-    slowerButton.setTooltip("Half the speed");
-    fasterButton.setTooltip("Twice the speed");
-    slowerButton.onClick = [this] {
-        if (onSpeed)
-            onSpeed(true);
-    };
-    fasterButton.onClick = [this] {
-        if (onSpeed)
-            onSpeed(false);
-    };
-    shorterButton.setButtonText(juce::String::fromUTF8("\xe2\x97\x80"));
-    longerButton.setButtonText(juce::String::fromUTF8("\xe2\x96\xb6"));
-    shorterButton.setTooltip("Shorter");
-    longerButton.setTooltip("Longer");
-    shorterButton.onClick = [this] {
-        if (onShorter)
-            onShorter();
-    };
-    longerButton.onClick = [this] {
-        if (onLonger)
-            onLonger();
-    };
     reverseButton.setButtonText(juce::String::fromUTF8("\xe2\x86\xbb REVERSE"));
     reverseButton.setTooltip("The shot runs backwards: ORBIT turns the other way, CROSS hops in reverse");
     newSeedButton.setTooltip("A new random seed: another pattern of the same shape");
@@ -177,10 +142,8 @@ ShotSettings::ShotSettings()
     }
     speedName.setText("SPEED", juce::dontSendNotification);
     speedName.setColour(juce::Label::textColourId, palette::textDim);
-    barsLabel.setText("BARS", juce::dontSendNotification);
-    barsLabel.setColour(juce::Label::textColourId, palette::textDim);
-    for (auto* label : std::initializer_list<juce::Label*>{&speedName, &speedLabel, &lengthLabel, &barsLabel, &potNames[0], &potNames[1],
-                                                           &potNames[2], &potValues[0], &potValues[1], &potValues[2]})
+    for (auto* label : std::initializer_list<juce::Label*>{&speedName, &speedLabel, &potNames[0], &potNames[1], &potNames[2],
+                                                           &potValues[0], &potValues[1], &potValues[2]})
     {
         label->setJustificationType(juce::Justification::centred);
         label->setInterceptsMouseClicks(false, false);
@@ -203,9 +166,7 @@ std::vector<juce::TextButton*> ShotSettings::allKeys()
     std::vector<juce::TextButton*> out;
     for (auto& key : shapeButtons)
         out.push_back(&key);
-    for (auto& key : presetButtons)
-        out.push_back(&key);
-    out.insert(out.end(), {&slowerButton, &fasterButton, &shorterButton, &longerButton, &reverseButton, &newSeedButton, &invertButton});
+    out.insert(out.end(), {&reverseButton, &newSeedButton, &invertButton});
     return out;
 }
 
@@ -242,7 +203,7 @@ void ShotSettings::setKeys(const editpage::Keys& newKeys)
     repaint();
 }
 
-void ShotSettings::setTiles(const std::array<juce::Rectangle<int>, 4>& inParent)
+void ShotSettings::setTiles(const std::array<juce::Rectangle<int>, 2>& inParent)
 {
     auto area = inParent[0];
     for (const auto& t : inParent)
@@ -275,14 +236,10 @@ void ShotSettings::show(const Shown& shown)
     }
     for (size_t i = 0; i < shapeButtons.size(); ++i)
         shapeButtons[i].setToggleState(shown.enabled && (size_t)shown.shape == i, juce::dontSendNotification);
-    for (size_t i = 0; i < presetButtons.size(); ++i)
-        presetButtons[i].setToggleState(shown.enabled && presets[i] == shown.bars, juce::dontSendNotification);
     reverseButton.setToggleState(shown.enabled && shown.reversed, juce::dontSendNotification);
     invertButton.setToggleState(shown.enabled && shown.elevInvert, juce::dontSendNotification);
     // A new shot's seed is drawn when it is added: nothing to renew before.
     newSeedButton.setEnabled(shown.enabled && !shown.isNew);
-    lengthLabel.setText(ShotKeys::bareLength(shown.bars), juce::dontSendNotification);
-    lengthLabel.setColour(juce::Label::textColourId, shown.enabled ? shown.accent : palette::textDim);
     speedLabel.setText(timesText(shown.speed), juce::dontSendNotification);
     speedSlider.setValue((double)indexIn(steps, shown.speed), juce::dontSendNotification);
     baseSlider.setValue(juce::jlimit(0.0, maxHeightDegrees, shown.height.base), juce::dontSendNotification);
@@ -328,39 +285,16 @@ void ShotSettings::paintCurve(juce::Graphics& g) const
 void ShotSettings::paint(juce::Graphics& g)
 {
     const auto words = captions();
-    const std::array<const char*, 4> numbers{"3", "4", "5", "6"};
     for (size_t i = 0; i < tiles.size(); ++i)
-        editpage::paintTile(g, tiles[i], keys, numbers[i], words[(int)i]);
-    editpage::paintFoot(g, tiles[0], keys, last.lengthFoot);
-    editpage::paintFoot(g, tiles[1], keys, motionText());
-    editpage::paintFoot(g, tiles[3], keys, juce::String::fromUTF8("dim: the shape's own \xc2\xb7 double-tap a pot to reset"));
+        editpage::paintTile(g, tiles[i], keys, tileBadges[i], words[(int)i]);
+    editpage::paintFoot(g, tiles[0], keys, motionText());
+    editpage::paintFoot(g, tiles[1], keys, juce::String::fromUTF8("dim: the shape's own \xc2\xb7 double-tap a pot to reset"));
     g.setColour(palette::outline);
     g.fillRect(motionLine);
     paintCurve(g);
 }
 
-// LENGTH: < the number > over the six lengths.
-void ShotSettings::layLength(juce::Rectangle<int> body)
-{
-    auto stepper = body.removeFromTop(juce::roundToInt(stepperKeys * (float)keys.height));
-    const auto keyWidth = juce::roundToInt((float)stepper.getWidth() * stepperKeyShare);
-    shorterButton.setBounds(stepper.removeFromLeft(keyWidth));
-    longerButton.setBounds(stepper.removeFromRight(keyWidth));
-    barsLabel.setBounds(stepper.removeFromBottom(juce::roundToInt((float)stepper.getHeight() * barsWordShare)));
-    lengthLabel.setBounds(stepper);
-    lengthLabel.setFont(juce::FontOptions((float)stepper.getHeight() * letterOfLine, juce::Font::bold));
-    barsLabel.setFont(juce::FontOptions((float)barsLabel.getHeight() * letterOfLine));
-    body.removeFromTop(keys.height / 2);
-    auto row = body.removeFromTop(keys.height);
-    const auto width = (row.getWidth() - (int)(presetButtons.size() - 1) * keys.gap / 2) / (int)presetButtons.size();
-    for (auto& key : presetButtons)
-    {
-        key.setBounds(row.removeFromLeft(width));
-        row.removeFromLeft(keys.gap / 2);
-    }
-}
-
-// MOTION: the shapes two by two; under a line REVERSE and NEW SEED.
+// MOTION: the shapes two by two with the SPEED pot in a column at their right; under a line REVERSE and NEW SEED.
 void ShotSettings::layMotion(juce::Rectangle<int> body)
 {
     const auto halves = [this](juce::Rectangle<int> row) {
@@ -368,7 +302,15 @@ void ShotSettings::layMotion(juce::Rectangle<int> body)
         row.removeFromLeft(keys.gap);
         return std::pair{left, row};
     };
-    const auto shapeHeight = juce::roundToInt(shapeKeys * (float)keys.height);
+    const auto [reverse, renew] = halves(body.removeFromBottom(keys.height));
+    reverseButton.setBounds(reverse);
+    newSeedButton.setBounds(renew);
+    body.removeFromBottom(keys.gap);
+    motionLine = body.removeFromBottom(1);
+    body.removeFromBottom(keys.gap);
+    laySpeed(body.removeFromRight(juce::roundToInt((float)body.getWidth() * speedColumnShare)));
+    body.removeFromRight(keys.gap);
+    const auto shapeHeight = std::min(juce::roundToInt(shapeKeys * (float)keys.height), (body.getHeight() - keys.gap) / 2);
     const auto [orbit, cross] = halves(body.removeFromTop(shapeHeight));
     body.removeFromTop(keys.gap);
     const auto [rise, scat] = halves(body.removeFromTop(shapeHeight));
@@ -376,29 +318,19 @@ void ShotSettings::layMotion(juce::Rectangle<int> body)
     shapeKey(a3t::Shape::ping).setBounds(cross);
     shapeKey(a3t::Shape::rise).setBounds(rise);
     shapeKey(a3t::Shape::scat).setBounds(scat);
-    const auto [reverse, renew] = halves(body.removeFromBottom(keys.height));
-    reverseButton.setBounds(reverse);
-    newSeedButton.setBounds(renew);
-    body.removeFromBottom(keys.gap);
-    motionLine = body.removeFromBottom(1);
 }
 
-// SPEED: the pot, its name and value, over 1/2x and 2x.
-void ShotSettings::laySpeed(juce::Rectangle<int> body)
+// SPEED in MOTION's right column: the pot, its name and value under it, centred.
+void ShotSettings::laySpeed(juce::Rectangle<int> column)
 {
-    auto keysRow = body.removeFromBottom(keys.height);
-    slowerButton.setBounds(keysRow.removeFromLeft((keysRow.getWidth() - keys.gap) / 2));
-    keysRow.removeFromLeft(keys.gap);
-    fasterButton.setBounds(keysRow);
-    body.removeFromBottom(keys.gap);
     const auto nameHeight = juce::roundToInt((float)keys.height * nameShare);
     const auto valueHeight = juce::roundToInt((float)keys.height * valueShare);
-    const auto side = std::min({juce::roundToInt((float)body.getWidth() * speedPotOfWidth),
-                                juce::roundToInt(speedPotKeys * (float)keys.height), body.getHeight() - nameHeight - valueHeight});
-    auto column = body.withSizeKeepingCentre(body.getWidth(), side + nameHeight + valueHeight);
-    speedSlider.setBounds(column.removeFromTop(side).withSizeKeepingCentre(side, side));
-    speedName.setBounds(column.removeFromTop(nameHeight));
-    speedLabel.setBounds(column);
+    const auto side = std::max(1, std::min({column.getWidth(), juce::roundToInt(speedPotKeys * (float)keys.height),
+                                            column.getHeight() - nameHeight - valueHeight}));
+    auto stack = column.withSizeKeepingCentre(column.getWidth(), side + nameHeight + valueHeight);
+    speedSlider.setBounds(stack.removeFromTop(side).withSizeKeepingCentre(side, side));
+    speedName.setBounds(stack.removeFromTop(nameHeight));
+    speedLabel.setBounds(stack);
     speedName.setFont(juce::FontOptions((float)nameHeight * letterOfLine));
     speedLabel.setFont(juce::FontOptions((float)valueHeight * letterOfLine, juce::Font::bold));
 }
@@ -431,10 +363,8 @@ void ShotSettings::resized()
     if (keys.height <= 0 || tiles[0].isEmpty())
         return;
     const auto body = [this](size_t i) { return editpage::tileBody(tiles[i], keys).withTrimmedBottom(keys.foot + keys.gap); };
-    layLength(body(0));
-    layMotion(body(1));
-    laySpeed(editpage::tileBody(tiles[2], keys));
-    layHeight(body(3));
+    layMotion(body(0));
+    layHeight(body(1));
     keyLook.letterHeight = editpage::keyFont(keys, "NEW SEED", newSeedButton.getWidth()).getHeight();
     for (auto* key : allKeys())
         key->repaint();

@@ -53,6 +53,7 @@
 #include "HeightCurve.h"
 #include "NextTile.h"
 #include "StartTile.h"
+#include "LengthTile.h"
 #include "ShotDefaults.h"
 #include "ShotSettings.h"
 #include "SphereBlobs.h"
@@ -823,7 +824,7 @@ public:
     // EDIT's bars and tiles, shown with the page.
     std::vector<juce::Component*> editBars()
     {
-        return {&toolbar, &eventTile, &startTile, &shotSettings, &nextTile, &listenKey};
+        return {&toolbar, &eventTile, &startTile, &lengthTile, &shotSettings, &nextTile, &listenKey};
     }
 
     // The toolbar and the workflow row from the document and its selection.
@@ -854,6 +855,7 @@ public:
         eventTile.show(tile);
         startTile.show(startShown(accent, bar.canEdit));
         shotSettings.show(settingsShown(bar.canEdit, canAdd));
+        lengthTile.show(lengthShown(shotSettings.shown()));
         nextTile.show(nextShown());
         listenKey.setEnabled(listening || event != nullptr);
     }
@@ -938,6 +940,18 @@ public:
         }
         if (shot != nullptr)
             shown.lengthFoot = "ends " + editflow::barText(editflow::endBeat(*shot, perBar), perBar);
+        return shown;
+    }
+
+    // LENGTH: what the shot's other tiles show, its length and where it ends.
+    static LengthTile::Shown lengthShown(const ShotSettings::Shown& settings)
+    {
+        LengthTile::Shown shown;
+        shown.bars = settings.bars;
+        shown.foot = settings.lengthFoot;
+        shown.accent = settings.accent;
+        shown.isNew = settings.isNew;
+        shown.enabled = settings.enabled;
         return shown;
     }
 
@@ -1262,16 +1276,11 @@ public:
         startTile.onGesture = [this](StartTile::Gesture gesture) { startGesture(gesture); };
         nextTile.onNext = [this] { stepEvent(true); };
         nextTile.onPrev = [this] { stepEvent(false); };
-        shotSettings.onBars = [this](double bars) { settingsBars(bars); };
+        lengthTile.onBars = [this](double bars) { settingsBars(bars); };
         shotSettings.onSpeedChoice = [this](double speed) { settingsSpeed(speed); };
         toolbar.onUndo = [this] { undoOrRedo(false); };
         toolbar.onRedo = [this] { undoOrRedo(true); };
         shotSettings.onShape = [this](a3t::Shape shape) { settingsShape(shape); };
-        shotSettings.onSpeed = [this](bool slower) {
-            settingsKey(slower ? stemevents::ShotKey::slower : stemevents::ShotKey::faster);
-        };
-        shotSettings.onShorter = [this] { settingsKey(stemevents::ShotKey::shorter); };
-        shotSettings.onLonger = [this] { settingsKey(stemevents::ShotKey::longer); };
         shotSettings.onDirection = [this](bool reversed) {
             settingsKey(reversed ? stemevents::ShotKey::reverse : stemevents::ShotKey::forward);
         };
@@ -1715,8 +1724,9 @@ public:
         startTile.setBounds(l.tile(editpage::Tile::start));
         startTile.setKeys(l.keys);
         shotSettings.setKeys(l.keys);
-        shotSettings.setTiles({l.tile(editpage::Tile::length), l.tile(editpage::Tile::motion), l.tile(editpage::Tile::speed),
-                               l.tile(editpage::Tile::height)});
+        lengthTile.setBounds(l.tile(editpage::Tile::length));
+        lengthTile.setKeys(l.keys);
+        shotSettings.setTiles({l.tile(editpage::Tile::motion), l.tile(editpage::Tile::height)});
         nextTile.setBounds(l.tile(editpage::Tile::next));
         nextTile.setKeys(l.keys);
         listenKey.setBounds(l.listen);
@@ -2505,7 +2515,8 @@ public:
     EditToolbar toolbar;            // EDIT: title, MOVE, UNDO REDO
     EventTile eventTile;            // EDIT's workflow row: 1 EVENT
     StartTile startTile;            // 2 START POSITION
-    ShotSettings shotSettings;      // 3 LENGTH, 4 MOTION, 5 SPEED, 6 HEIGHT
+    LengthTile lengthTile;          // 3 LENGTH
+    ShotSettings shotSettings;      // 4 MOTION (with SPEED), 6 HEIGHT
     NextTile nextTile;              // 7 NEXT
     editpage::KeyLook listenLook;   // before the key that uses it: it goes last
     juce::TextButton listenKey;     // LISTEN EVENT, under the hot cue pads
@@ -3187,6 +3198,11 @@ ShotSettings& MainWindow::shotSettings()
 EventTile& MainWindow::eventTile()
 {
     return content->eventTile;
+}
+
+LengthTile& MainWindow::lengthTile()
+{
+    return content->lengthTile;
 }
 
 StartTile& MainWindow::startTile()

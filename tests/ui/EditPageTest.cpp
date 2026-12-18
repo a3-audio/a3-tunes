@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Raphael Eismann
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The EDIT page under the header (feedback 2026-12-18), top to bottom: the deck select bar; the stem lanes across the
-// full width; the three viewers (TOP, SIDE, 3D) side by side with HOTCUES beside them; the toolbar; the workflow row of
-// seven tiles (1 EVENT .. 7 NEXT). One style for all.
+// full width; the three viewers (TOP, SIDE, 3D) side by side with HOTCUES beside them; the toolbar; the workflow row
+// (1 EVENT, 2 START POSITION over 3 LENGTH, 4 MOTION, 6 HEIGHT, 7 NEXT). One style for all.
 #include "ui/EditPage.h"
 
 #include <gtest/gtest.h>
@@ -26,8 +26,12 @@ std::vector<Rect> parts(const editpage::Layout& l)
     return out;
 }
 
-// The mockup's tile widths at 1920 (1 EVENT .. 7 NEXT): what each tile's share of the row is measured against.
-constexpr std::array<double, editpage::tiles> mockupWidths{176, 236, 210, 330, 150, 330, 150};
+// The row's columns at 1920 (1 EVENT, 2 START over 3 LENGTH, 4 MOTION, 6 HEIGHT, 7 NEXT; feedback 2026-12-18): the
+// mockup's widths, MOTION with the 150 of the SPEED tile it took in. What each column's share is measured against.
+constexpr std::array<double, 5> columnWidths{176, 236, 330 + 150, 330, 150};
+using editpage::Tile;
+// One tile per column, left to right: START POSITION stands for its column (LENGTH sits under it).
+constexpr std::array<Tile, 5> columnTiles{Tile::event, Tile::start, Tile::motion, Tile::height, Tile::next};
 } // namespace
 
 TEST(EditPage, EveryPartLiesInThePageAndNothingOverlaps)
@@ -100,16 +104,18 @@ TEST(EditPage, TheLanesRunTheFullWidthOverTheViewersAndTheHotCues)
         EXPECT_EQ(l.hotcue.getRight(), page.getRight() - l.gap);
 
         EXPECT_GE(l.toolbar.getY(), v[0].getBottom() + l.gap) << "the tile area under the viewers";
-        for (const auto& tile : l.workflow)
+        const auto row = l.tile(Tile::event);
+        for (const auto t : columnTiles)
         {
-            EXPECT_GE(tile.getY(), l.toolbar.getBottom() + l.gap);
-            EXPECT_EQ(tile.getY(), l.workflow[0].getY()) << "one row";
-            EXPECT_EQ(tile.getHeight(), l.workflow[0].getHeight());
+            EXPECT_GE(l.tile(t).getY(), l.toolbar.getBottom() + l.gap);
+            EXPECT_EQ(l.tile(t).getY(), row.getY()) << "one row";
         }
-        for (size_t i = 1; i < l.workflow.size(); ++i)
-            EXPECT_EQ(l.workflow[i].getX(), l.workflow[i - 1].getRight() + l.gap) << "left to right: " << i;
-        EXPECT_EQ(l.workflow.front().getX(), l.gap);
-        EXPECT_EQ(l.workflow.back().getRight(), page.getRight() - l.gap) << "the row runs the full width";
+        for (const auto t : {Tile::motion, Tile::height, Tile::next})
+            EXPECT_EQ(l.tile(t).getHeight(), row.getHeight()) << "the full row's height";
+        for (size_t i = 1; i < columnTiles.size(); ++i)
+            EXPECT_EQ(l.tile(columnTiles[i]).getX(), l.tile(columnTiles[i - 1]).getRight() + l.gap) << "left to right: " << i;
+        EXPECT_EQ(l.tile(Tile::event).getX(), l.gap);
+        EXPECT_EQ(l.tile(Tile::next).getRight(), page.getRight() - l.gap) << "the row runs the full width";
         EXPECT_EQ(l.workflow[0].getBottom(), page.getBottom() - l.gap) << "the last row";
     }
 }
@@ -135,20 +141,39 @@ TEST(EditPage, AllBarsShareOneStyle)
     }
 }
 
-TEST(EditPage, TheTilesTakeTheMockupsSharesOfTheRow)
+TEST(EditPage, TheColumnsTakeTheMockupsSharesOfTheRow)
 {
     const auto l = editpage::layoutFor(Rect(0, 0, 1920, 990), line);
     double mockupTotal = 0.0, total = 0.0;
-    for (size_t i = 0; i < l.workflow.size(); ++i)
+    for (size_t i = 0; i < columnTiles.size(); ++i)
     {
-        mockupTotal += mockupWidths[i];
-        total += l.workflow[i].getWidth();
+        mockupTotal += columnWidths[i];
+        total += l.tile(columnTiles[i]).getWidth();
     }
-    for (size_t i = 0; i < l.workflow.size(); ++i)
-        EXPECT_NEAR(l.workflow[i].getWidth() / total, mockupWidths[i] / mockupTotal, 0.002) << i;
+    for (size_t i = 0; i < columnTiles.size(); ++i)
+        EXPECT_NEAR(l.tile(columnTiles[i]).getWidth() / total, columnWidths[i] / mockupTotal, 0.002) << i;
+    EXPECT_EQ(editpage::tiles, 6) << "no 5 SPEED: its pot went into 4 MOTION (2026-12-18)";
     const auto pads = l.hotcuePads;
     EXPECT_GT(pads.getHeight(), editpage::hotcueRows * l.keys.gap) << "four rows of pads";
     EXPECT_EQ(l.listen.getHeight(), juce::roundToInt(editpage::listenKeys * (float)l.keys.height));
+}
+
+// 2 START POSITION and 3 LENGTH stand over each other in one column (feedback 2026-12-18), each half the row high:
+// START at the row's top, LENGTH under it down to the row's bottom, a gap between.
+TEST(EditPage, StartPositionStandsOverLengthEachHalfTheRow)
+{
+    for (const auto size : sizes)
+    {
+        const auto l = editpage::layoutFor(Rect(0, 0, size.width, size.height), line);
+        const auto row = l.tile(Tile::event), start = l.tile(Tile::start), length = l.tile(Tile::length);
+        EXPECT_EQ(start.getX(), length.getX()) << "one column, " << size.width;
+        EXPECT_EQ(start.getWidth(), length.getWidth());
+        EXPECT_EQ(start.getY(), row.getY()) << "START on top";
+        EXPECT_EQ(length.getY(), start.getBottom() + l.gap) << "LENGTH under it";
+        EXPECT_EQ(length.getBottom(), row.getBottom());
+        EXPECT_NEAR(start.getHeight(), (row.getHeight() - l.gap) / 2.0, 1.0) << "half the row";
+        EXPECT_NEAR(length.getHeight(), start.getHeight(), 1.0);
+    }
 }
 
 // Between the deck bar and the toolbar, the lanes take their share of the height and the viewers the rest.

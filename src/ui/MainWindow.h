@@ -37,6 +37,7 @@ class EventDocument;
 class EventPanel;
 class EventTile;
 class StartTile;
+class LengthTile;
 class NextTile;
 class HotCuePads;
 class ShiftKey;
@@ -158,6 +159,7 @@ public:
     EditToolbar& editToolbar();
     EventTile& eventTile();
     StartTile& startTile();
+    LengthTile& lengthTile();
     ShotSettings& shotSettings();
     NextTile& nextTile();
     juce::TextButton& listenKey();
