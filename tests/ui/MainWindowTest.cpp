@@ -674,6 +674,25 @@ TEST(MainWindow, SpeedIsAPotAndLengthHasItsPresets)
     EXPECT_EQ(box.captions()[0], "LENGTH (NEW)");
 }
 
+// Feedback 2026-12-18: the small polar viewer is out of 2 START POSITION (the three viewers under the lanes show the
+// stems); its AZIMUTH and ELEVATION pots stay, side by side in the half-high tile.
+TEST(MainWindow, StartPositionHasNoViewerOnlyItsPots)
+{
+    tiny::TempDir temp;
+    MainWindow window(temp.dir, indexIn(temp));
+    window.tabBar().select(tabs::Tab::edit);
+    window.setSize(1440, 900);
+    window.showTrack(trackWith(temp, {}));
+    auto& start = window.startTile();
+    for (auto* child : start.getChildren())
+        EXPECT_EQ(dynamic_cast<SphereView*>(child), nullptr) << "no viewer in the tile";
+    const auto local = start.getLocalBounds();
+    EXPECT_TRUE(local.contains(start.azimuthPot().getBounds()));
+    EXPECT_TRUE(local.contains(start.elevationPot().getBounds()));
+    EXPECT_LT(start.azimuthPot().getRight(), start.elevationPot().getX()) << "side by side";
+    EXPECT_EQ(start.azimuthPot().getY(), start.elevationPot().getY());
+}
+
 // The height modulation (2026-12-15; mockup tunes-edit-workflow 2026-12-17): BASE, DEPTH and RATE pots and INVERT. Each
 // pot shows the value in force: dimmed while it is the shape's own, bright once set; a double-tap resets it. With a
 // shot selected they edit it (one undo step each); with nothing selected they set the next new shot's defaults.

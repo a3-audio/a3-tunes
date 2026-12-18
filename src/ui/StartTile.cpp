@@ -8,10 +8,9 @@
 
 namespace
 {
-constexpr float padShare = 0.52f;   // the small sphere, of the body's width
 constexpr float nameShare = 0.32f;  // a pot's name, of a key's height
 constexpr float valueShare = 0.42f; // a pot's value, of a key's height
-constexpr float potKeys = 1.2f;     // a pot's side, in keys
+constexpr float potKeys = 1.2f;     // a pot's side, in keys at most
 constexpr float letterOfLine = 0.9f; // a label's letters, of its line
 
 juce::String degreesText(double degrees)
@@ -20,21 +19,8 @@ juce::String degreesText(double degrees)
 }
 } // namespace
 
-StartTile::StartTile(const EditorStyle& style) : sphere(style)
+StartTile::StartTile()
 {
-    sphere.setTabsShown(false);
-    sphere.setRecArmed(true); // a drag is always heard: it sets the start, it records nothing
-    sphere.onBlob = [this](SphereView::Blob phase, SphereView::Direction direction) {
-        if (!last.editable)
-            return;
-        if (phase == SphereView::Blob::down && onGesture)
-            onGesture(Gesture::begin);
-        if (onStart)
-            onStart(direction.azimuth, direction.elevation);
-        if (phase == SphereView::Blob::up && onGesture)
-            onGesture(Gesture::end);
-    };
-    addAndMakeVisible(sphere);
     setUpPot(azimuthSlider, azimuthName, azimuthValue, "AZIMUTH", "AZIMUTH: where the stem starts around you; 0 is the front",
              -180.0, 180.0);
     setUpPot(elevationSlider, elevationName, elevationValue, "ELEVATION", "ELEVATION: how high the stem starts; 0 is ear height",
@@ -107,8 +93,6 @@ void StartTile::setKeys(const editpage::Keys& newKeys)
 void StartTile::show(const Shown& shown)
 {
     last = shown;
-    sphere.setDirections(shown.directions);
-    sphere.setSelectedStem(shown.stem);
     for (auto* pot : {&azimuthSlider, &elevationSlider})
     {
         pot->setColour(juce::Slider::rotarySliderFillColourId, shown.accent);
@@ -128,30 +112,26 @@ void StartTile::paint(juce::Graphics& g)
     editpage::paintTile(g, getLocalBounds(), keys, "2", "START POSITION");
 }
 
-// The small sphere at the body's left, the two pots over each other at its right, both the body's full height.
+// The two pots side by side, each over its name and value, in the half-high tile's body.
 void StartTile::resized()
 {
     if (keys.height <= 0)
         return;
     auto body = editpage::tileBody(getLocalBounds(), keys);
-    auto padArea = body.removeFromLeft(juce::roundToInt((float)body.getWidth() * padShare));
-    body.removeFromLeft(keys.gap);
-    const auto side = std::min(padArea.getWidth(), padArea.getHeight());
-    sphere.setBounds(padArea.withSizeKeepingCentre(side, side));
     const auto nameHeight = juce::roundToInt((float)keys.height * nameShare);
     const auto valueHeight = juce::roundToInt((float)keys.height * valueShare);
-    // The two pots share the column's height (no key under them since REC PATH went, 2026-12-17).
-    const auto potSide = std::min({body.getWidth(), juce::roundToInt((float)keys.height * potKeys),
-                                   (body.getHeight() - keys.gap) / 2 - nameHeight - valueHeight});
-    const auto place = [&](juce::Slider& pot, juce::Label& name, juce::Label& value) {
-        auto column = body.removeFromTop(potSide + nameHeight + valueHeight);
+    const auto columnWidth = (body.getWidth() - keys.gap) / 2;
+    const auto potSide = std::max(1, std::min({columnWidth, juce::roundToInt((float)keys.height * potKeys),
+                                               body.getHeight() - nameHeight - valueHeight}));
+    const auto place = [&](juce::Rectangle<int> column, juce::Slider& pot, juce::Label& name, juce::Label& value) {
+        column = column.withSizeKeepingCentre(column.getWidth(), potSide + nameHeight + valueHeight);
         pot.setBounds(column.removeFromTop(potSide).withSizeKeepingCentre(potSide, potSide));
         name.setBounds(column.removeFromTop(nameHeight));
         value.setBounds(column);
         name.setFont(juce::FontOptions((float)nameHeight * letterOfLine));
         value.setFont(juce::FontOptions((float)valueHeight * letterOfLine, juce::Font::bold));
     };
-    place(azimuthSlider, azimuthName, azimuthValue);
-    body.removeFromTop(keys.gap);
-    place(elevationSlider, elevationName, elevationValue);
+    place(body.removeFromLeft(columnWidth), azimuthSlider, azimuthName, azimuthValue);
+    body.removeFromLeft(keys.gap);
+    place(body, elevationSlider, elevationName, elevationValue);
 }

@@ -858,9 +858,8 @@ public:
         listenKey.setEnabled(listening || event != nullptr);
     }
 
-    // START POSITION: the stems as the sphere shows them, the selected one at the selected event's start. A position
-    // event's start is its own; a shot's is where the stem stands at its beat (set through the position there); a
-    // width's is shown only.
+    // START POSITION: the selected stem's start at the selected event. A position event's start is its own; a shot's
+    // is where the stem stands at its beat (set through the position there); a width's is shown only.
     StartTile::Shown startShown(juce::Colour accent, bool canEdit) const
     {
         StartTile::Shown shown;
@@ -870,18 +869,11 @@ public:
             return shown;
         const auto* event = selectedEvent();
         const auto beat = event != nullptr ? event->beat : playheadBeat.value_or(0.0);
-        dualview::DeckInput input{&document->events(), stemCount, beat};
-        shown.directions = dualview::directionsFor(input);
         const auto pose = a3t::poseAt(document->events(), shown.stem, beat, {});
         shown.azimuth = event != nullptr && event->type == a3t::EventType::setpos ? event->azimuth : pose.azimuth;
         shown.elevation = event != nullptr && event->type == a3t::EventType::setpos ? event->elevation : pose.elevation;
         shown.editable = canEdit && event != nullptr
                          && (event->type == a3t::EventType::setpos || event->type == a3t::EventType::shot);
-        if ((size_t)shown.stem < shown.directions.size())
-        {
-            shown.directions[(size_t)shown.stem].azimuth = (float)shown.azimuth;
-            shown.directions[(size_t)shown.stem].elevation = (float)shown.elevation;
-        }
         return shown;
     }
 
@@ -2512,7 +2504,7 @@ public:
     SphereView& viewerFor(SphereView::View view) { return *viewers[(size_t)view]; }
     EditToolbar toolbar;            // EDIT: title, MOVE, UNDO REDO
     EventTile eventTile;            // EDIT's workflow row: 1 EVENT
-    StartTile startTile{editorStyle}; // 2 START POSITION
+    StartTile startTile;            // 2 START POSITION
     ShotSettings shotSettings;      // 3 LENGTH, 4 MOTION, 5 SPEED, 6 HEIGHT
     NextTile nextTile;              // 7 NEXT
     editpage::KeyLook listenLook;   // before the key that uses it: it goes last
