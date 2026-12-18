@@ -67,7 +67,7 @@ private:
     std::vector<juce::TextButton*> allKeys();
 
     editpage::Keys keys;
-    editpage::KeyLook keyLook, newLook; // before the keys that use them: they go last
+    editpage::KeyLook keyLook; // before the keys that use it: they go last
     Shown last;
     juce::TextButton newButton{"+ NEW"}, duplicateButton{"DUPLICATE"}, deleteButton{"DELETE"};
     std::array<juce::TextButton, 4> moveButtons;

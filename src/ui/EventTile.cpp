@@ -8,7 +8,6 @@ namespace
 {
 // The body's five key rows: + NEW; DUPLICATE DELETE; MOVE by a bar; MOVE by a beat; UNDO REDO.
 constexpr int keyRows = 5;
-constexpr float newLetterShare = 1.15f; // + NEW's letters against the others'
 constexpr float stemMarkShare = 0.16f;  // of the head's height
 constexpr float stemMarkHeight = 0.8f;  // of the head's height
 constexpr float titleFontShare = 0.5f;  // of the head's height (paintTile's name)
@@ -78,7 +77,6 @@ EventTile::EventTile()
         key->setLookAndFeel(&keyLook);
         addAndMakeVisible(key);
     }
-    newButton.setLookAndFeel(&newLook);
     newButton.setToggleState(true, juce::dontSendNotification); // always lit: the tile's call to act
     deleteButton.setColour(juce::TextButton::textColourOffId, palette::rec);
     show({});
@@ -165,11 +163,8 @@ void EventTile::resized()
     layPair(row(), keys.gap, moveButtons[(size_t)Move::barBack], moveButtons[(size_t)Move::barForward]);
     layPair(row(), keys.gap, moveButtons[(size_t)Move::beatBack], moveButtons[(size_t)Move::beatForward]);
     layPair(row(), keys.gap, undoButton, redoButton);
-    // One letter size for the paired keys: the widest word in its key.
+    // One letter size for every key: the widest word in its key.
     keyLook.letterHeight = editpage::keyFont(keys, duplicateButton.getButtonText(), duplicateButton.getWidth()).getHeight();
-    auto big = keys; // + NEW's letters as a taller key's, still fitting its width
-    big.height = juce::roundToInt((float)keys.height * newLetterShare);
-    newLook.letterHeight = editpage::keyFont(big, newButton.getButtonText(), newButton.getWidth()).getHeight();
     for (auto* key : allKeys())
         key->repaint();
 }

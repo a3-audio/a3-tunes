@@ -8,6 +8,8 @@
 
 #include <gtest/gtest.h>
 
+#include <limits>
+
 namespace
 {
 constexpr int line = 26;
@@ -139,6 +141,28 @@ TEST(EventTile, ItsKeysFitTheTileAtEverySize)
         EXPECT_LT(tile.moveKey(Move::barBack).getRight(), tile.moveKey(Move::barForward).getX()) << "back at the left";
         EXPECT_EQ(tile.undoKey().getY(), tile.redoKey().getY());
         EXPECT_GT(tile.undoKey().getY(), tile.moveKey(Move::beatBack).getY()) << "UNDO REDO last";
+    }
+}
+
+// Tile 1's paired keys were about 55 px wide at 1366 and DUPLICATE shrank every key's letters (2026-12-18): the tile is
+// wide enough that every word fits its key at the keys' own letter size, and all its keys share that one size.
+TEST(EventTile, EveryWordFitsItsKeyAtTheKeysOwnLetterSize)
+{
+    for (const auto size : {juce::Point<int>{1366, 768}, juce::Point<int>{1920, 1080}})
+    {
+        const auto l = layoutAt(size.x, size.y);
+        EventTile tile;
+        tile.setBounds(l.tile(editpage::Tile::event).withZeroOrigin());
+        tile.setKeys(l.keys);
+        const auto own = editpage::keyFont(l.keys, {}, std::numeric_limits<int>::max()).getHeight();
+        for (auto* key : keysOf(tile))
+        {
+            const auto text = key->getButtonText();
+            EXPECT_FLOAT_EQ(editpage::keyFont(l.keys, text, key->getWidth()).getHeight(), own)
+                << text << " fits its key unshrunk at " << size.x << "x" << size.y << " (" << key->getWidth() << " wide)";
+            EXPECT_FLOAT_EQ(key->getLookAndFeel().getTextButtonFont(*key, key->getHeight()).getHeight(), own)
+                << text << ": one letter size for every key, " << size.x;
+        }
     }
 }
 

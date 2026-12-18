@@ -27,8 +27,9 @@ std::vector<Rect> parts(const editpage::Layout& l)
 }
 
 // The row's columns at 1920 (1 EVENT, 2 START over 3 LENGTH, 4 MOTION, 6 HEIGHT, 7 NEXT; feedback 2026-12-18): the
-// mockup's widths, MOTION with the 150 of the SPEED tile it took in. What each column's share is measured against.
-constexpr std::array<double, 5> columnWidths{176, 236, 330 + 150, 330, 150};
+// mockup's widths, MOTION with the 150 of the SPEED tile it took in, EVENT as wide as START for its paired keys.
+// What each column's share is measured against.
+constexpr std::array<double, 5> columnWidths{236, 236, 330 + 150, 330, 150};
 using editpage::Tile;
 // One tile per column, left to right: START POSITION stands for its column (LENGTH sits under it).
 constexpr std::array<Tile, 5> columnTiles{Tile::event, Tile::start, Tile::motion, Tile::height, Tile::next};
