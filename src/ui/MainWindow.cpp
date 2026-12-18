@@ -162,6 +162,7 @@ public:
             addAndMakeVisible(viewer);
             viewer.setTabsShown(false); // all three are always shown: no view keys
             viewer.setView(view);
+            viewer.setAllWidthsShown(true); // every stem's width always visible (2026-12-18)
         }
         for (auto* bar : editBars())
             addChildComponent(bar);
