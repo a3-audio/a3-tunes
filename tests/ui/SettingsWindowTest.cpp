@@ -14,6 +14,8 @@
 #include "ui/HeadphoneEq.h"
 #include "ui/ZoneOutputs.h"
 #include "MessagePump.h"
+#include "UiTestImages.h"
+#include "ui/Palette.h"
 #include "SpeakerFixtures.h"
 #include "TinyA3mkv.h"
 
@@ -347,16 +349,16 @@ TEST(SettingsWindow, TheFieldsKeepTheHeightOfTheButtonsAtAnyWindowSize)
     {
         scroller->setSize(size.x, size.y);
         int fields = 0;
-        // The settings' categories: the fields of each, shown one category at a time.
-        for (const auto category : {SettingsPanel::Category::library, SettingsPanel::Category::output,
-                                    SettingsPanel::Category::separation})
+        // The keys' height, on the page with the most of them; then the fields of every page, one page at a time.
+        panel.showPage(SettingsPanel::Page::folders);
+        int buttonHeight = 0;
+        for (auto* child : panel.getChildren())
+            if (dynamic_cast<juce::TextButton*>(child) != nullptr && child->isVisible())
+                buttonHeight = buttonHeight == 0 ? child->getHeight() : std::min(buttonHeight, child->getHeight());
+        ASSERT_GT(buttonHeight, 0);
+        for (const auto& info : SettingsPanel::pages())
         {
-            panel.showCategory(category);
-            int buttonHeight = 0;
-            for (auto* child : panel.getChildren())
-                if (dynamic_cast<juce::TextButton*>(child) != nullptr && child->isVisible())
-                    buttonHeight = buttonHeight == 0 ? child->getHeight() : std::min(buttonHeight, child->getHeight());
-            ASSERT_GT(buttonHeight, 0);
+            panel.showPage(info.page);
             for (auto* child : panel.getChildren())
                 if ((dynamic_cast<juce::TextEditor*>(child) != nullptr || dynamic_cast<juce::ComboBox*>(child) != nullptr)
                     && child->isVisible())
@@ -364,7 +366,7 @@ TEST(SettingsWindow, TheFieldsKeepTheHeightOfTheButtonsAtAnyWindowSize)
                     ++fields;
                     EXPECT_GE(child->getHeight(), buttonHeight - 2)
                         << "a field is " << child->getHeight() << " px high, the buttons " << buttonHeight << ", at "
-                        << size.x << "x" << size.y;
+                        << size.x << "x" << size.y << " on " << info.word;
                 }
         }
         // Discogs token; provider, address, server token, model set, cost mode, price; Modal token id and
@@ -382,7 +384,8 @@ TEST(SettingsWindow, TheContentKeepsItsOpeningWidthInALargeWindow)
     MainWindow window({}, h.index, h.place());
     window.openSettings();
     auto& panel = *window.settingsPanel();
-    const auto openingWidth = panel.getWidth();
+    // The width it was designed for (the opening window may be narrower on a small screen).
+    const auto openingWidth = SettingsPanel::designedWidth();
     panel.setSize(1920, 1080);
     for (auto* child : panel.getChildren())
         if (child->isVisible() && !child->getBounds().isEmpty())
@@ -675,7 +678,8 @@ TEST(SettingsWindow, TheWindowScrollsTheWholeContentAtAnySize)
     auto& panel = *window.settingsPanel();
     auto* scroller = panel.findParentComponentOfClass<juce::Viewport>();
     ASSERT_NE(scroller, nullptr);
-    const auto openingWidth = panel.getWidth();
+    // The width it was designed for (the opening window may be narrower on a small screen).
+    const auto openingWidth = SettingsPanel::designedWidth();
     for (const auto size : {juce::Point<int>(scroller->getWidth(), scroller->getHeight()), juce::Point<int>(648, 594),
                             juce::Point<int>(1280, 800), juce::Point<int>(1920, 1080), juce::Point<int>(480, 700)})
     {
@@ -1041,8 +1045,9 @@ TEST(SettingsWindow, TheLayoutKeysKeepTheRowsAtAnyWindowSize)
     MainWindow window({}, h.index, h.place());
     window.openSettings();
     auto& panel = *window.settingsPanel();
-    panel.showCategory(SettingsPanel::Category::output);
-    const auto openingWidth = panel.getWidth();
+    panel.showPage(SettingsPanel::Page::layouts);
+    // The width it was designed for (the opening window may be narrower on a small screen).
+    const auto openingWidth = SettingsPanel::designedWidth();
     auto* scroller = panel.findParentComponentOfClass<juce::Viewport>();
     ASSERT_NE(scroller, nullptr);
     std::vector<juce::TextButton*> keys;
@@ -1055,6 +1060,7 @@ TEST(SettingsWindow, TheLayoutKeysKeepTheRowsAtAnyWindowSize)
                             juce::Point<int>(480, 700)})
     {
         scroller->setSize(size.x, size.y);
+        panel.showPage(SettingsPanel::Page::layouts);
         int rowHeight = 0;
         for (auto* child : panel.getChildren())
             if (dynamic_cast<juce::ComboBox*>(child) != nullptr && child->isVisible())
@@ -1073,6 +1079,7 @@ TEST(SettingsWindow, TheLayoutKeysKeepTheRowsAtAnyWindowSize)
         EXPECT_LE(panel.getWidth(), size.x) << "no sideways scrolling";
         for (auto zone : {OutputZone::main, OutputZone::booth})
         {
+            panel.showPage(zone == OutputZone::main ? SettingsPanel::Page::main : SettingsPanel::Page::booth);
             auto& chapter = panel.zoneChapter(zone);
             EXPECT_TRUE(chapter.isVisible());
             EXPECT_LE(chapter.getRight(), openingWidth) << size.x << "x" << size.y;
@@ -1095,9 +1102,9 @@ void writeOutputPicture(SettingsPanel& panel, const juce::File& out)
 }
 } // namespace
 
-// Not a check: with A3TUNES_TEST_PICTURES naming a folder, the OUTPUT page as a user meets it, at 1366x768
-// and 1920x1080 (the window as tall as the screen allows, scrolled to the top): the defaults; BOOTH on a
-// layout of its own without sub, a crossover of its own and a curve; and a machine without JACK.
+// Not a check: with A3TUNES_TEST_PICTURES naming a folder, the OUTPUT pages as a user meets them, the window full
+// screen on 1366x768 and 1920x1080: the defaults; BOOTH on a layout of its own without sub, a crossover of its own and
+// a curve; and a machine without JACK.
 TEST(SettingsWindow, OutputPicturesWhenAsked)
 {
     const auto folder = juce::File(juce::SystemStats::getEnvironmentVariable("A3TUNES_TEST_PICTURES", {}));
@@ -1114,21 +1121,20 @@ TEST(SettingsWindow, OutputPicturesWhenAsked)
         auto& panel = *window.settingsPanel();
         set(panel);
         writeOutputPicture(panel, folder.getChildFile(juce::String("output-") + word + "-full.png"));
-        auto* scroller = panel.findParentComponentOfClass<juce::Viewport>();
-        ASSERT_NE(scroller, nullptr);
-        const auto openingWidth = scroller->getWidth();
+        auto* content = panel.pageTree().getParentComponent();
+        ASSERT_NE(content, nullptr);
         for (const auto size : {juce::Point<int>{1366, 768}, juce::Point<int>{1920, 1080}})
         {
-            panel.showCategory(SettingsPanel::Category::output);
-            scroller->setSize(openingWidth, std::min(size.y - size.y / 10, panel.naturalHeight()));
-            scroller->setViewPosition(0, 0);
-            const auto image = scroller->createComponentSnapshot(scroller->getLocalBounds());
-            const auto out = folder.getChildFile(juce::String("output-") + word + "-" + juce::String(size.x) + "x"
-                                                 + juce::String(size.y) + ".png");
-            out.deleteFile();
-            juce::FileOutputStream stream(out);
-            ASSERT_TRUE(stream.openedOk());
-            EXPECT_TRUE(juce::PNGImageFormat().writeImageToStream(image, stream));
+            content->setSize(size.x, size.y);
+            for (const auto page : {SettingsPanel::Page::processing, SettingsPanel::Page::layouts, SettingsPanel::Page::main,
+                                    SettingsPanel::Page::booth, SettingsPanel::Page::phones})
+            {
+                panel.showPage(page);
+                uitest::pumpFor(30);
+                writePicture(*content, folder.getChildFile(juce::String("output-") + word + "-"
+                                                           + SettingsPanel::pages()[(size_t)page].word + "-"
+                                                           + juce::String(size.x) + "x" + juce::String(size.y) + ".png"));
+            }
         }
     };
     shoot("defaults", [](SettingsPanel&) {}, {});
@@ -1293,11 +1299,12 @@ TEST(SettingsWindow, BlockPicturesWhenAsked)
     writeOutputPicture(panel, folder.getChildFile("block-refused.png"));
 }
 
-// ---- Categories ---------------------------------------------------------------------------------
+// ---- Pages: a tree on the left, one page on the right (VLC's way, 2026-12-20) --------------------
 
 namespace
 {
 using Category = SettingsPanel::Category;
+using Page = SettingsPanel::Page;
 constexpr Category categories[] = {Category::library, Category::output, Category::separation};
 
 // The texts of the controls shown now.
@@ -1315,43 +1322,109 @@ bool isControl(juce::Component* c)
     return dynamic_cast<juce::Button*>(c) != nullptr || dynamic_cast<juce::TextEditor*>(c) != nullptr
            || dynamic_cast<juce::ComboBox*>(c) != nullptr || dynamic_cast<juce::ListBox*>(c) != nullptr;
 }
+
+// A finger on a node of the tree, as it reaches JUCE 9.0.3 under X: once as the touch, once more as the
+// pointer X emulates for it (feedback: every touch arrives twice), each a press and a release.
+void tap(juce::TreeView& tree, juce::TreeViewItem& item)
+{
+    uitest::pumpFor(20); // the tree makes its rows' components on the message loop
+    auto* rows = tree.getViewport()->getViewedComponent();
+    ASSERT_NE(rows, nullptr);
+    // A header's position holds its pages too: its own row is the first item height of it.
+    const auto position = item.getItemPosition(false);
+    const juce::Point<float> at((float)position.getCentreX(), (float)(position.getY() + item.getItemHeight() / 2));
+    auto mouse = juce::Desktop::getInstance().getMainMouseSource();
+    for (int twice = 0; twice < 2; ++twice)
+    {
+        const auto now = juce::Time::getCurrentTime();
+        const juce::MouseEvent press(mouse, at, juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier),
+                                     juce::MouseInputSource::defaultPressure, 0.0f, 0.0f, 0.0f, 0.0f, rows, rows, now, at, now, 1,
+                                     false);
+        rows->mouseDown(press);
+        rows->mouseUp(press.withNewPosition(at));
+    }
+}
+
+juce::String nameOf(juce::TreeViewItem& item)
+{
+    return item.getUniqueName();
+}
 } // namespace
 
-// The settings in three categories, a key each across the top: LIBRARY (where it opens), OUTPUT,
-// SEPARATION (PLAYBACK went into OUTPUT's Processing, 2026-12-09). A key shows its category alone; the
-// content is as tall as it, not as all.
-TEST(SettingsWindow, TheSettingsAreInThreeCategories)
+// The pages are a tree on the left, grouped under LIBRARY, OUTPUT and SEPARATION, a node per section of the
+// former single page so nothing is lost; the page chosen is shown alone on the right, and is as tall as itself.
+TEST(SettingsWindow, TheSettingsAreATreeOfPagesLeftAndOnePageRight)
 {
     Home h;
     h.installLayouts();
     MainWindow window({}, h.index, h.place());
     window.openSettings();
     auto& panel = *window.settingsPanel();
-    EXPECT_EQ(panel.shownCategory(), Category::library) << "it opens on LIBRARY";
-    EXPECT_EQ(panel.categoryKey(Category::library).getButtonText(), "LIBRARY");
-    EXPECT_EQ(panel.categoryKey(Category::output).getButtonText(), "OUTPUT");
-    EXPECT_EQ(panel.categoryKey(Category::separation).getButtonText(), "SEPARATION");
-    EXPECT_FALSE(allText(panel).contains("PLAYBACK")) << "no PLAYBACK page any more";
+    auto& tree = panel.pageTree();
+    EXPECT_EQ(panel.shownPage(), Page::folders) << "it opens on LIBRARY's first page";
+    EXPECT_EQ(panel.shownCategory(), Category::library);
+    EXPECT_FALSE(tree.isRootItemVisible());
+
+    auto* root = tree.getRootItem();
+    ASSERT_NE(root, nullptr);
+    ASSERT_EQ(root->getNumSubItems(), 3);
     const struct
     {
         Category category;
+        const char* heading;
+        std::vector<Page> pages;
+    } groups[] = {{Category::library, "LIBRARY", {Page::folders, Page::discogs}},
+                  {Category::output, "OUTPUT", {Page::processing, Page::layouts, Page::main, Page::booth, Page::phones}},
+                  {Category::separation, "SEPARATION", {Page::server, Page::serverToken, Page::models, Page::oldPath}}};
+    int group = 0;
+    for (const auto& g : groups)
+    {
+        auto& header = panel.categoryItem(g.category);
+        EXPECT_EQ(root->getSubItem(group++), &header);
+        EXPECT_EQ(panel.categoryName(g.category), g.heading);
+        EXPECT_FALSE(header.canBeSelected()) << "a header names its group; its pages are chosen";
+        EXPECT_TRUE(header.isOpen()) << "every page in sight";
+        ASSERT_EQ(header.getNumSubItems(), (int)g.pages.size()) << g.heading;
+        for (size_t p = 0; p < g.pages.size(); ++p)
+        {
+            EXPECT_EQ(header.getSubItem((int)p), &panel.pageItem(g.pages[p])) << g.heading << " " << p;
+            EXPECT_TRUE(panel.pageItem(g.pages[p]).canBeSelected());
+        }
+    }
+    EXPECT_EQ(SettingsPanel::pages().size(), (size_t)SettingsPanel::pageCount);
+    for (size_t i = 0; i < SettingsPanel::pages().size(); ++i)
+        EXPECT_EQ(SettingsPanel::pages()[i].page, (Page)i) << "the table in the pages' order";
+
+    const struct
+    {
+        Page page;
         const char* shown;
         const char* notShown;
-    } expected[] = {{Category::library, "Add folder...", "Check connection"},
-                    {Category::output, "Headphone curve", "Add folder..."},
-                    {Category::separation, "Check connection", "Headphone curve"}};
-    std::vector<int> heights;
+    } expected[] = {{Page::folders, "Add folder...", "Test token"},
+                    {Page::discogs, "Test token", "Add folder..."},
+                    {Page::processing, "Decoder weight", "Headphone curve"},
+                    {Page::layouts, "Edit...", "Decoder weight"},
+                    {Page::main, "Crossover", "Edit..."},
+                    {Page::booth, "Crossover", "Decoder weight"},
+                    {Page::phones, "Headphone curve", "Edit..."},
+                    {Page::server, "Server address", "Check connection"},
+                    {Page::serverToken, "Check connection", "Server address"},
+                    {Page::models, "Cost estimate", "Server address"},
+                    {Page::oldPath, "Token secret", "Cost estimate"}};
+    std::map<Page, int> heights;
     for (const auto& e : expected)
     {
-        panel.categoryKey(e.category).triggerClick();
+        tap(tree, panel.pageItem(e.page));
         uitest::pumpFor(20);
-        EXPECT_EQ(panel.shownCategory(), e.category);
-        for (const auto c : categories)
-            EXPECT_EQ(panel.categoryKey(c).getToggleState(), c == e.category) << "the shown one is lit";
+        EXPECT_EQ(panel.shownPage(), e.page) << nameOf(panel.pageItem(e.page));
+        for (const auto& info : SettingsPanel::pages())
+            EXPECT_EQ(panel.pageItem(info.page).isSelected(), info.page == e.page) << "the shown one is lit: " << info.word;
         const auto text = shownText(panel);
-        EXPECT_TRUE(text.contains(e.shown)) << e.shown;
-        EXPECT_FALSE(text.contains(e.notShown)) << e.notShown;
-        heights.push_back(panel.naturalHeight());
+        EXPECT_TRUE(text.contains(e.shown)) << e.shown << " on " << nameOf(panel.pageItem(e.page));
+        EXPECT_FALSE(text.contains(e.notShown)) << e.notShown << " on " << nameOf(panel.pageItem(e.page));
+        EXPECT_EQ(panel.zoneChapter(OutputZone::main).isVisible(), e.page == Page::main);
+        EXPECT_EQ(panel.zoneChapter(OutputZone::booth).isVisible(), e.page == Page::booth);
+        heights[e.page] = panel.naturalHeight();
         std::vector<juce::Component*> shown;
         for (auto* child : panel.getChildren())
             if (child->isVisible() && !child->getBounds().isEmpty())
@@ -1361,20 +1434,103 @@ TEST(SettingsWindow, TheSettingsAreInThreeCategories)
                 if (a != b)
                     EXPECT_FALSE(a->getBounds().intersects(b->getBounds())) << a->getName() << "/" << b->getName();
     }
-    EXPECT_NE(heights[0], heights[2]) << "LIBRARY is shorter than SEPARATION";
-    EXPECT_FALSE(shownText(panel).contains("Block")) << "the block is not SEPARATION's";
-    panel.showCategory(Category::output);
-    const auto output = shownText(panel);
-    for (const auto* chapter : {"PROCESSING", "Block", "Decoder weight", "At start", "SPEAKER LAYOUTS", "MAIN", "BOOTH",
-                                "Subwoofer", "Crossover", "PHONES", "Headphone curve"})
-        EXPECT_TRUE(output.contains(chapter)) << chapter;
-    for (const auto* gone : {"Heard on", "Booth channels", "(not linked)", "Phones (binaural)"})
-        EXPECT_FALSE(output.contains(gone)) << gone;
+    EXPECT_LT(heights[Page::discogs], heights[Page::server]) << "a page is as tall as itself";
+    EXPECT_FALSE(allText(panel).contains("PLAYBACK")) << "no PLAYBACK page any more";
+    for (const auto page : {Page::processing, Page::layouts, Page::main, Page::booth, Page::phones})
+    {
+        panel.showPage(page);
+        EXPECT_TRUE(shownText(panel).contains("Playing:")) << "what plays is said under every OUTPUT page";
+    }
 }
 
-// Every control of the panel is in one category and only one (the category keys in all), so nothing
-// is out of reach.
-TEST(SettingsWindow, EveryControlIsInExactlyOneCategory)
+// A header taken by a finger (twice, as X delivers it) shows its group's first page and leaves the group open.
+TEST(SettingsWindow, AHeaderShowsItsFirstPageAndStaysOpen)
+{
+    Home h;
+    MainWindow window({}, h.index, h.place());
+    window.openSettings();
+    auto& panel = *window.settingsPanel();
+    for (const auto category : {Category::separation, Category::output, Category::library})
+    {
+        tap(panel.pageTree(), panel.categoryItem(category));
+        uitest::pumpFor(20);
+        EXPECT_EQ(panel.shownCategory(), category);
+        EXPECT_EQ(panel.shownPage(), SettingsPanel::firstPageOf(category));
+        for (const auto c : categories)
+            EXPECT_TRUE(panel.categoryItem(c).isOpen()) << "a double-delivered tap does not close a group";
+    }
+    panel.showCategory(Category::output);
+    EXPECT_EQ(panel.shownPage(), Page::processing);
+    EXPECT_TRUE(panel.pageItem(Page::processing).isSelected());
+}
+
+// The arrow keys walk the pages and step over the headers.
+TEST(SettingsWindow, TheArrowKeysWalkThePages)
+{
+    Home h;
+    MainWindow window({}, h.index, h.place());
+    window.openSettings();
+    auto& panel = *window.settingsPanel();
+    panel.showPage(Page::discogs);
+    EXPECT_TRUE(panel.pageTree().keyPressed(juce::KeyPress(juce::KeyPress::downKey)));
+    EXPECT_EQ(panel.shownPage(), Page::processing) << "over the OUTPUT header";
+    EXPECT_TRUE(panel.pageTree().keyPressed(juce::KeyPress(juce::KeyPress::upKey)));
+    EXPECT_EQ(panel.shownPage(), Page::discogs);
+}
+
+// The tree is the left fifth of the window and the page the rest, at the opening size and full screen on either
+// screen; a node is a fingertip's row, never lower than the page's keys.
+TEST(SettingsWindow, TheTreeIsTheLeftFifthAndItsRowsAreFingertipHigh)
+{
+    Home h;
+    MainWindow window({}, h.index, h.place());
+    window.openSettings();
+    auto& panel = *window.settingsPanel();
+    auto& tree = panel.pageTree();
+    auto* content = tree.getParentComponent();
+    ASSERT_NE(content, nullptr);
+    auto* scroller = panel.findParentComponentOfClass<juce::Viewport>();
+    ASSERT_NE(scroller, nullptr);
+    EXPECT_EQ(scroller->getParentComponent(), content);
+    for (const auto size : {juce::Point<int>(content->getWidth(), content->getHeight()), juce::Point<int>(1366, 768),
+                            juce::Point<int>(1920, 1080)})
+    {
+        content->setSize(size.x, size.y);
+        EXPECT_NEAR(tree.getWidth(), size.x / 5, 2) << size.x << "x" << size.y;
+        EXPECT_EQ(tree.getX(), 0);
+        EXPECT_EQ(tree.getHeight(), size.y);
+        EXPECT_GE(scroller->getX(), tree.getRight()) << "the page never under the tree";
+        EXPECT_EQ(scroller->getRight(), size.x);
+    }
+    content->setSize(content->getWidth(), content->getHeight());
+    int keyHeight = 0;
+    for (auto* child : panel.getChildren())
+        if (dynamic_cast<juce::TextButton*>(child) != nullptr && child->isVisible())
+            keyHeight = std::max(keyHeight, child->getHeight());
+    ASSERT_GT(keyHeight, 0);
+    for (const auto& info : SettingsPanel::pages())
+    {
+        const auto row = panel.pageItem(info.page).getItemPosition(false);
+        EXPECT_GT(row.getHeight(), keyHeight) << info.word;
+        const auto font = juce::Font(juce::FontOptions());
+        EXPECT_LE(juce::GlyphArrangement::getStringWidthInt(font, info.name), tree.getWidth() - row.getX())
+            << info.name << " fits the column at the opening size";
+    }
+    // Painted (a page test must paint): every node's row carries its text, the shown one its lit ground.
+    uitest::pumpFor(30);
+    const auto image = tree.createComponentSnapshot(tree.getLocalBounds(), true, 1.0f);
+    for (const auto& info : SettingsPanel::pages())
+    {
+        const auto row = panel.pageItem(info.page).getItemPosition(true).getIntersection(tree.getLocalBounds());
+        ASSERT_FALSE(row.isEmpty()) << info.word << " in sight at the opening size";
+        EXPECT_GT(uitest::pixelsUnlike(image, row, palette::panel), 0) << info.word << " painted";
+    }
+    const auto lit = panel.pageItem(panel.shownPage()).getItemPosition(true);
+    EXPECT_EQ(image.getPixelAt(tree.getWidth() - 2, lit.getCentreY()), palette::outline) << "lit across the column";
+}
+
+// Every control of the panel is on one page and only one, so nothing is out of reach.
+TEST(SettingsWindow, EveryControlIsOnExactlyOnePage)
 {
     Home h;
     h.installLayouts();
@@ -1385,36 +1541,92 @@ TEST(SettingsWindow, EveryControlIsInExactlyOneCategory)
     auto& panel = *window.settingsPanel();
     ASSERT_TRUE(panel.noticeShown()) << "a first opening: the notice's key is there too";
     std::map<juce::Component*, int> seen;
-    for (const auto c : categories)
+    for (const auto& info : SettingsPanel::pages())
     {
-        panel.showCategory(c);
+        panel.showPage(info.page);
         for (auto* child : panel.getChildren())
             if (isControl(child) && child->isVisible() && !child->getBounds().isEmpty())
                 ++seen[child];
     }
+    int controls = 0;
     for (auto* child : panel.getChildren())
     {
         if (!isControl(child))
             continue;
-        const auto isKey = std::any_of(std::begin(categories), std::end(categories),
-                                       [&](Category c) { return &panel.categoryKey(c) == child; });
-        EXPECT_EQ(seen[child], isKey ? 3 : 1) << allText(*child);
+        ++controls;
+        EXPECT_EQ(seen[child], 1) << allText(*child);
     }
+    EXPECT_GT(controls, 30);
 }
 
-// The category last shown is the one the window opens on again (in this run).
-TEST(SettingsWindow, TheLastCategoryIsShownAgain)
+// The page last shown is the one the window opens on again: after closing it, and at the next start (settings.json
+// keeps the page's word, which names no secret).
+TEST(SettingsWindow, TheLastPageIsShownAgainAlsoAfterARestart)
 {
     Home h;
+    {
+        MainWindow window({}, h.index, h.place());
+        window.openSettings();
+        tap(window.settingsPanel()->pageTree(), window.settingsPanel()->pageItem(Page::booth));
+        uitest::pumpFor(20);
+        auto* settings = dynamic_cast<SettingsWindow*>(window.settingsPanel()->getTopLevelComponent());
+        ASSERT_NE(settings, nullptr);
+        settings->closeButtonPressed();
+        window.openSettings();
+        EXPECT_EQ(window.settingsPanel()->shownPage(), Page::booth);
+        EXPECT_EQ(window.settingsPanel()->shownCategory(), Category::output);
+        window.settingsPanel()->showPage(Page::serverToken);
+    }
+    EXPECT_EQ(h.saved().settingsPage, "separation.access");
+    EXPECT_FALSE(h.settingsFile.loadFileAsString().containsIgnoreCase("token"));
+    MainWindow again({}, h.index, h.place());
+    again.openSettings();
+    EXPECT_EQ(again.settingsPanel()->shownPage(), Page::serverToken);
+    EXPECT_TRUE(again.settingsPanel()->pageItem(Page::serverToken).isSelected());
+}
+
+// A page word this version does not know (a hand edit, a newer Tunes') opens the first page.
+TEST(SettingsWindow, AnUnknownPageOpensTheFirst)
+{
+    Home h;
+    {
+        SettingsStore store(h.settingsFile);
+        ASSERT_TRUE(store.update([](Settings& s) { s.settingsPage = "output.nowhere"; })) << store.problem();
+    }
     MainWindow window({}, h.index, h.place());
     window.openSettings();
-    window.settingsPanel()->categoryKey(Category::separation).triggerClick();
-    uitest::pumpFor(20);
-    auto* settings = dynamic_cast<SettingsWindow*>(window.settingsPanel()->getTopLevelComponent());
-    ASSERT_NE(settings, nullptr);
-    settings->closeButtonPressed();
+    EXPECT_EQ(window.settingsPanel()->shownPage(), Page::folders);
+}
+
+// Not a check: with A3TUNES_TEST_PICTURES naming a folder, every page in the whole window (tree and page) as a
+// full-screen window on 1920x1080 and on 1366x768, and at the opening size: settings-page-<word>-<w>x<h>.png.
+TEST(SettingsWindow, PagePicturesWhenAsked)
+{
+    const auto folder = juce::File(juce::SystemStats::getEnvironmentVariable("A3TUNES_TEST_PICTURES", {}));
+    if (folder == juce::File())
+        GTEST_SKIP() << "A3TUNES_TEST_PICTURES is not set";
+    Home h;
+    h.installLayouts();
+    MainWindow window({}, h.index, h.place());
+    speakerfix::FakeZonePorts ports;
+    window.attachOutputs(ports.hooks());
     window.openSettings();
-    EXPECT_EQ(window.settingsPanel()->shownCategory(), Category::separation);
+    auto& panel = *window.settingsPanel();
+    panel.addRoot(h.music);
+    auto* content = panel.pageTree().getParentComponent();
+    ASSERT_NE(content, nullptr);
+    const auto opening = juce::Point<int>(content->getWidth(), content->getHeight());
+    for (const auto size : {juce::Point<int>{1920, 1080}, juce::Point<int>{1366, 768}, opening})
+    {
+        content->setSize(size.x, size.y);
+        for (const auto& info : SettingsPanel::pages())
+        {
+            panel.showPage(info.page);
+            uitest::pumpFor(30); // the tree makes its rows' components on the message loop
+            writePicture(*content, folder.getChildFile(juce::String("settings-page-") + info.word + "-" + juce::String(size.x)
+                                                       + "x" + juce::String(size.y) + ".png"));
+        }
+    }
 }
 
 // Each of MAIN, BOOTH and PHONES has an On switch: off closes its JACK client and is saved, on opens it again.
@@ -1497,7 +1709,7 @@ SettingsPlace discogsPlace(const Home& h, const std::shared_ptr<DiscogsAnswers>&
 }
 } // namespace
 
-// LIBRARY holds a DISCOGS group: the token is saved where `a3tunes enrich` reads it, owner only, and
+// LIBRARY holds a Discogs page: the token is saved where `a3tunes enrich` reads it, owner only, and
 // it is never shown, neither in a text nor in the field after the save; Remove takes the file away.
 TEST(SettingsWindow, TheDiscogsTokenIsSavedWhereTheCliReadsItAndNeverShown)
 {
@@ -1507,7 +1719,8 @@ TEST(SettingsWindow, TheDiscogsTokenIsSavedWhereTheCliReadsItAndNeverShown)
     window.onStatus = [&statusLog](const juce::String& text) { statusLog.add(text); };
     window.openSettings();
     auto& panel = *window.settingsPanel();
-    EXPECT_TRUE(shownText(panel).contains("DISCOGS")) << "on LIBRARY, where it opens";
+    panel.showPage(SettingsPanel::Page::discogs);
+    EXPECT_TRUE(shownText(panel).contains("DISCOGS")) << "LIBRARY's second page";
     EXPECT_EQ(panel.discogsStatus(), "No token");
     EXPECT_TRUE(panel.discogsFieldHides()) << "masked as it is pasted";
 

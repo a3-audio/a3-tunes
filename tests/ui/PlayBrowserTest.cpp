@@ -401,24 +401,20 @@ TEST_F(PlayBrowser, PicturesWhenAsked)
     for (int d = 0; d < DeckEngine::decks; ++d)
         player(d).pause();
 
-    // The settings, a picture per category: the window at its opening width, as tall as the content or
-    // the screen, whichever is less.
+    // The settings, a picture per page: the window (tree and page) full screen.
     window->openSettings();
     auto& panel = *window->settingsPanel();
-    auto* scroller = panel.findParentComponentOfClass<juce::Viewport>();
-    ASSERT_NE(scroller, nullptr);
-    const auto openingWidth = scroller->getWidth();
-    const std::pair<SettingsPanel::Category, const char*> categories[] = {{SettingsPanel::Category::library, "library"},
-                                                                          {SettingsPanel::Category::output, "output"},
-                                                                          {SettingsPanel::Category::separation, "separation"}};
+    auto* content = panel.pageTree().getParentComponent();
+    ASSERT_NE(content, nullptr);
     for (const auto size : {juce::Point<int>{1366, 768}, juce::Point<int>{1920, 1080}})
-        for (const auto& [category, word] : categories)
+        for (const auto& info : SettingsPanel::pages())
         {
-            panel.showCategory(category);
-            scroller->setSize(openingWidth, std::min(size.y - size.y / 10, panel.naturalHeight()));
-            const auto image = scroller->createComponentSnapshot(scroller->getLocalBounds());
-            const auto out = juce::File(folder).getChildFile(juce::String("settings-") + word + "-" + juce::String(size.x) + "x"
-                                                             + juce::String(size.y) + ".png");
+            content->setSize(size.x, size.y);
+            panel.showPage(info.page);
+            uitest::pumpFor(30); // the tree makes its rows' components on the message loop
+            const auto image = content->createComponentSnapshot(content->getLocalBounds());
+            const auto out = juce::File(folder).getChildFile(juce::String("settings-") + info.word + "-" + juce::String(size.x)
+                                                             + "x" + juce::String(size.y) + ".png");
             out.deleteFile();
             juce::FileOutputStream stream(out);
             ASSERT_TRUE(stream.openedOk());

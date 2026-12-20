@@ -17,12 +17,12 @@
 
 #include <algorithm>
 #include <iterator>
+#include <optional>
 #include <thread>
 
 namespace
 {
 constexpr int modeGroup = 1;
-constexpr int categoryGroup = 3;
 // Shares of the panel's own size.
 constexpr float marginPerRow = 0.7f;      // of a row: the margins do not grow with the window
 constexpr float fieldInsetPerRow = 0.0625f; // of a row, above and below a field: it stays as tall as a button
@@ -41,6 +41,11 @@ constexpr int outputStatusRows = 5;
 constexpr int weightRows = 2;
 constexpr int blockStatusRows = 2;
 constexpr int blockTicksHz = 2; // the block's line follows the device
+// The tree of pages (VLC's settings): a fifth of the window's width; a node a fingertip high, above the page's keys.
+constexpr float treeShare = 0.2f;          // of the window's width
+constexpr float treeRowPerRow = 1.25f;      // a node's height, of a row
+constexpr float treeIndentPerRow = 0.5f;    // a page's indent under its header, of a node
+constexpr float treeTextInsetShare = 0.28f; // the text's inset, of a node (about the library tree's cell padding)
 
 const juce::String secretBullet = juce::String::charToString((juce::juce_wchar)0x2022);
 
@@ -48,6 +53,19 @@ int rowHeight()
 {
     return juce::roundToInt(juce::FontOptions().getHeight() * rowHeightPerFont);
 }
+
+int treeRowHeight()
+{
+    return juce::roundToInt((float)rowHeight() * treeRowPerRow);
+}
+
+// The tree's invisible root: the three headers hang from it.
+class TreeRoot : public juce::TreeViewItem
+{
+public:
+    bool mightContainSubItems() override { return true; }
+    bool canBeSelected() const override { return false; }
+};
 
 void styleCaption(juce::Label& label)
 {
@@ -149,11 +167,103 @@ private:
     SettingsStore& store;
 };
 
+// The words name the page, never a secret: settings.json keeps them (the Server token page is "access").
+const std::array<SettingsPanel::PageInfo, SettingsPanel::pageCount>& SettingsPanel::pages()
+{
+    static const std::array<PageInfo, pageCount> all{{
+        {Page::folders, Category::library, "library.folders", "Folders"},
+        {Page::discogs, Category::library, "library.discogs", "Discogs"},
+        {Page::processing, Category::output, "output.processing", "Processing"},
+        {Page::layouts, Category::output, "output.layouts", "Speaker layouts"},
+        {Page::main, Category::output, "output.main", "MAIN"},
+        {Page::booth, Category::output, "output.booth", "BOOTH"},
+        {Page::phones, Category::output, "output.phones", "PHONES"},
+        {Page::server, Category::separation, "separation.server", "Server"},
+        {Page::serverToken, Category::separation, "separation.access", "Server token"},
+        {Page::models, Category::separation, "separation.models", "Models and cost"},
+        {Page::oldPath, Category::separation, "separation.oldpath", "Old path (Modal)"},
+    }};
+    return all;
+}
+
+SettingsPanel::Page SettingsPanel::firstPageOf(Category category)
+{
+    for (const auto& info : pages())
+        if (info.category == category)
+            return info.page;
+    return Page::folders;
+}
+
+juce::String SettingsPanel::categoryName(Category category)
+{
+    switch (category)
+    {
+        case Category::library: return "LIBRARY";
+        case Category::output: return "OUTPUT";
+        case Category::separation: return "SEPARATION";
+    }
+    return {};
+}
+
+// A node of the tree of pages, drawn as the library's tree draws its own: a header in dim capitals, a page in text,
+// the shown one on the outline grey. A header is not chosen itself: taken, it shows its first page. Every action is
+// a "show", so a touch that X delivers twice (touch, then the emulated pointer) does the same thing twice; and no
+// group closes (no open/close buttons, no double click), which a doubled tap would undo.
+class SettingsPanel::TreeNode : public juce::TreeViewItem
+{
+public:
+    TreeNode(SettingsPanel& owner, std::optional<Page> page, Category category)
+        : owner(owner), page(page), category(category),
+          text(page ? juce::String(pages()[(size_t)*page].name) : categoryName(category))
+    {
+        setDrawsInLeftMargin(false);
+    }
+
+    bool mightContainSubItems() override { return !page.has_value(); }
+    bool canBeSelected() const override { return page.has_value(); }
+    juce::String getUniqueName() const override
+    {
+        return page ? juce::String(pages()[(size_t)*page].word) : categoryName(category);
+    }
+    int getItemHeight() const override { return treeRowHeight(); }
+
+    void paintItem(juce::Graphics& g, int width, int height) override
+    {
+        if (isSelected())
+            g.fillAll(palette::outline);
+        g.setColour(page ? palette::text : palette::textDim);
+        g.setFont(juce::FontOptions());
+        const auto inset = juce::roundToInt((float)height * treeTextInsetShare);
+        g.drawFittedText(text, juce::Rectangle<int>(0, 0, width, height).withTrimmedLeft(inset),
+                         juce::Justification::centredLeft, 1);
+    }
+
+    void itemSelectionChanged(bool isNowSelected) override
+    {
+        if (isNowSelected && page && owner.shownPage() != *page)
+            owner.showPage(*page);
+    }
+
+    void itemClicked(const juce::MouseEvent&) override
+    {
+        if (!page)
+            owner.showCategory(category);
+    }
+
+    void itemDoubleClicked(const juce::MouseEvent&) override {}
+
+private:
+    SettingsPanel& owner;
+    std::optional<Page> page;
+    Category category;
+    juce::String text;
+};
+
 SettingsPanel::SettingsPanel(SettingsStore& store, TokenPlace place, ZoneOutputs* output, BlockControl* block)
     : store(store), place(std::move(place)), roots(std::make_unique<Roots>(store)), output(output), block(block)
 {
-    for (auto* heading : {&libraryHeading, &discogsHeading, &separationHeading, &oldPathHeading, &processingHeading, &layoutsHeading,
-                          &phonesHeading})
+    for (auto* heading : {&libraryHeading, &discogsHeading, &separationHeading, &serverTokenHeading, &modelsHeading,
+                          &oldPathHeading, &processingHeading, &layoutsHeading, &phonesHeading})
     {
         styleHeading(*heading);
         addAndMakeVisible(heading);
@@ -332,16 +442,7 @@ SettingsPanel::SettingsPanel(SettingsStore& store, TokenPlace place, ZoneOutputs
                                      [answer](int button) { answer(button == 1); });
     };
 
-    for (size_t c = 0; c < categoryKeys.size(); ++c)
-    {
-        auto& key = *categoryKeys[c];
-        key.setClickingTogglesState(true);
-        key.setRadioGroupId(categoryGroup);
-        key.setColour(juce::TextButton::buttonOnColourId, palette::selected);
-        key.onClick = [this, c] { showCategory((Category)c); };
-        addAndMakeVisible(key);
-    }
-    libraryKey.setToggleState(true, juce::dontSendNotification);
+    buildTree();
 
     // The constructor's `place` was moved into the member; read the member.
     const auto& home = this->place.home;
@@ -357,11 +458,12 @@ SettingsPanel::SettingsPanel(SettingsStore& store, TokenPlace place, ZoneOutputs
     blockTicker.startTimerHz(blockTicksHz);
     refreshTokenStatus();
     showDiscogsStatus();
-    setSize(rowHeight() * panelWidthInRows, naturalHeight());
+    setSize(designedWidth(), naturalHeight());
 }
 
 SettingsPanel::~SettingsPanel()
 {
+    tree.setRootItem(nullptr);
     rootList.setModel(nullptr);
     layoutWindow.reset();
 }
@@ -845,7 +947,7 @@ void SettingsPanel::applyOutput(const OutputSettings& next, const juce::String& 
     store.update([&next](Settings& s) { s.output = next; });
     const bool played = output != nullptr && output->apply(next);
     showOutput();
-    say(played ? what : what + " (saved; see under PHONES why it does not play)");
+    say(played ? what : what + " (saved; the lines above say why it does not play)");
 }
 
 void SettingsPanel::editZone(OutputZone zone, const std::function<void(ZoneSettings&)>& edit, const juce::String& what)
@@ -1204,9 +1306,9 @@ void SettingsPanel::paint(juce::Graphics& g)
     g.fillAll(palette::panel);
 }
 
-// A category's content top to bottom, one entry per line; resized() places them and naturalHeight()
+// A page's content top to bottom, one entry per line; resized() places them and naturalHeight()
 // adds them up (through lines()), so the two never disagree.
-std::vector<SettingsPanel::Line> SettingsPanel::linesOf(Category category)
+std::vector<SettingsPanel::Line> SettingsPanel::linesOf(Page page)
 {
     const auto row = rowHeight();
     const auto margin = juce::roundToInt((float)row * marginPerRow);
@@ -1253,84 +1355,110 @@ std::vector<SettingsPanel::Line> SettingsPanel::linesOf(Category category)
     };
 
     std::vector<Line> all;
-    if (category == Category::library)
+    switch (page)
     {
-        all.push_back(one(libraryHeading));
-        all.push_back(rows(rootList, listRows));
-        all.push_back(gap(margin / 2));
-        all.push_back({row, buttonsIn({&addButton, &removeButton, &rescanButton})});
-        all.push_back(gap(row / 2));
-        all.push_back(one(discogsHeading));
-        all.push_back(captioned(discogsCaption, fieldAndButton(discogsField, discogsShowToggle)));
-        all.push_back(gap(margin / 2));
-        all.push_back({row, buttonsIn({&saveDiscogsButton, &removeDiscogsButton, &testDiscogsButton})});
-        all.push_back(one(discogsStatusLabel));
-    }
+        case Page::folders:
+            all.push_back(one(libraryHeading));
+            all.push_back(rows(rootList, listRows));
+            all.push_back(gap(margin / 2));
+            all.push_back({row, buttonsIn({&addButton, &removeButton, &rescanButton})});
+            break;
 
-    if (category == Category::separation)
-    {
-        all.push_back(one(separationHeading));
-        if (noticeShown())
-        {
-            all.push_back(rows(noticeLabel, noticeRows));
-            all.push_back({row, rightThird(noticeOkButton)});
+        case Page::discogs:
+            all.push_back(one(discogsHeading));
+            all.push_back(captioned(discogsCaption, fieldAndButton(discogsField, discogsShowToggle)));
+            all.push_back(gap(margin / 2));
+            all.push_back({row, buttonsIn({&saveDiscogsButton, &removeDiscogsButton, &testDiscogsButton})});
+            all.push_back(one(discogsStatusLabel));
+            break;
+
+        case Page::server:
+            all.push_back(one(separationHeading));
+            if (noticeShown())
+            {
+                all.push_back(rows(noticeLabel, noticeRows));
+                all.push_back({row, rightThird(noticeOkButton)});
+                all.push_back(gap(row / 2));
+            }
+            all.push_back(captioned(providerCaption, field(providerBox)));
+            all.push_back(captioned(endpointCaption, fieldAndButton(endpointField, saveEndpointButton)));
+            all.push_back(one(endpointStatusLabel));
+            all.push_back(rows(privacyLabel, privacyRows));
+            break;
+
+        case Page::serverToken:
+            all.push_back(one(serverTokenHeading));
+            all.push_back(one(separationTokenLabel));
+            all.push_back(captioned(separationTokenCaption, fieldAndButton(separationTokenField, saveSeparationTokenButton)));
             all.push_back(gap(row / 2));
+            all.push_back({row, leftThird(checkButton)});
+            all.push_back(rows(checkLabel, checkRows));
+            break;
+
+        case Page::models:
+            all.push_back(one(modelsHeading));
+            all.push_back(captioned(modelsCaption, field(modelsBox)));
+            all.push_back(rows(licenceLabel, licenceRows));
+            all.push_back(captioned(costCaption, [this, fieldInset, margin](juce::Rectangle<int> r) {
+                priceField.setBounds(r.removeFromRight(r.getWidth() / 3).reduced(0, fieldInset));
+                r.removeFromRight(margin / 2);
+                costModeBox.setBounds(r.reduced(0, fieldInset));
+            }));
+            all.push_back(rows(costLabel, costRows));
+            break;
+
+        case Page::oldPath:
+            all.push_back(one(oldPathHeading));
+            all.push_back(one(tokenLabel));
+            all.push_back(captioned(idCaption, field(idField)));
+            all.push_back(captioned(secretCaption, field(secretField)));
+            all.push_back({row, rightThird(saveTokenButton)});
+            break;
+
+        case Page::processing:
+        {
+            all.push_back(one(processingHeading));
+            all.push_back(captioned(blockCaption, [this, fieldInset](juce::Rectangle<int> r) {
+                blockBox.setBounds(r.removeFromLeft(r.getWidth() * 2 / 3).reduced(0, fieldInset));
+            }));
+            all.push_back(rows(blockStatusLabel, blockStatusRows));
+            all.push_back(captioned(weightCaption, [this, fieldInset](juce::Rectangle<int> r) {
+                weightBox.setBounds(r.removeFromLeft(r.getWidth() * 2 / 3).reduced(0, fieldInset));
+            }));
+            all.push_back(rows(weightLabel, weightRows));
+            const auto modeButtons = buttonsIn({&fullButton, &deckButton});
+            all.push_back(captioned(startCaption, [this, modeButtons](juce::Rectangle<int> r) {
+                previewOnToggle.setBounds(r.removeFromLeft(r.getWidth() / 3));
+                modeButtons(r.removeFromLeft(r.getWidth() * 3 / 4));
+            }));
+            break;
         }
-        all.push_back(captioned(providerCaption, field(providerBox)));
-        all.push_back(captioned(endpointCaption, fieldAndButton(endpointField, saveEndpointButton)));
-        all.push_back(one(endpointStatusLabel));
-        all.push_back(rows(privacyLabel, privacyRows));
-        all.push_back(one(separationTokenLabel));
-        all.push_back(captioned(separationTokenCaption, fieldAndButton(separationTokenField, saveSeparationTokenButton)));
-        all.push_back({row, leftThird(checkButton)});
-        all.push_back(rows(checkLabel, checkRows));
-        all.push_back(captioned(modelsCaption, field(modelsBox)));
-        all.push_back(rows(licenceLabel, licenceRows));
-        all.push_back(captioned(costCaption, [this, fieldInset, margin](juce::Rectangle<int> r) {
-            priceField.setBounds(r.removeFromRight(r.getWidth() / 3).reduced(0, fieldInset));
-            r.removeFromRight(margin / 2);
-            costModeBox.setBounds(r.reduced(0, fieldInset));
-        }));
-        all.push_back(rows(costLabel, costRows));
 
-        all.push_back(gap(row / 2));
-        all.push_back(one(oldPathHeading));
-        all.push_back(one(tokenLabel));
-        all.push_back(captioned(idCaption, field(idField)));
-        all.push_back(captioned(secretCaption, field(secretField)));
-        all.push_back({row, rightThird(saveTokenButton)});
+        case Page::layouts:
+            all.push_back(one(layoutsHeading));
+            all.push_back(one(layoutBox));
+            all.push_back({row, buttonsIn({&newLayoutButton, &editLayoutButton, &deleteLayoutButton})});
+            break;
+
+        case Page::main:
+            all.push_back(rows(mainChapter, ZoneChapter::rows));
+            break;
+
+        case Page::booth:
+            all.push_back(rows(boothChapter, ZoneChapter::rows));
+            break;
+
+        case Page::phones:
+            all.push_back({row, [this](juce::Rectangle<int> r) {
+                               phonesHeading.setBounds(r.removeFromLeft(juce::roundToInt((float)r.getWidth() * captionShare)));
+                               phonesOnToggle.setBounds(r);
+                           }});
+            all.push_back(captioned(phonesEqCaption, field(phonesEqBox)));
+            break;
     }
-
-    if (category == Category::output)
+    // Under every OUTPUT page: what plays, and what could not, in plain words.
+    if (pages()[(size_t)page].category == Category::output)
     {
-        all.push_back(one(processingHeading));
-        all.push_back(captioned(blockCaption, [this, fieldInset](juce::Rectangle<int> r) {
-            blockBox.setBounds(r.removeFromLeft(r.getWidth() * 2 / 3).reduced(0, fieldInset));
-        }));
-        all.push_back(rows(blockStatusLabel, blockStatusRows));
-        all.push_back(captioned(weightCaption, [this, fieldInset](juce::Rectangle<int> r) {
-            weightBox.setBounds(r.removeFromLeft(r.getWidth() * 2 / 3).reduced(0, fieldInset));
-        }));
-        all.push_back(rows(weightLabel, weightRows));
-        const auto modeButtons = buttonsIn({&fullButton, &deckButton});
-        all.push_back(captioned(startCaption, [this, modeButtons](juce::Rectangle<int> r) {
-            previewOnToggle.setBounds(r.removeFromLeft(r.getWidth() / 3));
-            modeButtons(r.removeFromLeft(r.getWidth() * 3 / 4));
-        }));
-        all.push_back(gap(row / 2));
-        all.push_back(one(layoutsHeading));
-        all.push_back(one(layoutBox));
-        all.push_back({row, buttonsIn({&newLayoutButton, &editLayoutButton, &deleteLayoutButton})});
-        all.push_back(gap(row / 2));
-        all.push_back(rows(mainChapter, ZoneChapter::rows));
-        all.push_back(gap(row / 2));
-        all.push_back(rows(boothChapter, ZoneChapter::rows));
-        all.push_back(gap(row / 2));
-        all.push_back({row, [this](juce::Rectangle<int> r) {
-                           phonesHeading.setBounds(r.removeFromLeft(juce::roundToInt((float)r.getWidth() * 0.28f)));
-                           phonesOnToggle.setBounds(r);
-                       }});
-        all.push_back(captioned(phonesEqCaption, field(phonesEqBox)));
         all.push_back(gap(row / 2));
         all.push_back(rows(outputStatusLabel, outputStatusRows));
     }
@@ -1347,15 +1475,6 @@ std::vector<SettingsPanel::Line> SettingsPanel::lines()
     all.push_back(gap(margin));
     if (store.problem().isNotEmpty())
         all.push_back(one(storeProblem));
-    all.push_back({row, [this, margin](juce::Rectangle<int> r) {
-                       const auto width = (r.getWidth() - margin * (categoryCount - 1)) / categoryCount;
-                       for (auto* key : categoryKeys)
-                       {
-                           key->setBounds(r.removeFromLeft(width));
-                           r.removeFromLeft(margin);
-                       }
-                   }});
-    all.push_back(gap(row / 2));
     for (auto& line : linesOf(shown))
         all.push_back(std::move(line));
     all.push_back(gap(row / 2));
@@ -1364,12 +1483,81 @@ std::vector<SettingsPanel::Line> SettingsPanel::lines()
     return all;
 }
 
+void SettingsPanel::buildTree()
+{
+    tree.setRootItemVisible(false);
+    tree.setOpenCloseButtonsVisible(false);
+    tree.setDefaultOpenness(true);
+    tree.setMultiSelectEnabled(false);
+    tree.setIndentSize(juce::roundToInt((float)treeRowHeight() * treeIndentPerRow));
+    tree.setColour(juce::TreeView::backgroundColourId, palette::panel);
+    tree.setTitle("Settings pages");
+    treeRoot = std::make_unique<TreeRoot>();
+    for (const auto category : {Category::library, Category::output, Category::separation})
+    {
+        auto header = std::make_unique<TreeNode>(*this, std::nullopt, category);
+        headerNodes[(size_t)category] = header.get();
+        for (const auto& info : pages())
+            if (info.category == category)
+            {
+                auto node = std::make_unique<TreeNode>(*this, info.page, category);
+                pageNodes[(size_t)info.page] = node.get();
+                header->addSubItem(node.release());
+            }
+        treeRoot->addSubItem(header.release());
+    }
+    tree.setRootItem(treeRoot.get());
+    for (auto* header : headerNodes)
+        header->setOpen(true);
+
+    // The page of the last opening; one this version does not know is the first. Shown, not saved again.
+    const auto& word = store.get().settingsPage;
+    for (const auto& info : pages())
+        if (word == info.word)
+            shown = info.page;
+    pageNodes[(size_t)shown]->setSelected(true, true, juce::dontSendNotification);
+}
+
+juce::TreeViewItem& SettingsPanel::pageItem(Page page)
+{
+    return *pageNodes[(size_t)page];
+}
+
+juce::TreeViewItem& SettingsPanel::categoryItem(Category category)
+{
+    return *headerNodes[(size_t)category];
+}
+
+void SettingsPanel::showPage(Page page)
+{
+    shown = page;
+    auto& node = pageItem(page);
+    if (!node.isSelected())
+        node.setSelected(true, true, juce::dontSendNotification);
+    if (auto* header = node.getParentItem(); header != nullptr && !header->isOpen())
+        header->setOpen(true);
+    tree.scrollToKeepItemVisible(&node);
+    const juce::String word(pages()[(size_t)page].word);
+    if (store.get().settingsPage != word)
+        store.update([&word](Settings& s) { s.settingsPage = word; });
+    naturalHeightChanged();
+    if (auto* scroller = findParentComponentOfClass<juce::Viewport>())
+        scroller->setViewPosition(0, 0);
+}
+
 void SettingsPanel::showCategory(Category category)
 {
-    shown = category;
-    for (size_t c = 0; c < categoryKeys.size(); ++c)
-        categoryKeys[c]->setToggleState(c == (size_t)category, juce::dontSendNotification);
-    naturalHeightChanged();
+    showPage(firstPageOf(category));
+}
+
+SettingsPanel::Category SettingsPanel::shownCategory() const
+{
+    return pages()[(size_t)shown].category;
+}
+
+int SettingsPanel::designedWidth()
+{
+    return rowHeight() * panelWidthInRows;
 }
 
 int SettingsPanel::naturalHeight()
@@ -1384,26 +1572,27 @@ void SettingsPanel::resized()
 {
     const auto margin = juce::roundToInt((float)rowHeight() * marginPerRow);
     // The content keeps the width it was designed for: a full-screen window adds room, not wider fields.
-    auto area = getLocalBounds().withWidth(std::min(getWidth(), rowHeight() * panelWidthInRows)).reduced(margin, 0);
+    auto area = getLocalBounds().withWidth(std::min(getWidth(), designedWidth())).reduced(margin, 0);
     rootList.setRowHeight(rowHeight());
     if (store.problem().isEmpty())
         storeProblem.setBounds({});
+    // The other pages' lines are placed in no height first (a line can sit on several pages: what plays is under
+    // every OUTPUT page), then the shown page's: a control is shown where it has room. One rule for every control,
+    // no list of them to keep apart.
+    for (const auto& info : pages())
+        if (info.page != shown)
+            for (const auto& line : linesOf(info.page))
+                line.place(area.withHeight(0));
     for (const auto& line : lines())
         line.place(area.removeFromTop(line.height));
-    // The other categories' lines are placed in no height: their controls get empty bounds, and a
-    // control is shown where it has room. One rule for every control, no list of them to keep apart.
-    for (const auto category : {Category::library, Category::output, Category::separation})
-        if (category != shown)
-            for (const auto& line : linesOf(category))
-                line.place(area.withHeight(0));
     for (auto* child : getChildren())
         child->setVisible(!child->getBounds().isEmpty());
-    noticeLabel.setVisible(noticeShown() && shown == Category::separation);
-    noticeOkButton.setVisible(noticeShown() && shown == Category::separation);
+    noticeLabel.setVisible(noticeShown() && shown == Page::server);
+    noticeOkButton.setVisible(noticeShown() && shown == Page::server);
 }
 
-// The panel in a vertical scroller: as wide as the window (less the scroll bar when one is
-// needed), as tall as its content or the window, whichever is more.
+// The page in a vertical scroller: as wide as its side of the window (less the scroll bar when one is
+// needed), as tall as the page or the window, whichever is more.
 class SettingsWindow::Scroller : public juce::Viewport
 {
 public:
@@ -1431,15 +1620,59 @@ private:
     SettingsPanel& panel;
 };
 
+// VLC's arrangement: the tree of pages in the left fifth, a hairline, the page in the rest.
+class SettingsWindow::Content : public juce::Component
+{
+public:
+    explicit Content(SettingsPanel* panel) : tree(panel->pageTree()), scroller(panel)
+    {
+        addAndMakeVisible(tree);
+        addAndMakeVisible(scroller);
+    }
+
+    // The tree is the panel's: it leaves this component before the scroller takes the panel with it.
+    ~Content() override { removeChildComponent(&tree); }
+
+    Scroller& pageScroller() { return scroller; }
+
+    void paint(juce::Graphics& g) override
+    {
+        g.fillAll(palette::panel);
+        g.setColour(palette::outline);
+        g.fillRect(tree.getRight(), 0, scroller.getX() - tree.getRight(), getHeight());
+    }
+
+    void resized() override
+    {
+        auto area = getLocalBounds();
+        tree.setBounds(area.removeFromLeft(juce::roundToInt((float)area.getWidth() * treeShare)));
+        area.removeFromLeft(1); // the hairline between the two
+        scroller.setBounds(area);
+    }
+
+private:
+    juce::TreeView& tree;
+    Scroller scroller;
+};
+
 SettingsWindow::SettingsWindow(SettingsStore& store, TokenPlace place, ZoneOutputs* output, BlockControl* block)
     : juce::DocumentWindow("A3 Tunes Settings", palette::panel, juce::DocumentWindow::closeButton, false)
 {
     setUsingNativeTitleBar(true);
     content = new SettingsPanel(store, std::move(place), output, block);
-    auto* scroller = new Scroller(content);
-    scroller->setSize(rowHeight() * panelWidthInRows + scroller->getScrollBarThickness(),
-                      std::min(content->naturalHeight(), rowHeight() * openingRows));
-    setContentOwned(scroller, true);
+    auto* window = new Content(content);
+    // The page keeps its designed width; the tree is a fifth of the whole, so the whole is the page's over four
+    // fifths. Never more than the screen holds (1366x768 as much as 1920x1080).
+    const auto pageWidth = SettingsPanel::designedWidth() + window->pageScroller().getScrollBarThickness() + 1;
+    auto width = juce::roundToInt((float)pageWidth / (1.0f - treeShare));
+    auto height = rowHeight() * openingRows;
+    if (const auto* display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
+    {
+        width = std::min(width, display->userArea.getWidth() * 9 / 10);
+        height = std::min(height, display->userArea.getHeight() * 9 / 10);
+    }
+    window->setSize(width, height);
+    setContentOwned(window, true);
     setResizable(true, false);
 }
 

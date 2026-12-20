@@ -29,23 +29,24 @@ struct TokenPlace
     std::function<std::unique_ptr<HttpTransport>()> makeDiscogsWeb;
 };
 
-// The Settings window's content in three categories, a key each across the top (LIBRARY, OUTPUT,
-// SEPARATION); one is shown at a time, LIBRARY at first, the last one again when the window opens again.
-// What each holds:
-//   LIBRARY     the folders (settings.json owns them): Add folder (an async chooser), Remove, Rescan;
-//               DISCOGS: the personal access token for the metadata lookup, one masked field (Show reveals
+// The Settings window's pages, grouped in three categories (LIBRARY, OUTPUT, SEPARATION) as a tree on the
+// window's left (SettingsWindow); one page is shown at a time, Folders at first, the last one again when the window
+// opens again, also after a restart. The panel is the page side: the shown page's controls, the others' hidden.
+// What each category's pages hold:
+//   LIBRARY     Folders (settings.json owns them): Add folder (an async chooser), Remove, Rescan;
+//               Discogs: the personal access token for the metadata lookup, one masked field (Show reveals
 //               what is typed), Save / Remove / Test, saved to ~/.config/a3-tunes/discogs.token where
 //               `a3tunes enrich` reads it; never shown, never in settings.json. Test asks Discogs once,
 //               off the message thread.
-//   SEPARATION  a one-time notice (licences, privacy, cost; acknowledged once, saved); the provider
+//   SEPARATION  Server: a one-time notice (licences, privacy, cost; acknowledged once, saved); the provider
 //               (help texts and cost preset); the server address, saved to separation.endpoint
-//               (the file the CLI reads, one rule for http); the server token, one hidden field
-//               saved through saveSeparationToken and cleared, never shown, never in settings.json;
-//               Check connection (the server's info, asked off the message thread); the model set
-//               with its licences; the cost estimate from the cost model; and, while prepare's old
-//               path (--separator-tool) exists, the Modal token for it.
-//   OUTPUT      five chapters (plan 2026-12-09); every choice is applied to the outputs at once
-//               (ZoneOutputs) and saved; what could not be played is said under them in plain words.
+//               (the file the CLI reads, one rule for http).
+//               Server token: one hidden field saved through saveSeparationToken and cleared, never shown,
+//               never in settings.json; Check connection (the server's info, asked off the message thread).
+//               Models and cost: the model set with its licences; the cost estimate from the cost model.
+//               Old path: while prepare's old path (--separator-tool) exists, the Modal token for it.
+//   OUTPUT      five pages (plan 2026-12-09: chapters); every choice is applied to the outputs at once
+//               (ZoneOutputs) and saved; what plays and what could not is said under each of them in plain words.
 //               Processing: the audio block, 64 / 128 / 256 / 512 frames, applied the way A3 Core's
 //                 engine sets it on PipeWire (AudioBlock.h), saved once applied, the line under it what
 //                 the graph runs; the decoder weight (basic / max-rE / in-phase, one for both zones);
@@ -58,7 +59,7 @@ struct TokenPlace
 //               PHONES: the headphone curve (IEM BinauralDecoder's 23, or none) on the phones' own client.
 //               Routing is PipeWire's: no device, channel or port choice here.
 // Every change is saved at once through the store; a store that may not write says so at the top.
-// The owner hears about the folders (onRootsChanged, onRescan). The panel is taller than a window
+// The owner hears about the folders (onRootsChanged, onRescan). A page can be taller than a window
 // may be: SettingsWindow scrolls it.
 class ZoneOutputs;
 class LayoutEditorWindow;
@@ -78,10 +79,45 @@ public:
         separation
     };
     static constexpr int categoryCount = 3;
-    // The category shown (a key each across the top); the panel keeps it while the window is closed.
+    // The pages, a node each in the tree under their category's header, in this order.
+    enum class Page
+    {
+        folders,
+        discogs,
+        processing,
+        layouts,
+        main,
+        booth,
+        phones,
+        server,
+        serverToken,
+        models,
+        oldPath
+    };
+    static constexpr int pageCount = 11;
+    struct PageInfo
+    {
+        Page page;
+        Category category;
+        const char* word; // what settings.json keeps ("output.main"); never names a secret
+        const char* name; // the tree's node
+    };
+    // Every page, in the order of Page (and of the tree).
+    static const std::array<PageInfo, pageCount>& pages();
+    static Page firstPageOf(Category);
+    static juce::String categoryName(Category); // the header's text: LIBRARY, OUTPUT, SEPARATION
+
+    // The page shown: the tree's node lit, the page alone on the right, scrolled to its top, and kept for the
+    // next opening (settings.json, so also after a restart).
+    void showPage(Page);
+    Page shownPage() const { return shown; }
+    // A category's first page (a header taken in the tree does the same).
     void showCategory(Category);
-    Category shownCategory() const { return shown; }
-    juce::Button& categoryKey(Category category) { return *categoryKeys[(size_t)category]; }
+    Category shownCategory() const;
+    // The tree of pages: owned here, shown by SettingsWindow left of the page.
+    juce::TreeView& pageTree() { return tree; }
+    juce::TreeViewItem& pageItem(Page);
+    juce::TreeViewItem& categoryItem(Category);
 
     std::function<void()> onRootsChanged;
     std::function<void()> onRescan;
@@ -183,8 +219,10 @@ public:
     juce::String shownPhonesEq() const; // IEM's name; empty: none
     bool previewOnShown() const;
     PreviewMode shownPreviewMode() const;
-    // The OUTPUT category, its first heading to the status line (for its pictures).
+    // The Processing page, its heading to the status line (for its pictures).
     juce::Rectangle<int> outputArea() const;
+    // The width the page is designed for: a wider window adds room beside it, not wider fields.
+    static int designedWidth();
     // The height the content needs at the panel's width (rows, not the window, decide it).
     int naturalHeight();
 
@@ -194,14 +232,16 @@ public:
 
 private:
     class Roots;
+    class TreeNode;
     struct Line
     {
         int height = 0;
         std::function<void(juce::Rectangle<int>)> place;
     };
-    // The content shown: the category keys, the shown category's lines, the note line.
+    // The content shown: the store's problem, the shown page's lines, the note line.
     std::vector<Line> lines();
-    std::vector<Line> linesOf(Category);
+    std::vector<Line> linesOf(Page);
+    void buildTree();
     void say(const juce::String&);
     void showStore();
     void showSeparation();
@@ -228,7 +268,8 @@ private:
     std::unique_ptr<juce::FileChooser> chooser;
 
     juce::Label storeProblem, noteLabel;
-    juce::Label libraryHeading{{}, "LIBRARY"}, separationHeading{{}, "SEPARATION"};
+    juce::Label libraryHeading{{}, "FOLDERS"}, separationHeading{{}, "SERVER"}, serverTokenHeading{{}, "SERVER TOKEN"},
+        modelsHeading{{}, "MODELS AND COST"};
     juce::ListBox rootList;
     juce::TextButton addButton{"Add folder..."}, removeButton{"Remove"}, rescanButton{"Rescan"};
     juce::Label discogsHeading{{}, "DISCOGS"}, discogsCaption{{}, "Token"}, discogsStatusLabel;
@@ -271,14 +312,17 @@ private:
     juce::Label phonesHeading{{}, "PHONES"}, phonesEqCaption{{}, "Headphone curve"}, outputStatusLabel;
     juce::ToggleButton phonesOnToggle{"On"};
     juce::ComboBox phonesEqBox;
-    juce::TextButton libraryKey{"LIBRARY"}, outputKey{"OUTPUT"}, separationKey{"SEPARATION"};
-    std::array<juce::TextButton*, categoryCount> categoryKeys{&libraryKey, &outputKey, &separationKey};
-    Category shown = Category::library;
+    juce::TreeView tree;
+    std::unique_ptr<juce::TreeViewItem> treeRoot; // the destructor takes it out of the tree first
+    std::array<TreeNode*, categoryCount> headerNodes{};
+    std::array<TreeNode*, pageCount> pageNodes{};
+    Page shown = Page::folders;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(SettingsPanel)
 };
 
-// The non-modal window around the panel, one per main window; closing hides it.
+// The non-modal window around the panel, one per main window; closing hides it. Its content is VLC's: the tree of
+// pages in the left fifth, the shown page right of it, scrolled on its own when it is taller than the window.
 class SettingsWindow : public juce::DocumentWindow
 {
 public:
@@ -288,7 +332,8 @@ public:
 
 private:
     class Scroller;
-    SettingsPanel* content = nullptr; // owned by the scroller, which the window owns
+    class Content;
+    SettingsPanel* content = nullptr; // owned by the scroller, which the window's content owns
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(SettingsWindow)
 };
