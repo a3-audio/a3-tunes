@@ -118,20 +118,19 @@ TEST_F(KeysOnly, TheKeysAreTheDecksPads)
     EXPECT_TRUE(keys.takeKey(juce::KeyPress(juce::KeyPress::rightKey)));
     EXPECT_FALSE(motion->reversed(1)) << "Right: forward";
     EXPECT_TRUE(keys.takeKey(juce::KeyPress(juce::KeyPress::upKey)));
-    EXPECT_DOUBLE_EQ(motion->speed(1), 2.0) << "Up: faster";
+    EXPECT_EQ(motion->speed(1), a3t::NoteValue::half) << "Up: faster, a lap a half bar";
     EXPECT_TRUE(keys.takeKey(juce::KeyPress(juce::KeyPress::downKey)));
-    EXPECT_DOUBLE_EQ(motion->speed(1), 1.0) << "Down: slower";
+    EXPECT_EQ(motion->speed(1), std::nullopt) << "Down: slower, back on ORBIT's own lap a bar: each shape's own (AUTO)";
 
     EXPECT_FALSE(keys.takeKey(plain('x'))) << "no other letter is a shot key";
     EXPECT_FALSE(keys.takeKey(juce::KeyPress('o', juce::ModifierKeys::commandModifier, 'o'))) << "Ctrl+O is not O";
     EXPECT_EQ(ShotKeys::shapeName(motionlite::Shape::orbit), "O >");
     EXPECT_EQ(ShotKeys::shapeName(motionlite::Shape::orbit, true), "< O");
     EXPECT_EQ(ShotKeys::lengthName(1.0), "1 BAR");
-    EXPECT_EQ(ShotKeys::speedName(0.5), juce::String::fromUTF8("x\xc2\xbd"));
+    EXPECT_EQ(ShotKeys::speedName(a3t::NoteValue::eighthTriplet), "1/8T") << "a note value, as a DJ says it";
+    EXPECT_EQ(ShotKeys::speedName(std::optional<a3t::NoteValue>{}), "AUTO") << "unset: each shape at its own";
     EXPECT_EQ(ShotKeys::bareLength(4.0), "4") << "the steppers' readouts: the number alone";
     EXPECT_EQ(ShotKeys::bareLength(0.5), juce::String::fromUTF8("\xc2\xbd"));
-    EXPECT_EQ(ShotKeys::bareSpeed(2.0), "2");
-    EXPECT_EQ(ShotKeys::bareSpeed(0.5), juce::String::fromUTF8("\xc2\xbd"));
 }
 
 TEST_F(KeysOnly, KeysIgnoredWhileTyping)
@@ -543,20 +542,22 @@ TEST_F(KeysOnly, InATileTheKeysStandInTwoColumnsOfFourRowsWithoutACaption)
 }
 
 // SPEED is a stepper like LENGTH (2026-12-12): the key right is faster, the key left slower, the readout between;
-// SHIFT has no say in it (the arrow keys' job stays, as the deck's swipes).
+// SHIFT has no say in it (the arrow keys' job stays, as the deck's swipes). Since 2026-12-20 it steps note values.
 TEST_F(KeysOnly, InATileSpeedIsAStepper)
 {
     keys.setDeckRow(true);
     keys.setSize(154, 188);
     keys.setTileGrid(68, 38, 6);
-    EXPECT_DOUBLE_EQ(motion->speed(0), 1.0);
-    keys.fasterKey().onClick();
-    EXPECT_DOUBLE_EQ(motion->speed(0), 2.0);
-    keys.slowerKey().onClick();
-    keys.slowerKey().onClick();
-    EXPECT_DOUBLE_EQ(motion->speed(0), 0.5);
+    EXPECT_EQ(motion->speed(0), std::nullopt) << "unset: CROSS and SCAT hop a beat, ORBIT laps a bar";
     keys.refresh();
-    EXPECT_EQ(keys.speedText(), juce::String::fromUTF8("\xc2\xbd")) << "the tile's readout has no x";
+    EXPECT_EQ(keys.speedText(), "AUTO");
+    keys.fasterKey().onClick();
+    EXPECT_EQ(motion->speed(0), a3t::NoteValue::half);
+    keys.slowerKey().onClick();
+    keys.slowerKey().onClick();
+    EXPECT_EQ(motion->speed(0), a3t::NoteValue::twoBars);
+    keys.refresh();
+    EXPECT_EQ(keys.speedText(), "2 bars") << "the tile's readout: the note value";
     EXPECT_FALSE(keys.lengthText().containsIgnoreCase("BAR")) << "and the length no BAR(S): " << keys.lengthText();
     EXPECT_TRUE(keys.lengthText().containsAnyOf("0123456789\xc2")) << keys.lengthText();
 }

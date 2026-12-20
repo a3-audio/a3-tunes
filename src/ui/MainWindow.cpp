@@ -1002,7 +1002,7 @@ public:
     }
 
     // The RATE pot: the selected shot changes (one undo step), or the defaults do (no edit).
-    void settingsRate(double rate)
+    void settingsRate(std::optional<a3t::NoteValue> rate)
     {
         if (selectedShot() != nullptr)
             return panel.chooseElevationRate(rate);
@@ -1098,7 +1098,7 @@ public:
         showEditBars();
     }
 
-    void settingsSpeed(double speed)
+    void settingsSpeed(a3t::NoteValue speed)
     {
         if (selectedShot() != nullptr)
             return panel.chooseSpeed(speed);
@@ -1408,12 +1408,12 @@ public:
         nextTile.onNext = [this] { stepEvent(true); };
         nextTile.onPrev = [this] { stepEvent(false); };
         lengthTile.onBars = [this](double bars) { settingsBars(bars); };
-        shotSettings.onSpeedChoice = [this](double speed) { settingsSpeed(speed); };
+        shotSettings.onSpeedChoice = [this](a3t::NoteValue speed) { settingsSpeed(speed); };
         eventTile.onUndo = [this] { undoOrRedo(false); };
         eventTile.onRedo = [this] { undoOrRedo(true); };
         shotSettings.onFields = [this](const ShotFields& fields) { settingsFields(fields); };
         shotSettings.onNewSeed = [this] { panel.pressNewSeed(); };
-        shotSettings.onRate = [this](double rate) { settingsRate(rate); };
+        shotSettings.onRate = [this](std::optional<a3t::NoteValue> rate) { settingsRate(rate); };
     }
 
     // The selected event's path, as the viewers draw it.

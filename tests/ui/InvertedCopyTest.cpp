@@ -60,7 +60,7 @@ spatial::Pose played(const std::vector<a3t::Event>& events, const a3t::Event& sh
         elev.base = (float)*shot.elevBase;
     if (shot.elevDepth)
         elev.depth = (float)*shot.elevDepth;
-    elev.rate = motionlite::validSpeed(shot.elevRate);
+    elev.rate = shot.elevRate;
     elev.invert = shot.elevInvert;
     return motionlite::shapePose(a3tadapter::shapeOf(shot.shape),
                                  {(float)home.azimuth, (float)home.elevation, (float)home.width}, t,
@@ -74,41 +74,49 @@ const a3t::Event& shotOn(const EventDocument& document, double beat)
     return document.events()[(size_t)std::max(at, 0)];
 }
 
+// The shots here are 2 bars long: a lap in them is two bars, a wave across them unset.
+using N = a3t::NoteValue;
+
+std::string textOf(std::optional<N> value)
+{
+    return value ? a3t::noteValueText(*value) : "shot";
+}
+
 struct Case
 {
     a3t::Shape shape;
-    double speed = 1.0;
+    N speed = N::twoBars;
     bool reversed = false;
     std::optional<double> base, depth;
-    double rate = 1.0;
+    std::optional<N> rate;
     bool invert = false;
     bool withStart = true; // a start position at the original's beat
 
     std::string name() const
     {
-        return "shape " + std::to_string((int)shape) + " speed " + std::to_string(speed) + (reversed ? " reversed" : "")
+        return "shape " + std::to_string((int)shape) + " speed " + textOf(speed) + (reversed ? " reversed" : "")
                + " base " + (base ? std::to_string(*base) : "-") + " depth " + (depth ? std::to_string(*depth) : "-")
-               + " rate " + std::to_string(rate) + (invert ? " inverted" : "") + (withStart ? " start" : " lane");
+               + " rate " + textOf(rate) + (invert ? " inverted" : "") + (withStart ? " start" : " lane");
     }
 };
 
 std::vector<Case> continuousCases()
 {
     std::vector<Case> out;
-    for (const auto speed : {0.25, 0.5, 1.0, 2.0, 4.0})
+    for (const auto speed : {N::eightBars, N::fourBars, N::twoBars, N::oneBar, N::half, N::quarterTriplet, N::halfDotted})
         for (const auto reversed : {false, true})
             out.push_back({a3t::Shape::orbit, speed, reversed});
-    for (const auto rate : {0.25, 0.5, 1.0, 2.0, 4.0})
+    for (const auto rate : std::vector<std::optional<N>>{N::eightBars, N::fourBars, std::nullopt, N::oneBar, N::half, N::quarterDotted})
         for (const auto invert : {false, true})
         {
-            out.push_back({a3t::Shape::orbit, 0.5, false, 20.0, 30.0, rate, invert});
-            out.push_back({a3t::Shape::orbit, 1.0, true, std::nullopt, 25.0, rate, invert});
-            out.push_back({a3t::Shape::rise, 1.0, false, std::nullopt, std::nullopt, rate, invert});
-            out.push_back({a3t::Shape::rise, 1.0, false, 10.0, 40.0, rate, invert});
-            out.push_back({a3t::Shape::rise, 1.0, false, 15.0, 0.0, rate, invert}); // steady
+            out.push_back({a3t::Shape::orbit, N::fourBars, false, 20.0, 30.0, rate, invert});
+            out.push_back({a3t::Shape::orbit, N::twoBars, true, std::nullopt, 25.0, rate, invert});
+            out.push_back({a3t::Shape::rise, N::twoBars, false, std::nullopt, std::nullopt, rate, invert});
+            out.push_back({a3t::Shape::rise, N::twoBars, false, 10.0, 40.0, rate, invert});
+            out.push_back({a3t::Shape::rise, N::twoBars, false, 15.0, 0.0, rate, invert}); // steady
         }
-    out.push_back({a3t::Shape::orbit, 0.25, false, std::nullopt, std::nullopt, 1.0, false, false});
-    out.push_back({a3t::Shape::rise, 1.0, false, std::nullopt, std::nullopt, 0.5, false, false});
+    out.push_back({a3t::Shape::orbit, N::eightBars, false, std::nullopt, std::nullopt, std::nullopt, false, false});
+    out.push_back({a3t::Shape::rise, N::twoBars, false, std::nullopt, std::nullopt, N::fourBars, false, false});
     return out;
 }
 
@@ -168,12 +176,12 @@ TEST(InvertedCopy, OrbitAndRiseRunBackWithoutAJumpAtTheSeam)
 // ORBIT runs the same circle back: every sample of the copy is the original's mirrored in time.
 TEST(InvertedCopy, OrbitIsTheOriginalMirroredInTime)
 {
-    for (const auto speed : {0.25, 0.5, 1.0, 4.0})
+    for (const auto speed : {N::eightBars, N::fourBars, N::twoBars, N::half, N::halfDotted, N::halfTriplet})
     {
         auto original = shotAt(8.0, a3t::Shape::orbit);
         original.speed = speed;
         original.elevDepth = 30.0;
-        original.elevRate = 0.5;
+        original.elevRate = N::fourBars;
         EventDocument document({positionAt(8.0, -40.0, 5.0), original});
         ASSERT_TRUE(invertedcopy::insert(document, original, {}, perBar).error.empty());
         const auto& copy = shotOn(document, 16.0);
@@ -182,8 +190,8 @@ TEST(InvertedCopy, OrbitIsTheOriginalMirroredInTime)
         {
             const auto forth = played(document.events(), original, length - t);
             const auto back = played(document.events(), copy, t);
-            EXPECT_LT(arc(forth.azimuth, back.azimuth), tolerance) << "speed " << speed << " t " << t;
-            EXPECT_NEAR(forth.elevation, back.elevation, tolerance) << "speed " << speed << " t " << t;
+            EXPECT_LT(arc(forth.azimuth, back.azimuth), tolerance) << "speed " << textOf(speed) << " t " << t;
+            EXPECT_NEAR(forth.elevation, back.elevation, tolerance) << "speed " << textOf(speed) << " t " << t;
         }
     }
 }
@@ -194,7 +202,7 @@ TEST(InvertedCopy, OrbitIsTheOriginalMirroredInTime)
 TEST(InvertedCopy, CrossAndScatRestWhereTheOriginalEnded)
 {
     for (const auto shape : {a3t::Shape::ping, a3t::Shape::scat})
-        for (const auto rate : {0.5, 1.0})
+        for (const auto rate : std::vector<std::optional<N>>{N::fourBars, std::nullopt})
         {
             auto original = shotAt(8.0, shape);
             original.reversed = false;
@@ -211,12 +219,12 @@ TEST(InvertedCopy, CrossAndScatRestWhereTheOriginalEnded)
 
             const auto originalEnd = played(now, original, length - justBefore);
             const auto copyHome = a3t::poseAt(now, 1, 16.0, {});
-            EXPECT_LT(arc(originalEnd.azimuth, copyHome.azimuth), tolerance) << (int)shape << " rate " << rate;
-            EXPECT_NEAR(originalEnd.elevation, copyHome.elevation, tolerance) << (int)shape << " rate " << rate;
+            EXPECT_LT(arc(originalEnd.azimuth, copyHome.azimuth), tolerance) << (int)shape << " rate " << textOf(rate);
+            EXPECT_NEAR(originalEnd.elevation, copyHome.elevation, tolerance) << (int)shape << " rate " << textOf(rate);
             const auto copyLast = played(now, copy, length - justBefore);
             const auto originalBefore = a3t::poseAt(now, 1, original.beat, {}); // the stem before the first hit
-            EXPECT_LT(arc(copyLast.azimuth, originalBefore.azimuth), tolerance) << (int)shape << " rate " << rate;
-            EXPECT_NEAR(copyLast.elevation, originalBefore.elevation, tolerance) << (int)shape << " rate " << rate;
+            EXPECT_LT(arc(copyLast.azimuth, originalBefore.azimuth), tolerance) << (int)shape << " rate " << textOf(rate);
+            EXPECT_NEAR(copyLast.elevation, originalBefore.elevation, tolerance) << (int)shape << " rate " << textOf(rate);
             const auto after = a3t::poseAt(now, 1, 24.0, {});
             EXPECT_LT(arc(after.azimuth, before.azimuth), tolerance);
             EXPECT_NEAR(after.elevation, before.elevation, tolerance);
@@ -228,7 +236,7 @@ TEST(InvertedCopy, CrossAndScatRestWhereTheOriginalEnded)
 TEST(InvertedCopy, TheCopysStartPositionIsWhereTheOriginalEnded)
 {
     auto original = shotAt(8.0, a3t::Shape::orbit);
-    original.speed = 0.5;
+    original.speed = N::fourBars; // half a lap in the 2-bar shot
     original.origin = a3t::Origin::prepared;
     EventDocument document({positionAt(8.0, 30.0, 10.0), original});
     const auto result = invertedcopy::insert(document, original, {}, perBar);
@@ -238,7 +246,7 @@ TEST(InvertedCopy, TheCopysStartPositionIsWhereTheOriginalEnded)
     EXPECT_EQ(copy.origin, a3t::Origin::hand);
     EXPECT_EQ(copy.stem, 1);
     EXPECT_DOUBLE_EQ(copy.bars, 2.0);
-    EXPECT_DOUBLE_EQ(copy.speed, 0.5);
+    EXPECT_EQ(copy.speed, N::fourBars);
     EXPECT_TRUE(copy.reversed);
     const auto start = document.indexAt(1, 16.0, a3t::EventType::setpos);
     ASSERT_GE(start, 0);
@@ -263,7 +271,7 @@ TEST(InvertedCopy, AWholeLapNeedsNoPosition)
 TEST(InvertedCopy, OnTheStemsDefaultTheCopyEndsWithAReset)
 {
     auto original = shotAt(8.0, a3t::Shape::orbit);
-    original.speed = 0.25;
+    original.speed = N::eightBars;
     EventDocument document({original});
     ASSERT_TRUE(invertedcopy::insert(document, original, {}, perBar).error.empty());
     const auto end = document.indexAt(1, 24.0, a3t::EventType::resetpos);
@@ -275,7 +283,7 @@ TEST(InvertedCopy, OnTheStemsDefaultTheCopyEndsWithAReset)
 TEST(InvertedCopy, APositionWhereTheCopyEndsStays)
 {
     auto original = shotAt(8.0, a3t::Shape::orbit);
-    original.speed = 0.5;
+    original.speed = N::fourBars;
     const auto next = positionAt(24.0, 77.0, 33.0);
     EventDocument document({positionAt(8.0, 30.0, 10.0), original, next});
     ASSERT_TRUE(invertedcopy::insert(document, original, {}, perBar).error.empty());
@@ -288,7 +296,7 @@ TEST(InvertedCopy, APositionWhereTheCopyEndsStays)
 TEST(InvertedCopy, AnOccupiedSlotIsRefusedAndChangesNothing)
 {
     auto original = shotAt(8.0, a3t::Shape::orbit);
-    original.speed = 0.5;
+    original.speed = N::fourBars;
     const std::vector<a3t::Event> events{positionAt(8.0, 30.0, 10.0), original, shotAt(16.0, a3t::Shape::rise)};
     EventDocument document(events);
     const auto result = invertedcopy::insert(document, original, {}, perBar);
@@ -300,7 +308,7 @@ TEST(InvertedCopy, AnOccupiedSlotIsRefusedAndChangesNothing)
 TEST(InvertedCopy, OneUndoStepInTheCallersGroup)
 {
     auto original = shotAt(8.0, a3t::Shape::orbit);
-    original.speed = 0.5;
+    original.speed = N::fourBars;
     const std::vector<a3t::Event> events{positionAt(8.0, 30.0, 10.0), original};
     EventDocument document(events);
     document.beginGroup();

@@ -77,7 +77,8 @@ TEST_F(EventsFixture, EveryEventIsAnActivePreparedShot)
         EXPECT_EQ(event.type, a3t::EventType::shot);
         EXPECT_EQ(event.origin, a3t::Origin::prepared);
         EXPECT_TRUE(event.active);
-        EXPECT_EQ(event.speed, 1.0);
+        if (event.shape == a3t::Shape::orbit)
+            EXPECT_DOUBLE_EQ(a3t::lengthInBeats(event.speed), event.bars * 4.0) << "the rules' orbit laps once in its bars";
     }
 }
 

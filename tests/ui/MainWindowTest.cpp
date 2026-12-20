@@ -764,18 +764,18 @@ TEST(MainWindow, TheSettingsBoxEditsTheSelectedShotOrTheNextNewOne)
     EXPECT_FALSE(box.captions()[0].contains("(NEW)"));
     EXPECT_FALSE(length.caption().contains("(NEW)"));
 
-    box.speedPot().setValue(3.0, juce::sendNotificationSync); // x2
+    box.speedPot().setValue((double)a3t::indexOf(a3t::NoteValue::eighth), juce::sendNotificationSync);
     box.azimuthKey(Azimuth::steady).onClick();
     const auto steady = window.document()->events()[0];
     EXPECT_EQ(steady.shape, a3t::Shape::rise) << "selected: a tap edits the shot";
     EXPECT_FALSE(steady.reversed);
-    EXPECT_DOUBLE_EQ(steady.speed, 1.0);
+    EXPECT_EQ(steady.speed, a3t::defaultRate(a3t::Shape::rise));
     EXPECT_EQ(steady.elevDepth, std::optional<double>(0.0)) << "the height held as it was";
     window.eventTile().undoKey().onClick();
     const auto undone = window.document()->events()[0];
     EXPECT_EQ(undone.shape, a3t::Shape::orbit) << "the key's four fields are one undo step";
     EXPECT_TRUE(undone.reversed);
-    EXPECT_DOUBLE_EQ(undone.speed, 2.0);
+    EXPECT_EQ(undone.speed, a3t::NoteValue::eighth);
     EXPECT_FALSE(undone.elevDepth.has_value());
 
     window.document()->select(-1);
@@ -785,8 +785,9 @@ TEST(MainWindow, TheSettingsBoxEditsTheSelectedShotOrTheNextNewOne)
     EXPECT_TRUE(box.azimuthKey(Azimuth::circleLeft).getToggleState()) << "the defaults as they were left";
 }
 
-// Feedback 2026-12-18: 5 SPEED is gone, its pot (the speed set 1/4 to 4, a double-tap x1) sits in 4 AZIMUTH beside the
-// patterns, over STEADY and NEW SEED; the 1/2x and 2x keys went with the tile (the pot spans the same set).
+// Feedback 2026-12-18: 5 SPEED is gone, its pot sits in 4 AZIMUTH beside the patterns, over STEADY and NEW SEED; the
+// 1/2x and 2x keys went with the tile. Since 2026-12-20 the pot spans the note values (1/32T to 8 bars), a double-tap
+// gives the shape's default (a lap a bar).
 TEST(MainWindow, TheSpeedPotLivesInAzimuth)
 {
     using Azimuth = ShotSettings::Azimuth;
@@ -807,22 +808,22 @@ TEST(MainWindow, TheSpeedPotLivesInAzimuth)
     EXPECT_LT(box.speedPot().getBottom(), box.azimuthKey(Azimuth::steady).getY()) << "over STEADY and NEW SEED";
     EXPECT_TRUE(azimuth.contains(box.newSeedKey().getBounds())) << "NEW SEED stays";
 
-    const auto times = juce::String::fromUTF8("\xc3\x97");
-    EXPECT_EQ(box.speedText(), times + "1");
-    box.speedPot().setValue(4.0, juce::sendNotificationSync); // the last of 1/4 1/2 1 2 4
-    EXPECT_EQ(box.speedText(), times + "4") << "the pot steps through the set";
+    EXPECT_EQ(box.speedText(), "1 bar");
+    box.speedPot().setValue((double)a3t::allNoteValues().size() - 1.0, juce::sendNotificationSync);
+    EXPECT_EQ(box.speedText(), "8 bars") << "the pot steps through the note values";
     box.speedPot().setValue(0.0, juce::sendNotificationSync);
-    EXPECT_EQ(box.speedText(), times + juce::String::fromUTF8("\xc2\xbc")) << "down to 1/4, as 1/2x went";
+    EXPECT_EQ(box.speedText(), "1/32T") << "down to the shortest";
     box.speedPot().onDoubleTap();
-    EXPECT_EQ(box.speedText(), times + "1") << "a double-tap: x1 again";
+    EXPECT_EQ(box.speedText(), "1 bar") << "a double-tap: the CIRCLE's default again";
     EXPECT_FALSE(window.document()->canUndo()) << "a default is no edit";
 
     window.nextTile().nextKey().onClick();
     ASSERT_EQ(window.document()->selected(), 0);
-    box.speedPot().setValue(3.0, juce::sendNotificationSync);
-    EXPECT_DOUBLE_EQ(window.document()->events()[0].speed, 2.0) << "selected: the pot sets the shot's speed";
+    const auto before = window.document()->events()[0].speed;
+    box.speedPot().setValue((double)a3t::indexOf(a3t::NoteValue::sixteenth), juce::sendNotificationSync);
+    EXPECT_EQ(window.document()->events()[0].speed, a3t::NoteValue::sixteenth) << "selected: the pot sets the shot's speed";
     window.eventTile().undoKey().onClick();
-    EXPECT_DOUBLE_EQ(window.document()->events()[0].speed, 1.0) << "one undo step";
+    EXPECT_EQ(window.document()->events()[0].speed, before) << "one undo step";
 }
 
 // Feedback 2026-12-18: 3 LENGTH is a pot instead of the stepper and the six keys. Its detents are the lengths 1/4 to 8
@@ -906,9 +907,9 @@ TEST(MainWindow, TheElevationKeysEditTheSelectedShotOrTheNextNewOne)
     EXPECT_TRUE(box.captions()[1].startsWith("ELEVATION"));
 
     box.elevationKey(Elevation::lift).onClick();
-    box.ratePot().setValue(3.0, juce::sendNotificationSync); // the fourth step of 0.25 0.5 1 2 4
+    box.ratePot().setValue(1.0 + a3t::indexOf(a3t::NoteValue::twoBars), juce::sendNotificationSync); // after SHOT, the note values
     EXPECT_TRUE(box.elevationKey(Elevation::lift).getToggleState());
-    EXPECT_EQ(box.rateText(), juce::String::fromUTF8("\xc3\x97") + "2");
+    EXPECT_EQ(box.rateText(), "2 bars");
     EXPECT_FALSE(window.document()->canUndo()) << "defaults are no edit";
 
     window.eventTile().newKey().onClick();
@@ -916,7 +917,7 @@ TEST(MainWindow, TheElevationKeysEditTheSelectedShotOrTheNextNewOne)
     const auto added = window.document()->events()[0];
     EXPECT_FALSE(added.elevBase.has_value());
     EXPECT_EQ(added.elevDepth, std::optional<double>(30.0));
-    EXPECT_DOUBLE_EQ(added.elevRate, 2.0);
+    EXPECT_EQ(added.elevRate, a3t::NoteValue::twoBars);
     EXPECT_FALSE(added.elevInvert);
 
     box.elevationKey(Elevation::dive).onClick();
@@ -924,7 +925,7 @@ TEST(MainWindow, TheElevationKeysEditTheSelectedShotOrTheNextNewOne)
     EXPECT_EQ(dive.elevBase, std::optional<double>(60.0)) << "selected: a key edits the shot";
     EXPECT_EQ(dive.elevDepth, std::optional<double>(60.0));
     EXPECT_TRUE(dive.elevInvert);
-    EXPECT_DOUBLE_EQ(dive.elevRate, 2.0) << "a preset leaves the rate";
+    EXPECT_EQ(dive.elevRate, a3t::NoteValue::twoBars) << "a preset leaves the rate";
     window.eventTile().undoKey().onClick();
     const auto undone = window.document()->events()[0];
     EXPECT_FALSE(undone.elevBase.has_value()) << "base, depth and invert in one undo step";
@@ -936,14 +937,15 @@ TEST(MainWindow, TheElevationKeysEditTheSelectedShotOrTheNextNewOne)
     const auto steady = window.document()->events()[0];
     EXPECT_FALSE(steady.elevBase.has_value());
     EXPECT_EQ(steady.elevDepth, std::optional<double>(0.0));
-    EXPECT_DOUBLE_EQ(steady.elevRate, 1.0);
+    EXPECT_FALSE(steady.elevRate.has_value()) << "STEADY: once a shot";
     EXPECT_FALSE(steady.elevInvert);
-    box.ratePot().setValue(4.0, juce::sendNotificationSync);
+    box.ratePot().setValue(1.0 + a3t::indexOf(a3t::NoteValue::quarter), juce::sendNotificationSync);
+    EXPECT_EQ(window.document()->events()[0].elevRate, a3t::NoteValue::quarter);
     box.ratePot().onDoubleTap();
-    EXPECT_DOUBLE_EQ(window.document()->events()[0].elevRate, 1.0) << "a double-tap: x1 again";
+    EXPECT_FALSE(window.document()->events()[0].elevRate.has_value()) << "a double-tap: once a shot again";
 }
 
-// A file from before the presets (a reversed CROSS with BASE 35, DEPTH 25, INVERT and RATE x2) loads, shows its real
+// A file from before the presets (a reversed CROSS with BASE 35, DEPTH 25, INVERT and RATE 2 bars) loads, shows its real
 // values, keeps them until a key is pressed, and the keys take it over.
 TEST(MainWindow, AShotWithOldHeightValuesLoadsAndStaysEditable)
 {
@@ -959,7 +961,7 @@ TEST(MainWindow, AShotWithOldHeightValuesLoadsAndStaysEditable)
     old.elevBase = 35.0;
     old.elevDepth = 25.0;
     old.elevInvert = true;
-    old.elevRate = 2.0;
+    old.elevRate = a3t::NoteValue::twoBars;
     tiny::Spec spec;
     spec.events = {old};
     window.openFile(tiny::write(temp.dir, "old", spec));
@@ -981,7 +983,7 @@ TEST(MainWindow, AShotWithOldHeightValuesLoadsAndStaysEditable)
     EXPECT_FALSE(swell.elevBase.has_value());
     EXPECT_EQ(swell.elevDepth, std::optional<double>(60.0));
     EXPECT_FALSE(swell.elevInvert);
-    EXPECT_DOUBLE_EQ(swell.elevRate, 2.0);
+    EXPECT_EQ(swell.elevRate, a3t::NoteValue::twoBars);
     EXPECT_TRUE(swell.reversed) << "the azimuth is the other tile's";
     box.azimuthKey(Azimuth::circleRight).onClick();
     EXPECT_EQ(window.document()->events()[0].shape, a3t::Shape::orbit);
@@ -1417,7 +1419,7 @@ TEST(MainWindow, DuplicateInvertedRunsTheShotBack)
     tiny::Spec spec;
     spec.seconds = 20.0;
     auto shot = tiny::shot(0, 2.0);
-    shot.speed = 0.5;
+    shot.speed = a3t::NoteValue::fourBars; // half a lap in the 2-bar shot
     shot.bars = 2.0;
     spec.events = {shot};
     window.openFile(tiny::write(temp.dir, "inverted", spec));

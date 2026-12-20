@@ -51,10 +51,10 @@ public:
     {
         a3t::Shape shape = a3t::Shape::orbit;
         double bars = 4.0;
-        double speed = 1.0;
+        a3t::NoteValue speed = a3t::defaultRate(a3t::Shape::orbit);
         bool reversed = false;
         std::optional<double> elevBase, elevDepth; // none: the shape's own
-        double elevRate = 1.0;                     // a speed step: cycles of the wave across the shot
+        std::optional<a3t::NoteValue> elevRate;    // a wave per note value; none: one across the shot
         bool elevInvert = false;
         std::optional<std::uint64_t> seed; // none: a random one for each new shot
         juce::String lengthFoot;           // "ends bar 42.1"
@@ -76,8 +76,10 @@ public:
 
     // The lengths 3 LENGTH's pot steps through, shortest first (1/4 to 8 bars): LengthTile's.
     static std::vector<double> lengthPresets();
-    // The speed set the SPEED and RATE pots step through (1/4 to 4).
-    static std::vector<double> speedSteps();
+    // The SPEED pot's steps: every note value, shortest first (1/32T to 8 bars).
+    static std::vector<a3t::NoteValue> speedSteps();
+    // The RATE pot's: SHOT first (unset: one wave across the shot), then every note value.
+    static std::vector<std::optional<a3t::NoteValue>> rateSteps();
 
     // What a key writes. AZIMUTH STEADY needs the shot's depth: unset, it writes 0 so the height stays as it was.
     static ShotFields azimuthFields(Azimuth, std::optional<double> elevDepth);
@@ -96,13 +98,13 @@ public:
     juce::String speedText() const { return speedLabel.getText(); }
     juce::String rateText() const { return rateLabel.getText(); }
     juce::String azimuthFoot() const;   // "CIRCLE · seed 4821"
-    juce::String elevationFoot() const; // "from start · up 30° · ×1"
+    juce::String elevationFoot() const; // "from start · up 30° · 1 bar"
     // The two tiles' names, left to right ("AZIMUTH (NEW)" for the defaults).
     juce::StringArray captions() const;
 
     std::function<void(const ShotFields&)> onFields; // a key: its fields, one edit
-    std::function<void(double speed)> onSpeedChoice;
-    std::function<void(double speedStep)> onRate;
+    std::function<void(a3t::NoteValue speed)> onSpeedChoice;
+    std::function<void(std::optional<a3t::NoteValue> rate)> onRate;
     std::function<void()> onNewSeed;
 
     void paint(juce::Graphics&) override;
@@ -110,7 +112,7 @@ public:
 
 private:
     std::vector<juce::TextButton*> allKeys();
-    void setUpPot(ResetPot&, const juce::String& tip);
+    void setUpPot(ResetPot&, const juce::String& tip, size_t steps);
     void press(const ShotFields&);
     // A tile's four keys two by two with a pot column at their right, under a line the bottom row's two halves.
     void layTile(juce::Rectangle<int> body, const std::array<juce::TextButton*, 4>& grid, ResetPot& pot, juce::Label& name,

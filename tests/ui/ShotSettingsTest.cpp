@@ -19,7 +19,6 @@ constexpr Azimuth allAzimuths[] = {Azimuth::circleRight, Azimuth::circleLeft, Az
 constexpr Elevation allElevations[] = {Elevation::lift, Elevation::swell, Elevation::high, Elevation::dive, Elevation::steady};
 constexpr int line = 26;
 const auto degree = juce::String::fromUTF8("\xc2\xb0");
-const auto times = juce::String::fromUTF8("\xc3\x97");
 
 std::vector<juce::TextButton*> keysOf(juce::Component& box)
 {
@@ -119,7 +118,7 @@ TEST(ShotSettings, EachAzimuthKeyWritesExactlyItsFields)
     const auto steady = pressed(box, box.azimuthKey(Azimuth::steady));
     EXPECT_EQ(steady.shape, std::optional<a3t::Shape>(a3t::Shape::rise)) << "the one shape that never moves the azimuth";
     EXPECT_EQ(steady.reversed, std::optional<bool>(false));
-    EXPECT_EQ(steady.speed, std::optional<double>(1.0)) << "RISE ignores the speed: x1";
+    EXPECT_EQ(steady.speed, std::optional<a3t::NoteValue>(a3t::defaultRate(a3t::Shape::rise))) << "RISE ignores the speed: its default";
     EXPECT_EQ(steady.elevDepth, untouched) << "a depth set stays: the height does what it did";
     for (const auto& fields : {right, left, cross, scatter, steady})
     {
@@ -162,7 +161,7 @@ TEST(ShotSettings, TheLitAzimuthKeyFollowsTheShot)
 }
 
 // The four presets and STEADY are values of the fields the engine already plays (elevBase, elevDepth, elevInvert;
-// STEADY also elevRate x1). The RATE pot keeps elevRate.
+// STEADY also unsets elevRate). The RATE pot keeps elevRate.
 TEST(ShotSettings, EachElevationKeyWritesExactlyItsFields)
 {
     ShotSettings box;
@@ -185,7 +184,8 @@ TEST(ShotSettings, EachElevationKeyWritesExactlyItsFields)
         EXPECT_FALSE(fields.shape.has_value()) << key.getButtonText() << ": the azimuth is the other tile's";
         EXPECT_FALSE(fields.reversed.has_value());
         EXPECT_FALSE(fields.speed.has_value());
-        EXPECT_EQ(fields.elevRate, want.key == Elevation::steady ? std::optional<double>(1.0) : std::nullopt) << key.getButtonText();
+        using Rate = std::optional<std::optional<a3t::NoteValue>>;
+        EXPECT_EQ(fields.elevRate, want.key == Elevation::steady ? Rate(std::optional<a3t::NoteValue>()) : Rate()) << key.getButtonText();
     }
 }
 
@@ -196,7 +196,7 @@ TEST(ShotSettings, TheLitElevationKeyFollowsTheShot)
         ShotFields fields = ShotSettings::elevationFields(key);
         auto shown = shownWith(a3t::Shape::orbit);
         applyFields(fields, shown);
-        shown.elevRate = 2.0;
+        shown.elevRate = a3t::NoteValue::twoBars;
         EXPECT_EQ(ShotSettings::elevationLit(shown.shape, shown.elevBase, shown.elevDepth, shown.elevInvert), std::optional<Elevation>(key));
         ShotSettings box;
         box.show(shown);
@@ -229,7 +229,7 @@ TEST(ShotSettings, ScatterGreysOutElevationSteadyAndHigh)
     }
 }
 
-// A shot from before the presets (BASE 35, DEPTH 25, INVERT, RATE x2) shows its real values in the foot, lights no
+// A shot from before the presets (BASE 35, DEPTH 25, INVERT, RATE 2 bars) shows its real values in the foot, lights no
 // preset, and the keys still take it over.
 TEST(ShotSettings, OldHeightValuesShowInTheFootAndStayEditable)
 {
@@ -238,7 +238,7 @@ TEST(ShotSettings, OldHeightValuesShowInTheFootAndStayEditable)
     shown.elevBase = 35.0;
     shown.elevDepth = 25.0;
     shown.elevInvert = true;
-    shown.elevRate = 2.0;
+    shown.elevRate = a3t::NoteValue::twoBars;
     box.show(shown);
     for (auto key : allElevations)
         EXPECT_FALSE(box.elevationKey(key).getToggleState()) << box.elevationKey(key).getButtonText();
@@ -246,8 +246,8 @@ TEST(ShotSettings, OldHeightValuesShowInTheFootAndStayEditable)
     EXPECT_TRUE(foot.contains("35" + degree)) << foot;
     EXPECT_TRUE(foot.contains("25" + degree)) << foot;
     EXPECT_TRUE(foot.contains("down")) << foot;
-    EXPECT_TRUE(foot.contains(times + "2")) << foot;
-    EXPECT_EQ(box.rateText(), times + "2");
+    EXPECT_TRUE(foot.contains("2 bars")) << foot;
+    EXPECT_EQ(box.rateText(), "2 bars");
     EXPECT_TRUE(box.elevationKey(Elevation::lift).isEnabled());
     EXPECT_EQ(pressed(box, box.elevationKey(Elevation::lift)).elevBase, setUnset) << "a preset takes the base back";
 
@@ -256,15 +256,60 @@ TEST(ShotSettings, OldHeightValuesShowInTheFootAndStayEditable)
     EXPECT_TRUE(box.elevationFoot().contains("60" + degree)) << "an old RISE: up to its own 60, " << box.elevationFoot();
 }
 
-TEST(ShotSettings, TheRatePotStepsTheSpeedSetAndResetsToOne)
+// Speeds are note values (2026-12-20): the SPEED pot steps through all of them, shortest first, and shows the value
+// as a DJ says it; a double-tap gives the shape's default back (a lap a bar, a hop a beat).
+TEST(ShotSettings, TheSpeedPotStepsTheNoteValuesAndShowsThem)
 {
+    const auto steps = ShotSettings::speedSteps();
+    ASSERT_EQ(steps.size(), a3t::allNoteValues().size());
+    EXPECT_EQ(steps.front(), a3t::NoteValue::thirtySecondTriplet);
+    EXPECT_EQ(steps.back(), a3t::NoteValue::eightBars);
+
+    ShotSettings box;
+    auto shown = shownWith(a3t::Shape::orbit);
+    shown.speed = a3t::NoteValue::eighthTriplet;
+    box.show(shown);
+    EXPECT_EQ(box.speedText(), "1/8T");
+    EXPECT_EQ(box.speedPot().getValue(), (double)a3t::indexOf(a3t::NoteValue::eighthTriplet));
+    shown.speed = a3t::NoteValue::halfDotted;
+    box.show(shown);
+    EXPECT_EQ(box.speedText(), "1/2.");
+    shown.speed = a3t::NoteValue::twoBars;
+    box.show(shown);
+    EXPECT_EQ(box.speedText(), "2 bars");
+
+    std::vector<a3t::NoteValue> speeds;
+    box.onSpeedChoice = [&speeds](a3t::NoteValue speed) { speeds.push_back(speed); };
+    box.speedPot().setValue((double)a3t::indexOf(a3t::NoteValue::quarter), juce::sendNotificationSync);
+    box.speedPot().onDoubleTap();
+    box.show(shownWith(a3t::Shape::ping));
+    box.speedPot().onDoubleTap();
+    EXPECT_EQ(speeds, (std::vector<a3t::NoteValue>{a3t::NoteValue::quarter, a3t::NoteValue::oneBar, a3t::NoteValue::quarter}))
+        << "a CIRCLE laps once a bar, a CROSS hops every beat";
+}
+
+// The RATE pot: its first step is SHOT (unset: one wave across the shot, as RISE rises once), then every note value.
+TEST(ShotSettings, TheRatePotStepsFromOnceAShotThroughTheNoteValuesAndResetsToShot)
+{
+    const auto steps = ShotSettings::rateSteps();
+    ASSERT_EQ(steps.size(), a3t::allNoteValues().size() + 1);
+    EXPECT_FALSE(steps.front().has_value());
+    EXPECT_EQ(steps[1], std::optional<a3t::NoteValue>(a3t::NoteValue::thirtySecondTriplet));
+
     ShotSettings box;
     box.show(shownWith(a3t::Shape::orbit));
-    std::vector<double> rates;
-    box.onRate = [&rates](double rate) { rates.push_back(rate); };
-    box.ratePot().setValue(3.0, juce::sendNotificationSync); // 0.25 0.5 1 2 4
+    EXPECT_EQ(box.rateText(), "SHOT");
+    EXPECT_EQ(box.ratePot().getValue(), 0.0);
+    std::vector<std::optional<a3t::NoteValue>> rates;
+    box.onRate = [&rates](std::optional<a3t::NoteValue> rate) { rates.push_back(rate); };
+    box.ratePot().setValue(1.0 + a3t::indexOf(a3t::NoteValue::oneBar), juce::sendNotificationSync);
     box.ratePot().onDoubleTap();
-    EXPECT_EQ(rates, (std::vector<double>{2.0, 1.0}));
+    EXPECT_EQ(rates, (std::vector<std::optional<a3t::NoteValue>>{a3t::NoteValue::oneBar, std::nullopt}));
+    auto shown = shownWith(a3t::Shape::orbit);
+    shown.elevRate = a3t::NoteValue::sixteenthDotted;
+    box.show(shown);
+    EXPECT_EQ(box.rateText(), "1/16.");
+    EXPECT_EQ(box.ratePot().getValue(), 1.0 + a3t::indexOf(a3t::NoteValue::sixteenthDotted));
 }
 
 // Every word fits its key at the keys' own letter size at the smallest and the largest screen, and the two STEADY

@@ -6,6 +6,7 @@
 
 #include "EventRules/Heights.h"
 #include "EventRules/RuleConstants.h"
+#include "EventRules/Rules.h"
 
 #include <juce_cryptography/juce_cryptography.h>
 
@@ -21,7 +22,7 @@ namespace
 constexpr int beatsPerBar = 4;
 constexpr int topsStem = 1;  // eventrules' TOPS: hats, snares, rolls
 constexpr int musicStem = eventrules::musicStem;
-constexpr double doubleSpeed = 2.0;
+constexpr double rollLaps = 2.0; // a roll's ORBIT laps twice in its shot, as "double speed" did
 constexpr int longestRollBars = 4;
 constexpr int dropScatBars = eventrules::breakScatBars;
 
@@ -30,14 +31,15 @@ struct Wish
     int stem = 0;
     a3t::Shape shape = a3t::Shape::orbit;
     double bars = 1;
-    double speed = 1;
+    a3t::NoteValue speed = a3t::defaultHopRate;
     eventrules::Height height; // nothing set: the shape's own
 };
 
-// The one place where a rule asks which tempo step (note value) a shot plays at: today a roll doubles, the rest x1.
-double speedFor(analyze::EventKind kind)
+// The one place where a rule asks which note value a shot plays at: a roll's ORBIT laps twice in its bars (as "double
+// speed" did, through eventrules::cyclesIn), the rest at the shape's own (a lap a bar, a hop a beat).
+a3t::NoteValue speedFor(analyze::EventKind kind, a3t::Shape shape, double bars)
 {
-    return kind == analyze::EventKind::roll ? doubleSpeed : 1.0;
+    return kind == analyze::EventKind::roll ? eventrules::cyclesIn(bars, rollLaps) : a3t::defaultRate(shape);
 }
 
 void setHeight(a3t::Event& shot, const eventrules::Height& height)
@@ -86,6 +88,7 @@ a3t::Event preparedShot(int stem, double beat, a3t::Shape shape, double bars, co
     shot.beat = beat;
     shot.shape = shape;
     shot.bars = bars;
+    shot.speed = a3t::defaultRate(shape);
     shot.seed = seedOf(context.seedName, stem, beat);
     return shot;
 }
@@ -150,19 +153,21 @@ std::vector<a3t::Event> apply(std::vector<a3t::Event> prepared, const analyze::R
             case analyze::EventKind::buildUp:
             {
                 const auto bars = barsOf(event, 1, eventrules::riseMaxBars);
-                wish = {musicStem, a3t::Shape::rise, bars, speedFor(event.kind), eventrules::buildUpRise(bars)};
+                wish = {musicStem, a3t::Shape::rise, bars, speedFor(event.kind, a3t::Shape::rise, bars), eventrules::buildUpRise(bars)};
                 break;
             }
             case analyze::EventKind::roll:
             {
                 const auto bars = barsOf(event, 1, longestRollBars);
-                wish = {topsStem, a3t::Shape::orbit, bars, speedFor(event.kind), eventrules::rollLift(bars)};
+                wish = {topsStem, a3t::Shape::orbit, bars, speedFor(event.kind, a3t::Shape::orbit, bars), eventrules::rollLift(bars)};
                 break;
             }
             case analyze::EventKind::drop:
                 // The CROSS swells with the drop's other tops CROSS shots (swellTheDropsCross), after all are placed.
-                wish = drops++ % 2 == 0 ? Wish{topsStem, a3t::Shape::ping, (double) eventrules::pingBars, speedFor(event.kind)}
-                                        : Wish{topsStem, a3t::Shape::scat, (double) dropScatBars, speedFor(event.kind)};
+                wish = drops++ % 2 == 0 ? Wish{topsStem, a3t::Shape::ping, (double) eventrules::pingBars,
+                                               speedFor(event.kind, a3t::Shape::ping, eventrules::pingBars)}
+                                        : Wish{topsStem, a3t::Shape::scat, (double) dropScatBars,
+                                               speedFor(event.kind, a3t::Shape::scat, dropScatBars)};
                 break;
             case analyze::EventKind::breakdown: continue;
         }

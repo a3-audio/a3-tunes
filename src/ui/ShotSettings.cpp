@@ -20,7 +20,6 @@ const std::array<juce::String, 5> azimuthWords{juce::String::fromUTF8("CIRCLE \x
 const std::array<const char*, 5> elevationWords{"LIFT", "SWELL", "HIGH", "DIVE", "STEADY"};
 const std::array<const char*, 2> tileWords{"AZIMUTH", "ELEVATION"};
 const std::array<const char*, 2> tileBadges{"4", "6"}; // the numbers keep their places: 5 SPEED went into 4
-const std::vector<double> steps{0.25, 0.5, 1.0, 2.0, 4.0}; // the speed set: the SPEED and RATE pots are its index
 constexpr double riseTopDegrees = 60.0; // RISE's own top while its depth is unset (motionlite's riseTop)
 constexpr float patternKeys = 1.4f;     // a pattern or preset key's height, in keys
 constexpr float potColumnShare = 0.3f;  // a tile's pot column, of its body's width
@@ -28,10 +27,20 @@ constexpr float potKeys = 2.2f;         // a pot, in keys at most
 constexpr float nameShare = 0.32f, valueShare = 0.42f; // a pot's name and value lines, of a key's height
 constexpr float letterOfLine = 0.9f;
 
-size_t indexIn(const std::vector<double>& set, double value)
+// The pots' positions: SPEED is a note value's index; RATE is 0 for SHOT (unset), else 1 + the note value's index.
+double ratePosition(std::optional<a3t::NoteValue> rate)
 {
-    const auto at = std::find(set.begin(), set.end(), value);
-    return at == set.end() ? (size_t)std::distance(set.begin(), std::find(set.begin(), set.end(), 1.0)) : (size_t)(at - set.begin());
+    return rate ? 1.0 + a3t::indexOf(*rate) : 0.0;
+}
+
+template <typename T> T stepAt(const std::vector<T>& steps, const juce::Slider& pot)
+{
+    return steps[(size_t)juce::jlimit(0, (int)steps.size() - 1, juce::roundToInt(pot.getValue()))];
+}
+
+juce::String rateWord(std::optional<a3t::NoteValue> rate)
+{
+    return rate ? juce::String(a3t::noteValueText(*rate)) : juce::String("SHOT");
 }
 
 juce::String degreesText(double degrees)
@@ -39,10 +48,6 @@ juce::String degreesText(double degrees)
     return juce::String(juce::roundToInt(degrees)) + juce::String::fromUTF8("\xc2\xb0");
 }
 
-juce::String timesText(double speed)
-{
-    return juce::String::fromUTF8("\xc3\x97") + ShotKeys::bareSpeed(speed);
-}
 
 } // namespace
 
@@ -51,27 +56,37 @@ std::vector<double> ShotSettings::lengthPresets()
     return LengthTile::presets();
 }
 
-std::vector<double> ShotSettings::speedSteps()
+std::vector<a3t::NoteValue> ShotSettings::speedSteps()
 {
+    const auto& all = a3t::allNoteValues();
+    return {all.begin(), all.end()};
+}
+
+std::vector<std::optional<a3t::NoteValue>> ShotSettings::rateSteps()
+{
+    std::vector<std::optional<a3t::NoteValue>> steps{std::nullopt};
+    for (const auto value : a3t::allNoteValues())
+        steps.push_back(value);
     return steps;
 }
 
 // What each key writes, all of them existing fields of a3t::Event (a3-mkv-format Events.h), played by motionlite:
 //   AZIMUTH      shape  reversed  speed  elevDepth          what the room hears
-//   CIRCLE right orbit  false     -      -                  turns clockwise (the azimuth falls), `speed` laps a shot
+//   CIRCLE right orbit  false     -      -                  turns clockwise (the azimuth falls), a lap per `speed`
 //   CIRCLE left  orbit  true      -      -                  the same, counter-clockwise
-//   CROSS        ping   false     -      -                  jumps front, back, left, right on the beat
+//   CROSS        ping   false     -      -                  jumps front, back, left, right, a hop per `speed`
 //   SCATTER      scat   false     -      -                  random hops, each at its own random height 0-45
-//   STEADY       rise   false     1      0 if it was unset  RISE never moves the azimuth; ignores speed and reversed
+//   STEADY       rise   false     dflt   0 if it was unset  RISE never moves the azimuth; ignores speed and reversed
 // The ELEVATION presets: a wave from `elevBase` (unset: the start's height) by `elevDepth` (down with `elevInvert`),
-// `elevRate` cycles a shot (the RATE pot; the presets leave it). On RISE (AZIMUTH STEADY) the same values shape its
+// a wave per `elevRate` note value, unset one across the shot (the RATE pot; the presets leave it). On RISE (AZIMUTH
+// STEADY) the same values shape its
 // climb, which falls back over the last (at most) four beats of each cycle.
 //   ELEVATION    elevBase  elevDepth  elevInvert  elevRate  what the room hears
 //   LIFT         unset     30         false       -         lifts 30 above its start and back
 //   SWELL        unset     60         false       -         swells 60 above its start and back
 //   HIGH         60        0          false       -         stays up at 60
 //   DIVE         60        60         true        -         from 60 down to the floor and back up
-//   STEADY       unset     0          false       1         holds its start's height
+//   STEADY       unset     0          false       unset     holds its start's height
 namespace
 {
 struct Preset
@@ -103,7 +118,7 @@ ShotFields ShotSettings::azimuthFields(Azimuth key, std::optional<double> elevDe
     case Azimuth::scatter: fields.shape = a3t::Shape::scat; break;
     case Azimuth::steady:
         fields.shape = a3t::Shape::rise;
-        fields.speed = 1.0;
+        fields.speed = a3t::defaultRate(a3t::Shape::rise);
         // RISE climbs to its own 60 while the depth is unset: 0 keeps the height doing what it did.
         if (!elevDepth)
             fields.elevDepth = std::optional<double>(0.0);
@@ -120,7 +135,7 @@ ShotFields ShotSettings::elevationFields(Elevation key)
     fields.elevDepth = std::optional<double>(preset.depth);
     fields.elevInvert = preset.invert;
     if (key == Elevation::steady)
-        fields.elevRate = 1.0;
+        fields.elevRate.emplace(std::nullopt); // set: once a shot
     return fields;
 }
 
@@ -197,27 +212,25 @@ ShotSettings::ShotSettings()
         key->setLookAndFeel(&keyLook);
         addAndMakeVisible(key);
     }
-    setUpPot(speedSlider, "SPEED: how fast the pattern runs against the beat");
-    setUpPot(rateSlider, "RATE: how often the height moves across the shot (a speed step)");
-    const auto stepOf = [](const juce::Slider& pot) {
-        return steps[(size_t)juce::jlimit(0, (int)steps.size() - 1, juce::roundToInt(pot.getValue()))];
-    };
-    speedSlider.onValueChange = [this, stepOf] {
+    setUpPot(speedSlider, "SPEED: a lap (CIRCLE) or a hop (CROSS, SCATTER) per note value, 1/32 to 8 bars",
+             speedSteps().size());
+    setUpPot(rateSlider, "RATE: a wave of the height per note value; SHOT: one across the shot", rateSteps().size());
+    speedSlider.onValueChange = [this] {
         if (onSpeedChoice)
-            onSpeedChoice(stepOf(speedSlider));
+            onSpeedChoice(stepAt(speedSteps(), speedSlider));
     };
-    rateSlider.onValueChange = [this, stepOf] {
+    rateSlider.onValueChange = [this] {
         if (onRate)
-            onRate(stepOf(rateSlider));
+            onRate(stepAt(rateSteps(), rateSlider));
     };
-    // A double-tap gives a pot its default back: x1.
+    // A double-tap gives a pot its default back: the shape's speed (a lap a bar, a hop a beat), one wave a shot.
     speedSlider.onDoubleTap = [this] {
         if (onSpeedChoice)
-            onSpeedChoice(1.0);
+            onSpeedChoice(a3t::defaultRate(last.shape));
     };
     rateSlider.onDoubleTap = [this] {
         if (onRate)
-            onRate(1.0);
+            onRate(std::nullopt);
     };
     speedName.setText("SPEED", juce::dontSendNotification);
     rateName.setText("RATE", juce::dontSendNotification);
@@ -294,7 +307,7 @@ juce::String ShotSettings::elevationFoot() const
     const auto depth = last.elevDepth.value_or(0.0);
     if (std::abs(depth) < 1e-6)
         return text + dot + "held";
-    return text + dot + (last.elevInvert ? "down " : "up ") + degreesText(depth) + dot + timesText(last.elevRate);
+    return text + dot + (last.elevInvert ? "down " : "up ") + degreesText(depth) + dot + rateWord(last.elevRate);
 }
 
 void ShotSettings::setKeys(const editpage::Keys& newKeys)
@@ -316,12 +329,12 @@ void ShotSettings::setTiles(const std::array<juce::Rectangle<int>, 2>& inParent)
     setBounds(area);
 }
 
-void ShotSettings::setUpPot(ResetPot& p, const juce::String& tip)
+void ShotSettings::setUpPot(ResetPot& p, const juce::String& tip, size_t steps)
 {
     p.setLookAndFeel(&knobLook);
     p.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
     p.setTextBoxStyle(juce::Slider::NoTextBox, true, 0, 0);
-    p.setRange(0.0, (double)steps.size() - 1.0, 1.0);
+    p.setRange(0.0, (double)steps - 1.0, 1.0);
     p.setTooltip(tip);
     p.setWantsKeyboardFocus(false);
     addAndMakeVisible(p);
@@ -345,10 +358,10 @@ void ShotSettings::show(const Shown& shown)
     }
     // A new shot's seed is drawn when it is added: nothing to renew before.
     newSeedButton.setEnabled(shown.enabled && !shown.isNew);
-    speedLabel.setText(timesText(shown.speed), juce::dontSendNotification);
-    rateLabel.setText(timesText(shown.elevRate), juce::dontSendNotification);
-    speedSlider.setValue((double)indexIn(steps, shown.speed), juce::dontSendNotification);
-    rateSlider.setValue((double)indexIn(steps, shown.elevRate), juce::dontSendNotification);
+    speedLabel.setText(a3t::noteValueText(shown.speed), juce::dontSendNotification);
+    rateLabel.setText(rateWord(shown.elevRate), juce::dontSendNotification);
+    speedSlider.setValue((double)a3t::indexOf(shown.speed), juce::dontSendNotification);
+    rateSlider.setValue(ratePosition(shown.elevRate), juce::dontSendNotification);
     speedSlider.setEnabled(shown.enabled && shown.shape != a3t::Shape::rise);
     rateSlider.setEnabled(shown.enabled);
     for (auto* p : {&speedSlider, &rateSlider})

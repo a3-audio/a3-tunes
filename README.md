@@ -268,7 +268,8 @@ click in the strip seeks, the mouse wheel zooms.
 
 **Events (editor, first part).** Under the strip and the sphere, the event panel edits the selected event
 (click its marker): stem, beat (typed, or nudged by a bar or a beat), ACTIVE, and per type a shot's shape
-(ORBIT, CROSS, RISE, SCAT; CROSS is stored as `ping`), length (1/4 to 8 bars), tempo (x1/4 to x4),
+(ORBIT, CROSS, RISE, SCAT; CROSS is stored as `ping`), length (1/4 to 8 bars), speed (a note value, 1/32T to 8 bars: an ORBIT laps, a CROSS or SCAT hops, once per value,
+whatever the shot's length),
 direction and seed, a Pos set's azimuth and elevation, a Width set's width, and the path (Delete path
 removes all of it). "+ Shot", "+ Pos set", "+ Pos reset", "+ Width set", "+ Width reset" add an event on
 the playhead's nearest beat; Delete event, Undo and Redo (500 steps). The values and steps are StemDeck's,

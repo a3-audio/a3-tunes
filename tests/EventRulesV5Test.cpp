@@ -74,7 +74,7 @@ TEST(RulesV5, ABuildUpRisesTheMusicFromItsFirstDownbeat)
     EXPECT_EQ(out[0].beat, 128.0);
     EXPECT_EQ(out[0].shape, a3t::Shape::rise);
     EXPECT_EQ(out[0].bars, 8.0);
-    EXPECT_EQ(out[0].speed, 1.0);
+    EXPECT_EQ(out[0].speed, a3t::defaultRate(a3t::Shape::rise)) << "RISE ignores it";
     EXPECT_EQ(out[0].origin, a3t::Origin::prepared);
     EXPECT_NE(out[0].seed, 0u);
 }
@@ -93,7 +93,7 @@ TEST(RulesV5, ARollOrbitsTheTopsAtDoubleSpeed)
     EXPECT_EQ(out[0].stem, 1);
     EXPECT_EQ(out[0].beat, 152.0);
     EXPECT_EQ(out[0].shape, a3t::Shape::orbit);
-    EXPECT_EQ(out[0].speed, 2.0);
+    EXPECT_EQ(out[0].speed, a3t::NoteValue::oneBar) << "twice in its two bars, as double speed was";
     EXPECT_EQ(out[0].bars, 2.0);
 }
 
@@ -121,11 +121,11 @@ TEST(RulesV5, ABreakdownSinksBassAndDrumsAndLeavesTheRest)
         ASSERT_NE(sink, nullptr) << stem;
         EXPECT_EQ(sink->shape, a3t::Shape::rise); // RISE: the azimuth holds
         EXPECT_EQ(sink->bars, 8.0);
-        EXPECT_EQ(sink->speed, 1.0);
+        EXPECT_EQ(sink->speed, a3t::defaultRate(a3t::Shape::rise)); // RISE ignores it
         EXPECT_EQ(sink->elevBase, std::optional<double>(15.0));
         EXPECT_EQ(sink->elevDepth, std::optional<double>(15.0));
         EXPECT_TRUE(sink->elevInvert);
-        EXPECT_EQ(sink->elevRate, 1.0);
+        EXPECT_EQ(sink->elevRate, std::nullopt) << "SHOT: one wave across the breakdown";
     }
 }
 
@@ -157,11 +157,11 @@ TEST(RulesV5, ADropSwellsTheTopsCrossOncePerPhrase)
     EXPECT_EQ(own->elevDepth, std::optional<double>(15.0));
     EXPECT_FALSE(own->elevBase.has_value());
     EXPECT_FALSE(own->elevInvert);
-    EXPECT_EQ(own->elevRate, 1.0);
+    EXPECT_EQ(own->elevRate, std::nullopt) << "SHOT: one wave across its bar";
     const auto* phrase = findAt(out, 1, 168);
     ASSERT_NE(phrase, nullptr);
     EXPECT_EQ(phrase->elevDepth, std::optional<double>(60.0));
-    EXPECT_EQ(phrase->elevRate, 1.0);
+    EXPECT_EQ(phrase->elevRate, std::nullopt) << "SHOT: one wave across its phrase";
     EXPECT_FALSE(findAt(out, 3, 168)->elevDepth.has_value());
     EXPECT_FALSE(findAt(out, 1, 200)->elevDepth.has_value());
 }
@@ -181,7 +181,9 @@ TEST(RulesV5, ARollLiftsTheTopsUpToItsEnd)
     ASSERT_EQ(out.size(), 1u);
     EXPECT_FALSE(out[0].elevBase.has_value());
     EXPECT_EQ(out[0].elevDepth, std::optional<double>(30.0));
-    EXPECT_EQ(out[0].elevRate, 0.5);
+    // Half a wave across the 2-bar roll: a wave every 4 bars, up at the roll's end.
+    EXPECT_EQ(out[0].elevRate, std::optional{a3t::NoteValue::fourBars});
+    EXPECT_DOUBLE_EQ(a3t::lengthInBeats(*out[0].elevRate), 2.0 * out[0].bars * 4.0);
     EXPECT_FALSE(out[0].elevInvert);
 }
 
@@ -191,7 +193,7 @@ TEST(RulesV5, ABuildUpRisesHigherThanTheOwnRise)
     ASSERT_EQ(out.size(), 1u);
     EXPECT_FALSE(out[0].elevBase.has_value());
     EXPECT_EQ(out[0].elevDepth, std::optional<double>(80.0));
-    EXPECT_EQ(out[0].elevRate, 1.0);
+    EXPECT_EQ(out[0].elevRate, std::nullopt) << "SHOT: once across the build-up";
 }
 
 TEST(RulesV5, NoHeightBelowTheHorizonOrAboveTheZenith)
@@ -204,7 +206,6 @@ TEST(RulesV5, NoHeightBelowTheHorizonOrAboveTheZenith)
                                                   event(analyze::EventKind::drop, 40, 48), event(analyze::EventKind::breakdown, 50, 66),
                                                   event(analyze::EventKind::drop, 66, 82)}),
                                     context());
-    const std::vector<double> rateSteps{0.25, 0.5, 1.0, 2.0, 4.0};
     int waves = 0;
     for (const auto& e : out)
     {
@@ -219,7 +220,9 @@ TEST(RulesV5, NoHeightBelowTheHorizonOrAboveTheZenith)
             ASSERT_TRUE(e.elevBase.has_value());
             EXPECT_GE(*e.elevBase - *e.elevDepth, 0.0);
         }
-        EXPECT_NE(std::find(rateSteps.begin(), rateSteps.end(), e.elevRate), rateSteps.end()) << e.elevRate;
+        // The RATE pot's: SHOT, or a wave no longer than its longest note value.
+        if (e.elevRate)
+            EXPECT_LE(a3t::lengthInBeats(*e.elevRate), a3t::lengthInBeats(a3t::NoteValue::eightBars));
     }
     EXPECT_GE(waves, 6);
 }

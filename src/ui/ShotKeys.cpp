@@ -21,6 +21,8 @@ const std::array<const char*, shapeCount> padNames{"ORBIT", "CROSS", "RISE", "SC
 // The keyboard's shape keys, in Shape's order: the pads' first letters.
 const std::array<juce::juce_wchar, shapeCount> shapeCharacters{'o', 'c', 'r', 's'};
 const std::array<const char*, shapeCount> stemCharacters{"1", "2", "3", "4"};
+// The SPEED stepper belongs to no pad: from unset it steps from ORBIT's own (a lap a bar), and back onto it is unset.
+constexpr auto steppedFrom = motionlite::Shape::orbit;
 
 // Shares of the row's own size.
 constexpr float gapShare = 0.15f;  // of the height
@@ -140,14 +142,14 @@ juce::String ShotKeys::bareLength(double bars)
     return barsNumber(bars);
 }
 
-juce::String ShotKeys::bareSpeed(double speed)
+juce::String ShotKeys::speedName(a3t::NoteValue speed)
 {
-    return barsNumber(motionlite::validSpeed(speed));
+    return a3t::noteValueText(speed);
 }
 
-juce::String ShotKeys::speedName(double speed)
+juce::String ShotKeys::speedName(std::optional<a3t::NoteValue> stemSpeed)
 {
-    return "x" + barsNumber(motionlite::validSpeed(speed));
+    return stemSpeed ? speedName(*stemSpeed) : juce::String("AUTO");
 }
 
 int ShotKeys::stemNow() const
@@ -305,14 +307,14 @@ void ShotKeys::setReversed(bool reversed)
 void ShotKeys::faster()
 {
     if (auto* motion = host.motion ? host.motion() : nullptr; motion != nullptr && stemNow() >= 0)
-        motion->setSpeed(stemNow(), motionlite::fasterSpeed(motion->speed(stemNow())));
+        motion->setSpeed(stemNow(), motionlite::steppedStemSpeed(motion->speed(stemNow()), steppedFrom, true));
     refresh();
 }
 
 void ShotKeys::slower()
 {
     if (auto* motion = host.motion ? host.motion() : nullptr; motion != nullptr && stemNow() >= 0)
-        motion->setSpeed(stemNow(), motionlite::slowerSpeed(motion->speed(stemNow())));
+        motion->setSpeed(stemNow(), motionlite::steppedStemSpeed(motion->speed(stemNow()), steppedFrom, false));
     refresh();
 }
 
@@ -372,8 +374,7 @@ void ShotKeys::refresh()
     // The tile's steppers show the bare numbers (2026-12-12): no x, no BAR(S).
     lengthLabel.setText(tiled() ? bareLength(motion->lengthBars(stem)) : lengthName(motion->lengthBars(stem)),
                         juce::dontSendNotification);
-    tempoLabel.setText(tiled() ? bareSpeed(motion->speed(stem)) : speedName(motion->speed(stem)),
-                       juce::dontSendNotification);
+    tempoLabel.setText(speedName(motion->speed(stem)), juce::dontSendNotification);
 }
 
 ShotKeys::~ShotKeys()
@@ -573,7 +574,7 @@ std::vector<ShotKeys::RowPart> ShotKeys::deckRowParts()
     parts.push_back({&shorterButton, shorterButton.getButtonText(), true});
     parts.push_back({&lengthLabel, lengthName(16.0), false});
     parts.push_back({&longerButton, longerButton.getButtonText(), true});
-    parts.push_back({&tempoLabel, speedName(0.5), false});
+    parts.push_back({&tempoLabel, speedName(a3t::NoteValue::eightBars), false}); // the widest
     return parts;
 }
 

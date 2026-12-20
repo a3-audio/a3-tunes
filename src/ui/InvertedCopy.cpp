@@ -24,7 +24,7 @@ motionlite::ElevationMod modOf(const a3t::Event& shot)
         mod.base = (float)*shot.elevBase;
     if (shot.elevDepth)
         mod.depth = (float)*shot.elevDepth;
-    mod.rate = motionlite::validSpeed(shot.elevRate);
+    mod.rate = shot.elevRate;
     mod.invert = shot.elevInvert;
     return mod;
 }
@@ -54,10 +54,10 @@ double endFraction(const a3t::Event& shot)
     motionlite::ElevationMod probe;
     probe.base = 0.0f;
     probe.depth = 1.0f;
-    probe.rate = motionlite::validSpeed(shot.elevRate);
+    probe.rate = shot.elevRate;
     const auto shape = shot.shape == a3t::Shape::rise ? motionlite::Shape::rise : motionlite::Shape::orbit;
     const auto length = lengthOf(shot);
-    return motionlite::shapePose(shape, {}, length - justBefore, length, 0, false, motionlite::defaultSpeed, probe)
+    return motionlite::shapePose(shape, {}, length - justBefore, length, 0, false, std::nullopt, probe)
         .elevation;
 }
 

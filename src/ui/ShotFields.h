@@ -8,14 +8,15 @@
 
 // What one press of an AZIMUTH or ELEVATION key writes (decided 2026-12-18): only the fields it names, each one of the
 // shot's existing fields (a3t::Event); the others stay as they were. A height field is set to a value or to unset
-// (std::optional<double>{}), so it is an optional of an optional: none at the outside means "not touched". Pure.
+// (std::optional<double>{}), so it is an optional of an optional: none at the outside means "not touched"; so is the
+// height's rate (unset: one wave across the shot). Pure.
 struct ShotFields
 {
     std::optional<a3t::Shape> shape;
     std::optional<bool> reversed;
-    std::optional<double> speed;
+    std::optional<a3t::NoteValue> speed;
     std::optional<std::optional<double>> elevBase, elevDepth;
-    std::optional<double> elevRate;
+    std::optional<std::optional<a3t::NoteValue>> elevRate;
     std::optional<bool> elevInvert;
 };
 
