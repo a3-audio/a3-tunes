@@ -128,6 +128,13 @@ TEST(CueRoles, AnalysisCuesCarryTheirRolesColour)
     }
     EXPECT_EQ(colours.size(), 4u) << "INTRO, BUILD, BREAK and DROP: four colours";
     EXPECT_EQ(cues[0].colour, cueroles::colourText(cueroles::Role::intro));
+
+    // The INTRO on the beat before the set's first sound is white too.
+    context.firstSoundSeconds = barAt(3) + 0.3;
+    const auto fromSound = analyzecues::suggest(r, {}, context);
+    ASSERT_FALSE(fromSound.empty());
+    EXPECT_EQ(fromSound[0].name, "INTRO");
+    EXPECT_EQ(fromSound[0].colour, cueroles::colourText(cueroles::Role::intro));
 }
 
 TEST(ColourDifference, KnownValues)
