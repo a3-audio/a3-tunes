@@ -6,6 +6,7 @@
 #include "ui/DeckTempoRow.h"
 #include "ui/EditorSession.h"
 #include "ui/HotCuePads.h"
+#include "ui/LibraryColumns.h"
 #include "ui/LibraryDivider.h"
 #include "ui/LibraryList.h"
 #include "ui/MainWindow.h"
@@ -59,14 +60,15 @@ struct PlayBrowser : ::testing::Test
 
     ~PlayBrowser() override { close(); }
 
-    void open()
+    // `rows`: the tracks the music folder holds by then.
+    void open(int rows = 2)
     {
         window = std::make_unique<MainWindow>(music, temp.dir.getChildFile("library.json"), SettingsPlace{config, {}, {}, {}});
         deckplay::prepare(session(), blockSize);
         window->askAboutUnsaved = [](std::function<void(MainWindow::UnsavedChoice)>) {
             ADD_FAILURE() << "a load from the browser asks nothing";
         };
-        EXPECT_TRUE(uitest::pumpUntil([&] { return !window->scanning() && window->library().rowCount() == 2; }, 10000));
+        EXPECT_TRUE(uitest::pumpUntil([&] { return !window->scanning() && window->library().rowCount() == rows; }, 10000));
         window->library().sortBy(LibraryList::title, true); // Four, Two
     }
 
@@ -435,4 +437,144 @@ TEST_F(PlayBrowser, ThePlayTilesLoadKeyLoadsTheHighlightedRowIntoItsDeck)
     uitest::pumpFor(20);
     ASSERT_TRUE(loaded(1, two)) << window->status();
     EXPECT_EQ(session().trackOf(0), nullptr) << "deck A stays empty";
+}
+
+// ---- 2026-12-20: the library refreshes by itself and by REFRESH; renames, columns and open folders are kept -------
+
+namespace
+{
+// A directory's time has the file system's resolution: a step past it, so a change in it shows.
+void pastAFolderTick()
+{
+    juce::Thread::sleep(20);
+}
+} // namespace
+
+TEST_F(PlayBrowser, RefreshFindsANewFileAndForgetsADeletedOne)
+{
+    tiny::Spec spec;
+    spec.title = "Three";
+    spec.seconds = 1.0;
+    const auto three = tiny::write(music.getChildFile("new"), "three", spec);
+    library().refreshKey().triggerClick();
+    ASSERT_TRUE(uitest::pumpUntil([&] { return !window->scanning() && library().rowCount() == 3; }, 10000))
+        << window->status();
+    ASSERT_TRUE(three.deleteFile());
+    library().refreshKey().triggerClick();
+    EXPECT_TRUE(uitest::pumpUntil([&] { return !window->scanning() && library().rowCount() == 2; }, 10000))
+        << window->status();
+    EXPECT_EQ(rowOf("Three"), -1);
+}
+
+// The quiet look: the window to the front, or the PLAY page again, finds a file copied into a folder meanwhile.
+TEST_F(PlayBrowser, TheLibrarysLookFindsAFileCopiedInMeanwhile)
+{
+    pastAFolderTick();
+    tiny::Spec spec;
+    spec.title = "Three";
+    spec.seconds = 1.0;
+    tiny::write(music, "three", spec);
+    window->checkLibrary();
+    ASSERT_TRUE(uitest::pumpUntil([&] { return !window->scanning() && library().rowCount() == 3; }, 10000))
+        << window->status();
+
+    window->tabBar().select(tabs::Tab::edit);
+    pastAFolderTick();
+    spec.title = "Four again";
+    tiny::write(music.getChildFile("sub"), "five", spec);
+    showPlay();
+    EXPECT_TRUE(uitest::pumpUntil([&] { return !window->scanning() && library().rowCount() == 4; }, 10000))
+        << "the PLAY page's library looks again: " << window->status();
+
+    const auto status = window->status();
+    window->checkLibrary();
+    uitest::pumpUntil([&] { return !window->scanning(); }, 5000);
+    EXPECT_EQ(window->status(), status) << "nothing changed: the look says nothing";
+}
+
+// NEW PLAYLIST, then its name typed: the playlist's file is renamed, its old name gone.
+TEST_F(PlayBrowser, ANewPlaylistIsNamedAndItsFileRenamed)
+{
+    showPlay();
+    window->setSize(1920, 1080);
+    library().newPlaylistKey().triggerClick();
+    uitest::pumpFor(20);
+    ASSERT_TRUE(library().isRenaming());
+    const auto playlists = LibraryIndex::playlistFolder(temp.dir.getChildFile("library.json"));
+    EXPECT_TRUE(playlists.getChildFile("Playlist 1.m3u8").existsAsFile());
+    library().renameField().setText("Opening");
+    library().confirmRename();
+    EXPECT_FALSE(library().isRenaming()) << window->status();
+    EXPECT_TRUE(playlists.getChildFile("Opening.m3u8").existsAsFile());
+    EXPECT_FALSE(playlists.getChildFile("Playlist 1.m3u8").exists());
+    EXPECT_TRUE(library().sourcesShown().contains("Opening"));
+
+    close();
+    open();
+    EXPECT_TRUE(library().sourcesShown().contains("Opening")) << "after a restart too";
+    EXPECT_FALSE(library().sourcesShown().contains("Playlist 1"));
+}
+
+TEST_F(PlayBrowser, TheColumnsAndTheOpenFoldersAreSavedAndComeBack)
+{
+    tiny::Spec spec;
+    spec.title = "Deep";
+    spec.seconds = 1.0;
+    tiny::write(music.getChildFile("sub"), "deep", spec);
+    library().refreshKey().triggerClick();
+    ASSERT_TRUE(uitest::pumpUntil([&] { return !window->scanning() && library().rowCount() == 3; }, 10000));
+    library().chooseColumn(librarycolumns::bpm);
+    const auto key = "folder:" + music.getFullPathName();
+    ASSERT_NE(library().treeItem(key), nullptr);
+    library().treeItem(key)->setOpen(true);
+    const auto saved = loadSettings(settingsFileIn(config)).settings;
+    EXPECT_TRUE(saved.libraryColumns.contains("bpm"));
+    EXPECT_TRUE(saved.libraryOpen.contains(key));
+
+    close();
+    open(3);
+    EXPECT_TRUE(library().shownColumns().contains(librarycolumns::bpm));
+    ASSERT_NE(library().treeItem(key), nullptr);
+    EXPECT_TRUE(library().treeItem(key)->isOpen());
+    EXPECT_NE(library().treeItem("folder:" + music.getChildFile("sub").getFullPathName()), nullptr);
+}
+
+// Not a check: the PLAY page with the library made tall (the divider up), its tree with sub-folders and the TAGS
+// branch open, more columns and REFRESH, at 1920x1080 and 1366x768, when A3TUNES_TEST_PICTURES names a folder.
+TEST_F(PlayBrowser, LibraryBrowsePicturesWhenAsked)
+{
+    const auto folder = juce::SystemStats::getEnvironmentVariable("A3TUNES_TEST_PICTURES", {});
+    if (folder.isEmpty())
+        GTEST_SKIP() << "A3TUNES_TEST_PICTURES is not set";
+    tiny::Spec spec;
+    spec.seconds = 1.0;
+    spec.genre = "Deep House";
+    for (const auto* name : {"house/Glow", "house/deep/Lanterns", "techno/Night", "techno/peak/Tidal"})
+    {
+        const auto path = juce::String(name);
+        spec.title = path.fromLastOccurrenceOf("/", false, false);
+        spec.myTags = juce::StringArray{spec.title.length() % 2 == 0 ? "Peak" : "Warm", "rolling"};
+        tiny::write(music.getChildFile(path.upToLastOccurrenceOf("/", false, false)), spec.title.toLowerCase(), spec);
+    }
+    library().refreshKey().triggerClick();
+    ASSERT_TRUE(uitest::pumpUntil([&] { return !window->scanning() && library().rowCount() == 6; }, 20000));
+    showPlay();
+    library().setOpenNodes({"folder:" + music.getFullPathName(), "folder:" + music.getChildFile("house").getFullPathName(),
+                            "folder:" + music.getChildFile("techno").getFullPathName(), "tags:My tags"});
+    library().setShownColumns({librarycolumns::title, librarycolumns::artist, librarycolumns::bpm, librarycolumns::genre,
+                               librarycolumns::myTags, librarycolumns::length, librarycolumns::status});
+    library().clickTreeItem("folder:" + music.getChildFile("house").getFullPathName());
+    for (const auto size : {juce::Point<int>{1920, 1080}, juce::Point<int>{1366, 768}})
+    {
+        window->setSize(size.x, size.y);
+        window->libraryDivider().onDrag(size.y / 4);
+        uitest::pumpFor(50);
+        auto* content = window->getContentComponent();
+        const auto image = content->createComponentSnapshot(content->getLocalBounds());
+        const auto out = juce::File(folder).getChildFile("page-library-browse-" + juce::String(size.x) + "x" + juce::String(size.y) + ".png");
+        out.deleteFile();
+        juce::FileOutputStream stream(out);
+        ASSERT_TRUE(stream.openedOk());
+        EXPECT_TRUE(juce::PNGImageFormat().writeImageToStream(image, stream));
+    }
 }

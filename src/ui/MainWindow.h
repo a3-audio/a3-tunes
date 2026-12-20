@@ -130,6 +130,9 @@ public:
     // Neither scanning nor loading: what --screenshot waits for.
     bool idle() const;
     bool scanning() const;
+    // The library's quiet look (the window coming to the front, the PLAY page with the library shown): its folders
+    // are looked at on a worker thread, and the library rescanned when one of them changed (LibraryIndex::rescanIfChanged).
+    void checkLibrary();
 
     TabBar& tabBar();
     // The editor's STEM and GRID pages.
@@ -260,6 +263,8 @@ public:
     std::function<void(const juce::String& title, const juce::String& text)> tellReport;
     // A file is being dragged over the window.
     bool dropHighlighted() const;
+
+    void activeWindowStatusChanged() override;
 
 private:
     class Content;

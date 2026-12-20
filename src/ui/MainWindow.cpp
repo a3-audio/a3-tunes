@@ -18,6 +18,7 @@
 #include "HotCues.h"
 #include "LoopBand.h"
 #include "LoopModel.h"
+#include "LibraryColumns.h"
 #include "LibraryIndex.h"
 #include "LibraryList.h"
 #include "MixerPanel.h"
@@ -1782,6 +1783,8 @@ public:
             headers[(size_t)d]->setVisible(true);
             headers[(size_t)d]->setMirrored(dual && d == 1); // EDIT's deck bar: the letter at the left in both
         }
+        if (dual && !library.isVisible())
+            checkLibrary(); // the library's page opens: a folder may have changed meanwhile
         library.setVisible(dual);
         divider.setVisible(dual);
         library.setPlayBrowser(dual);
@@ -2011,6 +2014,7 @@ public:
     }
 
     bool scanning() const { return isScanning; }
+    void checkLibrary() { startScan(ScanKind::ifChanged); }
 
     void openSettings()
     {
@@ -2865,6 +2869,7 @@ private:
         analyzeJob.onProgress = [this](const juce::String& line) { showStatus("ANALYZE: " + line); };
         analyzeJob.onFinished = [this](const AnalyzeReport& report) { analysisFinished(report); };
         library.onNewPlaylist = [this] { newPlaylist(); };
+        wireLibrary();
         outputLevels.onMixChosen = [this](float mix) { store.update([mix](Settings& s) { s.phonesMix = mix; }); };
         library.onAddToPlaylist = [this](int playlist, std::vector<int> tracks) { addToPlaylist(playlist, tracks); };
         transport.onPlayPause = [this] { togglePlay(); };
@@ -3169,12 +3174,34 @@ private:
         transport.setPreviewMode(settings.previewMode);
     }
 
-    void startScan()
+    // The library's strip and the window's look (2026-12-20): REFRESH, column choice, the tree's open nodes, a
+    // playlist's rename; the choices are the settings'.
+    void wireLibrary()
+    {
+        library.setShownColumns(librarycolumns::idsOf(store.get().libraryColumns));
+        library.setOpenNodes(store.get().libraryOpen);
+        library.onRefresh = [this] { startScan(ScanKind::full); };
+        library.onColumnsChanged = [this](juce::Array<int> shown) {
+            store.update([&shown](Settings& s) { s.libraryColumns = librarycolumns::wordsOf(shown); });
+        };
+        library.onOpenNodesChanged = [this](juce::StringArray keys) {
+            store.update([&keys](Settings& s) { setLibraryOpen(s, keys); });
+        };
+        library.onRenamePlaylist = [this](int playlist, const juce::String& name) { return renamePlaylist(playlist, name); };
+    }
+
+    enum class ScanKind
+    {
+        full,     // every file looked at (start, REFRESH, Settings' folders)
+        ifChanged // only the folders' times, a rescan when one changed (the window's look)
+    };
+
+    void startScan(ScanKind kind = ScanKind::full)
     {
         if (isScanning)
         {
-            // The running scan walks the folders as they were; one more follows it.
-            scanAgain = true;
+            // The running scan walks the folders as they were; one more follows it (a look needs none).
+            scanAgain = scanAgain || kind == ScanKind::full;
             return;
         }
         if (scanThread.joinable())
@@ -3182,11 +3209,34 @@ private:
         if (index.roots().isEmpty())
             return;
         isScanning = true;
-        showStatus("Scanning " + juce::String(index.roots().size()) + " folder(s)");
+        const auto scanningText = "Scanning " + juce::String(index.roots().size()) + " folder(s)";
+        if (kind == ScanKind::full)
+            showStatus(scanningText);
         juce::Component::SafePointer<Content> self(this);
-        scanThread = std::thread([this, self, copy = index]() mutable {
+        scanThread = std::thread([this, self, kind, scanningText, copy = index]() mutable {
             const auto started = juce::Time::getMillisecondCounterHiRes();
-            if (!copy.rescan(scanCancel)) // only the destructor cancels; it joins before members go
+            // Only the destructor cancels; it joins before members go.
+            if (kind == ScanKind::ifChanged)
+            {
+                const auto said = [self, scanningText] {
+                    juce::MessageManager::callAsync([self, scanningText] {
+                        if (auto* content = self.getComponent())
+                            content->showStatus(scanningText + ": a folder changed");
+                    });
+                };
+                const auto check = copy.rescanIfChanged(scanCancel, said);
+                if (check == LibraryIndex::Check::cancelled)
+                    return;
+                if (check == LibraryIndex::Check::unchanged)
+                {
+                    juce::MessageManager::callAsync([self] {
+                        if (auto* content = self.getComponent())
+                            content->scanUnchanged();
+                    });
+                    return;
+                }
+            }
+            else if (!copy.rescan(scanCancel))
                 return;
             const auto ms = juce::Time::getMillisecondCounterHiRes() - started;
             juce::MessageManager::callAsync([self, copy = std::move(copy), ms]() mutable {
@@ -3194,6 +3244,14 @@ private:
                     content->scanFinished(std::move(copy), ms);
             });
         });
+    }
+
+    // A look found every folder as it was: nothing to show, nothing to save.
+    void scanUnchanged()
+    {
+        isScanning = false;
+        if (std::exchange(scanAgain, false))
+            rootsChanged();
     }
 
     void scanFinished(LibraryIndex scanned, double ms)
@@ -3233,6 +3291,22 @@ private:
         saveIndex();
         library.setPlaylists(index.playlists);
         showStatus("New playlist: " + playlist.name);
+    }
+
+    // The library's rename: the index renames the playlist and its file; empty when done, else why not.
+    juce::String renamePlaylist(int playlist, const juce::String& name)
+    {
+        if (!indexWritable)
+            return "The library index is not written this run: no playlist is renamed";
+        if (playlist < 0 || playlist >= (int)index.playlists.size())
+            return "No such playlist";
+        const auto before = index.playlists[(size_t)playlist].name;
+        juce::String error;
+        if (!index.renamePlaylist(indexFile, playlist, name, error))
+            return error;
+        library.setPlaylists(index.playlists);
+        showStatus("Playlist \"" + before + "\" is \"" + name + "\" now");
+        return {};
     }
 
     void addToPlaylist(int playlist, const std::vector<int>& tracks)
@@ -3353,6 +3427,19 @@ juce::String MainWindow::status() const
 {
     const auto problem = content->problem.getText();
     return content->status.getText() + (problem.isEmpty() ? juce::String() : " | " + problem);
+}
+
+void MainWindow::checkLibrary()
+{
+    content->checkLibrary();
+}
+
+// Back to the front: files may have been copied into a library folder meanwhile.
+void MainWindow::activeWindowStatusChanged()
+{
+    juce::DocumentWindow::activeWindowStatusChanged();
+    if (isActiveWindow() && content != nullptr)
+        content->checkLibrary();
 }
 
 bool MainWindow::scanning() const
