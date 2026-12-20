@@ -34,7 +34,7 @@ More: [installing A³](https://a3-audio.github.io/a3-doc/configuration/install.h
 `a3tunes` is a command-line orchestrator (the GUI, `a3tunes-gui`, is described below):
 
 ```sh
-a3tunes prepare <audio> --out <dir> [--models <set>] [--dry-run] [--force] [--no-analyze] [--tools-dir <dir>]
+a3tunes prepare <audio> --out <dir> [--models <set>] [--dry-run] [--force] [--no-analyze] [--no-enrich] [--tools-dir <dir>]
 a3tunes add-waveform <file-or-dir> [--dry-run] [--columns-per-second N]
 a3tunes events <library> [--replace] [--dry-run] [--rules v1|v2|v3|v4] [--only <set>] [--cache <analysis.xml>]
 a3tunes analyze <file-or-dir> [--force]
@@ -53,7 +53,8 @@ separated on your Modal account, the beat grid and section features (a3-analysis
 the waveform. The file is verified before it takes its name. Then, unless `--no-analyze`, the
 written set goes through ANALYZE, the same code as `a3tunes analyze` and the GUI's ANALYZE: the
 server's analysis stored in the file, 3D events by rules v5 and hot cues on the free pads (in its
-sidecar). There is no separate events step with the older rules any more. When that chain fails the
+sidecar), then its metadata (see below; `--no-enrich` skips that last step). There is no separate
+events step with the older rules any more. When that chain fails the
 set stays as written and prepare exits 3; `a3tunes analyze <set>` finishes it later. An existing file is only replaced with `--force`. A failure exits 2; Ctrl-C (or SIGTERM)
 does the same at any point before the final write, and once that write has started it is
 finished, and prepare exits 0 with the file in place.
@@ -146,6 +147,17 @@ server's `cues` when it sends any, else the first downbeat (INTRO) and the start
 (DROP), breakdown (BREAK) and build-up (BUILD), each on the set's nearest bar line; a pad that holds
 a cue is never touched, nothing lands within 4 bars of a cue the set holds, suggestions keep 8 bars
 apart, and when pads run short drops go first, then phrase starts, then breakdowns, then build-ups.
+
+The last step of that chain (the GUI's ANALYZE, `prepare` and the drop queue) looks the set up as LOOK
+UP does, MusicBrainz (one request a second) and Discogs (the token `a3tunes enrich` and Settings use,
+never settings.json), and fills the fields the set leaves empty (genre with the Discogs styles, label,
+album, year, ISRC) into the file; a value already there is never replaced. Discogs styles that are
+tags of the TAGS vocabulary (any group) are set as the set's MY TAGS, in the vocabulary's spelling; a
+tag the set has stays, none is cleared. A style the vocabulary lacks is not set and the vocabulary is
+not changed: it stays in the genre field, where the TAGS page offers it as a suggestion. This step
+never fails the chain: without a token, without a match or on a network error the set keeps the rest
+and the line says `not enriched: <reason>` (the status line, prepare's output, the drop queue's end
+report). `a3tunes analyze` itself does not run it.
 
 What a `prepare` failure leaves depends on whether the stems were already paid for:
 - before the separator was started (bad input or `--out`, missing tool, no token): nothing;
