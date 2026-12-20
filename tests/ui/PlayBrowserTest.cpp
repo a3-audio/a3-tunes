@@ -456,6 +456,8 @@ TEST_F(PlayBrowser, RefreshFindsANewFileAndForgetsADeletedOne)
     spec.title = "Three";
     spec.seconds = 1.0;
     const auto three = tiny::write(music.getChildFile("new"), "three", spec);
+    showPlay();
+    EXPECT_TRUE(library().refreshKey().isVisible()) << "REFRESH is seen where the library is used";
     library().refreshKey().triggerClick();
     ASSERT_TRUE(uitest::pumpUntil([&] { return !window->scanning() && library().rowCount() == 3; }, 10000))
         << window->status();

@@ -10,6 +10,7 @@
 #include "ui/MainWindow.h"
 #include "ui/Settings.h"
 #include "ui/ShiftKey.h"
+#include "ui/TabBar.h"
 #include "ui/TransportBar.h"
 #include "MessagePump.h"
 #include "SeparationTestKit.h"
@@ -393,6 +394,66 @@ TEST(GuiAnalyze, TheLibrarysAnalyzeKeyAnalysesTheSelectedSetAndTheListSaysAnalyz
     EXPECT_TRUE(rig.analysed(file));
     ASSERT_TRUE(uitest::pumpUntil([&] { return library.textAt(0, LibraryList::status).contains("ANALYZED"); }, 10000))
         << library.textAt(0, LibraryList::status);
+}
+
+namespace
+{
+// Whether `c` and every parent up to `root` is visible: what a user sees, not what a test can trigger.
+bool visibleUpTo(const juce::Component& c, const juce::Component& root)
+{
+    for (auto* p = &c; p != nullptr; p = p->getParentComponent())
+    {
+        if (!p->isVisible())
+            return false;
+        if (p == &root)
+            return true;
+    }
+    return false;
+}
+
+// Presses `key` as a user can: only when it is what the window has at its middle (not covered, not off the
+// window). JUCE's Button asks the real mouse whether it is over it, so the press itself is triggerClick.
+void pressWhereItIsSeen(juce::Component& root, juce::Button& key)
+{
+    const auto at = root.getLocalArea(&key, key.getLocalBounds()).getCentre();
+    ASSERT_TRUE(root.getLocalBounds().contains(at)) << "the key is on the window";
+    ASSERT_EQ(root.getComponentAt(at), &key) << "the key is what a click there hits";
+    key.triggerClick();
+}
+} // namespace
+
+// 2026-12-20: the library is used on the PLAY page: ANALYZE stands in its strip there, beside REFRESH, seen and
+// pressed as a user does (it was hidden in the PLAY browser, so only a test's triggerClick ever reached it).
+TEST(GuiAnalyze, AnalyzeIsSeenAndPressedInThePlayPagesLibrary)
+{
+    Rig rig;
+    const auto file = rig.set("a");
+    auto& window = rig.open();
+    window.tabBar().select(tabs::Tab::play);
+    auto& library = window.library();
+    auto& content = *window.getContentComponent();
+    for (const auto size : {juce::Point<int>{1920, 1080}, juce::Point<int>{1366, 768}})
+    {
+        window.setSize(size.x, size.y);
+        const auto where = juce::String(size.x) + "x" + juce::String(size.y);
+        ASSERT_TRUE(library.isPlayBrowser()) << where;
+        auto& analyze = library.analyzeKey();
+        auto& refresh = library.refreshKey();
+        EXPECT_TRUE(visibleUpTo(analyze, content)) << "ANALYZE seen, " << where;
+        EXPECT_TRUE(visibleUpTo(refresh, content)) << "REFRESH seen, " << where;
+        EXPECT_FALSE(analyze.getBounds().isEmpty()) << where;
+        EXPECT_TRUE(library.stripArea().contains(analyze.getBounds())) << where;
+        EXPECT_TRUE(library.stripArea().contains(refresh.getBounds())) << where;
+        EXPECT_FALSE(analyze.getBounds().intersects(refresh.getBounds())) << where;
+        EXPECT_GT(analyze.getX(), library.searchBox().getRight()) << where;
+        EXPECT_EQ(analyze.findColour(juce::TextButton::buttonColourId), refresh.findColour(juce::TextButton::buttonColourId))
+            << "one key face, " << where;
+    }
+    library.selectRow(0);
+    ASSERT_TRUE(library.analyzeKey().isEnabled());
+    pressWhereItIsSeen(content, library.analyzeKey());
+    ASSERT_TRUE(uitest::pumpUntil([&] { return window.status().contains("1 analysed"); }, 20000)) << window.status();
+    EXPECT_TRUE(rig.analysed(file));
 }
 
 TEST(GuiAnalyze, ShiftAndAnalyzeAnalysesASetAgainThatHoldsAnAnalysis)

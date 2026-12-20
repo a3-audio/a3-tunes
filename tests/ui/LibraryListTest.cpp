@@ -496,8 +496,8 @@ TEST(LibraryList, NewTracksKeepTheFilterAndRecount)
     EXPECT_EQ(list.countText(), "2 of 3 tracks");
 }
 
-// ANALYZE (2026-12-18): at the strip's right end on the library page, right of the search; greyed until a row is
-// selected; not in the PLAY page's browser.
+// ANALYZE (2026-12-18): at the strip's right end, right of the search; greyed until a row is selected. In the PLAY
+// page's browser too since 2026-12-20 (the library is only ever seen there).
 TEST(LibraryList, AnalyzeStandsAtTheStripsRightEndAndIsLiveOnlyWithASelection)
 {
     LibraryList list;
@@ -513,8 +513,12 @@ TEST(LibraryList, AnalyzeStandsAtTheStripsRightEndAndIsLiveOnlyWithASelection)
     list.pressAnalyze();
     EXPECT_TRUE(asked.isEmpty());
 
+    // 2026-12-20: the PLAY browser is where the library is used: ANALYZE is there too, beside REFRESH.
     list.setPlayBrowser(true);
-    EXPECT_FALSE(key.isVisible()) << "the PLAY browser has no ANALYZE";
+    EXPECT_TRUE(key.isVisible()) << "the PLAY browser has ANALYZE";
+    EXPECT_TRUE(list.stripArea().contains(key.getBounds()));
+    EXPECT_GT(key.getX(), list.searchBox().getRight());
+    EXPECT_FALSE(key.getBounds().intersects(list.refreshKey().getBounds()));
 }
 
 // ---- 2026-12-20: sub-folders in the tree, the TAGS branch, the header's column menu, REFRESH, renaming ---------
@@ -670,7 +674,8 @@ TEST(LibraryList, RefreshStandsInTheStripAndAsksForARescan)
         EXPECT_TRUE(key.isVisible()) << playBrowser;
         EXPECT_TRUE(list.stripArea().contains(key.getBounds())) << playBrowser;
         EXPECT_GT(key.getX(), list.searchBox().getRight()) << playBrowser;
-        EXPECT_FALSE(key.getBounds().intersects(list.analyzeKey().getBounds()) && list.analyzeKey().isVisible());
+        EXPECT_TRUE(list.analyzeKey().isVisible()) << playBrowser;
+        EXPECT_FALSE(key.getBounds().intersects(list.analyzeKey().getBounds())) << playBrowser;
     }
     EXPECT_EQ(key.findColour(juce::TextButton::buttonColourId), list.analyzeKey().findColour(juce::TextButton::buttonColourId))
         << "one key face";

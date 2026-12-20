@@ -1084,12 +1084,9 @@ void LibraryList::resized()
     row.removeFromLeft(gap);
     searchField.setBounds(row.removeFromLeft(std::min(row.getWidth(), juce::roundToInt((float)lineHeight * searchLines))));
     row.removeFromLeft(gap);
-    analyzeButton.setVisible(!playBrowser); // the library page's, not the PLAY browser's
-    if (!playBrowser)
-    {
-        analyzeButton.setBounds(row.removeFromRight(juce::roundToInt((float)lineHeight * analyzeKeyLines)));
-        row.removeFromRight(gap);
-    }
+    // ANALYZE wherever the list is: the PLAY browser is where the library is used (2026-12-20).
+    analyzeButton.setBounds(row.removeFromRight(juce::roundToInt((float)lineHeight * analyzeKeyLines)));
+    row.removeFromRight(gap);
     refreshButton.setBounds(row.removeFromRight(juce::roundToInt((float)lineHeight * refreshKeyLines)));
     row.removeFromRight(gap);
     showHint();

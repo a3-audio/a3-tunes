@@ -157,14 +157,15 @@ public:
     juce::Rectangle<int> countArea() const { return countBox; }
     juce::String hintText() const { return hint.getText(); }
 
-    // ANALYZE, at the strip's right end: the selected tracks to the analyze job; greyed without a selection.
+    // ANALYZE, at the strip's right end (on the library page and in the PLAY browser): the selected tracks to the
+    // analyze job; greyed without a selection.
     juce::TextButton& analyzeKey() { return analyzeButton; }
     std::function<void(juce::Array<juce::File>)> onAnalyze;
     void pressAnalyze();
     // The selected rows' files, in row order, missing ones left out.
     juce::Array<juce::File> selectedFiles() const;
 
-    // The PLAY page's browser: taller rows (BROWSE) and the hint line.
+    // The PLAY page's browser: the hint line (and taller rows with setRowScale).
     void setPlayBrowser(bool);
     bool isPlayBrowser() const { return playBrowser; }
     // Rows `scale` times the usual height (BROWSE: for the finger); the text keeps its size.
