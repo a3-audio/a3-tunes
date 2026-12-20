@@ -4,6 +4,7 @@
 // track file, Range pieces into the work dir, a dropped connection, a server that dies.
 #include "CurlHttpTransport.h"
 #include "FakeSeparationServer.h"
+#include "SeparationServer.h"
 #include "SeparationTestKit.h"
 
 #include <gtest/gtest.h>
@@ -113,4 +114,25 @@ TEST_F(SocketRun, AWrongTokenOverTheSocketIsOneRequestAndAClearMessage)
     EXPECT_FALSE(error.transient);
     EXPECT_TRUE(error.message.contains("rejected the token"));
     EXPECT_EQ(server.requests().size(), 1u);
+}
+
+// The client `a3tunes analyze` and the GUI really use (makeHttpSeparationClient), not one a test builds:
+// the first run against a deployed server showed that one refusing every analyze job.
+TEST_F(SocketRun, TheFactorysClientRunsAnAnalyzeJobEndToEnd)
+{
+    sim.apiMinor = 1;
+    sim.pollsQueued = 0;
+    sim.pollsRunning = 0;
+    sim.analysisJson = R"({"schema": 1, "analyzer": {"name": "a3-analyze", "version": "1"},
+      "tempo": {"bpm": 128.0, "confidence": 0.9}, "beats": [0.47, 0.94], "downbeats": [0.47],
+      "events": [{"kind": "drop", "start": 76.5, "end": 91.5, "start_bar": 40, "end_bar": 48, "confidence": 0.95}]})";
+
+    const auto client = makeHttpSeparationClient(ServiceEndpoint{juce::String(socketBase), token});
+    const auto outcome = client->analyze(input, {}, {}, {});
+
+    ASSERT_TRUE(outcome.ok) << outcome.errorCode << ": " << outcome.error;
+    ASSERT_EQ(outcome.result.events.size(), 1u);
+    EXPECT_EQ(outcome.result.events[0].kind, analyze::EventKind::drop);
+    EXPECT_EQ(server.requests().empty(), false);
+    EXPECT_EQ(sim.deletedJobs().size(), 1u);
 }
