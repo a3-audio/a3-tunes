@@ -247,3 +247,31 @@ TEST(AnalyzeResult, BadCuesAreRefused)
         EXPECT_TRUE(refusalOf(json).contains("cue")) << cues;
     }
 }
+
+TEST(AnalyzeResult, WarningsAndTheCueModelAreOptionalAndKept)
+{
+    const auto plain = std::get<analyze::Result>(analyze::parse(good()));
+    EXPECT_TRUE(plain.warnings.isEmpty());
+    EXPECT_FALSE(analyze::toJson(plain).contains("warnings"));
+
+    auto json = good();
+    set(json["analyzer"], "cues", "cue-detr");
+    set(json, "warnings", juce::JSON::parse(R"(["the cue model failed: out of memory", "second"])"));
+    const auto parsed = analyze::parse(json);
+    ASSERT_TRUE(std::holds_alternative<analyze::Result>(parsed)) << std::get<juce::String>(parsed);
+    const auto& r = std::get<analyze::Result>(parsed);
+    EXPECT_EQ(r.analyzer.cues, "cue-detr");
+    ASSERT_EQ(r.warnings.size(), 2);
+    EXPECT_EQ(r.warnings[0], "the cue model failed: out of memory");
+    EXPECT_EQ(std::get<analyze::Result>(analyze::parse(analyze::toJson(r))), r) << "the stored JSON keeps them";
+}
+
+TEST(AnalyzeResult, BadWarningsAreRefused)
+{
+    for (const auto* warnings : {R"("one")", R"([1])", R"([{"text": "x"}])"})
+    {
+        auto json = good();
+        set(json, "warnings", juce::JSON::parse(juce::String(warnings)));
+        EXPECT_TRUE(refusalOf(json).contains("warnings")) << warnings;
+    }
+}

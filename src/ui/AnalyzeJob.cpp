@@ -91,14 +91,22 @@ struct RunLines
 {
     int analysed = 0, skipped = 0;
     int eventsRenewed = 0, cuesSet = 0;
+    juce::StringArray warnings; // the server's, as the CLI prints them ("warning: ...")
     juce::String firstFailure, error;
 };
 
-// "1 analysed, 0 skipped (already analysed); 3D events renewed on 1; 2 hot cues set"
+const juce::String warningPrefix = "warning: ";
+
+// "1 analysed, 0 skipped (already analysed); 3D events renewed on 1; 2 hot cues set"; with the server's
+// warnings "1 analysed, with warnings: the cue model failed; 0 skipped ...".
 juce::String doneMessage(const RunLines& lines)
 {
-    auto message = juce::String(lines.analysed) + " analysed, " + juce::String(lines.skipped)
-                   + " skipped (already analysed)";
+    auto message = juce::String(lines.analysed) + " analysed";
+    if (!lines.warnings.isEmpty())
+        message += ", with warnings: " + lines.warnings.joinIntoString("; ") + ";";
+    else
+        message += ",";
+    message += " " + juce::String(lines.skipped) + " skipped (already analysed)";
     if (lines.analysed == 0)
         return message;
     return message + "; 3D events renewed on " + juce::String(lines.eventsRenewed) + "; "
@@ -199,6 +207,8 @@ bool AnalyzeJob::start(juce::Array<juce::File> files, bool force)
                     lines.skipped += countBefore(line, "skipped");
                     return;
                 }
+                if (line.startsWith(warningPrefix))
+                    lines.warnings.addIfNotAlreadyThere(line.substring(warningPrefix.length()));
                 if (lines.firstFailure.isEmpty() && (line.startsWith("failed ") || line.startsWith("refused ")))
                     lines.firstFailure = plainFileLine(line);
                 say(plainLine(line));

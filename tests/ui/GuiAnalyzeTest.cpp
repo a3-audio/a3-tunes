@@ -247,6 +247,36 @@ TEST(AnalyzeJobTest, ANewlyAnalysedSetGetsHotCuesOnItsFreePadsAndItsOwnCueStays)
     EXPECT_TRUE(heard.report->message.contains("2 hot cues")) << heard.report->message;
 }
 
+// A cue model that failed on the server says so only in the answer's warnings: the status line shows them.
+TEST(AnalyzeJobTest, TheServersWarningsShowInTheFinishedLine)
+{
+    Rig rig;
+    rig.sim->analysisJson = R"({"schema": 1, "analyzer": {"name": "a3-analyze", "version": "1"},
+      "tempo": {"bpm": 120.0, "confidence": 0.9}, "beats": [0.5, 1.0], "downbeats": [0.5], "events": [], "cues": [],
+      "warnings": ["the cue model failed: out of memory"]})";
+    const auto file = rig.set("a");
+    AnalyzeJob job(rig.place());
+    Heard heard;
+    heard.listen(job);
+    ASSERT_TRUE(job.start({file}));
+    ASSERT_TRUE(heard.ended());
+    EXPECT_TRUE(heard.report->ok) << heard.report->message;
+    EXPECT_TRUE(heard.report->message.contains("1 analysed, with warnings: the cue model failed: out of memory"))
+        << heard.report->message;
+}
+
+TEST(AnalyzeJobTest, WithoutWarningsTheFinishedLineNamesNone)
+{
+    Rig rig;
+    const auto file = rig.set("a");
+    AnalyzeJob job(rig.place());
+    Heard heard;
+    heard.listen(job);
+    ASSERT_TRUE(job.start({file}));
+    ASSERT_TRUE(heard.ended());
+    EXPECT_FALSE(heard.report->message.contains("warning")) << heard.report->message;
+}
+
 TEST(AnalyzeJobTest, AnAlreadyAnalysedSetIsSkippedAndKeepsItsEventsUnlessForced)
 {
     Rig rig;

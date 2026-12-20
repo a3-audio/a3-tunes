@@ -24,7 +24,9 @@ struct Event
 {
     EventKind kind = EventKind::drop;
     double start = 0, end = 0;  // seconds from the track's start
-    int startBar = 0, endBar = 0; // 0-based from the first downbeat
+    // The server's index into its own downbeats, which are no regular bar grid: never read for a decision.
+    // AnalyzeOnGrid.h puts the times on the set's grid instead.
+    int startBar = 0, endBar = 0;
     double confidence = 0;      // 0..1
     juce::var evidence;         // free-form numbers for debugging; never read by Tunes' logic
 
@@ -36,7 +38,7 @@ struct Event
 struct Cue
 {
     double time = 0;      // seconds from the track's start
-    int bar = 0;          // 0-based from the first downbeat
+    int bar = 0;          // the server's downbeat index, as Event::startBar: never read for a decision
     double confidence = 0; // 0..1
 
     bool operator==(const Cue& other) const;
@@ -44,7 +46,7 @@ struct Cue
 
 struct Analyzer
 {
-    juce::String name, version, beats, events;
+    juce::String name, version, beats, events, cues; // beats, events, cues: optional (the models' labels)
     bool operator==(const Analyzer& other) const;
 };
 
@@ -56,6 +58,7 @@ struct Result
     std::vector<double> beats, downbeats; // seconds, strictly increasing
     std::vector<Event> events;            // sorted by start
     std::vector<Cue> cues;                // optional in the JSON (absent = none); sorted by time
+    juce::StringArray warnings;           // optional (absent = none): e.g. a cue model that failed, the only trace of it
 
     bool operator==(const Result& other) const;
 };

@@ -340,3 +340,18 @@ TEST(AnalyzeOptionsParse, TakesATargetAndForce)
     EXPECT_FALSE(parseAnalyze({"a", "b"}, error).has_value());
     EXPECT_FALSE(parseAnalyze({"a", "--dry"}, error).has_value());
 }
+
+// A cue model that fails on the server is only visible in the answer's warnings: they are stored and said.
+TEST_F(AnalyzeCommand, TheServersWarningsAreStoredAndPrintedUnderTheFilesLine)
+{
+    sim.analysisJson = R"({"schema": 1, "analyzer": {"name": "a3-analyze", "version": "1", "cues": "cue-detr"},
+      "tempo": {"bpm": 120.0, "confidence": 0.9}, "beats": [0.5, 1.0], "downbeats": [0.5], "events": [], "cues": [],
+      "warnings": ["the cue model failed: out of memory"]})";
+    const auto file = track("a");
+    EXPECT_EQ(run(file), 0) << out.str() << err.str();
+    const auto stored = analyzestore::read(a3t::openTrack(file).data);
+    ASSERT_TRUE(stored.has_value());
+    EXPECT_EQ(stored->warnings, juce::StringArray{"the cue model failed: out of memory"});
+    EXPECT_EQ(stored->analyzer.cues, "cue-detr");
+    EXPECT_NE(out.str().find("\n  warning: the cue model failed: out of memory\n"), std::string::npos) << out.str();
+}

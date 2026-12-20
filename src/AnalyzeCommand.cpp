@@ -196,6 +196,8 @@ public:
         if (const auto problem = analyzestore::store(file, outcome.result); problem.isNotEmpty())
             return finish(file, "failed", problem);
         finish(file, "ok", describe(outcome));
+        for (const auto& warning : outcome.result.warnings)
+            out << "  warning: " << warning << "\n" << std::flush;
     }
 
     void finish(const juce::File& file, const char* word, const juce::String& detail)

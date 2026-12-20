@@ -173,6 +173,25 @@ std::vector<Cue> cuesFrom(const juce::var& json)
     return cues;
 }
 
+// Optional: a list of strings (a cue model that failed is only visible here).
+juce::StringArray warningsFrom(const juce::var& json)
+{
+    auto* dynamic = json.getDynamicObject();
+    if (!dynamic->hasProperty("warnings"))
+        return {};
+    const auto* items = dynamic->getProperty("warnings").getArray();
+    if (items == nullptr)
+        refuse("warnings is no list");
+    juce::StringArray warnings;
+    for (const auto& item : *items)
+    {
+        if (!item.isString())
+            refuse("warnings holds something that is no string");
+        warnings.add(item.toString());
+    }
+    return warnings;
+}
+
 Result resultFrom(const juce::var& json)
 {
     if (!json.isObject())
@@ -189,6 +208,7 @@ Result resultFrom(const juce::var& json)
     result.analyzer.version = text(analyzer, "version", true);
     result.analyzer.beats = text(analyzer, "beats", false);
     result.analyzer.events = text(analyzer, "events", false);
+    result.analyzer.cues = text(analyzer, "cues", false);
 
     const auto& tempo = member(json, "tempo");
     result.bpm = finiteNumber(member(tempo, "bpm"), "tempo.bpm");
@@ -200,6 +220,7 @@ Result resultFrom(const juce::var& json)
     result.downbeats = increasingTimes(member(json, "downbeats"), "downbeats");
     result.events = eventsFrom(member(json, "events"));
     result.cues = cuesFrom(json);
+    result.warnings = warningsFrom(json);
     return result;
 }
 
@@ -260,13 +281,13 @@ bool Cue::operator==(const Cue& o) const { return time == o.time && bar == o.bar
 
 bool Analyzer::operator==(const Analyzer& o) const
 {
-    return name == o.name && version == o.version && beats == o.beats && events == o.events;
+    return name == o.name && version == o.version && beats == o.beats && events == o.events && cues == o.cues;
 }
 
 bool Result::operator==(const Result& o) const
 {
     return schema == o.schema && analyzer == o.analyzer && bpm == o.bpm && tempoConfidence == o.tempoConfidence
-           && beats == o.beats && downbeats == o.downbeats && events == o.events && cues == o.cues;
+           && beats == o.beats && downbeats == o.downbeats && events == o.events && cues == o.cues && warnings == o.warnings;
 }
 
 std::variant<Result, juce::String> parse(const juce::var& json)
@@ -296,6 +317,8 @@ juce::var toVar(const Result& result)
         analyzer.getDynamicObject()->setProperty("beats", result.analyzer.beats);
     if (result.analyzer.events.isNotEmpty())
         analyzer.getDynamicObject()->setProperty("events", result.analyzer.events);
+    if (result.analyzer.cues.isNotEmpty())
+        analyzer.getDynamicObject()->setProperty("cues", result.analyzer.cues);
     juce::Array<juce::var> events;
     for (const auto& event : result.events)
         events.add(eventVar(event));
@@ -311,6 +334,13 @@ juce::var toVar(const Result& result)
         for (const auto& cue : result.cues)
             cues.add(object({{"time", cue.time}, {"bar", cue.bar}, {"kind", "cue"}, {"confidence", cue.confidence}}));
         made.getDynamicObject()->setProperty("cues", cues);
+    }
+    if (!result.warnings.isEmpty())
+    {
+        juce::Array<juce::var> warnings;
+        for (const auto& warning : result.warnings)
+            warnings.add(warning);
+        made.getDynamicObject()->setProperty("warnings", warnings);
     }
     return made;
 }
