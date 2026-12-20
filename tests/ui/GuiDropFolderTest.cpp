@@ -219,16 +219,8 @@ TEST(GuiDropFolder, AFolderIsAskedOnceAndEndsAsAnalysedSetsInItsSubfolders)
     EXPECT_EQ(rig.jobsOfKind("separate"), 2);
     EXPECT_EQ(rig.jobsOfKind("analyze"), 2);
     EXPECT_EQ(rig.collisionAsked, 0) << "no further questions during the run";
-    // The rig has no Discogs token: the end report lists the sets the chain's enrich step could not enrich, and
-    // nothing else.
-    juce::StringArray reported;
-    reported.addLines(rig.reports.joinIntoString("\n"));
-    for (const auto& line : reported)
-        EXPECT_TRUE(line.isEmpty() || line == "Separation and analysis finished" || line.startsWith("2 tracks: ")
-                    || line.contains(".wav: not enriched: no Discogs token"))
-            << line;
-    EXPECT_TRUE(rig.reports.joinIntoString("\n").contains("A.wav: not enriched: no Discogs token"))
-        << rig.reports.joinIntoString("\n");
+    EXPECT_TRUE(rig.reports.isEmpty()) << "no Discogs token opens no report: " << rig.reports.joinIntoString("\n");
+    EXPECT_TRUE(rig.window->status().contains("no Discogs token: metadata not looked up")) << rig.window->status();
     for (const auto& line : rig.statusLog)
         EXPECT_FALSE(line.containsIgnoreCase("failed") || line.contains("not analysed") || line.contains("silent"))
             << "an original-only input is no problem: " << line;

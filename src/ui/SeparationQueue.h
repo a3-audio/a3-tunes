@@ -74,6 +74,7 @@ struct AnalyseOutcome
     bool stopped = false;
     juce::String message; // !ok: plain words, never the token; ok: what was done
     juce::String notEnriched; // ok: why the enrich step did not enrich it (empty: it did, or it was off)
+    bool noDiscogsToken = false; // ok: the enrich step found no token set (not a fault of the set)
 };
 
 // The ANALYZE chain on a set in the library; the hooks as a runner's.
@@ -133,6 +134,7 @@ struct QueueReport
     int finished = 0;    // separated (or already there) and analysed
     int notAnalysed = 0; // in the library, analysis failed
     int notEnriched = 0; // of the finished: the enrich step did not enrich them
+    bool noDiscogsToken = false; // the enrich step found no token set: the summary says enrichset::noTokenHint once
     int failed = 0;
     int cancelled = 0;
     std::vector<QueueProblem> problems; // the not analysed, the failed and the not enriched, in order

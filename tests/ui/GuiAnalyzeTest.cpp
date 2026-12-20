@@ -352,26 +352,59 @@ TEST(AnalyzeJobTest, ANewlyAnalysedSetIsEnrichedLastAndKeepsItsTags)
     EXPECT_TRUE(heard.progress.joinIntoString("\n").contains("named.a3mkv: metadata: ")) << heard.progress.joinIntoString("\n");
 }
 
-TEST(AnalyzeJobTest, WithoutADiscogsTokenTheRunSucceedsAndTheLineSaysNotEnriched)
+// No token: no line per set, one hint for the run.
+TEST(AnalyzeJobTest, WithoutADiscogsTokenTheRunSucceedsAndSaysItOnce)
 {
     Rig rig;
-    const auto file = namedSet(rig);
+    const auto first = namedSet(rig);
+    tiny::Spec spec;
+    spec.seconds = 3.0;
+    const auto second = tiny::write(rig.music, "second", spec);
     auto requests = std::make_shared<std::atomic<int>>(0);
     auto place = rig.place();
     place.enrich = enrichPlace(rig.home, false, requests);
     AnalyzeJob job(place);
     Heard heard;
     heard.listen(job);
+    ASSERT_TRUE(job.start({first, second}));
+    ASSERT_TRUE(heard.ended());
+    EXPECT_TRUE(heard.report->ok) << heard.report->message;
+    EXPECT_EQ(heard.report->analysed, 2);
+    EXPECT_EQ(heard.report->enriched, 0);
+    EXPECT_EQ(requests->load(), 0);
+    EXPECT_TRUE(heard.report->notEnriched.isEmpty()) << heard.report->notEnriched.joinIntoString("\n");
+    EXPECT_TRUE(heard.report->noDiscogsToken);
+    const auto& message = heard.report->message;
+    const auto at = message.indexOf("no Discogs token: metadata not looked up");
+    EXPECT_GE(at, 0) << message;
+    EXPECT_LT(message.indexOf(at + 1, "no Discogs token"), 0) << "once: " << message;
+    EXPECT_FALSE(message.contains("not enriched")) << message;
+    for (const auto& line : heard.progress)
+        EXPECT_FALSE(line.contains("Discogs") || line.contains("enriched")) << line;
+    EXPECT_TRUE(rig.analysed(first));
+    EXPECT_TRUE(rig.analysed(second));
+}
+
+// With a token a failure is the set's own: a note per set.
+TEST(AnalyzeJobTest, WithATokenAFailedLookupIsANoteOnTheSet)
+{
+    Rig rig;
+    tiny::Spec spec;
+    spec.seconds = 3.0; // "Tiny", no artist: nothing to look up with
+    const auto file = tiny::write(rig.music, "plain", spec);
+    auto requests = std::make_shared<std::atomic<int>>(0);
+    auto place = rig.place();
+    place.enrich = enrichPlace(rig.home, true, requests);
+    AnalyzeJob job(place);
+    Heard heard;
+    heard.listen(job);
     ASSERT_TRUE(job.start({file}));
     ASSERT_TRUE(heard.ended());
     EXPECT_TRUE(heard.report->ok) << heard.report->message;
-    EXPECT_EQ(heard.report->analysed, 1);
-    EXPECT_EQ(heard.report->enriched, 0);
-    EXPECT_EQ(requests->load(), 0);
     ASSERT_EQ(heard.report->notEnriched.size(), 1);
-    EXPECT_TRUE(heard.report->notEnriched[0].startsWith("named.a3mkv: no Discogs token")) << heard.report->notEnriched[0];
-    EXPECT_TRUE(heard.report->message.contains("1 not enriched: no Discogs token")) << heard.report->message;
-    EXPECT_TRUE(rig.analysed(file));
+    EXPECT_TRUE(heard.report->notEnriched[0].startsWith("plain.a3mkv: no artist and title")) << heard.report->notEnriched[0];
+    EXPECT_TRUE(heard.report->message.contains("1 not enriched: no artist and title")) << heard.report->message;
+    EXPECT_FALSE(heard.report->noDiscogsToken);
 }
 
 TEST(AnalyzeJobTest, AnAlreadyAnalysedSetIsSkippedAndKeepsItsEventsUnlessForced)
@@ -493,7 +526,7 @@ TEST(GuiAnalyze, TheLibrarysAnalyzeKeyAnalysesTheSelectedSetAndTheListSaysAnalyz
 }
 
 // The window turns the chain's enrich step on: without a Discogs token its note reaches the status line.
-TEST(GuiAnalyze, TheStatusLineSaysWhenASetWasNotEnriched)
+TEST(GuiAnalyze, WithoutADiscogsTokenTheStatusLineHintsAtItOnce)
 {
     Rig rig;
     rig.set("a");
@@ -501,7 +534,8 @@ TEST(GuiAnalyze, TheStatusLineSaysWhenASetWasNotEnriched)
     window.library().selectRow(0);
     window.library().analyzeKey().triggerClick();
     ASSERT_TRUE(uitest::pumpUntil([&] { return window.status().contains("1 analysed"); }, 20000)) << window.status();
-    EXPECT_TRUE(window.status().contains("not enriched: no Discogs token")) << window.status();
+    EXPECT_TRUE(window.status().contains("no Discogs token: metadata not looked up")) << window.status();
+    EXPECT_FALSE(window.status().contains("not enriched")) << window.status();
 }
 
 namespace

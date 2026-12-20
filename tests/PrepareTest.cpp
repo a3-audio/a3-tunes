@@ -749,13 +749,18 @@ struct LookupWeb : HttpTransport
 } // namespace
 
 // The chain's last step: no Discogs token is a note, never a failed prepare.
-TEST_F(PrepareWithAnalysis, WithoutADiscogsTokenTheSetIsFinishedAndTheNoteSaysWhy)
+TEST_F(PrepareWithAnalysis, WithoutADiscogsTokenTheSetIsFinishedAndOneHintSaysSo)
 {
     std::vector<std::string> urls;
     environment.seams.makeLookupTransport = [&urls] { return std::make_unique<LookupWeb>(urls); };
     environment.seams.lookupWait = [](int) {};
     ASSERT_EQ(run(), 0) << errors.str() << progress.str();
-    EXPECT_NE(progress.str().find("My Track.a3mkv: not enriched: no Discogs token"), std::string::npos) << progress.str();
+    const auto text = progress.str();
+    const std::string hint = "no Discogs token: metadata not looked up";
+    const auto at = text.find(hint);
+    EXPECT_NE(at, std::string::npos) << text;
+    EXPECT_EQ(text.find(hint, at + 1), std::string::npos) << "once: " << text;
+    EXPECT_EQ(text.find("not enriched"), std::string::npos) << text;
     EXPECT_TRUE(urls.empty());
     EXPECT_TRUE(analyzestore::read(a3t::openTrack(output()).data).has_value()) << "the analysis stays";
 }

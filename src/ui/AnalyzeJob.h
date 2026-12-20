@@ -39,6 +39,7 @@ struct AnalyzeReport
     int enriched = 0;      // analysed sets whose metadata was looked up
     int tagsSet = 0;       // tags the enrich step set, over all sets
     juce::StringArray notEnriched; // "x.a3mkv: why" for each analysed set the step could not enrich
+    bool noDiscogsToken = false;   // the step found no token set: the message says enrichset::noTokenHint once
     juce::String message; // ok: what was done; else why not, without the CLI's prefix
 };
 

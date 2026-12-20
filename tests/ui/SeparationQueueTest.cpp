@@ -97,6 +97,7 @@ struct FakeAnalyser
     juce::StringArray failFor; // set file names
     juce::String failMessage = "the server is busy";
     juce::StringArray notEnrichedFor; // set file names the enrich step could not enrich
+    bool noDiscogsToken = false;      // the enrich step found no token (every set)
     std::mutex lock;
     juce::StringArray order; // "separate A.flac" / "analyse A.a3mkv", as they ran
 
@@ -114,7 +115,8 @@ struct FakeAnalyser
             if (!outcome.ok)
                 outcome.message = failMessage;
             else if (notEnrichedFor.contains(set.getFileName()))
-                outcome.notEnriched = "no Discogs token";
+                outcome.notEnriched = "Discogs refused the token";
+            outcome.noDiscogsToken = outcome.ok && noDiscogsToken;
             return outcome;
         };
     }
@@ -457,7 +459,7 @@ TEST_F(QueueFixture, ASetTheEnrichStepCouldNotEnrichIsFinishedAndTheReportSaysWh
     ASSERT_EQ(finished.size(), 2u);
     EXPECT_EQ(finished[0].state, SeparationState::done);
     EXPECT_FALSE(finished[0].notAnalysed);
-    EXPECT_EQ(finished[0].notEnriched, "no Discogs token");
+    EXPECT_EQ(finished[0].notEnriched, "Discogs refused the token");
     EXPECT_TRUE(finished[1].notEnriched.isEmpty());
     const auto& report = drained[0];
     EXPECT_EQ(report.finished, 2) << "analysed: finished, enriched or not";
@@ -465,7 +467,26 @@ TEST_F(QueueFixture, ASetTheEnrichStepCouldNotEnrichIsFinishedAndTheReportSaysWh
     EXPECT_EQ(report.summary(), "2 tracks: 2 finished, 1 not enriched");
     ASSERT_EQ(report.problems.size(), 1u);
     EXPECT_TRUE(report.problems[0].notEnriched);
-    EXPECT_TRUE(report.details().contains("A.flac: not enriched: no Discogs token")) << report.details();
+    EXPECT_TRUE(report.details().contains("A.flac: not enriched: Discogs refused the token")) << report.details();
+}
+
+// No token: nothing per set, no problem for the end report, one hint in the run's summary.
+TEST_F(QueueFixture, WithoutADiscogsTokenTheRunHintsOnceAndListsNoProblem)
+{
+    analyser.noDiscogsToken = true;
+    auto queue = makeQueue(true);
+    ASSERT_TRUE(queue->add(request("A.flac")));
+    ASSERT_TRUE(queue->add(request("B.flac")));
+    releaseAll();
+    ASSERT_TRUE(uitest::pumpUntil([&] { return drained.size() == 1; }));
+    ASSERT_EQ(finished.size(), 2u);
+    EXPECT_TRUE(finished[0].notEnriched.isEmpty());
+    const auto& report = drained[0];
+    EXPECT_EQ(report.finished, 2);
+    EXPECT_EQ(report.notEnriched, 0);
+    EXPECT_TRUE(report.problems.empty()) << "the end report does not open for it";
+    EXPECT_TRUE(report.noDiscogsToken);
+    EXPECT_EQ(report.summary(), "2 tracks: 2 finished; no Discogs token: metadata not looked up");
 }
 
 TEST_F(QueueFixture, AnAnalyseOnlyJobRunsNoSeparation)
@@ -605,7 +626,7 @@ TEST_F(RunnerFixture, PrepareRunsOnTheServerPathIntoAStagingFolder)
 }
 
 // The analyser is the library's ANALYZE chain, its enrich step included: no Discogs token is a note, not a failure.
-TEST_F(RunnerFixture, TheAnalyserRunsTheChainAndNotesASetItCouldNotEnrich)
+TEST_F(RunnerFixture, TheAnalyserRunsTheChainAndSaysWhenNoDiscogsTokenIsSet)
 {
     sim->apiMinor = 1;
     sim->analysisJson = R"({"schema": 1, "analyzer": {"name": "a3-analyze", "version": "1"},
@@ -619,7 +640,8 @@ TEST_F(RunnerFixture, TheAnalyserRunsTheChainAndNotesASetItCouldNotEnrich)
     p.enrich.wait = [](int) {}; // no token: nothing is asked, so no transport is made
     const auto outcome = analyzeRunner(p)(set, {[](const juce::String&) {}, [] { return false; }});
     ASSERT_TRUE(outcome.ok) << outcome.message;
-    EXPECT_TRUE(outcome.notEnriched.startsWith("no Discogs token")) << outcome.notEnriched;
+    EXPECT_TRUE(outcome.notEnriched.isEmpty()) << "no token is no fault of the set: " << outcome.notEnriched;
+    EXPECT_TRUE(outcome.noDiscogsToken);
 }
 
 TEST_F(RunnerFixture, TheStopDeletesTheServersJob)

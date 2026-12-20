@@ -45,6 +45,9 @@ struct Place
     enrichment::Waiter wait;           // empty: enrichment::sleepingWaiter()
 };
 
+// What a run says once when the step found no Discogs token set (no DISCOGS_TOKEN, no token file).
+inline const juce::String noTokenHint = "no Discogs token: metadata not looked up";
+
 // <home>/.local/share/a3-tunes/tags.json: beside the library index's default place (defaultIndexFile), where the
 // CLI finds the vocabulary the GUI keeps.
 juce::File defaultVocabularyFile(const juce::File& home);
@@ -52,6 +55,7 @@ juce::File defaultVocabularyFile(const juce::File& home);
 struct Enriched
 {
     bool ran = false;           // the step was on and looked
+    bool noToken = false;       // no Discogs token is set at all: skipped, no note (the run says noTokenHint once)
     bool enriched = false;      // the services answered and the set is as they leave it
     juce::StringArray filled;   // field names: "genre", "label", "album", "year", "isrc"
     juce::StringArray tagsAdded; // in the vocabulary's spelling

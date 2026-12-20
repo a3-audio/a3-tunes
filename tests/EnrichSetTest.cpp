@@ -223,18 +223,36 @@ TEST_F(EnrichSetFixture, TheServicesAreAskedOnceASecond)
     EXPECT_GE(log.indexOf("DG"), 0);
 }
 
-TEST_F(EnrichSetFixture, WithoutATokenNothingIsAskedAndTheSetIsUnchanged)
+// No token set at all is a choice, not a fault of the set: skipped silently, the run says it once (noTokenHint).
+TEST_F(EnrichSetFixture, WithoutATokenItIsSkippedSilentlyAndTheSetIsUnchanged)
 {
     auto where = place();
     where.environment = {};
     const auto file = set();
     const auto before = bytesOf(file);
     const auto result = run(file, where);
-    EXPECT_TRUE(result.ran);
+    EXPECT_TRUE(result.noToken);
     EXPECT_FALSE(result.enriched);
-    EXPECT_TRUE(result.note().startsWith("not enriched: no Discogs token")) << result.note();
+    EXPECT_TRUE(result.note().isEmpty()) << result.note();
+    EXPECT_TRUE(result.line().isEmpty()) << result.line();
     EXPECT_TRUE(web.seen.empty());
     EXPECT_EQ(bytesOf(file), before);
+    EXPECT_EQ(enrichset::noTokenHint, juce::String("no Discogs token: metadata not looked up"));
+}
+
+// A token file that is there but cannot be used is a fault: a note on the set.
+TEST_F(EnrichSetFixture, ATokenFileThatCannotBeUsedIsANote)
+{
+    auto where = place();
+    where.environment = {};
+    const auto tokenFile = home.getChildFile(".config/a3-tunes/discogs.token");
+    tokenFile.getParentDirectory().createDirectory();
+    ASSERT_TRUE(tokenFile.replaceWithText("   "));
+    const auto result = run(set(), where);
+    EXPECT_FALSE(result.noToken);
+    EXPECT_FALSE(result.enriched);
+    EXPECT_TRUE(result.note().startsWith("not enriched: ")) << result.note();
+    EXPECT_TRUE(web.seen.empty());
 }
 
 TEST_F(EnrichSetFixture, AnHttpErrorIsANoteAndTheSetIsUnchanged)
