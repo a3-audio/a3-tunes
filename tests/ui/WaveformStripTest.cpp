@@ -181,6 +181,116 @@ TEST_F(Strip, TheWheelZoomsWithinItsSpan)
     EXPECT_DOUBLE_EQ(strip.spanSeconds(), maxStripSpanSeconds);
 }
 
+namespace
+{
+void wheel(WaveformStrip& strip, float deltaX, float deltaY, bool shift)
+{
+    juce::MouseWheelDetails details{};
+    details.deltaX = deltaX;
+    details.deltaY = deltaY;
+    details.isSmooth = deltaX != 0.0f;
+    const auto at = strip.waveArea().getCentre().toFloat();
+    auto mouse = juce::Desktop::getInstance().getMainMouseSource();
+    const juce::MouseEvent event(mouse, at, shift ? juce::ModifierKeys(juce::ModifierKeys::shiftModifier) : juce::ModifierKeys(),
+                                 juce::MouseInputSource::defaultPressure, 0.0f, 0.0f, 0.0f, 0.0f, &strip, &strip,
+                                 juce::Time::getCurrentTime(), at, juce::Time::getCurrentTime(), 0, false);
+    strip.mouseWheelMove(event, details);
+}
+
+std::shared_ptr<const LoadedTrack> longTrack(const juce::File& dir, const char* name = "long")
+{
+    tiny::Spec spec;
+    spec.seconds = 20.0;
+    return load(tiny::write(dir, name, spec));
+}
+} // namespace
+
+TEST_F(Strip, ShiftAndTheWheelScrollTheViewNotThePlayhead)
+{
+    strip.setTrack(longTrack(temp.dir));
+    strip.setPlayheadSeconds(10.0);
+    strip.setSpanSeconds(8.0);
+    paint(strip);
+    const auto playheadX = strip.xForSeconds(10.0);
+
+    wheel(strip, 0.0f, -50.0f / 256.0f, true);
+    EXPECT_GT(strip.viewCentreSeconds(), 10.0) << "wheel down with SHIFT looks later";
+    EXPECT_DOUBLE_EQ(strip.playheadSeconds(), 10.0) << "the playhead stays where it is";
+    EXPECT_DOUBLE_EQ(strip.spanSeconds(), 8.0) << "no zoom";
+    EXPECT_LT(strip.xForSeconds(10.0), playheadX) << "the playhead moves left with its time";
+}
+
+TEST_F(Strip, ASidewaysSwipeScrollsTheView)
+{
+    strip.setTrack(longTrack(temp.dir));
+    strip.setPlayheadSeconds(10.0);
+    strip.setSpanSeconds(8.0);
+    paint(strip);
+
+    wheel(strip, 0.2f, 0.0f, false);
+    EXPECT_LT(strip.viewCentreSeconds(), 10.0) << "fingers to the right look earlier";
+    EXPECT_DOUBLE_EQ(strip.spanSeconds(), 8.0);
+}
+
+TEST_F(Strip, APlainWheelStillZooms)
+{
+    strip.setTrack(longTrack(temp.dir));
+    strip.setPlayheadSeconds(10.0);
+    strip.setSpanSeconds(8.0);
+    paint(strip);
+
+    wheel(strip, 0.0f, 50.0f / 256.0f, false);
+    EXPECT_LT(strip.spanSeconds(), 8.0);
+    EXPECT_DOUBLE_EQ(strip.viewCentreSeconds(), 10.0);
+}
+
+TEST_F(Strip, TheScrolledViewStaysWithinTheTrack)
+{
+    strip.setTrack(longTrack(temp.dir));
+    strip.setPlayheadSeconds(10.0);
+    strip.setSpanSeconds(8.0);
+    paint(strip);
+
+    for (int i = 0; i < 200; ++i)
+        wheel(strip, 0.0f, -50.0f / 256.0f, true);
+    EXPECT_DOUBLE_EQ(strip.viewCentreSeconds(), 20.0) << "the end of the track, no further";
+    for (int i = 0; i < 400; ++i)
+        wheel(strip, 0.0f, 50.0f / 256.0f, true);
+    EXPECT_DOUBLE_EQ(strip.viewCentreSeconds(), 0.0) << "the start of the track, no further";
+}
+
+TEST_F(Strip, TheScrolledViewTravelsWithThePlayheadUntilASeek)
+{
+    strip.setTrack(longTrack(temp.dir));
+    strip.setPlayheadSeconds(4.0);
+    strip.setSpanSeconds(8.0);
+    paint(strip);
+    wheel(strip, 0.0f, -50.0f / 256.0f, true);
+    const auto ahead = strip.viewCentreSeconds() - 4.0;
+    ASSERT_GT(ahead, 0.0);
+
+    strip.setPlayheadSeconds(5.0); // playing
+    EXPECT_NEAR(strip.viewCentreSeconds(), 5.0 + ahead, 1e-9) << "the view follows at the distance the hand set";
+
+    double seeked = -1.0;
+    strip.onSeek = [&seeked](double s) { seeked = s; };
+    strip.clickAt({strip.xForSeconds(7.0), (float)waveOf(0).getCentreY()});
+    EXPECT_NEAR(seeked, 7.0, 0.05) << "a click seeks to the time under it, scrolled or not";
+    strip.setPlayheadSeconds(seeked);
+    EXPECT_DOUBLE_EQ(strip.viewCentreSeconds(), seeked) << "a seek centres the view on the playhead again";
+}
+
+TEST_F(Strip, ANewTrackStartsCentred)
+{
+    strip.setTrack(longTrack(temp.dir));
+    strip.setPlayheadSeconds(10.0);
+    strip.setSpanSeconds(8.0);
+    paint(strip);
+    wheel(strip, 0.0f, -50.0f / 256.0f, true);
+    strip.setTrack(longTrack(temp.dir, "other"));
+    EXPECT_DOUBLE_EQ(strip.viewCentreSeconds(), 10.0);
+}
+
 TEST_F(Strip, RowsAreNamedStemNNotByTheFileLabels)
 {
     strip.setTrack(five()); // the fixture labels its stems Drums, Bass, Other, Vocals

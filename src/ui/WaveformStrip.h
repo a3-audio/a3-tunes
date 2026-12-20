@@ -22,7 +22,8 @@
 // width the event's length, with a chip ("> ORBIT . 4 bars"); a pos, a shot and a width run each in a row
 // of their lane. The part before the playhead is dimmed, the block under it carries NOW, and a label strip
 // above the lanes numbers the bars and flags phrases and cues. (StemDeck draws the same model with its own,
-// centred blocks.) A click seeks, a click on a block of any kind selects it, the wheel zooms. Reads the stored waveform (no
+// centred blocks.) A click seeks, a click on a block of any kind selects it, the wheel zooms, SHIFT + wheel or a
+// sideways swipe scrolls the view in time. Reads the stored waveform (no
 // decoding); a file without one says "no waveform" in every row.
 class WaveformStrip : public juce::Component
 {
@@ -49,6 +50,12 @@ public:
     void setSpanSeconds(double);
     double spanSeconds() const { return span; }
     void zoomBy(float wheelDelta);
+    // The time at the view's centre: the playhead's, unless a hand scrolled the lanes (SHIFT + wheel, a sideways
+    // swipe). The scrolled view keeps its distance to the playhead, so it still travels with it while playing; a
+    // seek in the lanes or another track centres it on the playhead again. Within the track, either way.
+    double viewCentreSeconds() const;
+    // Moves the view by `seconds` (positive: later), not the playhead; nothing without a track.
+    void scrollBy(double seconds);
 
     int selectedEvent() const { return selected; }
     void setSelectedEvent(int index); // -1: none
@@ -128,6 +135,8 @@ private:
     int labelHeight() const;
     void paintLabelStrip(juce::Graphics&) const;
     double secondsAtX(float x) const;
+    // Where the playhead's line stands, in the strip's coordinates (off the waves when scrolled far enough).
+    float playheadX() const;
     double trackSeconds() const;
     juce::Colour rowColour(int row) const;
     void paintLabels(juce::Graphics&) const;
@@ -146,6 +155,7 @@ private:
     StripMode stripMode = StripMode::stems;
     double playhead = 0.0;
     double span = 16.0;
+    double viewOffset = 0.0; // seconds the view's centre lies after the playhead (scrolled by hand)
     int selected = -1;
     int highlightedStem = -1;
     bool deckLanes = false;

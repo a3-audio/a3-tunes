@@ -5,6 +5,7 @@
 #include "CueRoles.h"
 
 #include <gtest/gtest.h>
+#include <juce_gui_basics/juce_gui_basics.h>
 
 namespace
 {
@@ -94,6 +95,72 @@ TEST(StripModel, ZoomStaysWithinItsSpan)
     EXPECT_GT(zoomedSpan(16.0, -1.0f), 16.0);
     EXPECT_DOUBLE_EQ(zoomedSpan(minStripSpanSeconds, 5.0f), minStripSpanSeconds);
     EXPECT_DOUBLE_EQ(zoomedSpan(maxStripSpanSeconds, -5.0f), maxStripSpanSeconds);
+}
+
+namespace
+{
+juce::MouseWheelDetails wheelOf(float deltaX, float deltaY, bool smooth = false, bool reversed = false)
+{
+    juce::MouseWheelDetails wheel{};
+    wheel.deltaX = deltaX;
+    wheel.deltaY = deltaY;
+    wheel.isSmooth = smooth;
+    wheel.isReversed = reversed;
+    wheel.isInertial = false;
+    return wheel;
+}
+constexpr float notch = 50.0f / 256.0f; // one click of a mouse wheel, as JUCE reports it
+} // namespace
+
+TEST(StripModel, ASidewaysTouchpadSwipeScrollsInTime)
+{
+    // Fingers to the left (negative deltaX) bring what is later into view, as in a JUCE Viewport.
+    const auto later = wheelScrollSeconds(wheelOf(-0.1f, 0.0f, true), false, 16.0);
+    ASSERT_TRUE(later.has_value());
+    EXPECT_GT(*later, 0.0);
+    const auto earlier = wheelScrollSeconds(wheelOf(0.1f, 0.0f, true), false, 16.0);
+    ASSERT_TRUE(earlier.has_value());
+    EXPECT_DOUBLE_EQ(*earlier, -*later);
+    // A swipe that is mostly sideways scrolls even with a little vertical in it.
+    EXPECT_TRUE(wheelScrollSeconds(wheelOf(-0.1f, 0.02f, true), false, 16.0).has_value());
+}
+
+TEST(StripModel, ShiftTurnsTheMouseWheelIntoTime)
+{
+    // Wheel down (negative deltaY) with SHIFT: forward in time, by a share of the view.
+    const auto forward = wheelScrollSeconds(wheelOf(0.0f, -notch), true, 16.0);
+    ASSERT_TRUE(forward.has_value());
+    EXPECT_GT(*forward, 0.0);
+    EXPECT_LT(*forward, 16.0 * 0.25) << "a notch moves a small part of the view";
+    const auto back = wheelScrollSeconds(wheelOf(0.0f, notch), true, 16.0);
+    ASSERT_TRUE(back.has_value());
+    EXPECT_DOUBLE_EQ(*back, -*forward);
+}
+
+TEST(StripModel, AStepIsAShareOfTheView)
+{
+    const auto wide = wheelScrollSeconds(wheelOf(0.0f, -notch), true, 64.0);
+    const auto close = wheelScrollSeconds(wheelOf(0.0f, -notch), true, 8.0);
+    ASSERT_TRUE(wide && close);
+    EXPECT_DOUBLE_EQ(*wide, *close * 8.0);
+}
+
+TEST(StripModel, APlainWheelIsNoScroll)
+{
+    // Without SHIFT the vertical wheel keeps zooming (zoomedSpan).
+    EXPECT_FALSE(wheelScrollSeconds(wheelOf(0.0f, notch), false, 16.0).has_value());
+    EXPECT_FALSE(wheelScrollSeconds(wheelOf(0.0f, -0.05f, true), false, 16.0).has_value());
+    EXPECT_FALSE(wheelScrollSeconds(wheelOf(0.0f, 0.0f), true, 16.0).has_value()) << "nothing moved";
+}
+
+TEST(StripModel, AReversedWheelScrollsTheSameWayAsAViewport)
+{
+    // isReversed tells the device's direction (natural scrolling); the deltas already say where the content goes,
+    // which is all JUCE's Viewport reads. The view follows the deltas, the flag does not turn it around.
+    EXPECT_EQ(wheelScrollSeconds(wheelOf(-0.1f, 0.0f, true, true), false, 16.0),
+              wheelScrollSeconds(wheelOf(-0.1f, 0.0f, true, false), false, 16.0));
+    EXPECT_EQ(wheelScrollSeconds(wheelOf(0.0f, -notch, false, true), true, 16.0),
+              wheelScrollSeconds(wheelOf(0.0f, -notch, false, false), true, 16.0));
 }
 
 TEST(StripModel, SecondsToBeatInvertsBeatToSeconds)

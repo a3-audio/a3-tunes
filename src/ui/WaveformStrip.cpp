@@ -16,7 +16,7 @@ namespace
 constexpr float labelShare = 0.11f;     // of the width: the name column
 // Without the name column: a lane's edge mark, of the width (the editor's stem's wider), and its alpha unlit.
 constexpr float edgeShare = 0.0022f, litEdgeShare = 0.0045f, edgeAlpha = 0.6f;
-constexpr float playheadShare = 0.5f;   // of the wave area's width
+constexpr float playheadShare = 0.5f;   // of the wave area's width: the view's centre, the playhead's place unless scrolled
 constexpr float peakHeightShare = 0.92f;
 constexpr float textHeightShare = 0.28f; // of a row
 
@@ -337,6 +337,8 @@ WaveformStrip::WaveformStrip()
 
 void WaveformStrip::setTrack(std::shared_ptr<const LoadedTrack> newTrack)
 {
+    if (newTrack != track)
+        viewOffset = 0.0;
     track = std::move(newTrack);
     selected = -1;
     phrases = track != nullptr ? track->open.data.phrases : std::vector<a3t::Phrase>{};
@@ -443,6 +445,27 @@ void WaveformStrip::setSpanSeconds(double seconds)
 void WaveformStrip::zoomBy(float wheelDelta)
 {
     setSpanSeconds(zoomedSpan(span, wheelDelta));
+}
+
+double WaveformStrip::viewCentreSeconds() const
+{
+    if (viewOffset == 0.0)
+        return playhead;
+    return std::clamp(playhead + viewOffset, 0.0, trackSeconds());
+}
+
+void WaveformStrip::scrollBy(double seconds)
+{
+    const auto length = trackSeconds();
+    if (length <= 0.0 || !std::isfinite(seconds))
+        return;
+    viewOffset = std::clamp(viewCentreSeconds() + seconds, 0.0, length) - playhead;
+    repaint();
+}
+
+float WaveformStrip::playheadX() const
+{
+    return xForSeconds(playhead);
 }
 
 void WaveformStrip::setSelectedStem(int stem)
@@ -556,7 +579,7 @@ std::vector<eventmarkers::ChipVisibility> WaveformStrip::chipVisibility() const
         slots.push_back(slot);
         slotMarker.push_back(i);
     }
-    const auto shown = eventmarkers::visibleChips(slots, (float)waveArea().getWidth() * playheadShare);
+    const auto shown = eventmarkers::visibleChips(slots, playheadX() - (float)waveArea().getX());
     std::vector<eventmarkers::ChipVisibility> byMarker(list.size());
     for (size_t k = 0; k < slotMarker.size(); ++k)
         byMarker[(size_t)slotMarker[k]] = shown[k];
@@ -585,13 +608,12 @@ juce::Rectangle<float> WaveformStrip::laneChipBounds(int index) const
     const auto block = blockBounds(index);
     if (!deckLanes || track == nullptr || block.isEmpty())
         return {};
-    const auto playheadX = (float)waveArea().getX() + (float)waveArea().getWidth() * playheadShare;
     const auto& m = markers.markers()[(size_t)index];
     const auto home = laneIconRect(block, m, block.getX());
     if (!carriesLabel(index))
         return home;
     const auto width = laneCountdownRect(block, home, countdownTextShown(index)).getWidth();
-    return laneIconRect(block, m, laneLabelX(block, home, width, playheadX));
+    return laneIconRect(block, m, laneLabelX(block, home, width, playheadX()));
 }
 
 juce::String WaveformStrip::countdownTextShown(int index) const
@@ -642,7 +664,7 @@ std::vector<BarLabel> WaveformStrip::barLabelsShown() const
 waveformColumns::Grid WaveformStrip::grid() const
 {
     const auto width = waveArea().getWidth();
-    return waveformColumns::gridFor(playhead, span, width, (double)width * playheadShare);
+    return waveformColumns::gridFor(viewCentreSeconds(), span, width, (double)width * playheadShare);
 }
 
 eventmarkers::Window WaveformStrip::markerWindow() const
@@ -704,7 +726,9 @@ void WaveformStrip::paint(juce::Graphics& g)
     paintLabels(g);
     paintLabelStrip(g);
 
-    const auto x = (float)waveArea().getX() + (float)waveArea().getWidth() * playheadShare;
+    const auto x = playheadX();
+    if (x < (float)waveArea().getX() || x > (float)waveArea().getRight())
+        return;
     g.setColour(palette::playhead);
     g.drawLine(x, 0.0f, x, (float)getHeight(), std::max(1.0f, (float)getWidth() * 0.0015f));
 }
@@ -813,7 +837,7 @@ void WaveformStrip::paintMarkers(juce::Graphics& g) const
     const auto& list = markers.markers();
 
     const auto visibility = chipVisibility();
-    const auto playheadX = (float)waveArea().getWidth() * playheadShare;
+    const auto playheadX = this->playheadX() - (float)waveArea().getX();
     const auto paintOne = [&](int i, bool isSelected) {
         const auto& m = list[(size_t)i];
         const auto rect = laneRect(m.marker, eventmarkers::blockRect(m.marker, m.seconds, m.runEndSeconds, window), window);
@@ -936,8 +960,10 @@ void WaveformStrip::clickAt(juce::Point<float> point)
         }
         chooseStemAt(point.y);
     }
+    const auto seconds = juce::jlimit(0.0, trackSeconds(), secondsAtX(point.x));
+    viewOffset = 0.0; // the hand touched the playhead: the view centres on it again
     if (onSeek)
-        onSeek(juce::jlimit(0.0, trackSeconds(), secondsAtX(point.x)));
+        onSeek(seconds);
 }
 
 // With the events filling their lanes, a click hits the block where it is drawn: the topmost (drawn last) first.
@@ -963,9 +989,12 @@ void WaveformStrip::mouseDown(const juce::MouseEvent& event)
     clickAt(event.position);
 }
 
-void WaveformStrip::mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails& wheel)
+void WaveformStrip::mouseWheelMove(const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel)
 {
-    zoomBy(wheel.deltaY * 4.0f);
+    if (const auto seconds = wheelScrollSeconds(wheel, event.mods.isShiftDown(), span))
+        scrollBy(*seconds);
+    else
+        zoomBy(wheel.deltaY * 4.0f);
 }
 
 void WaveformStrip::setDeckLanes(bool on)

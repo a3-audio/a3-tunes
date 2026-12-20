@@ -6,6 +6,8 @@
 
 #include "A3tAdapter.h"
 
+#include <juce_gui_basics/juce_gui_basics.h>
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -360,6 +362,18 @@ juce::Rectangle<float> peakColumnRect(float x, float centre, float scale, int lo
 {
     const auto y = low == high ? std::floor(centre) : centre - (float)high * scale;
     return {x, y, 1.0f, std::max(1.0f, (float)(high - low) * scale)};
+}
+
+// Read as JUCE's Viewport reads a wheel: the deltas already say where the content goes, so isReversed (the device's
+// own direction, natural scrolling) does not turn it around; positive moves the view to what came before.
+std::optional<double> wheelScrollSeconds(const juce::MouseWheelDetails& wheel, bool shift, double spanSeconds)
+{
+    constexpr double shareOfSpan = 0.64; // per unit of delta: a mouse notch (50/256) moves about an eighth of the view
+    const auto sideways = std::abs(wheel.deltaX) > std::abs(wheel.deltaY);
+    const auto delta = sideways ? wheel.deltaX : (shift ? wheel.deltaY : 0.0f);
+    if (delta == 0.0f)
+        return std::nullopt;
+    return -(double)delta * spanSeconds * shareOfSpan;
 }
 
 double zoomedSpan(double spanSeconds, float wheelDelta)
