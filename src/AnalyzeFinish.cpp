@@ -205,6 +205,13 @@ Analysed analyzeAndFinish(const juce::File& a3mkv, const Server& server, bool fo
         out << a3mkv.getFileName() << ": " << result.finished.cuesLine << "\n";
     out << std::flush;
     result.ok = true;
+    if (!server.enrich.enabled || cancelled())
+        return result;
+    if (onStage)
+        onStage("enrich");
+    result.enriched = enrichset::enrichSet(a3mkv, server.enrich, cancelled);
+    if (const auto line = result.enriched.line(); line.isNotEmpty())
+        out << a3mkv.getFileName() << ": " << line << "\n" << std::flush;
     return result;
 }
 

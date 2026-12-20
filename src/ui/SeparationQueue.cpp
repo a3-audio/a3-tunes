@@ -122,6 +122,7 @@ juce::String separationStageText(const juce::String& stage)
         {"write", "writing the .a3mkv"},
         {"analyze", "analysing on the server"},
         {"finish", "making the 3D events and hot cues"},
+        {"enrich", "looking up the metadata"},
         {"keep", "keeping the paid stems"},
     };
     const auto found = words.find(stage);
@@ -182,12 +183,14 @@ SeparationRunner prepareRunner(SeparationPlace place)
 SetAnalyser analyzeRunner(SeparationPlace place)
 {
     return [place](const juce::File& set, const SeparationHooks& hooks) {
-        const analyzefinish::Server server{{}, place.environment, place.home, place.makeClient};
+        const analyzefinish::Server server{{}, place.environment, place.home, place.makeClient, place.enrich};
         std::ostringstream out, err;
         const auto analysed = analyzefinish::analyzeAndFinish(set, server, false, hooks.shouldStop, hooks.onStage, out, err);
         AnalyseOutcome outcome;
         outcome.ok = analysed.ok;
         outcome.stopped = analysed.stopped;
+        if (analysed.ok && analysed.enriched.ran && !analysed.enriched.enriched)
+            outcome.notEnriched = withoutToken(analysed.enriched.reason, tokenOf(place));
         if (!analysed.ok)
             outcome.message = withoutToken(analysed.problem, tokenOf(place));
         else if (analysed.skipped)
@@ -208,6 +211,9 @@ juce::String QueueReport::summary() const
         parts.add(juce::String(failed) + " failed");
     if (cancelled > 0)
         parts.add(juce::String(cancelled) + " cancelled");
+    // Last: these are finished too, so the counts before it still add up to the jobs.
+    if (notEnriched > 0)
+        parts.add(juce::String(notEnriched) + " not enriched");
     return juce::String(jobs()) + (jobs() == 1 ? " track: " : " tracks: ") + parts.joinIntoString(", ");
 }
 
@@ -215,7 +221,9 @@ juce::String QueueReport::details() const
 {
     juce::StringArray lines{summary()};
     for (const auto& problem : problems)
-        lines.add(problem.input.getFileName() + (problem.notAnalysed ? ": not analysed: " : ": ") + problem.reason);
+        lines.add(problem.input.getFileName()
+                  + (problem.notAnalysed ? ": not analysed: " : problem.notEnriched ? ": not enriched: " : ": ")
+                  + problem.reason);
     return lines.joinIntoString("\n");
 }
 
@@ -425,6 +433,7 @@ void SeparationQueue::finished(int job, const Ended& ended)
     current.stage = {};
     current.result = outcome.ok ? placed.file : juce::File();
     current.notAnalysed = outcome.ok && analysisFailed;
+    current.notEnriched = outcome.ok && ended.analysed && ended.analysis.ok ? ended.analysis.notEnriched : juce::String();
     if (!outcome.ok)
         current.message = outcome.message;
     else if (current.notAnalysed)
@@ -462,6 +471,11 @@ void SeparationQueue::count(const SeparationSnapshot& job)
         report.problems.push_back({job.input, job.notAnalysed ? job.message.fromFirstOccurrenceOf("not analysed: ", false, false)
                                                               : job.message,
                                    job.notAnalysed});
+    else if (job.state == SeparationState::done && job.notEnriched.isNotEmpty())
+    {
+        ++report.notEnriched;
+        report.problems.push_back({job.input, job.notEnriched, false, true});
+    }
 }
 
 void SeparationQueue::changed()

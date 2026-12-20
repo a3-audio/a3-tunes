@@ -2257,6 +2257,19 @@ public:
         return indexFile == juce::File() ? juce::File() : tags::vocabularyFileBeside(indexFile);
     }
 
+    // The ANALYZE chain's last step, on in every run the window starts: the Discogs token as Settings keeps it, the
+    // vocabulary beside the index, Discogs reached as Settings' token check reaches it.
+    enrichset::Place enrichPlace() const
+    {
+        enrichset::Place place;
+        place.enabled = true;
+        place.environment = tokenPlace.environment;
+        place.home = tokenPlace.home;
+        place.vocabularyFile = vocabularyFile();
+        place.makeTransport = tokenPlace.makeDiscogsWeb;
+        return place;
+    }
+
     void loadVocabulary()
     {
         juce::String error;
@@ -2745,9 +2758,9 @@ public:
     // After the bar: it goes first, so a job's last report never reaches a bar that is gone.
     SeparationQueue separation{
         prepareRunner({tokenPlace.home, tokenPlace.environment, tokenPlace.makeClient, workRoot}), {},
-        analyzeRunner({tokenPlace.home, tokenPlace.environment, tokenPlace.makeClient, workRoot})};
+        analyzeRunner({tokenPlace.home, tokenPlace.environment, tokenPlace.makeClient, workRoot, enrichPlace()})};
     // The library's ANALYZE: `a3tunes analyze` on the selected sets, one run at a time.
-    AnalyzeJob analyzeJob{AnalyzePlace{tokenPlace.home, tokenPlace.environment, tokenPlace.makeClient}};
+    AnalyzeJob analyzeJob{AnalyzePlace{tokenPlace.home, tokenPlace.environment, tokenPlace.makeClient, enrichPlace()}};
     juce::Array<juce::File> analysing; // the running run's sets
     juce::String refusal;  // why the last Separate press was refused before any job
     juce::File refusedFile; // the original it was refused for

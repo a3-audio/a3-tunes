@@ -135,10 +135,10 @@ struct QueueReport
     int notEnriched = 0; // of the finished: the enrich step did not enrich them
     int failed = 0;
     int cancelled = 0;
-    std::vector<QueueProblem> problems; // the not analysed and the failed, in order
+    std::vector<QueueProblem> problems; // the not analysed, the failed and the not enriched, in order
 
     int jobs() const { return finished + notAnalysed + failed + cancelled; }
-    // "5 tracks: 3 finished, 1 not analysed, 1 failed"; "..., 1 not enriched" counts among the finished
+    // "5 tracks: 3 finished, 1 not analysed, 1 failed"; a last "..., 1 not enriched" counts among the finished
     juce::String summary() const;
     // The summary, then a line per problem: "Song.wav: not analysed: the server is busy",
     // "Song.wav: not enriched: no Discogs token ...".

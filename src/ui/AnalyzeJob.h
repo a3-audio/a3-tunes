@@ -5,7 +5,8 @@
 // token, the same upload (the four stems as one job a set), the answer stored under "analyze" in the
 // file. Sets that hold an analysis already are skipped, as the CLI skips them without --force (start's
 // `force` analyses them again). A set this run analysed is then finished (AnalyzeFinish.h): its 3D events
-// made again by rules v5, hand events kept, and hot cues from the analysis on its free pads.
+// made again by rules v5, hand events kept, and hot cues from the analysis on its free pads; then, when
+// place.enrich is on, its metadata and Discogs tags (EnrichSet.h), whose failure is a note, never a failed run.
 // What the CLI prints becomes progress lines; its summary and its failure the report, in plain words.
 // Reports reach the owner on the message thread through MessageManager::callAsync, to a weak
 // reference: a job destroyed meanwhile hears nothing, and its run is stopped.

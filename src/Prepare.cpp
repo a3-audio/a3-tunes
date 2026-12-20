@@ -489,13 +489,27 @@ private:
         return write(output, stages);
     }
 
+    // The chain's last step, as the GUI runs it: the token as `a3tunes enrich` reads it, the vocabulary the GUI keeps.
+    enrichset::Place enrichPlace() const
+    {
+        enrichset::Place place;
+        place.enabled = options.enrich;
+        place.environment = environment.variables;
+        place.home = environment.home;
+        if (environment.home != juce::File())
+            place.vocabularyFile = enrichset::defaultVocabularyFile(environment.home);
+        place.makeTransport = environment.seams.makeLookupTransport;
+        place.wait = environment.seams.lookupWait;
+        return place;
+    }
+
     // The ANALYZE chain on the written set, the library's own (AnalyzeFinish.h). The set stays whatever
     // happens here: its stems are paid for and in it, and `a3tunes analyze` finishes it later.
     int analyzeWritten(const juce::File& output)
     {
         stage = "analyze";
         const analyzefinish::Server server{options.endpoint, environment.variables, environment.home,
-                                           environment.seams.makeClient};
+                                           environment.seams.makeClient, enrichPlace()};
         const auto analysed = analyzefinish::analyzeAndFinish(
             output, server, false, [this] { return stopRequested(); }, environment.seams.onStage, out, err);
         if (analysed.ok)

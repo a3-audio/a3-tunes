@@ -56,11 +56,12 @@ struct Enriched
     juce::StringArray filled;   // field names: "genre", "label", "album", "year", "isrc"
     juce::StringArray tagsAdded; // in the vocabulary's spelling
     juce::String reason;        // !enriched: why, without the "not enriched: " in front
+    juce::String warning;       // enriched: what one service said while the other matched ("MusicBrainz is busy ...")
 
     // "not enriched: <reason>"; empty when enriched or the step did not run.
     juce::String note() const;
     // The CLI's line for the set (after "<name>: "): "metadata: genre, label filled; tags Techno, Acid set", or
-    // "metadata: nothing new", or note().
+    // "metadata: nothing new", the warning in brackets after either; or note().
     juce::String line() const;
 };
 

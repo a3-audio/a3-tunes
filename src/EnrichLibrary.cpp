@@ -19,6 +19,23 @@ EnrichFileResult result(EnrichOutcome outcome, const juce::String& detail = {})
     return {outcome, detail};
 }
 
+const char* wordFor(EnrichOutcome outcome)
+{
+    switch (outcome)
+    {
+        case EnrichOutcome::filled: return "ok";
+        case EnrichOutcome::wouldFill: return "would fill";
+        case EnrichOutcome::skipped: return "skipped";
+        case EnrichOutcome::nothing: return "nothing found";
+        case EnrichOutcome::refused: return "refused";
+        case EnrichOutcome::failed: return "failed";
+    }
+    return "";
+}
+} // namespace
+
+namespace enrichtrack
+{
 // "Artist - Title" is how the library names its tracks: without an artist field, what stands before the first " - " is it.
 enrichment::TrackIdentity identityOf(const a3t::TrackInfo& track)
 {
@@ -41,6 +58,7 @@ enrichment::TrackIdentity identityOf(const a3t::TrackInfo& track)
     identity.title = title.toStdString();
     identity.album = track.album.toStdString();
     identity.label = track.label.toStdString();
+    identity.isrc = track.isrc.toStdString();
     identity.year = track.year;
     return identity;
 }
@@ -57,20 +75,24 @@ enrichment::CurrentFields currentOf(const a3t::TrackInfo& track)
     return have;
 }
 
-const char* wordFor(EnrichOutcome outcome)
+bool apply(a3t::TrackInfo& track, const enrichment::Change& change)
 {
-    switch (outcome)
-    {
-        case EnrichOutcome::filled: return "ok";
-        case EnrichOutcome::wouldFill: return "would fill";
-        case EnrichOutcome::skipped: return "skipped";
-        case EnrichOutcome::nothing: return "nothing found";
-        case EnrichOutcome::refused: return "refused";
-        case EnrichOutcome::failed: return "failed";
-    }
-    return "";
+    const auto value = juce::String::fromUTF8(change.value.c_str(), (int)change.value.size());
+    if (change.field == "genre")
+        track.genre = value;
+    else if (change.field == "label")
+        track.label = value;
+    else if (change.field == "album")
+        track.album = value;
+    else if (change.field == "year")
+        track.year = value.getIntValue();
+    else if (change.field == "isrc")
+        track.isrc = value;
+    else
+        return false;
+    return true;
 }
-} // namespace
+} // namespace enrichtrack
 
 EnrichFileResult enrichFile(const juce::File& file, const std::string& token, HttpTransport& web,
                             const enrichment::Waiter&, bool apply, double minScore)
@@ -83,7 +105,7 @@ EnrichFileResult enrichFile(const juce::File& file, const std::string& token, Ht
     if (opened.data.track.genre.isNotEmpty())
         return result(EnrichOutcome::skipped, "has a genre: " + opened.data.track.genre);
 
-    const auto identity = identityOf(opened.data.track);
+    const auto identity = enrichtrack::identityOf(opened.data.track);
     if (identity.artist.empty() || identity.title.empty())
         return result(EnrichOutcome::skipped, "no artist and title to look up");
 
@@ -101,16 +123,12 @@ EnrichFileResult enrichFile(const juce::File& file, const std::string& token, Ht
 
     auto data = opened.data;
     juce::String said;
-    for (const auto& change : enrichment::offeredChanges(currentOf(data.track), stylesOnly))
+    // `enrich` writes genre, label and year, as it always did.
+    for (const auto& change : enrichment::offeredChanges(enrichtrack::currentOf(data.track), stylesOnly))
     {
-        if (change.field == "genre")
-            data.track.genre = change.value;
-        else if (change.field == "label")
-            data.track.label = change.value;
-        else if (change.field == "year")
-            data.track.year = juce::String(change.value).getIntValue();
-        else
+        if (change.field != "genre" && change.field != "label" && change.field != "year")
             continue;
+        enrichtrack::apply(data.track, change);
         said << (said.isEmpty() ? "" : "; ") << change.field << " = " << change.value;
     }
     if (said.isEmpty())

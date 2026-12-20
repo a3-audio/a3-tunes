@@ -5,6 +5,8 @@
 #include "Enrichment.h"
 #include "Options.h"
 
+#include <a3t/Model.h>
+
 #include <functional>
 #include <iosfwd>
 
@@ -23,6 +25,17 @@ struct EnrichFileResult
     EnrichOutcome outcome = EnrichOutcome::refused;
     juce::String detail;
 };
+
+// A track block as the lookups see it, shared by `a3tunes enrich` and the ANALYZE chain's enrich step (EnrichSet.h).
+namespace enrichtrack
+{
+// Artist and title ("Artist - Title" split when the artist field is empty), album, label, ISRC and year.
+enrichment::TrackIdentity identityOf(const a3t::TrackInfo&);
+// What the track holds now, for enrichment::offeredChanges.
+enrichment::CurrentFields currentOf(const a3t::TrackInfo&);
+// Writes `change` ("genre", "label", "album", "year", "isrc") into the track; false for any other field.
+bool apply(a3t::TrackInfo&, const enrichment::Change&);
+} // namespace enrichtrack
 
 // Looks one track up on Discogs (a release of the same artist, score >= minScore) and fills what the track leaves empty:
 // genre (genres, then styles), label and year. Never replaces a value. Only a track without a genre is looked up.

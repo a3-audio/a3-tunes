@@ -82,6 +82,9 @@ struct RunLines
 {
     int analysed = 0, skipped = 0;
     int eventsRenewed = 0, cuesSet = 0;
+    int enriched = 0, tagsSet = 0;
+    juce::StringArray notEnriched;        // "x.a3mkv: why"
+    juce::StringArray notEnrichedReasons; // each why once
     juce::StringArray warnings; // the server's, as the CLI prints them ("warning: ...")
     juce::String firstFailure, error;
 };
@@ -100,8 +103,30 @@ juce::String doneMessage(const RunLines& lines)
     message += " " + juce::String(lines.skipped) + " skipped (already analysed)";
     if (lines.analysed == 0)
         return message;
-    return message + "; 3D events renewed on " + juce::String(lines.eventsRenewed) + "; "
-           + juce::String(lines.cuesSet) + (lines.cuesSet == 1 ? " hot cue set" : " hot cues set");
+    message += "; 3D events renewed on " + juce::String(lines.eventsRenewed) + "; " + juce::String(lines.cuesSet)
+               + (lines.cuesSet == 1 ? " hot cue set" : " hot cues set");
+    if (lines.enriched > 0)
+        message += "; metadata looked up on " + juce::String(lines.enriched) + ", " + juce::String(lines.tagsSet)
+                   + (lines.tagsSet == 1 ? " tag set" : " tags set");
+    if (!lines.notEnriched.isEmpty())
+        message += "; " + juce::String(lines.notEnriched.size()) + " not enriched: "
+                   + lines.notEnrichedReasons.joinIntoString("; ");
+    return message;
+}
+
+// The enrich step's outcome on one analysed set into the run's lines.
+void countEnriched(RunLines& lines, const juce::File& file, const enrichset::Enriched& enriched)
+{
+    if (!enriched.ran)
+        return;
+    if (enriched.enriched)
+    {
+        ++lines.enriched;
+        lines.tagsSet += enriched.tagsAdded.size();
+        return;
+    }
+    lines.notEnriched.add(file.getFileName() + ": " + enriched.reason);
+    lines.notEnrichedReasons.addIfNotAlreadyThere(enriched.reason);
 }
 
 AnalyzeReport reportOf(int exit, bool stopped, const RunLines& lines)
@@ -113,6 +138,9 @@ AnalyzeReport reportOf(int exit, bool stopped, const RunLines& lines)
     report.skipped = lines.skipped;
     report.eventsRenewed = lines.eventsRenewed;
     report.cuesSet = lines.cuesSet;
+    report.enriched = lines.enriched;
+    report.tagsSet = lines.tagsSet;
+    report.notEnriched = lines.notEnriched;
     if (stopped)
         report.message = "cancelled; nothing more was written";
     else if (lines.error.isNotEmpty())
@@ -216,11 +244,12 @@ bool AnalyzeJob::start(juce::Array<juce::File> files, bool force)
                     break;
                 try
                 {
-                    const analyzefinish::Server server{{}, place.environment, place.home, place.makeClient};
+                    const analyzefinish::Server server{{}, place.environment, place.home, place.makeClient, place.enrich};
                     const auto analysed = analyzefinish::analyzeAndFinish(file, server, force, stop, {}, out, err);
                     exit = std::max(exit, analysed.ok ? 0 : 2);
                     lines.eventsRenewed += analysed.finished.eventsRenewed ? 1 : 0;
                     lines.cuesSet += analysed.finished.cuesSet;
+                    countEnriched(lines, file, analysed.enriched);
                 }
                 catch (const std::exception& e)
                 {
