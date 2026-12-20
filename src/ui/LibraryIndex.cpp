@@ -10,6 +10,8 @@
 #include <map>
 #include <set>
 
+#include <sys/stat.h>
+
 namespace
 {
 constexpr int maxPlaylistNameLength = 128;
@@ -55,6 +57,65 @@ juce::StringArray stringsOf(const juce::var& value)
     return out;
 }
 
+juce::var detailsJson(const TrackDetails& d)
+{
+    auto* object = new juce::DynamicObject();
+    object->setProperty("album", d.album);
+    object->setProperty("albumArtist", d.albumArtist);
+    object->setProperty("genre", d.genre);
+    object->setProperty("label", d.label);
+    object->setProperty("remixer", d.remixer);
+    object->setProperty("composer", d.composer);
+    object->setProperty("comment", d.comment);
+    object->setProperty("dateAdded", d.dateAdded);
+    object->setProperty("key", d.key);
+    object->setProperty("codec", d.codec);
+    object->setProperty("stemSource", d.stemSource);
+    object->setProperty("year", d.year);
+    object->setProperty("trackNo", d.trackNo);
+    object->setProperty("rating", d.rating);
+    object->setProperty("playCount", d.playCount);
+    object->setProperty("sampleRate", d.sampleRate);
+    object->setProperty("hotCues", d.hotCues);
+    object->setProperty("events", d.events);
+    object->setProperty("bpm", d.bpm);
+    object->setProperty("lufs", d.lufs);
+    object->setProperty("bitrate", d.bitrate);
+    return juce::var(object);
+}
+
+double doubleOf(const juce::var& value)
+{
+    return value.isDouble() || value.isInt() || value.isInt64() ? (double)value : 0.0;
+}
+
+TrackDetails detailsFrom(const juce::var& value)
+{
+    TrackDetails d;
+    d.album = value["album"].toString();
+    d.albumArtist = value["albumArtist"].toString();
+    d.genre = value["genre"].toString();
+    d.label = value["label"].toString();
+    d.remixer = value["remixer"].toString();
+    d.composer = value["composer"].toString();
+    d.comment = value["comment"].toString();
+    d.dateAdded = value["dateAdded"].toString();
+    d.key = value["key"].toString();
+    d.codec = value["codec"].toString();
+    d.stemSource = value["stemSource"].toString();
+    d.year = (int)doubleOf(value["year"]);
+    d.trackNo = (int)doubleOf(value["trackNo"]);
+    d.rating = (int)doubleOf(value["rating"]);
+    d.playCount = (int)doubleOf(value["playCount"]);
+    d.sampleRate = (int)doubleOf(value["sampleRate"]);
+    d.hotCues = (int)doubleOf(value["hotCues"]);
+    d.events = (int)doubleOf(value["events"]);
+    d.bpm = doubleOf(value["bpm"]);
+    d.lufs = doubleOf(value["lufs"]);
+    d.bitrate = (juce::int64)doubleOf(value["bitrate"]);
+    return d;
+}
+
 juce::var toJson(const IndexedTrack& track)
 {
     auto* object = new juce::DynamicObject();
@@ -75,6 +136,7 @@ juce::var toJson(const IndexedTrack& track)
     object->setProperty("myTags", stringArray(track.myTags));
     object->setProperty("missing", track.missing);
     object->setProperty("analyzed", track.analyzed);
+    object->setProperty("details", detailsJson(track.details));
     return juce::var(object);
 }
 
@@ -119,6 +181,11 @@ std::optional<IndexedTrack> trackFromJson(const juce::var& value, juce::String& 
     // Written before the index kept the analysis mark: read again by the next scan, as above.
     if (!value.hasProperty("analyzed"))
         track.mtimeMs = -1;
+    // Written before the index kept the columns' details (2026-12-20): the same.
+    if (value["details"].isObject())
+        track.details = detailsFrom(value["details"]);
+    else
+        track.mtimeMs = -1;
     return track;
 }
 
@@ -138,6 +205,50 @@ bool writeAtomically(const juce::File& target, const juce::String& text, juce::S
     return true;
 }
 
+// The key as DJs read it: Camelot when the analysis has it, else the musical name.
+juce::String keyOf(const a3t::Analysis& analysis)
+{
+    if (!analysis.key)
+        return {};
+    return analysis.key->camelot.isNotEmpty() ? analysis.key->camelot : analysis.key->musical;
+}
+
+double bpmOf(const a3t::Analysis& analysis)
+{
+    if (analysis.bpm && *analysis.bpm > 0.0)
+        return *analysis.bpm;
+    return analysis.grid ? analysis.grid->bpm : 0.0;
+}
+
+TrackDetails detailsOf(const a3t::A3tData& data)
+{
+    const auto& info = data.track;
+    TrackDetails d;
+    d.album = info.album;
+    d.albumArtist = info.albumArtist;
+    d.genre = info.genre;
+    d.label = info.label;
+    d.remixer = info.remixer;
+    d.composer = info.composer;
+    d.comment = info.comment;
+    d.dateAdded = info.dateAdded;
+    d.codec = info.audio.codec;
+    d.year = info.year;
+    d.trackNo = info.trackNo;
+    d.rating = info.rating;
+    d.playCount = info.playCount;
+    d.sampleRate = info.audio.sampleRate;
+    d.bitrate = info.audio.bitrate;
+    d.key = keyOf(data.analysis);
+    d.bpm = bpmOf(data.analysis);
+    d.lufs = data.analysis.loudness ? data.analysis.loudness->lufs : 0.0;
+    d.stemSource = data.stemSource ? data.stemSource->method : juce::String();
+    for (const auto& cue : data.cues)
+        d.hotCues += cue.kind == a3t::Cue::Kind::hot ? 1 : 0;
+    d.events = (int)data.events.size();
+    return d;
+}
+
 bool containsWord(const IndexedTrack& track, const juce::String& word)
 {
     if (track.info.title.containsIgnoreCase(word) || track.info.artist.containsIgnoreCase(word))
@@ -148,6 +259,15 @@ bool containsWord(const IndexedTrack& track, const juce::String& word)
     return false;
 }
 } // namespace
+
+bool TrackDetails::operator==(const TrackDetails& o) const
+{
+    return album == o.album && albumArtist == o.albumArtist && genre == o.genre && label == o.label && remixer == o.remixer
+           && composer == o.composer && comment == o.comment && dateAdded == o.dateAdded && key == o.key && codec == o.codec
+           && stemSource == o.stemSource && year == o.year && trackNo == o.trackNo && rating == o.rating
+           && playCount == o.playCount && sampleRate == o.sampleRate && hotCues == o.hotCues && events == o.events
+           && bpm == o.bpm && lufs == o.lufs && bitrate == o.bitrate;
+}
 
 juce::String statusText(const IndexedTrack& track)
 {
@@ -194,6 +314,7 @@ IndexedTrack readIndexedTrack(const juce::File& file)
     track.analyzed = analyzestore::read(data).has_value();
     if (data.track.genre.isNotEmpty())
         track.tags.add(data.track.genre);
+    track.details = detailsOf(data);
     return track;
 }
 
@@ -326,8 +447,18 @@ std::vector<juce::File> LibraryIndex::walk(const std::atomic<bool>& cancel, bool
     return found;
 }
 
+bool LibraryIndex::underAReachableRoot(const juce::File& file) const
+{
+    for (const auto& root : rootFolders)
+        if (file.isAChildOf(root) && root.isDirectory())
+            return true;
+    return false;
+}
+
 bool LibraryIndex::rescan(const std::atomic<bool>& cancel)
 {
+    // Before the walk: a file added while it runs changes a folder's time after this, so the next check sees it.
+    auto nextStamps = folderStampsOf(rootFolders, cancel);
     bool cancelled = false;
     auto files = walk(cancel, cancelled);
     if (cancelled)
@@ -377,6 +508,8 @@ bool LibraryIndex::rescan(const std::atomic<bool>& cancel)
     {
         if (carried[i] || (entries[i].uuid.isNotEmpty() && uuidsFound.count(entries[i].uuid) > 0))
             continue;
+        if (underAReachableRoot(entries[i].file))
+            continue; // deleted from a folder that is there: it leaves the library
         auto gone = entries[i];
         gone.missing = true;
         next.push_back(std::move(gone));
@@ -385,7 +518,112 @@ bool LibraryIndex::rescan(const std::atomic<bool>& cancel)
     std::sort(next.begin(), next.end(), [](const IndexedTrack& a, const IndexedTrack& b) {
         return a.file.getFullPathName() < b.file.getFullPathName();
     });
+    if (cancel.load())
+        return false;
     entries = std::move(next);
+    stamps = std::move(nextStamps);
+    return true;
+}
+
+LibraryIndex::Check LibraryIndex::rescanIfChanged(const std::atomic<bool>& cancel, const std::function<void()>& beforeRescan)
+{
+    const auto now = folderStampsOf(rootFolders, cancel);
+    if (cancel.load())
+        return Check::cancelled;
+    if (now == stamps)
+        return Check::unchanged;
+    if (beforeRescan)
+        beforeRescan();
+    return rescan(cancel) ? Check::rescanned : Check::cancelled;
+}
+
+// A folder's modification time in nanoseconds: juce::File's has whole seconds on Linux, and a file copied in within
+// the second of the last look would go unseen.
+juce::int64 folderTimeNs(const juce::File& folder)
+{
+    struct stat info {};
+    if (::stat(folder.getFullPathName().toRawUTF8(), &info) != 0)
+        return 0;
+    return (juce::int64)info.st_mtim.tv_sec * 1000000000 + (juce::int64)info.st_mtim.tv_nsec;
+}
+
+FolderStamps folderStampsOf(const juce::Array<juce::File>& roots, const std::atomic<bool>& cancel)
+{
+    FolderStamps stamps;
+    const auto stamp = [&stamps](const juce::File& folder) { stamps[folder.getFullPathName()] = folderTimeNs(folder); };
+    for (const auto& root : roots)
+    {
+        if (!root.isDirectory())
+            continue;
+        stamp(root);
+        for (const auto& entry : juce::RangedDirectoryIterator(root, true, "*", juce::File::findDirectories,
+                                                               juce::File::FollowSymlinks::no))
+        {
+            if (cancel.load() || (int)stamps.size() >= maxLibraryFiles)
+                return stamps;
+            if (!entry.getFile().isSymbolicLink())
+                stamp(entry.getFile());
+        }
+    }
+    return stamps;
+}
+
+juce::String playlistNameProblem(const std::vector<Playlist>& playlists, int index, const juce::String& name)
+{
+    if (name.trim().isEmpty())
+        return "A playlist needs a name";
+    if (!isValidPlaylistName(name))
+        return "\"" + name + "\" cannot be a playlist's name: no slash, no leading dot, at most "
+               + juce::String(maxPlaylistNameLength) + " characters";
+    for (size_t i = 0; i < playlists.size(); ++i)
+        if ((int)i != index && playlists[i].name.equalsIgnoreCase(name))
+            return "There is a playlist \"" + playlists[i].name + "\" already";
+    return {};
+}
+
+bool LibraryIndex::renamePlaylist(const juce::File& indexJson, int index, const juce::String& name, juce::String& error)
+{
+    if (index < 0 || index >= (int)playlists.size())
+    {
+        error = "no such playlist";
+        return false;
+    }
+    if (const auto problem = playlistNameProblem(playlists, index, name); problem.isNotEmpty())
+    {
+        error = problem;
+        return false;
+    }
+    auto& playlist = playlists[(size_t)index];
+    if (playlist.name == name)
+        return true;
+    const auto folder = playlistFolder(indexJson);
+    const auto from = folder.getChildFile(playlist.name + ".m3u8");
+    const auto to = folder.getChildFile(name + ".m3u8");
+    if (to.exists())
+    {
+        error = to.getFileName() + " is in " + folder.getFullPathName() + " already: not written over";
+        return false;
+    }
+    if (!folder.createDirectory())
+    {
+        error = "cannot create " + folder.getFullPathName();
+        return false;
+    }
+    if (from.existsAsFile() && !from.moveFileTo(to))
+    {
+        error = "cannot rename " + from.getFullPathName();
+        return false;
+    }
+    auto renamed = playlist;
+    renamed.name = name;
+    // The entries as this run has them, also for a playlist that had no file yet.
+    if (!writePlaylist(renamed, to, error))
+    {
+        if (!from.exists())
+            to.moveFileTo(from);
+        return false;
+    }
+    playlist = std::move(renamed);
     return true;
 }
 
@@ -523,3 +761,4 @@ PlaylistEntry LibraryIndex::entryFor(int index) const
     entry.seconds = track.info.lengthSeconds > 0.0 ? track.info.lengthSeconds : -1.0;
     return entry;
 }
+

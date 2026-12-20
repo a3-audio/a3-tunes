@@ -210,7 +210,9 @@ TEST(LibraryIndex, MovedFileIsFoundByUuid)
     EXPECT_FALSE(index.tracks()[0].missing);
 }
 
-TEST(LibraryIndex, DeletedFileIsMarkedMissingAndKept)
+// 2026-12-20: a file deleted from a folder that is there leaves the library (the DJ deleted it); a playlist keeps
+// its entry (shown as missing, from the entry's own title).
+TEST(LibraryIndex, AFileDeletedFromAFolderThatIsThereLeavesTheIndex)
 {
     tiny::TempDir temp;
     fake(temp.dir.getChildFile("stays.a3mkv"), "u1");
@@ -220,6 +222,26 @@ TEST(LibraryIndex, DeletedFileIsMarkedMissingAndKept)
     index.addRoot(temp.dir);
     ASSERT_TRUE(index.rescan(noCancel));
     ASSERT_TRUE(goes.deleteFile());
+
+    ASSERT_TRUE(index.rescan(noCancel));
+    ASSERT_EQ(index.tracks().size(), 1u);
+    EXPECT_EQ(byUuid(index, "u2"), nullptr);
+    EXPECT_FALSE(byUuid(index, "u1")->missing);
+}
+
+// A root that is not there (a stick not plugged in): its tracks stay, marked missing, until it is back.
+TEST(LibraryIndex, TheTracksOfAFolderThatIsNotThereStayAsMissing)
+{
+    tiny::TempDir temp;
+    const auto stick = temp.dir.getChildFile("stick");
+    fake(stick.getChildFile("goes.a3mkv"), "u2", "Gone Title");
+    fake(temp.dir.getChildFile("home/stays.a3mkv"), "u1");
+    FakeReader fakeReader;
+    LibraryIndex index(fakeReader.reader());
+    index.addRoot(stick);
+    index.addRoot(temp.dir.getChildFile("home"));
+    ASSERT_TRUE(index.rescan(noCancel));
+    ASSERT_TRUE(stick.deleteRecursively());
 
     ASSERT_TRUE(index.rescan(noCancel));
     ASSERT_EQ(index.tracks().size(), 2u);
@@ -582,4 +604,232 @@ TEST(LibraryIndex, AFileWithAStoredAnalysisIsMarkedAnalyzed)
     EXPECT_EQ(statusColumnText(track), "ok ANALYZED");
     track.missing = true;
     EXPECT_EQ(statusColumnText(track), "missing");
+}
+
+// ---- the library's refresh: the cheap look at the folders' times, then a rescan when one changed ----------------
+
+TEST(LibraryIndex, ACheckReadsNothingWhenNoFolderChanged)
+{
+    tiny::TempDir temp;
+    fake(temp.dir.getChildFile("sub/one.a3mkv"), "u1");
+    FakeReader fakeReader;
+    LibraryIndex index(fakeReader.reader());
+    index.addRoot(temp.dir);
+    ASSERT_TRUE(index.rescan(noCancel));
+    const auto calls = *fakeReader.calls;
+    EXPECT_EQ(index.rescanIfChanged(noCancel), LibraryIndex::Check::unchanged);
+    EXPECT_EQ(*fakeReader.calls, calls);
+}
+
+// The maintainer's case: a new file in a folder appears, a deleted one disappears; playlists stay as they were.
+TEST(LibraryIndex, ACheckFindsAFileAddedAndOneDeleted)
+{
+    tiny::TempDir temp;
+    const auto music = temp.dir.getChildFile("music");
+    const auto first = fake(music.getChildFile("sub/one.a3mkv"), "u1", "One");
+    FakeReader fakeReader;
+    LibraryIndex index(fakeReader.reader());
+    index.addRoot(music);
+    ASSERT_TRUE(index.rescan(noCancel));
+    Playlist set;
+    set.name = "Set";
+    set.entries = {index.entryFor(0)};
+    index.playlists.push_back(set);
+
+    // A directory's time has the file system's resolution: a step past it, so the change shows.
+    juce::Thread::sleep(20);
+    fake(music.getChildFile("sub/deeper/two.a3mkv"), "u2", "Two");
+    ASSERT_EQ(index.rescanIfChanged(noCancel), LibraryIndex::Check::rescanned);
+    ASSERT_NE(byUuid(index, "u2"), nullptr) << "the new file appears";
+    EXPECT_EQ(index.tracks().size(), 2u);
+
+    juce::Thread::sleep(20);
+    ASSERT_TRUE(first.deleteFile());
+    ASSERT_EQ(index.rescanIfChanged(noCancel), LibraryIndex::Check::rescanned);
+    EXPECT_EQ(byUuid(index, "u1"), nullptr) << "the deleted file disappears";
+    EXPECT_EQ(index.tracks().size(), 1u);
+    ASSERT_EQ(index.playlists.size(), 1u) << "the playlists are the index's, not the scan's";
+    EXPECT_EQ(index.playlists[0].entries.size(), 1u);
+    EXPECT_EQ(index.rescanIfChanged(noCancel), LibraryIndex::Check::unchanged);
+}
+
+TEST(LibraryIndex, FolderStampsNameEveryFolderUnderTheRoots)
+{
+    tiny::TempDir temp;
+    fake(temp.dir.getChildFile("a/b/one.a3mkv"), "u1");
+    temp.dir.getChildFile("empty").createDirectory();
+    const auto stamps = folderStampsOf({temp.dir}, noCancel);
+    for (const auto* folder : {"", "a", "a/b", "empty"})
+        EXPECT_EQ(stamps.count(temp.dir.getChildFile(folder).getFullPathName()), 1u) << folder;
+    EXPECT_EQ(stamps.size(), 4u);
+}
+
+// ---- a playlist's rename: the name, the file with it, never over another ----------------------------------------
+
+namespace
+{
+struct Playlists
+{
+    tiny::TempDir temp;
+    juce::File json = temp.dir.getChildFile("library.json");
+    LibraryIndex index;
+
+    Playlists()
+    {
+        for (const auto* name : {"Warmup", "Peak"})
+        {
+            Playlist playlist;
+            playlist.name = name;
+            PlaylistEntry entry;
+            entry.uuid = juce::String("u-") + name;
+            entry.path = "/music/" + juce::String(name) + ".a3mkv";
+            entry.title = name;
+            playlist.entries = {entry};
+            index.playlists.push_back(playlist);
+        }
+        juce::String error;
+        EXPECT_TRUE(index.save(json, error)) << error;
+    }
+
+    juce::File file(const juce::String& name) const
+    {
+        return LibraryIndex::playlistFolder(json).getChildFile(name + ".m3u8");
+    }
+};
+} // namespace
+
+TEST(LibraryIndex, ARenamedPlaylistTakesItsFileAndEntriesAlong)
+{
+    Playlists lists;
+    juce::String error;
+    ASSERT_TRUE(lists.index.renamePlaylist(lists.json, 0, "Opening", error)) << error;
+    EXPECT_EQ(lists.index.playlists[0].name, "Opening");
+    EXPECT_FALSE(lists.file("Warmup").exists()) << "the old file goes";
+    ASSERT_TRUE(lists.file("Opening").existsAsFile());
+
+    LibraryIndex loaded;
+    ASSERT_TRUE(loaded.load(lists.json, error)) << error;
+    ASSERT_EQ(loaded.playlists.size(), 2u) << "no copy under the old name";
+    const auto opening = loaded.playlists[0].name == "Opening" ? 0 : 1;
+    EXPECT_EQ(loaded.playlists[(size_t)opening].name, "Opening");
+    ASSERT_EQ(loaded.playlists[(size_t)opening].entries.size(), 1u);
+    EXPECT_EQ(loaded.playlists[(size_t)opening].entries[0].uuid, "u-Warmup");
+}
+
+TEST(LibraryIndex, ARenameIsRefusedForAnEmptyAnInvalidOrATakenName)
+{
+    Playlists lists;
+    for (const auto* name : {"", "a/b", ".hidden", "Peak", "PEAK"})
+    {
+        juce::String error;
+        EXPECT_FALSE(lists.index.renamePlaylist(lists.json, 0, name, error)) << name;
+        EXPECT_TRUE(error.isNotEmpty()) << name;
+        EXPECT_EQ(lists.index.playlists[0].name, "Warmup") << name;
+        EXPECT_TRUE(lists.file("Warmup").existsAsFile()) << name;
+    }
+    EXPECT_EQ(playlistNameProblem(lists.index.playlists, 0, "Warmup"), "") << "its own name is no problem";
+    EXPECT_EQ(playlistNameProblem(lists.index.playlists, 0, "Closing"), "");
+    EXPECT_TRUE(playlistNameProblem(lists.index.playlists, 0, "peak").isNotEmpty());
+    juce::String error;
+    EXPECT_FALSE(lists.index.renamePlaylist(lists.json, 7, "Closing", error)) << "no such playlist";
+}
+
+// A file of that name already lies in the playlist folder (another program's, or one not read): never clobbered.
+TEST(LibraryIndex, ARenameNeverWritesOverAnotherFile)
+{
+    Playlists lists;
+    ASSERT_TRUE(lists.file("Closing").replaceWithText("#EXTM3U\n/elsewhere/x.mp3\n"));
+    const auto before = lists.file("Closing").loadFileAsString();
+    juce::String error;
+    EXPECT_FALSE(lists.index.renamePlaylist(lists.json, 0, "Closing", error));
+    EXPECT_TRUE(error.contains("Closing")) << error;
+    EXPECT_EQ(lists.file("Closing").loadFileAsString(), before);
+    EXPECT_TRUE(lists.file("Warmup").existsAsFile());
+    EXPECT_EQ(lists.index.playlists[0].name, "Warmup");
+}
+
+// A playlist made in this run and not saved yet has no file: the rename writes one.
+TEST(LibraryIndex, ARenameOfAPlaylistWithoutAFileWritesOne)
+{
+    Playlists lists;
+    Playlist fresh;
+    fresh.name = "Playlist 1";
+    lists.index.playlists.push_back(fresh);
+    juce::String error;
+    ASSERT_TRUE(lists.index.renamePlaylist(lists.json, 2, "Afterhours", error)) << error;
+    EXPECT_TRUE(lists.file("Afterhours").existsAsFile());
+}
+
+// ---- every attribute the columns show is kept by the index --------------------------------------------------------
+
+TEST(LibraryIndex, TheDetailsAreReadFromTheFile)
+{
+    tiny::TempDir temp;
+    tiny::Spec spec;
+    spec.stems = 1;
+    spec.seconds = 0.5;
+    spec.genre = "Deep House";
+    spec.bpm = 124.0;
+    a3t::StemSource source;
+    source.method = "a3-stem-separator";
+    spec.stemSource = source;
+    const auto track = readIndexedTrack(tiny::write(temp.dir, "detailed", spec));
+    EXPECT_EQ(track.details.genre, "Deep House");
+    EXPECT_NEAR(track.details.bpm, 124.0, 0.01) << "the grid's tempo";
+    EXPECT_EQ(track.details.stemSource, "a3-stem-separator");
+}
+
+TEST(LibraryIndex, TheDetailsSurviveSaveAndLoad)
+{
+    tiny::TempDir temp;
+    TrackDetails details;
+    details.album = "Album";
+    details.albumArtist = "Various";
+    details.genre = "Techno";
+    details.label = "Label";
+    details.remixer = "Remixer";
+    details.composer = "Composer";
+    details.comment = "Comment";
+    details.dateAdded = "2026-12-20";
+    details.key = "8A";
+    details.codec = "flac";
+    details.stemSource = "artist-stems";
+    details.year = 1999;
+    details.trackNo = 3;
+    details.rating = 4;
+    details.playCount = 12;
+    details.sampleRate = 44100;
+    details.hotCues = 5;
+    details.events = 9;
+    details.bpm = 126.5;
+    details.lufs = -8.5;
+    details.bitrate = 320000;
+    FakeReader fakeReader;
+    auto reader = fakeReader.reader();
+    LibraryIndex index([&](const juce::File& file) {
+        auto read = reader(file);
+        read.details = details;
+        return read;
+    });
+    fake(temp.dir.getChildFile("music/x.a3mkv"), "u1");
+    index.addRoot(temp.dir.getChildFile("music"));
+    ASSERT_TRUE(index.rescan(noCancel));
+    const auto json = temp.dir.getChildFile("library.json");
+    juce::String error;
+    ASSERT_TRUE(index.save(json, error)) << error;
+    LibraryIndex loaded(fakeReader.reader());
+    ASSERT_TRUE(loaded.load(json, error)) << error;
+    ASSERT_EQ(loaded.tracks().size(), 1u);
+    EXPECT_TRUE(loaded.tracks()[0].details == details);
+
+    // An index written before the details: read again once, as an entry without myTags is.
+    auto root = juce::JSON::parse(json);
+    for (auto& entry : *root["tracks"].getArray())
+        entry.getDynamicObject()->removeProperty("details");
+    json.replaceWithText(juce::JSON::toString(root));
+    LibraryIndex older(fakeReader.reader());
+    ASSERT_TRUE(older.load(json, error)) << error;
+    const auto calls = *fakeReader.calls;
+    ASSERT_TRUE(older.rescan(noCancel));
+    EXPECT_EQ(*fakeReader.calls, calls + 1);
 }

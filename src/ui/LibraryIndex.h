@@ -7,6 +7,7 @@
 
 #include <atomic>
 #include <functional>
+#include <map>
 #include <vector>
 
 constexpr int maxLibraryFiles = 20000;
@@ -14,6 +15,18 @@ constexpr juce::int64 maxIndexBytes = 64 << 20;
 constexpr int maxPlaylists = 1000;
 constexpr int maxLibraryRoots = 256;
 constexpr int libraryIndexVersion = 1;
+
+// What a file's a3t.json says beyond the list's first columns: every attribute the library's columns can show.
+struct TrackDetails
+{
+    juce::String album, albumArtist, genre, label, remixer, composer, comment, dateAdded, key, codec, stemSource;
+    int year = 0, trackNo = 0, rating = 0, playCount = 0, sampleRate = 0, hotCues = 0, events = 0;
+    double bpm = 0.0, lufs = 0.0; // 0: not known
+    juce::int64 bitrate = 0;
+
+    bool operator==(const TrackDetails&) const;
+    bool operator!=(const TrackDetails& other) const { return !(*this == other); }
+};
 
 // One file of the library as the index remembers it: a cache of what the file says, keyed by its
 // uuid, so a moved file is found again and a vanished one stays listed as missing.
@@ -27,6 +40,7 @@ struct IndexedTrack
     juce::StringArray myTags;    // the track's own tags alone, for the TAGS filter
     bool missing = false;        // the file was not found by the last scan
     bool analyzed = false;       // a3t.json holds a schema-1 analysis (`a3tunes analyze`)
+    TrackDetails details;
 };
 
 // The list's status word: "ok", "missing", "damaged", "newer format" or "unreadable".
@@ -53,6 +67,16 @@ juce::File defaultIndexFile();
 // character, not starting with a dot, at most 128 characters.
 bool isValidPlaylistName(const juce::String&);
 
+// Why `name` cannot be playlist `index`'s new name, in plain words; empty when it can. The one rule for a rename:
+// a valid file name (isValidPlaylistName) that no other playlist has (case ignored: two names that differ only
+// in case are one name to a DJ and to some file systems). The playlist's own name is no problem.
+juce::String playlistNameProblem(const std::vector<Playlist>&, int index, const juce::String& name);
+
+// Each folder under the roots (the roots too, no symbolic links) with its modification time: a file added to a
+// folder, or taken out of it, changes that folder's time.
+using FolderStamps = std::map<juce::String, juce::int64>;
+FolderStamps folderStampsOf(const juce::Array<juce::File>& roots, const std::atomic<bool>& cancel);
+
 // The library: the files under its roots (folders), the index file that remembers them between
 // runs, and the playlists as standard M3U8 files. Not thread-safe: scan a copy on a worker thread
 // and hand the copy back.
@@ -72,10 +96,21 @@ public:
     const juce::Array<juce::File>& roots() const { return rootFolders; }
 
     // Walks the roots (no symbolic links, at most maxFiles files), keeps an entry whose path, size
-    // and modification time match, reads the file otherwise, moves an entry whose uuid turns up at
-    // a new path, and marks entries whose file is gone as missing instead of dropping them. Tracks
+    // and modification time match, reads the file otherwise, and moves an entry whose uuid turns up at
+    // a new path. An entry whose file is gone leaves the index when its root folder is there (the file was
+    // deleted); under a root that is not there (a stick not plugged in) it stays, marked missing. Tracks
     // sort by path. False when cancelled, and then nothing has changed.
     bool rescan(const std::atomic<bool>& cancel);
+    enum class Check
+    {
+        unchanged, // no folder changed since the last rescan: nothing was read
+        rescanned,
+        cancelled
+    };
+    // The cheap look for the window's focus and the library's page: only the folders' times (folderStampsOf) are
+    // compared with the last rescan's; a rescan follows when any differs. A file changed in place is left to
+    // the full rescan (REFRESH). `beforeRescan` is called once a change is seen, before the rescan reads.
+    Check rescanIfChanged(const std::atomic<bool>& cancel, const std::function<void()>& beforeRescan = {});
     // One file read again (the TAGS page wrote it): its entry, found by path, takes what it now says. False when
     // the index has no entry at that path or the file is gone.
     bool refreshFile(const juce::File&);
@@ -83,6 +118,11 @@ public:
     void setMaxFiles(int count) { maxFiles = count; }
 
     const std::vector<IndexedTrack>& tracks() const { return entries; }
+
+    // Playlist `index` takes `name` (playlistNameProblem says whether it may), and its file in the playlist folder
+    // beside `indexJson` moves with it: never over another file, and with its entries. False and `error` when
+    // refused; nothing has changed then.
+    bool renamePlaylist(const juce::File& indexJson, int index, const juce::String& name, juce::String& error);
 
     // Version 1 JSON, refused (false, `error`) when larger than maxIndexBytes (checked before
     // reading), unparsable or not of the expected shape; the index is unchanged then. A file that
@@ -107,10 +147,12 @@ public:
 
 private:
     std::vector<juce::File> walk(const std::atomic<bool>& cancel, bool& cancelled);
+    bool underAReachableRoot(const juce::File&) const;
 
     Reader read;
     juce::Array<juce::File> rootFolders;
     std::vector<IndexedTrack> entries;
+    FolderStamps stamps; // the last rescan's
     juce::StringArray problems;
     int maxFiles = maxLibraryFiles;
     bool hitTheCap = false;
