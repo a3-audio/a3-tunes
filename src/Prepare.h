@@ -25,7 +25,7 @@ struct PrepareSeams
 {
     std::function<bool(const juce::File& from, const juce::File& to)> moveFile; // default moveStem
     // Called as each stage starts: the separation's upload, queued, running and download (on the
-    // server), then analysis, waveform, events, write, and keep after a failure.
+    // server), then analysis, waveform, write, analyze and finish (the ANALYZE chain), and keep after a failure.
     std::function<void(const juce::String& stage)> onStage;
     SeparationClientFactory makeClient; // default makeHttpSeparationClient
     // Asked wherever prepare looks for Ctrl-C; default interruptRequested. The GUI's Cancel.
@@ -45,6 +45,10 @@ struct PrepareEnvironment
 
 PrepareEnvironment processPrepareEnvironment();
 
+// prepare's exit when the set was written but the ANALYZE chain after it did not finish: the set (and its paid
+// stems) stays; `a3tunes analyze <set>` does the rest.
+constexpr int prepareNotAnalysed = 3;
+
 // The separator refuses longer tracks without --long; prepare refuses them before any upload.
 constexpr double longestTrackSeconds = 20 * 60;
 
@@ -52,8 +56,9 @@ constexpr double longestTrackSeconds = 20 * 60;
 // --force stops it; the input is checked; a dry run prints the offline cost line and ends there
 // (no server, no token, no tool). Then the server and its token are read, the server is asked what
 // it serves, and the licence and cost lines are printed, all before the paid upload; then
-// separation, analysis, waveform, events and the write, which verifies the file before it takes the
-// output's name. Ctrl-C (interruptRequested) stops the separation and deletes the server's job.
+// separation, the local analysis (grid, sections), waveform and the write, which verifies the file before it
+// takes the output's name; then, unless options.analyze is off, the ANALYZE chain on the written set (the
+// server's analysis, 3D events by rules v5, hot cues: analyzefinish::analyzeAndFinish), 3 when it fails. Ctrl-C (interruptRequested) stops the separation and deletes the server's job.
 // With --separator-tool the stemseparator program and the Modal token replace the server, as
 // before. Progress goes to `out`, errors to `err`; neither ever carries a token. 0 on success, 2
 // on any failure, which leaves nothing behind but stems already paid for.

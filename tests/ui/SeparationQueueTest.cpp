@@ -16,6 +16,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <mutex>
+#include <thread>
 
 namespace
 {
@@ -88,6 +89,34 @@ struct FakeRunner
     }
 };
 
+// An analyser the test drives: it notes each set it is given (after which runner call), says its stages and
+// fails the sets it is told to.
+struct FakeAnalyser
+{
+    FakeRunner* runner = nullptr;
+    juce::StringArray failFor; // set file names
+    juce::String failMessage = "the server is busy";
+    std::mutex lock;
+    juce::StringArray order; // "separate A.flac" / "analyse A.a3mkv", as they ran
+
+    SetAnalyser analyser()
+    {
+        return [this](const juce::File& set, const SeparationHooks& hooks) {
+            hooks.onStage("analyze");
+            hooks.onStage("finish");
+            {
+                std::lock_guard<std::mutex> guard(lock);
+                order.add("analyse " + set.getRelativePathFrom(set.getParentDirectory().getParentDirectory()));
+            }
+            AnalyseOutcome outcome;
+            outcome.ok = !failFor.contains(set.getFileName()) && set.existsAsFile();
+            if (!outcome.ok)
+                outcome.message = failMessage;
+            return outcome;
+        };
+    }
+};
+
 struct QueueFixture : ::testing::Test
 {
     tiny::TempDir temp;
@@ -107,12 +136,38 @@ struct QueueFixture : ::testing::Test
         fake.workRoot = work;
     }
 
-    std::unique_ptr<SeparationQueue> makeQueue()
+    std::vector<QueueReport> drained;
+    FakeAnalyser analyser;
+
+    std::unique_ptr<SeparationQueue> makeQueue(bool analysing = false)
     {
-        auto queue = std::make_unique<SeparationQueue>(fake.runner(), [this] { return clock; });
+        auto queue = std::make_unique<SeparationQueue>(fake.runner(), [this] { return clock; },
+                                                       analysing ? analyser.analyser() : SetAnalyser());
         queue->onChange = [this] { ++changes; };
         queue->onFinished = [this](const SeparationSnapshot& s) { finished.push_back(s); };
+        queue->onDrained = [this](const QueueReport& r) { drained.push_back(r); };
         return queue;
+    }
+
+    // Every job the runner starts is released at once, until the test ends.
+    void releaseAll()
+    {
+        releaser = std::thread([this] {
+            while (!stopReleasing.load())
+            {
+                fake.release();
+                juce::Thread::sleep(2);
+            }
+        });
+    }
+    std::atomic<bool> stopReleasing{false};
+    std::thread releaser;
+
+    void TearDown() override
+    {
+        stopReleasing = true;
+        if (releaser.joinable())
+            releaser.join();
     }
 
     SeparationRequest request(const juce::String& name, PlaceChoice choice = PlaceChoice::newName)
@@ -268,6 +323,142 @@ TEST_F(QueueFixture, AQueueDestroyedWhileItsJobRunsIsSafe)
     EXPECT_TRUE(libraryNames().isEmpty());
 }
 
+// ---- the drop's run: analysis right after each separation, failures never stop it, one report ----
+
+TEST_F(QueueFixture, EachSetIsAnalysedInTheLibraryRightAfterItsSeparation)
+{
+    auto queue = makeQueue(true);
+    std::mutex orderLock;
+    const auto inner = fake.runner();
+    // The order the runner and the analyser ran in, in one list.
+    queue = std::make_unique<SeparationQueue>(
+        [&](const SeparationRequest& r, const SeparationHooks& h) {
+            {
+                std::lock_guard<std::mutex> guard(analyser.lock);
+                analyser.order.add("separate " + r.input.getFileName());
+            }
+            return inner(r, h);
+        },
+        [this] { return clock; }, analyser.analyser());
+    queue->onFinished = [this](const SeparationSnapshot& s) { finished.push_back(s); };
+    queue->onDrained = [this](const QueueReport& r) { drained.push_back(r); };
+    auto a = request("A.flac");
+    a.folder = library.getChildFile("Techno");
+    auto b = request("B.flac");
+    b.folder = library.getChildFile("Techno/Deep");
+    ASSERT_TRUE(queue->add(a));
+    ASSERT_TRUE(queue->add(b));
+    releaseAll();
+    ASSERT_TRUE(uitest::pumpUntil([&] { return drained.size() == 1; }));
+    EXPECT_EQ(analyser.order, juce::StringArray({"separate A.flac", "analyse Techno/A.a3mkv", "separate B.flac",
+                                                 "analyse Deep/B.a3mkv"}))
+        << analyser.order.joinIntoString(" | ");
+    EXPECT_EQ(libraryNames(), juce::StringArray({"Techno", "Techno/A.a3mkv", "Techno/Deep", "Techno/Deep/B.a3mkv"}))
+        << "the sub-folders are made";
+    ASSERT_EQ(finished.size(), 2u);
+    EXPECT_EQ(finished[0].state, SeparationState::done);
+    EXPECT_FALSE(finished[0].notAnalysed);
+    EXPECT_EQ(drained[0].finished, 2);
+    EXPECT_TRUE(drained[0].problems.empty());
+}
+
+TEST_F(QueueFixture, TheBarCountsTrackNOfNAndTheAnalysisStages)
+{
+    auto queue = makeQueue(true);
+    ASSERT_TRUE(queue->add(request("A.flac")));
+    ASSERT_TRUE(queue->add(request("B.flac")));
+    ASSERT_TRUE(queue->add(request("C.flac")));
+    EXPECT_EQ(queue->snapshot().number, 1);
+    EXPECT_EQ(queue->snapshot().total, 3);
+    juce::StringArray stagesSeen;
+    queue->onChange = [&] {
+        if (queue->snapshot().stage.isNotEmpty())
+            stagesSeen.addIfNotAlreadyThere(queue->snapshot().stage);
+    };
+    fake.release();
+    ASSERT_TRUE(uitest::pumpUntil([&] { return finished.size() == 1 && fake.calls.load() == 2; }));
+    EXPECT_EQ(queue->snapshot().number, 2);
+    EXPECT_EQ(queue->snapshot().total, 3);
+    EXPECT_TRUE(stagesSeen.contains("analyze") && stagesSeen.contains("finish")) << stagesSeen.joinIntoString(",");
+    queue->cancel();
+    ASSERT_TRUE(uitest::pumpUntil([&] { return drained.size() == 1; }));
+    EXPECT_EQ(drained[0].finished, 1);
+    EXPECT_EQ(drained[0].cancelled, 1);
+}
+
+TEST_F(QueueFixture, AFailedTrackNeverStopsTheQueueAndTheReportListsWhy)
+{
+    std::atomic<int> runs{0};
+    const auto inner = fake.runner();
+    SeparationQueue queue(
+        [&](const SeparationRequest& r, const SeparationHooks& h) {
+            auto outcome = inner(r, h);
+            if (r.input.getFileName() == "B.flac")
+            {
+                outcome.ok = false;
+                outcome.message = "Separation failed: the model crashed";
+            }
+            ++runs;
+            return outcome;
+        },
+        [this] { return clock; }, analyser.analyser());
+    queue.onFinished = [this](const SeparationSnapshot& s) { finished.push_back(s); };
+    queue.onDrained = [this](const QueueReport& r) { drained.push_back(r); };
+    ASSERT_TRUE(queue.add(request("A.flac")));
+    ASSERT_TRUE(queue.add(request("B.flac")));
+    ASSERT_TRUE(queue.add(request("C.flac")));
+    releaseAll();
+    ASSERT_TRUE(uitest::pumpUntil([&] { return drained.size() == 1; }));
+    EXPECT_EQ(runs.load(), 3) << "C ran after B failed";
+    EXPECT_EQ(libraryNames(), juce::StringArray({"A.a3mkv", "C.a3mkv"}));
+    const auto& report = drained[0];
+    EXPECT_EQ(report.finished, 2);
+    EXPECT_EQ(report.failed, 1);
+    ASSERT_EQ(report.problems.size(), 1u);
+    EXPECT_EQ(report.problems[0].input.getFileName(), "B.flac");
+    EXPECT_TRUE(report.problems[0].reason.contains("the model crashed")) << report.problems[0].reason;
+    EXPECT_TRUE(report.details().contains("B.flac: Separation failed: the model crashed")) << report.details();
+    EXPECT_TRUE(report.summary().startsWith("3 tracks: 2 finished, 1 failed")) << report.summary();
+}
+
+TEST_F(QueueFixture, AFailedAnalysisKeepsTheSetInTheLibraryAndListsItNotAnalysed)
+{
+    analyser.failFor.add("A.a3mkv");
+    auto queue = makeQueue(true);
+    ASSERT_TRUE(queue->add(request("A.flac")));
+    ASSERT_TRUE(queue->add(request("B.flac")));
+    releaseAll();
+    ASSERT_TRUE(uitest::pumpUntil([&] { return drained.size() == 1; }));
+    EXPECT_EQ(libraryNames(), juce::StringArray({"A.a3mkv", "B.a3mkv"})) << "the paid stems stay, in the set";
+    ASSERT_EQ(finished.size(), 2u);
+    EXPECT_EQ(finished[0].state, SeparationState::done);
+    EXPECT_TRUE(finished[0].notAnalysed);
+    EXPECT_EQ(finished[0].result, library.getChildFile("A.a3mkv"));
+    EXPECT_TRUE(finished[0].message.contains("not analysed: the server is busy")) << finished[0].message;
+    EXPECT_FALSE(finished[1].notAnalysed) << "B went on";
+    EXPECT_EQ(drained[0].notAnalysed, 1);
+    EXPECT_EQ(drained[0].finished, 1);
+    ASSERT_EQ(drained[0].problems.size(), 1u);
+    EXPECT_TRUE(drained[0].problems[0].notAnalysed);
+    EXPECT_EQ(drained[0].problems[0].reason, "the server is busy");
+}
+
+TEST_F(QueueFixture, AnAnalyseOnlyJobRunsNoSeparation)
+{
+    const auto set = library.getChildFile("Half.a3mkv");
+    set.replaceWithText("a set without analysis");
+    auto queue = makeQueue(true);
+    SeparationRequest only{set, library, "space4", PlaceChoice::newName, true};
+    ASSERT_TRUE(queue->add(only));
+    ASSERT_TRUE(uitest::pumpUntil([&] { return drained.size() == 1; }));
+    EXPECT_EQ(fake.calls.load(), 0) << "nothing is separated, nothing paid twice";
+    EXPECT_EQ(analyser.order, juce::StringArray({"analyse library/Half.a3mkv"}));
+    ASSERT_EQ(finished.size(), 1u);
+    EXPECT_EQ(finished[0].state, SeparationState::done);
+    EXPECT_EQ(finished[0].result, set);
+    EXPECT_EQ(set.loadFileAsString(), "a set without analysis") << "placement leaves it where it is";
+}
+
 TEST(SeparationTexts, StagesInPlainWords)
 {
     EXPECT_EQ(separationStageText({}), "checking the server");
@@ -277,8 +468,9 @@ TEST(SeparationTexts, StagesInPlainWords)
     EXPECT_EQ(separationStageText("download"), "downloading the stems");
     EXPECT_EQ(separationStageText("analysis"), "analysing tempo and sections");
     EXPECT_EQ(separationStageText("waveform"), "drawing the waveform");
-    EXPECT_EQ(separationStageText("events"), "preparing the events");
     EXPECT_EQ(separationStageText("write"), "writing the .a3mkv");
+    EXPECT_EQ(separationStageText("analyze"), "analysing on the server");
+    EXPECT_EQ(separationStageText("finish"), "making the 3D events and hot cues");
     EXPECT_EQ(separationStageText("keep"), "keeping the paid stems");
     EXPECT_EQ(separationStageText("something new"), "something new");
 }
@@ -380,8 +572,10 @@ TEST_F(RunnerFixture, PrepareRunsOnTheServerPathIntoAStagingFolder)
     EXPECT_TRUE(outcome.staged.isAChildOf(work)) << "staged outside the library";
     EXPECT_EQ(outcome.staged.getFileName(), "Groove.a3mkv");
     EXPECT_TRUE(library.findChildFiles(juce::File::findFilesAndDirectories, true, "*").isEmpty());
-    for (const auto& stage : {"upload", "running", "download", "analysis", "events", "write"})
+    for (const auto& stage : {"upload", "running", "download", "analysis", "write"})
         EXPECT_TRUE(stages.contains(stage)) << stage << " in " << stages.joinIntoString(",").toStdString();
+    EXPECT_FALSE(stages.contains("events")) << "no older-rules events step";
+    EXPECT_FALSE(stages.contains("analyze")) << "the chain runs on the set in the library, not in the staging folder";
     EXPECT_EQ(sim->jobsCreated(), 1);
 }
 

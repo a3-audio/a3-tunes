@@ -3,8 +3,8 @@
 #include "Prepare.h"
 
 #include "Analysis.h"
+#include "AnalyzeFinish.h"
 #include "CachedGrid.h"
-#include "PreparedEvents.h"
 #include "SeparationCost.h"
 #include "SeparationToken.h"
 #include "Separator.h"
@@ -198,7 +198,6 @@ struct Stages
     std::array<juce::String, 4> labels;
     AnalysisResult analysis;
     a3t::Waveform waveform;
-    std::vector<a3t::Event> events;
 };
 
 a3t::WriteRequest writeRequestOf(const PrepareOptions& options, const juce::File& output, const Stages& stages,
@@ -225,7 +224,7 @@ a3t::WriteRequest writeRequestOf(const PrepareOptions& options, const juce::File
     data.analysis.bpm = stages.analysis.grid.bpm;
     data.analysis.grid = gridOf(stages.analysis.grid);
     data.stemSource = stemSourceOf(stages.separation.source);
-    data.events = stages.events;
+    // No events here: the analyze chain after the write makes them by rules v5 (AnalyzeFinish.h).
     return request;
 }
 
@@ -268,7 +267,8 @@ public:
     int operator()()
     {
         const auto result = run();
-        if (result != exitOk && environment.seams.onFailure)
+        // Written but not analysed is no failure of prepare: the set is there, its stems in it.
+        if (result != exitOk && result != prepareNotAnalysed && environment.seams.onFailure)
             environment.seams.onFailure({lastError, serviceCode, stopRequested(), keptFolder});
         return result;
     }
@@ -427,7 +427,7 @@ private:
         // it. It goes again only after a success, or once every stem is kept elsewhere.
         leaveWorkDir();
         const auto result = afterSeparationGuarded(output, stages);
-        if (result == exitOk || keepStemsSafely(stages, work))
+        if (result == exitOk || result == prepareNotAnalysed || keepStemsSafely(stages, work))
             removeWorkDirAgain();
         return result;
     }
@@ -485,18 +485,25 @@ private:
             return fail(problem);
         stages.waveform = std::move(*waveform);
 
-        enterStage("events");
-        out << "preparing events\n" << std::flush;
-        EventsProgress eventsProgress;
-        eventsProgress.shouldAbort = [this] { return stopRequested(); };
-        eventsProgress.onStage = [this](const juce::String& step) { out << "  " << step << "\n" << std::flush; };
-        auto events = prepareEvents({stems, stages.labels, stages.analysis.grid}, eventsProgress);
-        if (!events.ok)
-            return fail(events.error);
-        stages.events = std::move(events.events);
-
         enterStage("write");
         return write(output, stages);
+    }
+
+    // The ANALYZE chain on the written set, the library's own (AnalyzeFinish.h). The set stays whatever
+    // happens here: its stems are paid for and in it, and `a3tunes analyze` finishes it later.
+    int analyzeWritten(const juce::File& output)
+    {
+        stage = "analyze";
+        const analyzefinish::Server server{options.endpoint, environment.variables, environment.home,
+                                           environment.seams.makeClient};
+        const auto analysed = analyzefinish::analyzeAndFinish(
+            output, server, false, [this] { return stopRequested(); }, environment.seams.onStage, out, err);
+        if (analysed.ok)
+            return exitOk;
+        err << "a3tunes prepare: " << output.getFullPathName() << " is written but not analysed: "
+            << redactValues(analysed.problem, tokenValues) << "\n"
+            << "  a3tunes analyze " << output.getFullPathName().quoted() << " finishes it (analysis, 3D events, hot cues)\n";
+        return prepareNotAnalysed;
     }
 
     // --out is made only now, so a run that fails earlier leaves no folder behind.
@@ -519,8 +526,8 @@ private:
                 options.out.deleteFile();
             return fail("writing " + output.getFullPathName() + " failed: " + written.error);
         }
-        out << "wrote " << output.getFullPathName() << " (4 stems, " << stages.events.size() << " events)\n";
-        return exitOk;
+        out << "wrote " << output.getFullPathName() << " (4 stems)\n" << std::flush;
+        return options.analyze ? analyzeWritten(output) : exitOk;
     }
 
     // After an interrupt the stage's own error (a killed tool, an aborted analysis) is a symptom.

@@ -4,6 +4,7 @@
 
 #include "SeparationSettings.h"
 
+#include <AnalyzeFinish.h>
 #include <SeparationServer.h>
 #include <ToolRunner.h>
 
@@ -34,6 +35,39 @@ bool checkFailureCode(const juce::String& code)
 {
     return code == "unauthorized" || code == serviceerror::unreachable || code == serviceerror::tls
            || code == "warming_up" || code == "busy" || code == serviceerror::incompatible;
+}
+
+juce::String withoutToken(const juce::String& text, const juce::String& token)
+{
+    return token.isEmpty() ? text : text.replace(token, redacted);
+}
+
+// The token the place's server is reached with, to take it out of any text; empty when there is none.
+juce::String tokenOf(const SeparationPlace& place)
+{
+    juce::String problem;
+    const auto endpoint = resolveSeparationEndpoint({}, place.environment, place.home, problem);
+    return endpoint ? endpoint->token : juce::String();
+}
+
+AnalyseOutcome analyseSafely(const SetAnalyser& analyse, const juce::File& set, const SeparationHooks& hooks)
+{
+    try
+    {
+        return analyse(set, hooks);
+    }
+    catch (const std::exception& e)
+    {
+        AnalyseOutcome outcome;
+        outcome.message = "an unexpected error: " + juce::String(e.what());
+        return outcome;
+    }
+    catch (...)
+    {
+        AnalyseOutcome outcome;
+        outcome.message = "an unexpected error";
+        return outcome;
+    }
 }
 
 SeparationOutcome runSafely(const SeparationRunner& run, const SeparationRequest& request, const SeparationHooks& hooks)
@@ -72,7 +106,7 @@ juce::String describeSeparationFailure(const PrepareFailure& failure, const juce
         text = "Separation not done: " + failure.message;
     if (failure.keptStems != juce::File())
         text << " The separated stems (already paid for) are kept in " << failure.keptStems.getFullPathName() << ".";
-    return token.isEmpty() ? text : text.replace(token, redacted);
+    return withoutToken(text, token);
 }
 
 juce::String separationStageText(const juce::String& stage)
@@ -85,8 +119,9 @@ juce::String separationStageText(const juce::String& stage)
         {"download", "downloading the stems"},
         {"analysis", "analysing tempo and sections"},
         {"waveform", "drawing the waveform"},
-        {"events", "preparing the events"},
         {"write", "writing the .a3mkv"},
+        {"analyze", "analysing on the server"},
+        {"finish", "making the 3D events and hot cues"},
         {"keep", "keeping the paid stems"},
     };
     const auto found = words.find(stage);
@@ -120,6 +155,7 @@ SeparationRunner prepareRunner(SeparationPlace place)
         options.input = request.input;
         options.out = *staging;
         options.models = request.models;
+        options.analyze = false; // the queue's analyser runs the chain on the set in the library
         PrepareEnvironment environment;
         environment.variables = place.environment;
         environment.home = place.home;
@@ -138,16 +174,62 @@ SeparationRunner prepareRunner(SeparationPlace place)
             return outcome;
         }
         outcome.stopped = failure.stopped;
-        juce::String problem;
-        const auto endpoint = resolveSeparationEndpoint({}, place.environment, place.home, problem);
-        outcome.message = describeSeparationFailure(failure, endpoint ? endpoint->token : juce::String());
+        outcome.message = describeSeparationFailure(failure, tokenOf(place));
         return outcome;
     };
+}
+
+SetAnalyser analyzeRunner(SeparationPlace place)
+{
+    return [place](const juce::File& set, const SeparationHooks& hooks) {
+        const analyzefinish::Server server{{}, place.environment, place.home, place.makeClient};
+        std::ostringstream out, err;
+        const auto analysed = analyzefinish::analyzeAndFinish(set, server, false, hooks.shouldStop, hooks.onStage, out, err);
+        AnalyseOutcome outcome;
+        outcome.ok = analysed.ok;
+        outcome.stopped = analysed.stopped;
+        if (!analysed.ok)
+            outcome.message = withoutToken(analysed.problem, tokenOf(place));
+        else if (analysed.skipped)
+            outcome.message = "already analysed";
+        else
+            outcome.message = "analysed; " + analysed.finished.cuesLine;
+        return outcome;
+    };
+}
+
+juce::String QueueReport::summary() const
+{
+    juce::StringArray parts;
+    parts.add(juce::String(finished) + " finished");
+    if (notAnalysed > 0)
+        parts.add(juce::String(notAnalysed) + " not analysed");
+    if (failed > 0)
+        parts.add(juce::String(failed) + " failed");
+    if (cancelled > 0)
+        parts.add(juce::String(cancelled) + " cancelled");
+    return juce::String(jobs()) + (jobs() == 1 ? " track: " : " tracks: ") + parts.joinIntoString(", ");
+}
+
+juce::String QueueReport::details() const
+{
+    juce::StringArray lines{summary()};
+    for (const auto& problem : problems)
+        lines.add(problem.input.getFileName() + (problem.notAnalysed ? ": not analysed: " : ": ") + problem.reason);
+    return lines.joinIntoString("\n");
 }
 
 struct SeparationQueue::Inbox
 {
     SeparationQueue* owner = nullptr;
+};
+
+struct SeparationQueue::Ended
+{
+    SeparationOutcome outcome;
+    Placed placed;
+    bool analysed = false; // the analyser ran on placed.file
+    AnalyseOutcome analysis;
 };
 
 struct SeparationQueue::Running
@@ -188,6 +270,7 @@ Placed finishOnWorker(const SeparationRequest& request, const std::atomic<bool>&
     }
     if (outcome.ok)
     {
+        request.folder.createDirectory();
         placed = placeInLibrary(outcome.staged, request.folder, request.input.getFileNameWithoutExtension(), request.choice);
         if (!placed.ok)
         {
@@ -203,8 +286,8 @@ Placed finishOnWorker(const SeparationRequest& request, const std::atomic<bool>&
 }
 } // namespace
 
-SeparationQueue::SeparationQueue(SeparationRunner runner, std::function<double()> nowMs)
-    : run(std::move(runner)), now(nowMs ? std::move(nowMs) : [] { return juce::Time::getMillisecondCounterHiRes(); }),
+SeparationQueue::SeparationQueue(SeparationRunner runner, std::function<double()> nowMs, SetAnalyser analyser)
+    : run(std::move(runner)), analyse(std::move(analyser)), now(nowMs ? std::move(nowMs) : [] { return juce::Time::getMillisecondCounterHiRes(); }),
       inbox(std::make_shared<Inbox>())
 {
     inbox->owner = this;
@@ -230,6 +313,7 @@ bool SeparationQueue::add(SeparationRequest request)
     else
     {
         current.waiting = (int)waiting.size();
+        current.total = report.jobs() + 1 + current.waiting;
         changed();
     }
     return true;
@@ -242,6 +326,7 @@ void SeparationQueue::cancel()
         return;
     running->stop = true;
     current.waiting = 0;
+    current.total = current.number;
     changed();
 }
 
@@ -272,12 +357,15 @@ void SeparationQueue::startNext()
     current = {};
     current.state = SeparationState::checking;
     current.input = request.input;
+    current.analyseOnly = request.analyseOnly;
     current.startedMs = now();
     current.waiting = (int)waiting.size();
+    current.number = report.jobs() + 1;
+    current.total = current.number + current.waiting;
 
     std::weak_ptr<Inbox> to = inbox;
     // The thread owns copies of all it uses: the queue may be gone before it ends.
-    std::thread([runner = run, request, state = running, to, job] {
+    std::thread([runner = run, analyser = analyse, request, state = running, to, job] {
         SeparationHooks hooks;
         hooks.onStage = [to, job](const juce::String& stage) {
             juce::MessageManager::callAsync([to, job, stage] {
@@ -286,12 +374,28 @@ void SeparationQueue::startNext()
             });
         };
         hooks.shouldStop = [state] { return state->stop.load(); };
-        auto outcome = runSafely(runner, request, hooks);
-        const auto placed = finishOnWorker(request, state->stop, outcome);
+        Ended ended;
+        if (request.analyseOnly)
+        {
+            ended.outcome.ok = true;
+            ended.placed.ok = true;
+            ended.placed.file = request.input;
+        }
+        else
+        {
+            ended.outcome = runSafely(runner, request, hooks);
+            ended.placed = finishOnWorker(request, state->stop, ended.outcome);
+        }
+        // Right after its separation: the set in the library is analysed before the next track starts.
+        if (ended.outcome.ok && analyser)
+        {
+            ended.analysed = true;
+            ended.analysis = analyseSafely(analyser, ended.placed.file, hooks);
+        }
         state->markFinished();
-        juce::MessageManager::callAsync([to, job, outcome, placed] {
+        juce::MessageManager::callAsync([to, job, ended] {
             if (auto in = to.lock())
-                in->owner->finished(job, outcome, placed);
+                in->owner->finished(job, ended);
         });
     }).detach();
     changed();
@@ -306,25 +410,58 @@ void SeparationQueue::stageReached(int job, const juce::String& stage)
     changed();
 }
 
-void SeparationQueue::finished(int job, const SeparationOutcome& outcome, const Placed& placed)
+void SeparationQueue::finished(int job, const Ended& ended)
 {
     if (job != jobNumber)
         return;
     running.reset();
-    current.state = outcome.ok ? SeparationState::done
-                    : outcome.stopped ? SeparationState::cancelled
-                                      : SeparationState::failed;
+    const auto& outcome = ended.outcome;
+    const auto& placed = ended.placed;
+    const auto analysisFailed = ended.analysed && !ended.analysis.ok;
+    current.state = !outcome.ok                                   ? (outcome.stopped ? SeparationState::cancelled
+                                                                                     : SeparationState::failed)
+                    : analysisFailed && ended.analysis.stopped ? SeparationState::cancelled
+                                                                 : SeparationState::done;
     current.stage = {};
     current.result = outcome.ok ? placed.file : juce::File();
-    current.message = outcome.ok ? (placed.tookAnotherName ? placed.file.getFileName() + ": the name was taken meanwhile"
-                                                           : juce::String())
-                                 : outcome.message;
+    current.notAnalysed = outcome.ok && analysisFailed;
+    if (!outcome.ok)
+        current.message = outcome.message;
+    else if (current.notAnalysed)
+        current.message = placed.file.getFileName() + " is in the library, not analysed: "
+                          + (ended.analysis.stopped ? juce::String("cancelled") : ended.analysis.message);
+    else
+        current.message = placed.tookAnotherName ? placed.file.getFileName() + ": the name was taken meanwhile"
+                                                 : juce::String();
     current.waiting = (int)waiting.size();
-    const auto ended = current;
+    const auto last = current;
+    count(last);
     changed();
     if (onFinished)
-        onFinished(ended);
+        onFinished(last);
     startNext();
+    if (busy())
+        return;
+    const auto batch = report;
+    report = {};
+    if (onDrained)
+        onDrained(batch);
+}
+
+void SeparationQueue::count(const SeparationSnapshot& job)
+{
+    if (job.state == SeparationState::cancelled)
+        ++report.cancelled;
+    else if (job.state == SeparationState::failed)
+        ++report.failed;
+    else if (job.notAnalysed)
+        ++report.notAnalysed;
+    else
+        ++report.finished;
+    if (job.state == SeparationState::failed || job.notAnalysed)
+        report.problems.push_back({job.input, job.notAnalysed ? job.message.fromFirstOccurrenceOf("not analysed: ", false, false)
+                                                              : job.message,
+                                   job.notAnalysed});
 }
 
 void SeparationQueue::changed()

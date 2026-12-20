@@ -4,13 +4,14 @@
 #include "InputTags.h"
 #include "PathGuard.h"
 #include "Prepare.h"
-#include "PreparedEvents.h"
+#include "AnalyzeStore.h"
 #include "SeparationServer.h"
 #include "SeparationTestKit.h"
 #include "SeparationToken.h"
 #include "TestAudio.h"
 #include "a3t/Audio.h"
 #include "a3t/Reader.h"
+#include "a3t/Sidecar.h"
 #include "a3t/Writer.h"
 
 #include <gtest/gtest.h>
@@ -97,6 +98,16 @@ private:
     juce::File& workDir;
 };
 
+// Each stage once, in the order it was first entered.
+juce::StringArray firstOfEach(const juce::StringArray& stages)
+{
+    juce::StringArray first;
+    for (const auto& stage : stages)
+        if (first.isEmpty() || first[first.size() - 1] != stage)
+            first.add(stage);
+    return first;
+}
+
 struct PrepareFixture : ::testing::Test
 {
     juce::TemporaryFile temp;
@@ -118,6 +129,8 @@ struct PrepareFixture : ::testing::Test
     separationkit::FakeClock clock;
     std::vector<ServiceEndpoint> endpointsGiven;
     juce::StringArray stagesSeen;
+    int apiMinor = 0;         // 1: the server takes analyze jobs too
+    std::string analysisJson; // what it answers to one
 
     void SetUp() override
     {
@@ -142,6 +155,8 @@ struct PrepareFixture : ::testing::Test
 
         options.input = input;
         options.out = out;
+        // The separation's own tests; PrepareWithAnalysis runs the analyze chain after the write.
+        options.analyze = false;
 
         runner.handler = [this](const FakeToolRunner::Call& call) { return fakeTool(call); };
         environment.seams.makeClient = [this](const ServiceEndpoint& endpoint) -> std::unique_ptr<SeparationClient> {
@@ -161,6 +176,8 @@ struct PrepareFixture : ::testing::Test
         if (sim != nullptr)
             return *sim;
         sim = std::make_unique<SimSeparationService>(serverToken.toStdString(), servedStems(stemKind), 1 << 20);
+        sim->apiMinor = apiMinor;
+        sim->analysisJson = analysisJson;
         sim->pollsQueued = 1;
         sim->pollsRunning = 2;
         if (separatorFails)
@@ -212,25 +229,6 @@ struct PrepareFixture : ::testing::Test
     int run() { return prepare(options, environment, runner, progress, errors); }
 
     juce::File output() const { return out.getChildFile("My Track.a3mkv"); }
-
-    // The events of the groove stems the separation gives, made from a copy of them.
-    std::vector<a3t::Event> groovesEvents(const a3t::Grid& grid) const
-    {
-        const auto dir = root.getChildFile("groove-copy");
-        dir.createDirectory();
-        EventsJob job;
-        job.labels = {"low", "tops", "music", "vocals"};
-        for (int s = 0; s < 4; ++s)
-        {
-            job.stems[(size_t)s] = dir.getChildFile(juce::String(s + 1) + ".flac");
-            testaudio::writeGrooveStem(job.stems[(size_t)s], s, trackSeconds);
-        }
-        job.grid.bpm = grid.bpm;
-        job.grid.firstBeat = grid.firstBeat;
-        auto result = prepareEvents(job);
-        dir.deleteRecursively();
-        return result.events;
-    }
 
     juce::Array<juce::File> filesBelow(const juce::File& dir) const
     {
@@ -307,9 +305,27 @@ struct PrepareWithSeparatorTool : PrepareFixture
         options.toolsDir = toolsDir;
     }
 };
+
+// 20 s at 120 bpm: a drop from bar 4 to bar 8.
+const char* dropAnalysisJson = R"({"schema": 1, "analyzer": {"name": "a3-analyze", "version": "1"},
+  "tempo": {"bpm": 120.0, "confidence": 0.9}, "beats": [0.0, 0.5, 1.0, 1.5], "downbeats": [0.0, 2.0, 4.0],
+  "events": [{"kind": "drop", "start": 8.0, "end": 16.0, "start_bar": 4, "end_bar": 8, "confidence": 0.95}],
+  "cues": []})";
+
+// prepare as it runs by default: the analyze chain after the write.
+struct PrepareWithAnalysis : PrepareFixture
+{
+    void SetUp() override
+    {
+        PrepareFixture::SetUp();
+        options.analyze = true;
+        apiMinor = 1;
+        analysisJson = dropAnalysisJson;
+    }
+};
 } // namespace
 
-TEST_F(PrepareFixture, WritesAVerifiedTrackWithStemsGridWaveformSectionsAndEvents)
+TEST_F(PrepareFixture, WritesAVerifiedTrackWithStemsGridWaveformSectionsAndNoOlderRulesEvents)
 {
     // A venv record lying around from `a3tunes setup` is not the server's version.
     ASSERT_TRUE(environment.home.getChildFile(".local/share/a3-tunes/separator/a3tunes-separator-version")
@@ -347,8 +363,7 @@ TEST_F(PrepareFixture, WritesAVerifiedTrackWithStemsGridWaveformSectionsAndEvent
     EXPECT_TRUE(std::regex_match(data.stemSource->createdAt->toStdString(),
                                  std::regex(R"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)")));
 
-    EXPECT_FALSE(data.events.empty());
-    EXPECT_EQ(data.events, groovesEvents(*data.analysis.grid)) << "the events of the stems the server gave";
+    EXPECT_TRUE(data.events.empty()) << "no older-rules events step: the 3D events come from the analyze chain";
 
     auto waveform = a3t::readWaveform(output());
     ASSERT_TRUE(waveform.has_value());
@@ -390,12 +405,8 @@ TEST_F(PrepareFixture, TheSeparationReportsItsStagesInOrder)
 {
     environment.seams.onStage = [this](const juce::String& stage) { stagesSeen.add(stage); };
     ASSERT_EQ(run(), 0) << errors.str();
-    const juce::StringArray expected{"upload", "queued", "running", "download", "analysis", "waveform", "events", "write"};
-    juce::StringArray firstOfEach;
-    for (const auto& stage : stagesSeen)
-        if (firstOfEach.isEmpty() || firstOfEach[firstOfEach.size() - 1] != stage)
-            firstOfEach.add(stage);
-    EXPECT_EQ(firstOfEach, expected) << stagesSeen.joinIntoString(",");
+    const juce::StringArray expected{"upload", "queued", "running", "download", "analysis", "waveform", "write"};
+    EXPECT_EQ(firstOfEach(stagesSeen), expected) << stagesSeen.joinIntoString(",");
     for (const auto* line : {"  upload", "  queued", "  running", "  download"})
         EXPECT_NE(progress.str().find(line), std::string::npos) << line << " in:\n" << progress.str();
 }
@@ -667,32 +678,74 @@ TEST_F(PrepareFixture, AFailingWriterKeepsThePaidStems)
     EXPECT_TRUE(errors.str().find("length") != std::string::npos) << errors.str();
 }
 
-TEST_F(PrepareFixture, AnInterruptWhileTheEventsArePreparedKeepsThePaidStems)
+TEST_F(PrepareFixture, AnInterruptBeforeTheWriteKeepsThePaidStems)
 {
     environment.seams.onStage = [](const juce::String& stage) {
-        if (stage == "events")
-            requestInterrupt(); // as SIGINT would, while the rules measure the stems
+        if (stage == "waveform")
+            requestInterrupt(); // as SIGINT would, while the waveform is drawn
     };
     EXPECT_EQ(run(), 2);
-    expectStemsKept("events");
+    expectStemsKept("write");
     EXPECT_TRUE(errors.str().find("interrupted") != std::string::npos) << errors.str();
 }
 
-TEST_F(PrepareFixture, TheEventsStepNeedsNoPythonAndNoFfmpeg)
+// ---- the analyze chain after the write: the server's analysis, rules v5 events, hot cues ----------
+
+TEST_F(PrepareWithAnalysis, TheStagesRunInOrderAndNoOlderRulesEventsStepIsLeft)
 {
-    // Nothing on PATH and an empty --tools-dir: the events are made in-process or not at all.
+    environment.seams.onStage = [this](const juce::String& stage) { stagesSeen.add(stage); };
+    ASSERT_EQ(run(), 0) << errors.str() << progress.str();
+    const juce::StringArray expected{"upload", "queued", "running", "download", "analysis", "waveform", "write",
+                                     "analyze", "finish"};
+    EXPECT_EQ(firstOfEach(stagesSeen), expected) << stagesSeen.joinIntoString(",");
+    EXPECT_FALSE(stagesSeen.contains("events")) << "the older rules never run as a step of their own";
+    EXPECT_EQ(progress.str().find("preparing events"), std::string::npos) << progress.str();
+}
+
+TEST_F(PrepareWithAnalysis, TheWrittenSetIsAnalysedAndGetsRulesVFiveEventsAndHotCues)
+{
+    ASSERT_EQ(run(), 0) << errors.str() << progress.str();
+    expectNoToken();
+    EXPECT_TRUE(a3t::verifyTrack(output()).ok);
+    const auto own = a3t::openTrack(output());
+    ASSERT_EQ(own.status, a3t::Status::ok) << own.error;
+    EXPECT_TRUE(analyzestore::read(own.data).has_value()) << "the server's answer is stored in the file";
+    EXPECT_EQ(own.layout.audioTracks, 5) << "the original stays on track 0";
+
+    const auto played = a3t::openTrackWithSidecar(output()).data;
+    const auto prepared = std::count_if(played.events.begin(), played.events.end(),
+                                        [](const a3t::Event& e) { return e.origin == a3t::Origin::prepared; });
+    EXPECT_GT(prepared, 0) << "rules v5 made the 3D events";
+    const auto hot = std::count_if(played.cues.begin(), played.cues.end(),
+                                   [](const a3t::Cue& c) { return c.kind == a3t::Cue::Kind::hot; });
+    EXPECT_GT(hot, 0) << "hot cues on the free pads";
+    EXPECT_EQ(sim->jobsCreated(), 2) << "one separation, one analysis";
+    EXPECT_NE(progress.str().find("3D events: "), std::string::npos) << progress.str();
+}
+
+TEST_F(PrepareWithAnalysis, AFailedAnalysisLeavesTheWrittenSetAndExitsThree)
+{
+    apiMinor = 0; // a server that does not take analyze jobs
+    bool failureReported = false;
+    environment.seams.onFailure = [&failureReported](const PrepareFailure&) { failureReported = true; };
+    EXPECT_EQ(run(), prepareNotAnalysed) << errors.str();
+    EXPECT_TRUE(a3t::verifyTrack(output()).ok) << "the paid set stays where it was written";
+    EXPECT_FALSE(analyzestore::read(a3t::openTrack(output()).data).has_value());
+    EXPECT_TRUE(keptFolders().isEmpty()) << "nothing to keep: the stems are in the file";
+    EXPECT_NE(errors.str().find("not analysed"), std::string::npos) << errors.str();
+    EXPECT_NE(errors.str().find("a3tunes analyze"), std::string::npos) << "names the way to finish it: " << errors.str();
+    EXPECT_FALSE(failureReported) << "the set was made: not a failure of prepare";
+    expectNoToken();
+}
+
+TEST_F(PrepareWithAnalysis, TheWholeChainNeedsNoPythonAndNoFfmpeg)
+{
+    // Nothing on PATH and an empty --tools-dir: analysis, events and cues are made in-process or not at all.
     const auto emptyBin = root.getChildFile("empty-bin");
     ASSERT_TRUE(emptyBin.createDirectory().wasOk());
     PathGuard path(emptyBin.getFullPathName());
-    environment.seams.onStage = [this](const juce::String& stage) { stagesSeen.add(stage); };
-
     ASSERT_EQ(run(), 0) << errors.str();
-    EXPECT_TRUE(stagesSeen.contains("events") && stagesSeen.contains("write")) << stagesSeen.joinIntoString(",");
     EXPECT_TRUE(runner.calls.empty()) << "no program runs at all";
-    auto opened = a3t::openTrack(output());
-    ASSERT_EQ(opened.status, a3t::Status::ok) << opened.error;
-    EXPECT_FALSE(opened.data.events.empty());
-    EXPECT_TRUE(progress.str().find("  rules") != std::string::npos) << progress.str();
 }
 
 TEST_F(PrepareWithSeparatorTool, RunsTheProgramWithTheModalTokenAndRecordsTheVenvVersion)
@@ -823,7 +876,7 @@ TEST_F(PrepareFixture, AMono16BitInputAt44kHzBecomesA24BitTrack)
 TEST_F(PrepareFixture, AnOutputThatAppearsDuringTheRunIsKeptWithoutForce)
 {
     environment.seams.onStage = [this](const juce::String& stage) {
-        if (stage == "events")
+        if (stage == "waveform")
         {
             out.createDirectory();
             output().replaceWithText("someone else's track");
@@ -1056,12 +1109,12 @@ TEST_F(PrepareFixture, AThrowWhileMakingTheKeptFolderLeavesTheWorkDir)
 TEST_F(PrepareFixture, AnExceptionInAStageKeepsTheStems)
 {
     environment.seams.onStage = [](const juce::String& stage) {
-        if (stage == "events")
-            throw std::runtime_error("boom in the events stage");
+        if (stage == "write")
+            throw std::runtime_error("boom in the write stage");
     };
     EXPECT_EQ(run(), 2);
-    expectStemsKept("events");
-    EXPECT_TRUE(errors.str().find("boom in the events stage") != std::string::npos) << errors.str();
+    expectStemsKept("write");
+    EXPECT_TRUE(errors.str().find("boom in the write stage") != std::string::npos) << errors.str();
 }
 
 TEST_F(PrepareFixture, AnUnknownExceptionInAStageKeepsTheStems)

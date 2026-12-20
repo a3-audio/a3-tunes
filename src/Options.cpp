@@ -50,6 +50,8 @@ std::optional<PrepareOptions> parsePrepare(const juce::StringArray& args, juce::
             options.force = true;
         else if (arg == "--separator-tool")
             options.separatorTool = true;
+        else if (arg == "--no-analyze")
+            options.analyze = false;
         else if (arg == "--models" || arg == "--out" || arg == "--tools-dir" || arg == "--endpoint")
         {
             if (!takeValue(args, i, value, error))

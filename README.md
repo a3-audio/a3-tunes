@@ -34,7 +34,7 @@ More: [installing A³](https://a3-audio.github.io/a3-doc/configuration/install.h
 `a3tunes` is a command-line orchestrator (the GUI, `a3tunes-gui`, is described below):
 
 ```sh
-a3tunes prepare <audio> --out <dir> [--models <set>] [--dry-run] [--force] [--tools-dir <dir>]
+a3tunes prepare <audio> --out <dir> [--models <set>] [--dry-run] [--force] [--no-analyze] [--tools-dir <dir>]
 a3tunes add-waveform <file-or-dir> [--dry-run] [--columns-per-second N]
 a3tunes events <library> [--replace] [--dry-run] [--rules v1|v2|v3|v4] [--only <set>] [--cache <analysis.xml>]
 a3tunes analyze <file-or-dir> [--force]
@@ -44,14 +44,17 @@ a3tunes token check
 a3tunes --help
 ```
 
-Exit codes: 0 ok, 2 failure or usage error. `--models` defaults to `space4`.
+Exit codes: 0 ok, 2 failure or usage error; `prepare` also 3: the set was written but not analysed. `--models` defaults to `space4`.
 
 `prepare` turns one track (WAV, AIFF or FLAC at 44.1 kHz, mono or stereo, at most 20 minutes;
 anything else is refused before the upload, so convert other rates first) into
 `<dir>/<name>.a3mkv`: the original as track 0 (FLAC 44.1 kHz / 24 bit), four stems
 separated on your Modal account, the beat grid and section features (a3-analysis, in process),
-the waveform, and A³ Motion events from StemDeck's rules. The file is verified before it takes
-its name. An existing file is only replaced with `--force`. A failure exits 2; Ctrl-C (or SIGTERM)
+the waveform. The file is verified before it takes its name. Then, unless `--no-analyze`, the
+written set goes through ANALYZE, the same code as `a3tunes analyze` and the GUI's ANALYZE: the
+server's analysis stored in the file, 3D events by rules v5 and hot cues on the free pads (in its
+sidecar). There is no separate events step with the older rules any more. When that chain fails the
+set stays as written and prepare exits 3; `a3tunes analyze <set>` finishes it later. An existing file is only replaced with `--force`. A failure exits 2; Ctrl-C (or SIGTERM)
 does the same at any point before the final write, and once that write has started it is
 finished, and prepare exits 0 with the file in place.
 
@@ -149,8 +152,8 @@ What a `prepare` failure leaves depends on whether the stems were already paid f
 - inside the separation step: no `.a3mkv` and no kept stems. This includes failures after Modal
   has run and billed, such as `the separator wrote no single file for stem N` or
   `cannot move stem N`; that work is lost, and the keep rule below does not cover it;
-- after the separation returned its four stems (analysis found no beat grid, the event rules
-  failed, the write was refused, an unexpected error, Ctrl-C): no `.a3mkv`, but the four stems are
+- after the separation returned its four stems (analysis found no beat grid, the write was refused,
+  an unexpected error, Ctrl-C): no `.a3mkv`, but the four stems are
   **kept** in `~/.local/share/a3-tunes/kept/<date>-<time>-<name>-XXXXXX/` (mode 0700; the name cut
   to 80 bytes) as `<name> - N - <label>.flac`, with `kept.txt` naming the input, the model set,
   the separator version and the stage that failed. Without an absolute `$HOME` the folder is
@@ -181,8 +184,8 @@ A real run needs, all checked before anything is uploaded:
 - the separator, installed by `a3tunes setup` (or `stemseparator` on PATH / in `--tools-dir`);
 - a Modal token (see below).
 
-The events are prepared in-process (StemDeck's v3 rules, from a3-analysis): no Python and no `ffmpeg`
-on PATH are needed for them.
+The 3D events are made in-process by rules v5 (a3-analysis' rules on the server's analysis): no Python
+and no `ffmpeg` on PATH are needed for them.
 
 `setup` installs the stem separator into a venv (default `~/.local/share/a3-tunes/separator`)
 with `tools/setup-separator-venv.sh` (Python 3.12 or newer; the script reads no credentials), then
@@ -218,6 +221,17 @@ stops at 20000 files. Playlists are standard extended M3U8 (any player reads the
 `#A3UUID:` comment before each entry, and an M3U8 from another program loads by path. On the left: All
 tracks, the folders, the playlists; above the table a search over title, artist and tags; the columns sort;
 dragging rows onto a playlist adds them. A corrupt index is not overwritten: the run starts empty and says so.
+
+**Dropping originals.** Drop original tracks (WAV, AIFF, FLAC at 44.1 kHz), or whole folders of them,
+on the window: folders are searched through, and each track's set goes into the first library folder
+under the path it had below the folder dropped (dropping `Techno` puts its sets into
+`<library>/Techno/...`). A set of the same name anywhere in the library is not made again; one without
+an analysis is only analysed. One question names what runs, what is skipped and the summed cost
+estimate; then every track runs unattended, one after another: separation on the server, then ANALYZE
+on the set in the library (the server's analysis, 3D events by rules v5, hot cues), the bar saying
+which track of how many and its stage. A failed track never stops the run. A set whose analysis failed
+stays in the library and is listed as not analysed; the failures are listed once at the end, and
+dropping the same folder again does only what is missing.
 
 **Pages.** A row of tabs over the window, the deck's keys: SOURCE, BROWSE, TAGS, PLAYLIST, SEARCH, MENU,
 then PLAY and EDIT (with STEM, 3D, GRID beside it on the PLAY page). SOURCE and BROWSE show the library

@@ -24,6 +24,9 @@ struct PrepareOptions
     // server, as prepare separated before the server existed (13.6i removes it).
     bool separatorTool = false;
     juce::File toolsDir; // where --separator-tool looks first
+    // After the write, the ANALYZE chain on the written set (analyzefinish::analyzeAndFinish): the
+    // server's analysis, 3D events by rules v5, hot cues. --no-analyze stops at the written set.
+    bool analyze = true;
 };
 
 // Arguments after the "prepare" word. On failure returns nullopt and sets `error`.

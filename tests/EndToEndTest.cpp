@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Raphael Eismann
 // SPDX-License-Identifier: GPL-3.0-or-later
-// prepare end to end with the real analysis and the real event rules (in-process), and the
+// prepare end to end with the real analysis and the real event rules v5 (in-process), and the
 // separation server faked on a real socket behind libcurl, with no Python or ffmpeg on PATH.
 // Skipped unless A3TUNES_E2E=1; run it with
 //   A3TUNES_E2E=1 ./build/a3tunes-tests --gtest_filter='EndToEnd*'
@@ -13,6 +13,7 @@
 #include "SimSeparationService.h"
 #include "TestAudio.h"
 #include "a3t/Reader.h"
+#include "a3t/Sidecar.h"
 #include "a3t/Writer.h"
 
 #include <gtest/gtest.h>
@@ -58,6 +59,11 @@ public:
     {
         return client.separate(job, progress, stop);
     }
+    AnalyzeOutcome analyze(const juce::File& input, const juce::StringArray& stems, const ProgressFn& progress,
+                           const StopFn& stop) override
+    {
+        return client.analyze(input, stems, progress, stop);
+    }
 
 private:
     CurlHttpTransport transport;
@@ -98,6 +104,12 @@ TEST_F(EndToEnd, PreparedTrackVerifiesAndStemDecksReaderAcceptsIt)
 
     // The separation server on a socket; prepare reaches it through libcurl.
     SimSeparationService sim(e2eToken, servedStems(stem), 1 << 20);
+    // prepare's ANALYZE chain after the write: the server's analysis, then rules v5 and hot cues.
+    sim.apiMinor = 1;
+    sim.analysisJson = R"({"schema": 1, "analyzer": {"name": "a3-analyze", "version": "1"},
+      "tempo": {"bpm": 120.0, "confidence": 0.9}, "beats": [0.0, 0.5, 1.0, 1.5], "downbeats": [0.0, 2.0, 4.0],
+      "events": [{"kind": "drop", "start": 4.0, "end": 8.0, "start_bar": 2, "end_bar": 4, "confidence": 0.95}],
+      "cues": []})";
     FakeSeparationServer server;
     server.setHandler(socketHandlerFor(sim));
     const auto bin = root.getChildFile("empty-bin");
@@ -126,7 +138,7 @@ TEST_F(EndToEnd, PreparedTrackVerifiesAndStemDecksReaderAcceptsIt)
         exitCode = prepare(options, environment, runner, progress, errors);
     }
     ASSERT_EQ(exitCode, 0) << progress.str() << errors.str();
-    EXPECT_EQ(sim.deletedJobs().size(), 1u);
+    EXPECT_EQ(sim.jobsCreated(), 2) << "the separation, then the analysis";
 
     const auto output = options.out.getChildFile("E2E Track.a3mkv");
     EXPECT_TRUE(a3t::verifyTrack(output).ok) << a3t::verifyTrack(output).error;
@@ -162,7 +174,8 @@ TEST_F(EndToEnd, PreparedTrackVerifiesAndStemDecksReaderAcceptsIt)
     ASSERT_TRUE(opened.data.stemSource->createdAt.has_value());
     EXPECT_TRUE(std::regex_match(opened.data.stemSource->createdAt->toStdString(),
                                  std::regex(R"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)")));
-    EXPECT_FALSE(opened.data.events.empty()) << "the event rules produced no events";
+    EXPECT_TRUE(opened.data.events.empty()) << "no older-rules events step writes into the file";
+    EXPECT_FALSE(a3t::openTrackWithSidecar(output).data.events.empty()) << "rules v5 produced no events";
     EXPECT_TRUE(a3t::readWaveform(output).has_value());
     EXPECT_TRUE(a3t::readSectionFeatures(output).has_value());
 }

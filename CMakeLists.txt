@@ -170,6 +170,7 @@ if(A3TUNES_GUI)
     target_sources(a3tunes-ui PRIVATE src/ui/WidthTile.cpp src/ui/WidthPair.cpp)
     target_sources(a3tunes-ui PRIVATE src/ui/ShotStart.cpp)
     target_sources(a3tunes-ui PRIVATE src/ui/InvertedCopy.cpp)
+    target_sources(a3tunes-ui PRIVATE src/ui/DropPlan.cpp)
     # a3-analysis: the event editing core (EventDocument, PathRecorder, SphereRec) and the editor's panel
     # (a3-analysis-ui); a3t: the writer, for saving the events (SaveEvents); a3-library: the sphere views
     # (a3-spatial-view) and the 3D preview's engine (a3-spatial).
@@ -216,6 +217,7 @@ if(A3TUNES_GUI)
     target_sources(a3tunes-gui-tests PRIVATE tests/ui/WidthTileTest.cpp)
     target_sources(a3tunes-gui-tests PRIVATE tests/ui/ShotStartTest.cpp)
     target_sources(a3tunes-gui-tests PRIVATE tests/ui/InvertedCopyTest.cpp)
+    target_sources(a3tunes-gui-tests PRIVATE tests/ui/DropPlanTest.cpp tests/ui/GuiDropFolderTest.cpp)
     # PrivateJackServer.h (a private jackd for the JACK client's tests) from a3-library's tests, last,
     # so none of its other headers stands in for one of ours.
     target_include_directories(a3tunes-gui-tests PRIVATE tests/ui tests)

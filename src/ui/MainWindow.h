@@ -252,8 +252,12 @@ public:
     // (nullopt). By default an asynchronous dialog; a test answers itself.
     std::function<void(const juce::String& fileName, std::function<void(std::optional<PlaceChoice>)> reply)>
         askCollision;
-    // Several separable originals were dropped: separate them all? Asked once for the lot.
+    // Several separable originals, or folders of them, were dropped: separate and analyse them all? Asked
+    // once for the lot (DropPlan's question). By default an asynchronous dialog; a test answers itself.
     std::function<void(const juce::String& question, std::function<void(bool)> reply)> askToQueue;
+    // A run of the queue ended with failures: the list, said once at the end, asking nothing. By default
+    // an asynchronous dialog; a test listens itself.
+    std::function<void(const juce::String& title, const juce::String& text)> tellReport;
     // A file is being dragged over the window.
     bool dropHighlighted() const;
 

@@ -249,13 +249,18 @@ TEST(Drop, SeveralFilesOpenTheFirstThatCanAndReportTheRest)
         ++asked;
         reply(false);
     };
+    juce::StringArray said;
+    window.onStatus = [&said](const juce::String& text) { said.add(text); };
     ASSERT_TRUE(dropOn(window.library(), pathsOf({library.text("notes.txt"), first, second})));
     ASSERT_TRUE(shows(window, first)) << window.status();
     uitest::pumpFor(50);
     EXPECT_EQ(window.session().track()->file, first) << "the first, not the last";
     EXPECT_TRUE(window.status().contains("Original only")) << window.status();
     EXPECT_TRUE(window.status().contains("1 more file dropped")) << window.status();
-    EXPECT_EQ(asked, 1) << "two separable originals: asked once whether to separate them";
+    // Two separable originals go to the library's drop, which needs a separation server: none is set here,
+    // so it is refused in plain words before any question.
+    EXPECT_EQ(asked, 0) << said.joinIntoString("\n");
+    EXPECT_TRUE(said.joinIntoString("\n").contains("Separation not started")) << said.joinIntoString("\n");
     EXPECT_TRUE(window.status().contains("notes.txt: .txt files are not opened")) << window.status();
 }
 

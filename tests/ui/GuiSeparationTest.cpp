@@ -384,7 +384,9 @@ TEST(GuiSeparation, SeveralDroppedFilesAskOnceAndRunOneAfterAnother)
     EXPECT_EQ(rig.queueAsked, 1) << "asked once for the lot";
     EXPECT_TRUE(rig.lastQueueQuestion.contains("3")) << rig.lastQueueQuestion;
     EXPECT_TRUE(rig.window->separation().busy());
-    EXPECT_EQ(rig.noticeAsked, 1) << "the notice once, before the first job";
+    EXPECT_EQ(rig.noticeAsked, 0) << "the notice rides on the one question";
+    EXPECT_TRUE(rig.lastQueueQuestion.contains("Estimate only")) << rig.lastQueueQuestion;
+    EXPECT_EQ(rig.collisionAsked, 0);
     ASSERT_TRUE(uitest::pumpUntil([&] { return rig.musicNames().size() == 3 && !rig.window->separation().busy(); },
                                   120000))
         << rig.musicNames().joinIntoString(", ");

@@ -5,6 +5,7 @@
 #include "CurlHttpTransport.h"
 #include "DiscogsToken.h"
 #include "DropDecision.h"
+#include "DropPlan.h"
 #include "DeckEngine.h"
 #include "DeckHeader.h"
 #include "DeckLoads.h"
@@ -1692,6 +1693,9 @@ public:
     void filesDropped(const juce::StringArray& files, int, int) override
     {
         setDropHover(false);
+        for (const auto& path : files)
+            if (juce::File(path).isDirectory())
+                return dropIntoLibrary(files); // folders go to the library, nothing opens
         const auto shown = session.track();
         const auto decision = decideDrop(files, shown != nullptr ? shown->file : juce::File());
         if (!decision.open)
@@ -2442,10 +2446,10 @@ public:
 
     static juce::String runningText(const SeparationSnapshot& job)
     {
-        auto text = "Separating " + job.input.getFileName() + ": " + separationStageText(job.stage);
-        if (job.waiting > 0)
-            text << " (" << job.waiting << " more waiting)";
-        return text;
+        auto text = (job.analyseOnly ? "Analysing " : "Separating ") + job.input.getFileName();
+        if (job.total > 1)
+            text << " (" << job.number << " of " << job.total << ")";
+        return text + ": " + separationStageText(job.stage);
     }
 
     void showSeparationOffer(const LoadedTrack& track)
@@ -2474,18 +2478,65 @@ public:
         requestSeparation({track->file});
     }
 
-    // Several separable originals dropped at once: asked once for the lot.
-    void offerToSeparate(std::vector<juce::File> files)
+    // Several separable originals dropped at once: the library's drop, as a folder.
+    void offerToSeparate(const std::vector<juce::File>& files)
+    {
+        juce::StringArray paths;
+        for (const auto& file : files)
+            paths.add(file.getFullPathName());
+        dropIntoLibrary(paths);
+    }
+
+    // Originals or folders of them dropped (DropPlan.h): planned, asked once (with the one-time notice
+    // when it is due), then queued: separation and the ANALYZE chain per track, unattended.
+    void dropIntoLibrary(const juce::StringArray& paths)
     {
         const auto& roots = store.get().libraryRoots;
-        const auto folder = roots.isEmpty() ? juce::String("the first library folder") : roots[0].getFullPathName();
-        const auto question = "Separate the " + juce::String((int)files.size()) + " dropped tracks? Each becomes an "
-                              ".a3mkv in " + folder + ", one after another. The bar shows each one's cost estimate.";
+        if (roots.isEmpty())
+            return showProblem(noFolderText);
+        juce::String problem;
+        if (!resolveSeparationEndpoint({}, tokenPlace.environment, tokenPlace.home, problem))
+            return showProblem("Separation not started: " + problem + " (Settings, SEPARATION)");
+        const auto plan = planDrop(collectDroppedAudio(paths), roots[0], libraryFacts(roots));
+        if (plan.nothingToDo())
+            return showStatus(plan.nothingText());
+        juce::String ignored;
+        const auto endpoint = readSeparationEndpoint(tokenPlace.home, ignored).value_or(juce::String());
+        auto question = plan.question(roots[0], trackCostHint(store.get(), endpoint, plan.separateSeconds));
+        const auto notice = plan.toSeparate > 0 && separationNoticeDue(store.get());
+        if (notice)
+            question = separationNoticeText(store.get().provider) + "\n\n" + question;
         juce::Component::SafePointer<Content> self(this);
-        owner.askToQueue(question, [self, files](bool yes) {
-            if (auto* content = self.getComponent(); content != nullptr && yes)
-                content->requestSeparation(files);
+        owner.askToQueue(question, [self, plan, notice](bool yes) {
+            auto* content = self.getComponent();
+            if (content == nullptr || !yes)
+                return;
+            if (notice)
+                content->store.update([](Settings& s) { s.separationNoticeSeen = true; });
+            content->queuePlan(plan);
         });
+    }
+
+    void queuePlan(const DropPlan& plan)
+    {
+        for (const auto& track : plan.tracks)
+        {
+            if (track.work == DropWork::skip)
+                continue;
+            const auto analyseOnly = track.work == DropWork::analyseOnly;
+            separation.add({analyseOnly ? track.set : track.source.file, track.set.getParentDirectory(),
+                            store.get().models, PlaceChoice::newName, analyseOnly});
+        }
+        showStatus("Queued " + juce::String(plan.toSeparate + plan.toAnalyse) + " of "
+                   + juce::String((int)plan.tracks.size()) + " dropped tracks; " + juce::String(plan.skipped())
+                   + " skipped");
+    }
+
+    void queueRunEnded(const QueueReport& report)
+    {
+        showStatus(report.summary());
+        if (!report.problems.empty() && report.jobs() > 1 && owner.tellReport)
+            owner.tellReport("Separation and analysis finished", report.details());
     }
 
     // What the CLI would refuse before any request is refused here, before the notice; then the
@@ -2604,7 +2655,10 @@ public:
         const auto track = session.track();
         if (track != nullptr && track->file == job.input)
             return openFile(job.result, job.message);
-        showStatus("Separated " + job.input.getFileName() + ": " + job.result.getFileName() + " is in the library");
+        if (job.notAnalysed)
+            return showStatus(job.message);
+        showStatus((job.analyseOnly ? "Analysed " : "Separated ") + job.input.getFileName() + ": "
+                   + job.result.getFileName() + " is in the library");
     }
 
     MainWindow& owner;
@@ -2686,7 +2740,8 @@ public:
     juce::ThreadPool tagPool{1};
     // After the bar: it goes first, so a job's last report never reaches a bar that is gone.
     SeparationQueue separation{
-        prepareRunner({tokenPlace.home, tokenPlace.environment, tokenPlace.makeClient, workRoot})};
+        prepareRunner({tokenPlace.home, tokenPlace.environment, tokenPlace.makeClient, workRoot}), {},
+        analyzeRunner({tokenPlace.home, tokenPlace.environment, tokenPlace.makeClient, workRoot})};
     // The library's ANALYZE: `a3tunes analyze` on the selected sets, one run at a time.
     AnalyzeJob analyzeJob{AnalyzePlace{tokenPlace.home, tokenPlace.environment, tokenPlace.makeClient}};
     juce::Array<juce::File> analysing; // the running run's sets
@@ -2805,6 +2860,7 @@ private:
         };
         separation.onChange = [this] { refreshBar(); };
         separation.onFinished = [this](const SeparationSnapshot& job) { separationFinished(job); };
+        separation.onDrained = [this](const QueueReport& report) { queueRunEnded(report); };
         library.onAnalyze = [this](juce::Array<juce::File> files) { analyse(std::move(files)); };
         analyzeJob.onProgress = [this](const juce::String& line) { showStatus("ANALYZE: " + line); };
         analyzeJob.onFinished = [this](const AnalyzeReport& report) { analysisFinished(report); };
@@ -3238,9 +3294,13 @@ MainWindow::MainWindow(const juce::File& libraryRoot, const juce::File& indexFil
     };
     askToQueue = [this](const juce::String& question, std::function<void(bool)> reply) {
         auto options = juce::MessageBoxOptions::makeOptionsOkCancel(juce::MessageBoxIconType::QuestionIcon,
-                                                                    "Separate the dropped tracks", question,
-                                                                    "Separate", "Cancel", this);
+                                                                    "Separate and analyse the dropped tracks", question,
+                                                                    "Start", "Cancel", this);
         juce::AlertWindow::showAsync(options, [reply](int result) { reply(result == 1); });
+    };
+    tellReport = [this](const juce::String& title, const juce::String& text) {
+        auto options = juce::MessageBoxOptions::makeOptionsOk(juce::MessageBoxIconType::InfoIcon, title, text, "OK", this);
+        juce::AlertWindow::showAsync(options, std::function<void(int)>());
     };
     content = new Content(*this, libraryRoot, indexFile, std::move(place));
     setContentOwned(content, false);
