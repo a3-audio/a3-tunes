@@ -12,16 +12,19 @@ namespace analyzecues
 {
 namespace
 {
-// Lower comes first when pads run short: drops, then phrase starts, then breakdowns, then build-ups.
-enum class Rank { drop, phrase, breakdown, buildUp };
+// Lower comes first when pads run short: the start, drops, then phrase starts, then breakdowns, then build-ups.
+enum class Rank { start, drop, phrase, breakdown, buildUp };
 
 struct Candidate
 {
-    double bar = 0; // on the set's grid, whole
+    double bar = 0; // on the set's grid: whole, but the start's on a beat
     double confidence = 0;
     Rank rank = Rank::phrase;
     const char* name = "PHRASE";
 };
+
+// A sound this close after a beat (in beats) counts as on it: the grid's own rounding is no beat early.
+constexpr double onTheBeat = 1e-6;
 
 std::optional<double> barLineOf(double seconds, const Context& context)
 {
@@ -97,9 +100,21 @@ bool isPad(const a3t::Cue& cue)
 {
     return cue.kind == a3t::Cue::Kind::hot && cue.slot >= 0 && cue.slot < pads;
 }
+
+// The beat at or before the first sound (a sound right on a beat gets that beat), as a bar.
+std::optional<Candidate> startOf(const Context& context)
+{
+    if (!context.firstSoundSeconds)
+        return std::nullopt;
+    const auto beat = std::floor(context.grid.beatsAt(*context.firstSoundSeconds) + onTheBeat);
+    return Candidate{beat / context.beatsPerBar, 1.0, Rank::start, "INTRO"};
+}
 } // namespace
 
 // How ANALYZE chooses hot cues, in this one place:
+//   - The first is an INTRO: on the grid's beat at or before the set's first sound (firstSoundSeconds), not on a
+//     bar line, never before the track; it comes before every other kind. It keeps out the candidates before it (in
+//     the silence) and within a bar after it (the same place), and no other: the 8-bar spread below is among the others.
 //   - Candidates are the server's `cues` when it sent any (named DROP, BREAK or BUILD after a counted event
 //     starting on the same bar, else PHRASE); without them the first downbeat (INTRO) and the start of each
 //     drop (DROP), breakdown (BREAK) and build-up (BUILD). Rolls are fills, never a cue. Only what the
@@ -127,6 +142,15 @@ std::vector<a3t::Cue> suggest(const analyze::Result& analysis, const std::vector
     const auto onGrid = analyze::onSetGrid(analysis, context.grid, context.beatsPerBar,
                                            context.grid.beatsAt(context.lengthSeconds));
     auto candidates = analysis.cues.empty() ? fromEvents(onGrid, context) : fromServerCues(onGrid, context);
+    // The first sound's INTRO comes first: what lies before it is silence, what lies within a bar after it the same place.
+    const auto start = startOf(context);
+    if (start)
+    {
+        candidates.erase(std::remove_if(candidates.begin(), candidates.end(),
+                                        [&](const Candidate& c) { return c.bar < start->bar + 1.0; }),
+                         candidates.end());
+        candidates.push_back(*start);
+    }
     std::stable_sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) {
         if (a.rank != b.rank)
             return a.rank < b.rank;
@@ -144,7 +168,7 @@ std::vector<a3t::Cue> suggest(const analyze::Result& analysis, const std::vector
             return std::abs(barOf(cue.time, context) - candidate.bar) < duplicateBars;
         });
         const auto nearChosen = std::any_of(chosen.begin(), chosen.end(), [&](const Candidate& taken) {
-            return std::abs(taken.bar - candidate.bar) < spreadBars;
+            return taken.rank != Rank::start && std::abs(taken.bar - candidate.bar) < spreadBars;
         });
         if (!nearHeld && !nearChosen)
             chosen.push_back(candidate);
@@ -157,10 +181,31 @@ std::vector<a3t::Cue> suggest(const analyze::Result& analysis, const std::vector
         a3t::Cue cue;
         cue.kind = a3t::Cue::Kind::hot;
         cue.slot = freePads[i];
-        cue.time = secondsOf(chosen[i].bar, context);
+        cue.time = std::max(0.0, secondsOf(chosen[i].bar, context)); // the start's beat may lie before the track
         cue.name = chosen[i].name;
         cues.push_back(cue);
     }
     return cues;
+}
+
+std::optional<double> firstSoundSeconds(const a3t::Waveform& waveform)
+{
+    const auto columns = waveform.columns();
+    if (waveform.tracks <= 0 || waveform.columnsPerSecond <= 0 || columns <= 0)
+        return std::nullopt;
+    std::optional<int> first;
+    for (int track = 0; track < waveform.tracks; ++track)
+    {
+        const auto* peaks = waveform.peaks.data() + (size_t)(2 * track * columns);
+        for (int column = 0; column < first.value_or(columns); ++column)
+            if (std::abs((int)peaks[2 * column]) >= audiblePeak || std::abs((int)peaks[2 * column + 1]) >= audiblePeak)
+            {
+                first = column;
+                break;
+            }
+    }
+    if (!first)
+        return std::nullopt;
+    return (double)*first / waveform.columnsPerSecond;
 }
 } // namespace analyzecues

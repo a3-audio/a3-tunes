@@ -4,6 +4,9 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
+#include <optional>
+
 namespace
 {
 // 120 bpm, first beat at 0.5 s, 4/4: bar n starts at 0.5 + 2 n seconds. 200 bars long.
@@ -230,4 +233,117 @@ TEST(AnalyzeCues, AServerCueWhoseBarLineLiesBeforeTheTrackIsDropped)
     r.bpm = 120;
     r.cues = {serverCue(0.2, 0)};
     EXPECT_TRUE(analyzecues::suggest(r, {}, offset).empty());
+}
+
+// --- the first cue: on the beat before the first sound (2026-12-20) ---------------------------------------------
+
+namespace
+{
+// beat n of context()'s grid in seconds
+double beatAt(double beat)
+{
+    return 0.5 + 0.5 * beat;
+}
+
+// A waveform of `tracks` tracks at 150 columns a second, 20 s long, silent up to `soundFrom` seconds and loud from
+// there on the last track; `whisperAt` puts one column below the audible peak on the first.
+a3t::Waveform waveformWithSoundFrom(double soundFrom, int tracks = 3, std::optional<double> whisperAt = {})
+{
+    a3t::Waveform w;
+    w.tracks = tracks;
+    w.columnsPerSecond = 150;
+    const int columns = 20 * 150;
+    w.peaks.assign((size_t)(2 * tracks * columns), 0);
+    const auto first = (int)std::ceil(soundFrom * w.columnsPerSecond);
+    for (int c = first; c < columns; ++c)
+    {
+        const auto at = (size_t)(2 * ((tracks - 1) * columns + c));
+        w.peaks[at] = -40;
+        w.peaks[at + 1] = 40;
+    }
+    if (whisperAt)
+        w.peaks[(size_t)(2 * (int)(*whisperAt * w.columnsPerSecond) + 1)] = analyzecues::audiblePeak - 1;
+    return w;
+}
+} // namespace
+
+TEST(AnalyzeCues, TheFirstSoundIsTheFirstColumnAnyTrackIsAudibleIn)
+{
+    const auto w = waveformWithSoundFrom(beatAt(3.7), 3, 0.4);
+    const auto sound = analyzecues::firstSoundSeconds(w);
+    ASSERT_TRUE(sound.has_value());
+    EXPECT_NEAR(*sound, beatAt(3.7), 1.0 / 150) << "the whisper at 0.4 s is below the audible peak";
+    EXPECT_GE(*sound, beatAt(3.7) - 1e-9);
+    EXPECT_FALSE(analyzecues::firstSoundSeconds(waveformWithSoundFrom(99.0)).has_value()) << "silent throughout";
+}
+
+TEST(AnalyzeCues, TheFirstCueSitsOnTheBeatBeforeTheFirstSoundNotOnABarLine)
+{
+    // The set's first sound comes at beat 3.7: pad A goes to beat 3, which no bar line holds.
+    auto c = context();
+    c.firstSoundSeconds = analyzecues::firstSoundSeconds(waveformWithSoundFrom(beatAt(3.7)));
+    const auto r = analysis({event(analyze::EventKind::drop, 48, 64)});
+    const auto cues = analyzecues::suggest(r, {}, c);
+    ASSERT_GE(cues.size(), 1u);
+    EXPECT_DOUBLE_EQ(cues[0].time, beatAt(3));
+    EXPECT_EQ(cues[0].slot, 0);
+    EXPECT_EQ(cues[0].name, "INTRO");
+    EXPECT_EQ(timesOf(cues), (std::vector<double>{beatAt(3), barAt(48)})) << "the first downbeat's INTRO at bar 0 is the same place";
+}
+
+TEST(AnalyzeCues, ASoundRightOnABeatGetsThatBeatAndNothingLiesInTheSilenceBeforeIt)
+{
+    // The first downbeat (bar 0) lies two bars before the sound: no cue in the silence.
+    auto c = context();
+    c.firstSoundSeconds = beatAt(8);
+    const auto cues = analyzecues::suggest(analysis({}), {}, c);
+    ASSERT_EQ(cues.size(), 1u);
+    EXPECT_DOUBLE_EQ(cues[0].time, beatAt(8));
+    EXPECT_EQ(cues[0].slot, 0);
+}
+
+TEST(AnalyzeCues, TheFirstCueComesBeforeEveryOtherKindAndBlocksOnlyItsOwnBar)
+{
+    // Every pad but one taken: the INTRO cue wins it over a drop. With pads free, a drop two bars after the start is
+    // a cue of its own (the eight-bar spread is among the others), a phrase in the start's own bar is not.
+    auto c = context();
+    c.firstSoundSeconds = beatAt(5.2); // beat 5, in bar 1
+    const auto r = analysis({event(analyze::EventKind::drop, 3, 16)}, {serverCue(barAt(1), 1), serverCue(barAt(3), 3)});
+    std::vector<a3t::Cue> sevenTaken;
+    for (int slot = 1; slot < analyzecues::pads; ++slot)
+        sevenTaken.push_back(hot(slot, barAt(100 + 10 * slot)));
+    const auto one = analyzecues::suggest(r, sevenTaken, c);
+    ASSERT_EQ(one.size(), 1u);
+    EXPECT_EQ(one[0].name, "INTRO");
+    EXPECT_EQ(one[0].slot, 0);
+
+    const auto all = analyzecues::suggest(r, {}, c);
+    EXPECT_EQ(timesOf(all), (std::vector<double>{beatAt(5), barAt(3)}));
+    ASSERT_EQ(all.size(), 2u);
+    EXPECT_EQ(all[1].name, "DROP");
+}
+
+TEST(AnalyzeCues, NoFirstCueWithoutASoundOrBesideACueTheSetHolds)
+{
+    auto c = context();
+    const auto r = analysis({event(analyze::EventKind::drop, 48, 64)});
+    const auto before = analyzecues::suggest(r, {}, c);
+    ASSERT_FALSE(before.empty());
+    EXPECT_EQ(before[0].time, barAt(0)) << "no sound known: the first downbeat's INTRO, as before";
+    c.firstSoundSeconds = beatAt(3.7);
+    const auto cues = analyzecues::suggest(r, {hot(4, barAt(1), "MINE")}, c);
+    EXPECT_EQ(timesOf(cues), (std::vector<double>{barAt(48)})) << "the DJ's cue a bar in is the start already";
+}
+
+TEST(AnalyzeCues, ASoundInTheFirstBeatBeforeTheGridStartsTheCueAtZero)
+{
+    auto c = context(); // the grid's beat -1 lies at 0.0 s, beat -2 before the track
+    c.firstSoundSeconds = 0.1;
+    const auto cues = analyzecues::suggest(analysis({}), {}, c);
+    ASSERT_GE(cues.size(), 1u);
+    EXPECT_DOUBLE_EQ(cues[0].time, 0.0);
+    c.grid.firstBeat = 0.3; // beat -1 at -0.2 s
+    const auto shifted = analyzecues::suggest(analysis({}), {}, c);
+    ASSERT_GE(shifted.size(), 1u);
+    EXPECT_DOUBLE_EQ(shifted[0].time, 0.0) << "never before the track";
 }

@@ -3,14 +3,18 @@
 #include "AnalyzeFinish.h"
 
 #include "A3mkvInfo.h"
+#include "A3mkvWaveform.h"
 #include "AnalyzeCommand.h"
 #include "AnalyzeCues.h"
 #include "AnalyzeStore.h"
 #include "EventsBatch.h"
+#include "WaveformPeaks.h"
 
+#include <a3t/Attachments.h>
 #include <a3t/Reader.h>
 #include <a3t/Sidecar.h>
 
+#include <optional>
 #include <ostream>
 #include <streambuf>
 #include <string>
@@ -41,8 +45,18 @@ juce::String namesOf(const std::vector<a3t::Cue>& cues)
     return names.joinIntoString(", ");
 }
 
+// Where the set's first sound starts: from its stored waveform (every track, the original and the stems), else from
+// one computed from its audio as `a3tunes add-waveform` would store it.
+std::optional<double> firstSoundOf(const juce::File& a3mkv, const a3t::TrackLayout& layout, const std::function<bool()>& cancelled)
+{
+    if (const auto stored = a3t::readWaveform(a3mkv))
+        return analyzecues::firstSoundSeconds(*stored);
+    const auto computed = computeA3mkvWaveform(a3mkv, layout, defaultColumnsPerSecond, cancelled);
+    return computed.waveform ? analyzecues::firstSoundSeconds(*computed.waveform) : std::nullopt;
+}
+
 // The suggested cues into the sidecar, beside the cues the set plays now (its sidecar's, else its own).
-std::pair<int, juce::String> setCues(const juce::File& a3mkv)
+std::pair<int, juce::String> setCues(const juce::File& a3mkv, const std::function<bool()>& cancelled)
 {
     const auto own = a3t::openTrack(a3mkv);
     if (own.status != a3t::Status::ok)
@@ -65,6 +79,7 @@ std::pair<int, juce::String> setCues(const juce::File& a3mkv)
     context.grid.firstBeat = grid->firstBeat;
     context.beatsPerBar = grid->beatsPerBar;
     context.lengthSeconds = readA3mkvInfo(a3mkv).lengthSeconds;
+    context.firstSoundSeconds = firstSoundOf(a3mkv, own.layout, cancelled);
     const auto added = analyzecues::suggest(*analysis, played.data.cues, context);
     if (added.empty())
         return {0, "hot cues: none added, the pads or their places are taken"};
@@ -201,7 +216,7 @@ Finished finishSet(const juce::File& a3mkv, const std::function<bool()>& cancell
     finished.eventsLine = eventsLine;
     if (cancelled())
         return finished;
-    const auto [count, cuesLine] = setCues(a3mkv);
+    const auto [count, cuesLine] = setCues(a3mkv, cancelled);
     finished.cuesSet = count;
     finished.cuesLine = cuesLine;
     return finished;

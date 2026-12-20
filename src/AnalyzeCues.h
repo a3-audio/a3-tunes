@@ -7,8 +7,10 @@
 #include "AnalyzeResult.h"
 #include "TempoAnalysis.h"
 
+#include <a3t/Attachments.h>
 #include <a3t/Model.h>
 
+#include <optional>
 #include <vector>
 
 namespace analyzecues
@@ -23,9 +25,16 @@ struct Context
     BeatGrid grid;          // the set's own grid: a cue lands on one of its bar lines
     int beatsPerBar = 4;
     double lengthSeconds = 0; // nothing at or after the track's end
+    std::optional<double> firstSoundSeconds; // where the set's first sound starts (firstSoundSeconds), if known
 };
 
-// The new hot cues for the pads `existing` leaves free (hot cues of slot 0..7 count as taken; every other
+// A column is audible when any track's peak in it reaches this (sample x 127: about -36 dBFS).
+constexpr int audiblePeak = 2;
+
+// Where the first column with an audible peak on any track starts, in seconds; none in a silent waveform.
+std::optional<double> firstSoundSeconds(const a3t::Waveform&);
+
+// The new hot cues for the pads `existing` leaves free (the first on the beat before the first sound, when known) (hot cues of slot 0..7 count as taken; every other
 // cue is only kept clear of), sorted by time, in the free slots from the lowest up. Never more than the
 // free pads; none without a grid.
 std::vector<a3t::Cue> suggest(const analyze::Result&, const std::vector<a3t::Cue>& existing, const Context&);
