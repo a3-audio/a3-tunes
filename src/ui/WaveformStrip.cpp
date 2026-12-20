@@ -991,9 +991,9 @@ void WaveformStrip::mouseDown(const juce::MouseEvent& event)
 
 void WaveformStrip::mouseWheelMove(const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel)
 {
-    if (const auto seconds = wheelScrollSeconds(wheel, event.mods.isShiftDown(), span))
+    if (const auto seconds = wheelScrollSeconds(wheel, event.mods, span))
         scrollBy(*seconds);
-    else
+    else if (event.mods.isCtrlDown())
         zoomBy(wheel.deltaY * 4.0f);
 }
 

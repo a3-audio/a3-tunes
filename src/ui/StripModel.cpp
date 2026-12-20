@@ -366,11 +366,14 @@ juce::Rectangle<float> peakColumnRect(float x, float centre, float scale, int lo
 
 // Read as JUCE's Viewport reads a wheel: the deltas already say where the content goes, so isReversed (the device's
 // own direction, natural scrolling) does not turn it around; positive moves the view to what came before.
-std::optional<double> wheelScrollSeconds(const juce::MouseWheelDetails& wheel, bool shift, double spanSeconds)
+std::optional<double> wheelScrollSeconds(const juce::MouseWheelDetails& wheel, const juce::ModifierKeys& mods,
+                                         double spanSeconds)
 {
     constexpr double shareOfSpan = 0.64; // per unit of delta: a mouse notch (50/256) moves about an eighth of the view
+    if (mods.isCtrlDown())
+        return std::nullopt; // Ctrl + wheel zooms
     const auto sideways = std::abs(wheel.deltaX) > std::abs(wheel.deltaY);
-    const auto delta = sideways ? wheel.deltaX : (shift ? wheel.deltaY : 0.0f);
+    const auto delta = sideways ? wheel.deltaX : wheel.deltaY;
     if (delta == 0.0f)
         return std::nullopt;
     return -(double)delta * spanSeconds * shareOfSpan;

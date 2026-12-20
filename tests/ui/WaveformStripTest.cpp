@@ -183,7 +183,7 @@ TEST_F(Strip, TheWheelZoomsWithinItsSpan)
 
 namespace
 {
-void wheel(WaveformStrip& strip, float deltaX, float deltaY, bool shift)
+void wheel(WaveformStrip& strip, float deltaX, float deltaY, juce::ModifierKeys mods)
 {
     juce::MouseWheelDetails details{};
     details.deltaX = deltaX;
@@ -191,7 +191,7 @@ void wheel(WaveformStrip& strip, float deltaX, float deltaY, bool shift)
     details.isSmooth = deltaX != 0.0f;
     const auto at = strip.waveArea().getCentre().toFloat();
     auto mouse = juce::Desktop::getInstance().getMainMouseSource();
-    const juce::MouseEvent event(mouse, at, shift ? juce::ModifierKeys(juce::ModifierKeys::shiftModifier) : juce::ModifierKeys(),
+    const juce::MouseEvent event(mouse, at, mods,
                                  juce::MouseInputSource::defaultPressure, 0.0f, 0.0f, 0.0f, 0.0f, &strip, &strip,
                                  juce::Time::getCurrentTime(), at, juce::Time::getCurrentTime(), 0, false);
     strip.mouseWheelMove(event, details);
@@ -205,7 +205,11 @@ std::shared_ptr<const LoadedTrack> longTrack(const juce::File& dir, const char* 
 }
 } // namespace
 
-TEST_F(Strip, ShiftAndTheWheelScrollTheViewNotThePlayhead)
+const juce::ModifierKeys plain;
+const juce::ModifierKeys ctrl(juce::ModifierKeys::ctrlModifier);
+constexpr float notch = 50.0f / 256.0f;
+
+TEST_F(Strip, ThePlainWheelScrollsTheViewNotThePlayhead)
 {
     strip.setTrack(longTrack(temp.dir));
     strip.setPlayheadSeconds(10.0);
@@ -213,11 +217,37 @@ TEST_F(Strip, ShiftAndTheWheelScrollTheViewNotThePlayhead)
     paint(strip);
     const auto playheadX = strip.xForSeconds(10.0);
 
-    wheel(strip, 0.0f, -50.0f / 256.0f, true);
-    EXPECT_GT(strip.viewCentreSeconds(), 10.0) << "wheel down with SHIFT looks later";
+    wheel(strip, 0.0f, -notch, plain);
+    EXPECT_GT(strip.viewCentreSeconds(), 10.0) << "wheel down (two fingers up) looks later";
     EXPECT_DOUBLE_EQ(strip.playheadSeconds(), 10.0) << "the playhead stays where it is";
     EXPECT_DOUBLE_EQ(strip.spanSeconds(), 8.0) << "no zoom";
     EXPECT_LT(strip.xForSeconds(10.0), playheadX) << "the playhead moves left with its time";
+}
+
+TEST_F(Strip, CtrlAndTheWheelZoomWithoutScrolling)
+{
+    strip.setTrack(longTrack(temp.dir));
+    strip.setPlayheadSeconds(10.0);
+    strip.setSpanSeconds(8.0);
+    paint(strip);
+
+    wheel(strip, 0.0f, notch, ctrl);
+    EXPECT_LT(strip.spanSeconds(), 8.0) << "Ctrl + wheel up zooms in";
+    EXPECT_DOUBLE_EQ(strip.viewCentreSeconds(), 10.0) << "and never scrolls as well";
+    wheel(strip, 0.2f, 0.0f, ctrl);
+    EXPECT_DOUBLE_EQ(strip.viewCentreSeconds(), 10.0) << "not even sideways";
+}
+
+TEST_F(Strip, ShiftAndTheWheelScrollToo)
+{
+    strip.setTrack(longTrack(temp.dir));
+    strip.setPlayheadSeconds(10.0);
+    strip.setSpanSeconds(8.0);
+    paint(strip);
+
+    wheel(strip, 0.0f, -notch, juce::ModifierKeys(juce::ModifierKeys::shiftModifier));
+    EXPECT_GT(strip.viewCentreSeconds(), 10.0);
+    EXPECT_DOUBLE_EQ(strip.spanSeconds(), 8.0);
 }
 
 TEST_F(Strip, ASidewaysSwipeScrollsTheView)
@@ -227,21 +257,9 @@ TEST_F(Strip, ASidewaysSwipeScrollsTheView)
     strip.setSpanSeconds(8.0);
     paint(strip);
 
-    wheel(strip, 0.2f, 0.0f, false);
+    wheel(strip, 0.2f, 0.0f, plain);
     EXPECT_LT(strip.viewCentreSeconds(), 10.0) << "fingers to the right look earlier";
     EXPECT_DOUBLE_EQ(strip.spanSeconds(), 8.0);
-}
-
-TEST_F(Strip, APlainWheelStillZooms)
-{
-    strip.setTrack(longTrack(temp.dir));
-    strip.setPlayheadSeconds(10.0);
-    strip.setSpanSeconds(8.0);
-    paint(strip);
-
-    wheel(strip, 0.0f, 50.0f / 256.0f, false);
-    EXPECT_LT(strip.spanSeconds(), 8.0);
-    EXPECT_DOUBLE_EQ(strip.viewCentreSeconds(), 10.0);
 }
 
 TEST_F(Strip, TheScrolledViewStaysWithinTheTrack)
@@ -252,10 +270,10 @@ TEST_F(Strip, TheScrolledViewStaysWithinTheTrack)
     paint(strip);
 
     for (int i = 0; i < 200; ++i)
-        wheel(strip, 0.0f, -50.0f / 256.0f, true);
+        wheel(strip, 0.0f, -notch, plain);
     EXPECT_DOUBLE_EQ(strip.viewCentreSeconds(), 20.0) << "the end of the track, no further";
     for (int i = 0; i < 400; ++i)
-        wheel(strip, 0.0f, 50.0f / 256.0f, true);
+        wheel(strip, 0.0f, notch, plain);
     EXPECT_DOUBLE_EQ(strip.viewCentreSeconds(), 0.0) << "the start of the track, no further";
 }
 
@@ -265,7 +283,7 @@ TEST_F(Strip, TheScrolledViewTravelsWithThePlayheadUntilASeek)
     strip.setPlayheadSeconds(4.0);
     strip.setSpanSeconds(8.0);
     paint(strip);
-    wheel(strip, 0.0f, -50.0f / 256.0f, true);
+    wheel(strip, 0.0f, -notch, plain);
     const auto ahead = strip.viewCentreSeconds() - 4.0;
     ASSERT_GT(ahead, 0.0);
 
@@ -286,7 +304,7 @@ TEST_F(Strip, ANewTrackStartsCentred)
     strip.setPlayheadSeconds(10.0);
     strip.setSpanSeconds(8.0);
     paint(strip);
-    wheel(strip, 0.0f, -50.0f / 256.0f, true);
+    wheel(strip, 0.0f, -notch, plain);
     strip.setTrack(longTrack(temp.dir, "other"));
     EXPECT_DOUBLE_EQ(strip.viewCentreSeconds(), 10.0);
 }

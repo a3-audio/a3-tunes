@@ -13,6 +13,7 @@
 namespace juce
 {
 struct MouseWheelDetails;
+class ModifierKeys;
 }
 
 #include <memory>
@@ -169,7 +170,8 @@ juce::Rectangle<float> peakColumnRect(float x, float centre, float scale, int lo
 
 // The span after a mouse-wheel step: up (positive) zooms in. Stays within the strip's limits.
 double zoomedSpan(double spanSeconds, float wheelDelta);
-// The seconds a wheel event moves the lanes' view in time (positive: later), or nullopt when it is no scroll and
-// the wheel zooms as before. A scroll is a sideways swipe (a touchpad's deltaX) or the plain wheel with SHIFT
-// (its deltaY); the step is a share of the view's span.
-std::optional<double> wheelScrollSeconds(const juce::MouseWheelDetails&, bool shift, double spanSeconds);
+// The seconds a wheel event moves the lanes' view in time (positive: later), or nullopt when it is no scroll: with
+// Ctrl held the wheel zooms (zoomedSpan) and never scrolls. Otherwise the wheel scrolls, by the larger of its two
+// deltas: a mouse wheel or two fingers up and down (deltaY), a sideways swipe (deltaX); SHIFT changes nothing.
+// The step is a share of the view's span.
+std::optional<double> wheelScrollSeconds(const juce::MouseWheelDetails&, const juce::ModifierKeys&, double spanSeconds);

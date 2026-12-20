@@ -22,8 +22,8 @@
 // width the event's length, with a chip ("> ORBIT . 4 bars"); a pos, a shot and a width run each in a row
 // of their lane. The part before the playhead is dimmed, the block under it carries NOW, and a label strip
 // above the lanes numbers the bars and flags phrases and cues. (StemDeck draws the same model with its own,
-// centred blocks.) A click seeks, a click on a block of any kind selects it, the wheel zooms, SHIFT + wheel or a
-// sideways swipe scrolls the view in time. Reads the stored waveform (no
+// centred blocks.) A click seeks, a click on a block of any kind selects it, the wheel (two fingers up and down, or
+// sideways) scrolls the view in time, Ctrl + wheel zooms. Reads the stored waveform (no
 // decoding); a file without one says "no waveform" in every row.
 class WaveformStrip : public juce::Component
 {
@@ -50,7 +50,7 @@ public:
     void setSpanSeconds(double);
     double spanSeconds() const { return span; }
     void zoomBy(float wheelDelta);
-    // The time at the view's centre: the playhead's, unless a hand scrolled the lanes (SHIFT + wheel, a sideways
+    // The time at the view's centre: the playhead's, unless a hand scrolled the lanes (the wheel, a two-finger
     // swipe). The scrolled view keeps its distance to the playhead, so it still travels with it while playing; a
     // seek in the lanes or another track centres it on the playhead again. Within the track, either way.
     double viewCentreSeconds() const;
