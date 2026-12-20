@@ -390,7 +390,7 @@ TEST(AnalyzeJobTest, WithATokenAFailedLookupIsANoteOnTheSet)
 {
     Rig rig;
     tiny::Spec spec;
-    spec.seconds = 3.0; // "Tiny", no artist: nothing to look up with
+    spec.seconds = 3.0; // "Tiny": the services know no such track
     const auto file = tiny::write(rig.music, "plain", spec);
     auto requests = std::make_shared<std::atomic<int>>(0);
     auto place = rig.place();
@@ -402,8 +402,8 @@ TEST(AnalyzeJobTest, WithATokenAFailedLookupIsANoteOnTheSet)
     ASSERT_TRUE(heard.ended());
     EXPECT_TRUE(heard.report->ok) << heard.report->message;
     ASSERT_EQ(heard.report->notEnriched.size(), 1);
-    EXPECT_TRUE(heard.report->notEnriched[0].startsWith("plain.a3mkv: no artist and title")) << heard.report->notEnriched[0];
-    EXPECT_TRUE(heard.report->message.contains("1 not enriched: no artist and title")) << heard.report->message;
+    EXPECT_EQ(heard.report->notEnriched[0], "plain.a3mkv: no match");
+    EXPECT_TRUE(heard.report->message.contains("1 not enriched: no match")) << heard.report->message;
     EXPECT_FALSE(heard.report->noDiscogsToken);
 }
 
