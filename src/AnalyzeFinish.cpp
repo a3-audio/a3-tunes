@@ -3,12 +3,17 @@
 #include "AnalyzeFinish.h"
 
 #include "A3mkvInfo.h"
+#include "AnalyzeCommand.h"
 #include "AnalyzeCues.h"
 #include "AnalyzeStore.h"
 #include "EventsBatch.h"
 
 #include <a3t/Reader.h>
 #include <a3t/Sidecar.h>
+
+#include <ostream>
+#include <streambuf>
+#include <string>
 
 namespace analyzefinish
 {
@@ -76,6 +81,117 @@ std::pair<int, juce::String> setCues(const juce::File& a3mkv)
     return {count, "hot cues: " + juce::String(count) + " set (" + namesOf(added) + ")"};
 }
 } // namespace
+
+namespace
+{
+// Passes everything on to `to` and keeps the whole lines it saw.
+class LineTee : public std::streambuf
+{
+public:
+    explicit LineTee(std::ostream& target) : to(target) {}
+
+    juce::StringArray lines;
+
+protected:
+    int overflow(int c) override
+    {
+        if (c == traits_type::eof())
+            return traits_type::not_eof(c);
+        to.put((char)c);
+        if (c == '\n')
+        {
+            lines.add(juce::String::fromUTF8(pending.data(), (int)pending.size()).trim());
+            pending.clear();
+        }
+        else
+            pending.push_back((char)c);
+        return c;
+    }
+
+    int sync() override
+    {
+        to.flush();
+        return 0;
+    }
+
+private:
+    std::ostream& to;
+    std::string pending;
+};
+
+bool holdsAnalysis(const juce::File& a3mkv)
+{
+    const auto opened = a3t::openTrack(a3mkv);
+    return opened.status == a3t::Status::ok && analyzestore::read(opened.data).has_value();
+}
+
+const juce::String commandPrefix = "a3tunes analyze: ";
+
+// The first thing the command said was wrong: its error, else a file it failed or refused.
+juce::String problemOf(const juce::StringArray& errLines, const juce::StringArray& outLines, bool& serverUnusable)
+{
+    for (const auto& line : errLines)
+        if (line.isNotEmpty())
+        {
+            serverUnusable = true;
+            return line.startsWith(commandPrefix) ? line.substring(commandPrefix.length()) : line;
+        }
+    for (const auto& line : outLines)
+        if (line.startsWith("failed ") || line.startsWith("refused ") || line.startsWith("interrupted "))
+            return plainFileLine(line);
+    return "not analysed";
+}
+} // namespace
+
+juce::String plainFileLine(const juce::String& line)
+{
+    const auto rest = line.fromFirstOccurrenceOf("  ", false, false);
+    const auto path = rest.upToFirstOccurrenceOf("  (", false, false);
+    const auto why = rest.fromFirstOccurrenceOf("  (", false, false).dropLastCharacters(1);
+    return juce::File(path).getFileName() + (why.isNotEmpty() ? ": " + why : juce::String());
+}
+
+Analysed analyzeAndFinish(const juce::File& a3mkv, const Server& server, bool force,
+                          const std::function<bool()>& cancelled,
+                          const std::function<void(const juce::String& stage)>& onStage, std::ostream& out,
+                          std::ostream& err)
+{
+    Analysed result;
+    const auto had = holdsAnalysis(a3mkv);
+    if (onStage)
+        onStage("analyze");
+    AnalyzeOptions options;
+    options.target = a3mkv;
+    options.force = force;
+    options.endpoint = server.endpoint;
+    LineTee outTee(out), errTee(err);
+    std::ostream outLines(&outTee), errLines(&errTee);
+    const auto exit = analyzeLibrary(options, server.environment, server.home, server.makeClient, cancelled, outLines,
+                                     errLines);
+    outLines.flush();
+    errLines.flush();
+    result.stopped = cancelled();
+    if (exit == 0 && had && !force)
+    {
+        result.ok = result.skipped = true;
+        return result;
+    }
+    if (exit != 0 || result.stopped || !holdsAnalysis(a3mkv))
+    {
+        result.problem = result.stopped ? juce::String("interrupted")
+                                        : problemOf(errTee.lines, outTee.lines, result.serverUnusable);
+        return result;
+    }
+    if (onStage)
+        onStage("finish");
+    result.finished = finishSet(a3mkv, cancelled);
+    out << "3D events: " << result.finished.eventsLine << "\n";
+    if (result.finished.cuesLine.isNotEmpty())
+        out << a3mkv.getFileName() << ": " << result.finished.cuesLine << "\n";
+    out << std::flush;
+    result.ok = true;
+    return result;
+}
 
 Finished finishSet(const juce::File& a3mkv, const std::function<bool()>& cancelled)
 {

@@ -71,6 +71,7 @@ struct AnalyzeOptions
 {
     juce::File target; // one .a3mkv, or a directory scanned recursively
     bool force = false; // --force: analyse files that already hold an analysis again
+    juce::String endpoint; // the server for this run, as typed; empty = the stored one (prepare's --endpoint)
 };
 
 // Arguments after the "analyze" word. On failure returns nullopt and sets `error`.

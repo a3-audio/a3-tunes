@@ -348,7 +348,7 @@ int analyzeLibrary(const AnalyzeOptions& options, const juce::StringPairArray& e
     }
 
     juce::String problem;
-    const auto endpoint = resolveSeparationEndpoint({}, environment, home, problem);
+    const auto endpoint = resolveSeparationEndpoint(options.endpoint, environment, home, problem);
     if (!endpoint)
     {
         err << "a3tunes analyze: " << problem << "\n";

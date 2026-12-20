@@ -67,15 +67,6 @@ int countBefore(const juce::String& summary, const juce::String& word)
     return summary.substring(0, at).fromLastOccurrenceOf(" ", false, false).getIntValue();
 }
 
-// "failed  /path/x.a3mkv  (why)" -> "x.a3mkv: why"
-juce::String plainFileLine(const juce::String& line)
-{
-    const auto rest = line.fromFirstOccurrenceOf("  ", false, false);
-    const auto path = rest.upToFirstOccurrenceOf("  (", false, false);
-    const auto why = rest.fromFirstOccurrenceOf("  (", false, false).dropLastCharacters(1);
-    return juce::File(path).getFileName() + (why.isNotEmpty() ? ": " + why : juce::String());
-}
-
 // A file's line of the CLI ("ok  /path/x.a3mkv  (detail)") as the window says it: "ok x.a3mkv: detail".
 // The CLI's own hint at --force has no key here.
 juce::String plainLine(const juce::String& line)
@@ -84,7 +75,7 @@ juce::String plainLine(const juce::String& line)
     const auto word = line.upToFirstOccurrenceOf("  ", false, false);
     if (!words.contains(word) || !line.contains("  "))
         return line;
-    return word + " " + plainFileLine(line).replace("; --force analyses it again", "");
+    return word + " " + analyzefinish::plainFileLine(line).replace("; --force analyses it again", "");
 }
 
 struct RunLines
@@ -210,7 +201,7 @@ bool AnalyzeJob::start(juce::Array<juce::File> files, bool force)
                 if (line.startsWith(warningPrefix))
                     lines.warnings.addIfNotAlreadyThere(line.substring(warningPrefix.length()));
                 if (lines.firstFailure.isEmpty() && (line.startsWith("failed ") || line.startsWith("refused ")))
-                    lines.firstFailure = plainFileLine(line);
+                    lines.firstFailure = analyzefinish::plainFileLine(line);
                 say(plainLine(line));
             });
             LineSink errLines([&](const juce::String& line) {
@@ -223,24 +214,13 @@ bool AnalyzeJob::start(juce::Array<juce::File> files, bool force)
             {
                 if (stop())
                     break;
-                AnalyzeOptions options;
-                options.target = file;
-                options.force = force;
-                const auto analysedBefore = lines.analysed;
                 try
                 {
-                    exit = std::max(exit, analyzeLibrary(options, place.environment, place.home, place.makeClient, stop,
-                                                         out, err));
-                    // Only a set this run analysed is finished: a skipped one keeps what it has.
-                    if (lines.analysed > analysedBefore && !stop())
-                    {
-                        const auto finished = analyzefinish::finishSet(file, stop);
-                        lines.eventsRenewed += finished.eventsRenewed ? 1 : 0;
-                        lines.cuesSet += finished.cuesSet;
-                        say("3D events: " + finished.eventsLine);
-                        if (finished.cuesLine.isNotEmpty())
-                            say(file.getFileName() + ": " + finished.cuesLine);
-                    }
+                    const analyzefinish::Server server{{}, place.environment, place.home, place.makeClient};
+                    const auto analysed = analyzefinish::analyzeAndFinish(file, server, force, stop, {}, out, err);
+                    exit = std::max(exit, analysed.ok ? 0 : 2);
+                    lines.eventsRenewed += analysed.finished.eventsRenewed ? 1 : 0;
+                    lines.cuesSet += analysed.finished.cuesSet;
                 }
                 catch (const std::exception& e)
                 {

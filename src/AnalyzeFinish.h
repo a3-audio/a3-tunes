@@ -7,11 +7,18 @@
 //   2. hot cues from the analysis on the pads it leaves free (analyzecues::suggest, which decides where).
 // Both go into the set's sidecar beside it, as the rig's changes do; the file itself is not touched. A
 // damaged, newer or foreign sidecar is left alone and the set gets neither.
+//
+// analyzeAndFinish is the whole ANALYZE of one set, the one implementation the library's ANALYZE (AnalyzeJob),
+// `a3tunes prepare` after its write and the GUI's drop queue all run: `a3tunes analyze`'s own path
+// (analyzeLibrary), then finishSet on a set it analysed.
 #pragma once
+
+#include "SeparationServer.h"
 
 #include <juce_core/juce_core.h>
 
 #include <functional>
+#include <iosfwd>
 
 namespace analyzefinish
 {
@@ -24,4 +31,32 @@ struct Finished
 };
 
 Finished finishSet(const juce::File& a3mkv, const std::function<bool()>& cancelled);
+
+// Where the analyze job finds its server: as `a3tunes analyze` reads it.
+struct Server
+{
+    juce::String endpoint;             // as typed (prepare's --endpoint); empty = the stored one
+    juce::StringPairArray environment; // A3SEP_TOKEN
+    juce::File home;
+    SeparationClientFactory makeClient; // empty: the real client over libcurl
+};
+
+struct Analysed
+{
+    bool ok = false;      // analysed now and finished, or skipped
+    bool skipped = false; // held an analysis already (and not forced): nothing asked, nothing changed
+    bool stopped = false; // `cancelled` said so
+    bool serverUnusable = false; // the server could not be used at all: the next set would hear the same
+    Finished finished;    // when analysed now
+    juce::String problem; // !ok: why, in the analyze command's words without its prefix
+};
+
+// The analyze command on one set (its lines to `out`, its errors to `err`), then, if it analysed the set,
+// finishSet ("3D events: ..." and the cues line to `out`). onStage hears "analyze", then "finish".
+Analysed analyzeAndFinish(const juce::File& a3mkv, const Server&, bool force, const std::function<bool()>& cancelled,
+                          const std::function<void(const juce::String& stage)>& onStage, std::ostream& out,
+                          std::ostream& err);
+
+// "failed  /path/x.a3mkv  (why)" -> "x.a3mkv: why": a file's line of the analyze command in plain words.
+juce::String plainFileLine(const juce::String& line);
 } // namespace analyzefinish
