@@ -3,7 +3,9 @@
 #pragma once
 
 #include "DeckLoads.h"
+#include "LibraryColumns.h"
 #include "LibraryIndex.h"
+#include "OnScreenKeyboard.h"
 #include "TagFilterPanel.h"
 #include "Tags.h"
 
@@ -27,17 +29,22 @@
 // (TagFilterPanel), over the table the big count "n of N tracks", the active filter and CLEAR. The filter is one
 // state of the list (the one library the window has), so it holds on every view: BROWSE and PLAYLIST show its rows
 // narrowed and the strip's hint line says by what.
+// 2026-12-20: BROWSE's tree shows the folders' sub-folders as a tree (a folder lists its own files; All tracks is
+// everything) and a TAGS branch (each group's tags; a click on one is a tap on its chip). A right click on the
+// table's header offers every column (LibraryColumns.h). REFRESH asks for a rescan. A double click on a playlist's
+// name renames it in place, with the tag editor's on-screen keyboard; NEW PLAYLIST starts its playlist that way.
 class LibraryList : public juce::Component,
                     public juce::DragAndDropContainer,
                     private juce::TableListBoxModel
 {
 public:
+    // The columns the window and the tests name most; every column is a librarycolumns::Id.
     enum Column
     {
-        title = 1,
-        artist,
-        length,
-        status
+        title = librarycolumns::title,
+        artist = librarycolumns::artist,
+        length = librarycolumns::length,
+        status = librarycolumns::status
     };
 
     LibraryList();
@@ -49,6 +56,8 @@ public:
 
     void showAll();
     void showFolder(int root);
+    // Any folder: its own files.
+    void showFolder(const juce::File& folder);
     void showPlaylist(int playlist);
     void setSearchText(const juce::String&);
     // Column 0 restores the source's own order (a playlist's, or by path).
@@ -95,6 +104,42 @@ public:
     juce::Rectangle<int> tableArea() const { return table.getBounds(); }
     // The sources the tree lists that can be chosen, top to bottom (headers left out).
     juce::StringArray sourcesShown() const;
+
+    // The tree's items by key: "all", "folders", "folder:<path>", "playlists", "playlist:<n>", "tags",
+    // "tags:<group>", "tag:<tag>". Null when the view does not show it.
+    juce::TreeViewItem* treeItem(const juce::String& key) const;
+    // What a click and a double click on an item do (a tap on a touch screen is a click).
+    void clickTreeItem(const juce::String& key);
+    void doubleClickTreeItem(const juce::String& key);
+    // The keys of the open folders and tag groups: given at start, told on every change (the settings keep them).
+    void setOpenNodes(const juce::StringArray& keys);
+    const juce::StringArray& openNodes() const { return openKeys; }
+    std::function<void(juce::StringArray)> onOpenNodesChanged;
+
+    // The table's columns: those shown, in the menu's order; given at start, told on every change.
+    void setShownColumns(const juce::Array<int>& ids);
+    juce::Array<int> shownColumns() const;
+    std::function<void(juce::Array<int>)> onColumnsChanged;
+    // The header's right-click menu: every column, ticked when shown.
+    juce::PopupMenu headerMenu() const;
+    // A pick in that menu: the column shown or hidden (never the last one).
+    void chooseColumn(int id);
+
+    // REFRESH, in the strip: every folder looked through again.
+    juce::TextButton& refreshKey() { return refreshButton; }
+    std::function<void()> onRefresh;
+
+    // A playlist's rename, in place over its name in the tree, with the on-screen keyboard over the table.
+    juce::TextButton& newPlaylistKey() { return newPlaylistButton; }
+    void startRename(int playlist);
+    bool isRenaming() const { return renaming >= 0; }
+    // Refused here when playlistNameProblem says so, else asked of the window: its answer is empty when it renamed,
+    // else why not; editing goes on until a name is taken or the rename is cancelled.
+    void confirmRename();
+    void cancelRename();
+    juce::TextEditor& renameField() { return nameField; }
+    OnScreenKeyboard& renameKeyboard() { return keyboardPanel; }
+    std::function<juce::String(int playlist, const juce::String& name)> onRenamePlaylist;
 
     // The tag filter: the vocabulary's groups (and "My tags" of the tracks' free tags), one chip a tag.
     void setVocabulary(const tags::Vocabulary&);
@@ -143,7 +188,9 @@ private:
     {
         all,
         folder,
-        playlist
+        playlist,
+        tag,   // a TAGS branch's tag: never shown, a click toggles it in the filter
+        header // a header or a tag group: opens and closes
     };
 
     struct Row
@@ -153,10 +200,26 @@ private:
     };
 
     class SourceItem;
+    class Header;
 
-    void show(Source, int index);
+    void show(Source, int index, const juce::File& folder = {});
     void refreshRows();
     void rebuildTree();
+    void addFolderItems(juce::TreeViewItem& parent);
+    void addTagItems(juce::TreeViewItem& parent);
+    void addPlaylistItems(juce::TreeViewItem& parent);
+    SourceItem* addItem(juce::TreeViewItem& parent, Source, int index, const juce::String& text, const juce::String& key,
+                        const juce::File& folder = {});
+    void markShownSource();
+    juce::Array<juce::File> sourceFolders() const;
+    void opennessChanged(const juce::String& key, bool open);
+    void itemClicked(SourceItem&);
+    void itemDoubleClicked(SourceItem&);
+    void showColumns();
+    const IndexedTrack& trackOrEntry(const Row&, IndexedTrack& scratch) const;
+    void showRenameProblem(const juce::String&);
+    void endRename();
+    void placeRename();
     bool rowIsMissing(const Row&) const;
     juce::String textOf(const Row&, int column) const;
     int lineHeight() const;
@@ -165,7 +228,8 @@ private:
     static juce::Rectangle<int> badgeSlot(int height, int line);
     static void paintBadge(juce::Graphics&, juce::Rectangle<int> slot, const juce::String& badge);
     bool passesTags(const Row&) const;
-    void refreshTags();
+    // True when the groups changed (the TAGS branch is made again).
+    bool refreshTags();
     void fitTagPanel();
     void showHint();
     void paintCount(juce::Graphics&) const;
@@ -185,6 +249,12 @@ private:
     std::vector<Playlist> playlists;
     Source source = Source::all;
     int sourceIndex = -1;
+    juce::File shownFolder; // Source::folder's
+    juce::StringArray openKeys;
+    bool rebuilding = false; // the tree's items are being made: their openness is the stored one, not news
+    juce::Array<int> columnsShown = librarycolumns::shownAtFirst();
+    int renaming = -1;          // the playlist whose name is edited
+    juce::String renameProblem; // why the last name was refused
     juce::String search;
     int sortColumn = 0;
     bool sortForwards = true;
@@ -211,6 +281,9 @@ private:
     juce::Viewport tagScroller; // review M5: the panel as tall as its chips, scrolled
     juce::TextButton clearButton{"CLEAR"};
     juce::TextButton analyzeButton{"ANALYZE"};
+    juce::TextButton refreshButton{"REFRESH"};
+    juce::TextEditor nameField;
+    OnScreenKeyboard keyboardPanel;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(LibraryList)
 };

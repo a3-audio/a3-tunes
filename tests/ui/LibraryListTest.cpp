@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Raphael Eismann
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "ui/LibraryColumns.h"
 #include "ui/LibraryList.h"
+#include "ui/OnScreenKeyboard.h"
 #include "ui/Palette.h"
 #include "UiTestImages.h"
 
@@ -149,7 +151,9 @@ TEST(LibraryList, APlaylistShowsItsOwnOrderAndDroppedTracksAreAdded)
     EXPECT_TRUE(added.empty()) << "a foreign drag adds nothing";
 }
 
-TEST(LibraryList, AFolderShowsTheTracksBelowIt)
+// A folder shows its own files, not its sub-folders' (decided 2026-12-20: the sub-folders are in the tree under
+// it; "All tracks" is everything).
+TEST(LibraryList, AFolderShowsItsOwnFiles)
 {
     LibraryList list;
     list.setSize(900, 400);
@@ -158,7 +162,9 @@ TEST(LibraryList, AFolderShowsTheTracksBelowIt)
     list.showFolder(0);
     EXPECT_EQ(titles(list), juce::StringArray{"Damaio"});
     list.showFolder(1);
-    EXPECT_EQ(list.rowCount(), 3);
+    EXPECT_EQ(titles(list), (juce::StringArray{"Humanoid", "Gone"}));
+    list.showFolder(juce::File("/lib/sub"));
+    EXPECT_EQ(titles(list), juce::StringArray{"Damaio"});
 }
 
 // ---- the PLAY page's browser: badges, the rows' A and B keys, taller rows, drags onto a deck ------
@@ -509,4 +515,318 @@ TEST(LibraryList, AnalyzeStandsAtTheStripsRightEndAndIsLiveOnlyWithASelection)
 
     list.setPlayBrowser(true);
     EXPECT_FALSE(key.isVisible()) << "the PLAY browser has no ANALYZE";
+}
+
+// ---- 2026-12-20: sub-folders in the tree, the TAGS branch, the header's column menu, REFRESH, renaming ---------
+
+namespace
+{
+std::vector<IndexedTrack> nestedTracks()
+{
+    auto tracks = threeTracks();
+    tracks.push_back(track("/lib/sub/deep/e.a3mkv", "Echo", "Deep", 210.0, "ue"));
+    return tracks;
+}
+
+juce::StringArray childKeys(juce::TreeViewItem* item)
+{
+    juce::StringArray out;
+    for (int i = 0; item != nullptr && i < item->getNumSubItems(); ++i)
+        out.add(item->getSubItem(i)->getUniqueName());
+    return out;
+}
+} // namespace
+
+TEST(LibraryList, TheFoldersTreeShowsSubFoldersAsAnExpandableTree)
+{
+    LibraryList list;
+    list.setSize(1200, 500);
+    list.setTracks(nestedTracks());
+    list.setRoots({juce::File("/lib")});
+    auto* root = list.treeItem("folder:/lib");
+    ASSERT_NE(root, nullptr);
+    EXPECT_EQ(childKeys(root), juce::StringArray{"folder:/lib/sub"});
+    EXPECT_EQ(childKeys(list.treeItem("folder:/lib/sub")), juce::StringArray{"folder:/lib/sub/deep"});
+    EXPECT_FALSE(root->isOpen()) << "closed until opened";
+    EXPECT_TRUE(list.sourcesShown().contains("sub"));
+
+    list.clickTreeItem("folder:/lib/sub/deep");
+    EXPECT_EQ(titles(list), juce::StringArray{"Echo"}) << "a sub-folder shows its own files";
+    list.clickTreeItem("folder:/lib/sub");
+    EXPECT_EQ(titles(list), juce::StringArray{"Damaio"});
+}
+
+// The tree's open nodes are told (to be saved) and given back (at start, and through every rebuild).
+TEST(LibraryList, TheTreeRemembersWhatIsOpen)
+{
+    LibraryList list;
+    list.setSize(1200, 500);
+    list.setTracks(nestedTracks());
+    list.setRoots({juce::File("/lib")});
+    juce::StringArray told;
+    list.onOpenNodesChanged = [&](juce::StringArray keys) { told = keys; };
+    list.treeItem("folder:/lib")->setOpen(true);
+    EXPECT_EQ(told, juce::StringArray{"folder:/lib"});
+    list.setTracks(nestedTracks()); // a rescan's rebuild
+    ASSERT_NE(list.treeItem("folder:/lib"), nullptr);
+    EXPECT_TRUE(list.treeItem("folder:/lib")->isOpen()) << "kept through a rebuild";
+    EXPECT_FALSE(list.treeItem("folder:/lib/sub")->isOpen());
+
+    LibraryList later;
+    later.setOpenNodes({"folder:/lib", "folder:/lib/sub"});
+    later.setTracks(nestedTracks());
+    later.setRoots({juce::File("/lib")});
+    EXPECT_TRUE(later.treeItem("folder:/lib")->isOpen());
+    EXPECT_TRUE(later.treeItem("folder:/lib/sub")->isOpen());
+    EXPECT_EQ(later.openNodes(), (juce::StringArray{"folder:/lib", "folder:/lib/sub"}));
+}
+
+// BROWSE's tree has a TAGS branch: the groups as the TAGS view has them, each tag under its group; a click on a
+// tag is a tap on its chip (one filter for both).
+TEST(LibraryList, TheBrowseTreeHasTheTagsAndATagFiltersLikeItsChip)
+{
+    LibraryList list;
+    list.setSize(1904, 500);
+    fillTagged(list);
+    ASSERT_NE(list.treeItem("tags"), nullptr);
+    EXPECT_EQ(childKeys(list.treeItem("tags")), (juce::StringArray{"tags:Genre", "tags:Situation", "tags:My tags"}));
+    EXPECT_EQ(childKeys(list.treeItem("tags:Genre")), (juce::StringArray{"tag:Deep House", "tag:Melodic", "tag:Techno"}));
+    EXPECT_EQ(childKeys(list.treeItem("tags:My tags")), juce::StringArray{"tag:rolling"});
+
+    list.clickTreeItem("tag:Peak");
+    EXPECT_TRUE(list.tagFilter().isOn("Peak"));
+    EXPECT_EQ(titles(list), (juce::StringArray{"Glow", "Tidal"}));
+    EXPECT_TRUE(list.hintText().contains("Peak"));
+    list.setView(LibraryList::View::tags);
+    EXPECT_TRUE(list.tagPanel().chip("Peak")->isOn()) << "the chip shows the tree's choice";
+    list.setView(LibraryList::View::browse);
+    list.clickTreeItem("tag:Peak");
+    EXPECT_FALSE(list.tagFilter().active());
+    EXPECT_EQ(list.rowCount(), 4);
+
+    list.setView(LibraryList::View::playlist);
+    EXPECT_EQ(list.treeItem("tags"), nullptr) << "PLAYLIST lists the playlists alone";
+}
+
+// A right click on the header: every column, ticked when shown; a tick shows or hides it, never the last one.
+TEST(LibraryList, TheHeadersMenuOffersEveryColumn)
+{
+    LibraryList list;
+    list.setSize(1904, 400);
+    list.setTracks(threeTracks());
+    const auto menuItems = [&list] {
+        std::vector<std::pair<int, bool>> out;
+        const auto menu = list.headerMenu();
+        for (juce::PopupMenu::MenuItemIterator it(menu); it.next();)
+            out.emplace_back(it.getItem().itemID, it.getItem().isTicked);
+        return out;
+    };
+    const auto items = menuItems();
+    ASSERT_EQ(items.size(), librarycolumns::all().size());
+    for (const auto& [id, ticked] : items)
+        EXPECT_EQ(ticked, librarycolumns::shownAtFirst().contains(id)) << id;
+    EXPECT_EQ(list.shownColumns(), librarycolumns::shownAtFirst());
+
+    juce::Array<int> told;
+    list.onColumnsChanged = [&](juce::Array<int> shown) { told = shown; };
+    list.chooseColumn(librarycolumns::folder);
+    EXPECT_TRUE(list.shownColumns().contains(librarycolumns::folder));
+    EXPECT_EQ(told, list.shownColumns());
+    EXPECT_FALSE(list.cellBounds(0, librarycolumns::folder).isEmpty()) << "the column is in the table";
+    EXPECT_EQ(list.textAt(0, librarycolumns::folder), "/lib");
+
+    list.setShownColumns({librarycolumns::title});
+    EXPECT_TRUE(list.cellBounds(0, librarycolumns::artist).isEmpty());
+    list.chooseColumn(librarycolumns::title);
+    EXPECT_EQ(list.shownColumns(), juce::Array<int>{librarycolumns::title}) << "the last column stays";
+}
+
+TEST(LibraryList, ANumericColumnSortsByNumber)
+{
+    LibraryList list;
+    list.setSize(1200, 400);
+    auto tracks = threeTracks();
+    tracks[0].details.bpm = 124.0;
+    tracks[1].details.bpm = 90.0;
+    tracks[2].details.bpm = 128.0;
+    list.setTracks(tracks);
+    list.setShownColumns({librarycolumns::title, librarycolumns::bpm});
+    list.sortBy(librarycolumns::bpm, true);
+    EXPECT_EQ(titles(list), (juce::StringArray{"Gone", "Humanoid", "Damaio"}));
+}
+
+// REFRESH (2026-12-20): at the strip's right, a key as ANALYZE is; on the library page and in the PLAY browser.
+TEST(LibraryList, RefreshStandsInTheStripAndAsksForARescan)
+{
+    LibraryList list;
+    list.setSize(1904, 300);
+    auto& key = list.refreshKey();
+    EXPECT_EQ(key.getButtonText(), "REFRESH");
+    int asked = 0;
+    list.onRefresh = [&] { ++asked; };
+    for (const auto playBrowser : {false, true})
+    {
+        list.setPlayBrowser(playBrowser);
+        EXPECT_TRUE(key.isVisible()) << playBrowser;
+        EXPECT_TRUE(list.stripArea().contains(key.getBounds())) << playBrowser;
+        EXPECT_GT(key.getX(), list.searchBox().getRight()) << playBrowser;
+        EXPECT_FALSE(key.getBounds().intersects(list.analyzeKey().getBounds()) && list.analyzeKey().isVisible());
+    }
+    EXPECT_EQ(key.findColour(juce::TextButton::buttonColourId), list.analyzeKey().findColour(juce::TextButton::buttonColourId))
+        << "one key face";
+    key.triggerClick();
+    juce::MessageManager::getInstance()->runDispatchLoopUntil(20);
+    EXPECT_EQ(asked, 1);
+}
+
+namespace
+{
+struct Renaming
+{
+    LibraryList list;
+    std::vector<std::pair<int, juce::String>> asked;
+    juce::String answer; // what the window says to a rename: empty, done
+
+    Renaming()
+    {
+        list.setSize(1904, 600);
+        list.setTracks(threeTracks());
+        Playlist warm, peak;
+        warm.name = "Warmup";
+        peak.name = "Peak";
+        list.setPlaylists({warm, peak});
+        list.onRenamePlaylist = [this](int playlist, const juce::String& name) {
+            asked.emplace_back(playlist, name);
+            return answer;
+        };
+    }
+};
+} // namespace
+
+// A double click on a playlist's name edits it there, with the on-screen keyboard; OK or Enter renames.
+TEST(LibraryList, ADoubleClickOnAPlaylistRenamesIt)
+{
+    Renaming r;
+    r.list.doubleClickTreeItem("playlist:0");
+    ASSERT_TRUE(r.list.isRenaming());
+    EXPECT_EQ(r.list.renameField().getText(), "Warmup");
+    EXPECT_TRUE(r.list.renameField().isVisible());
+    EXPECT_TRUE(r.list.renameKeyboard().isVisible()) << "the tag editor's keyboard";
+    EXPECT_TRUE(r.list.sourcesArea().contains(r.list.renameField().getBounds())) << "over the name in the tree";
+    r.list.renameField().setText("Opening");
+    r.list.renameKeyboard().press(keyboard::ok);
+    juce::MessageManager::getInstance()->runDispatchLoopUntil(20);
+    ASSERT_EQ(r.asked.size(), 1u);
+    EXPECT_EQ(r.asked[0], std::make_pair(0, juce::String("Opening")));
+    EXPECT_FALSE(r.list.isRenaming());
+    EXPECT_FALSE(r.list.renameKeyboard().isVisible());
+}
+
+TEST(LibraryList, ARenameRefusesAnEmptyOrTakenNameAndEscapeCancels)
+{
+    Renaming r;
+    r.list.startRename(0);
+    for (const auto* name : {"", "  ", "Peak", "peak", "a/b"})
+    {
+        r.list.renameField().setText(name);
+        r.list.confirmRename();
+        EXPECT_TRUE(r.list.isRenaming()) << name;
+        EXPECT_TRUE(r.list.hintText().isNotEmpty()) << "says why: " << name;
+    }
+    EXPECT_TRUE(r.asked.empty()) << "refused before the window is asked";
+
+    r.answer = "cannot move the file";
+    r.list.renameField().setText("Closing");
+    r.list.confirmRename();
+    EXPECT_EQ(r.asked.size(), 1u);
+    EXPECT_TRUE(r.list.isRenaming()) << "the window refused: still editing";
+    EXPECT_TRUE(r.list.hintText().contains("cannot move the file"));
+
+    r.list.renameKeyboard().press(keyboard::cancel);
+    juce::MessageManager::getInstance()->runDispatchLoopUntil(20);
+    EXPECT_FALSE(r.list.isRenaming());
+    EXPECT_EQ(r.asked.size(), 1u);
+
+    r.list.startRename(1);
+    EXPECT_TRUE(r.list.renameField().keyPressed(juce::KeyPress(juce::KeyPress::escapeKey)));
+    juce::MessageManager::getInstance()->runDispatchLoopUntil(20);
+    EXPECT_FALSE(r.list.isRenaming()) << "Esc cancels";
+    r.list.startRename(1);
+    r.list.renameField().setText("Peak hour");
+    EXPECT_TRUE(r.list.renameField().keyPressed(juce::KeyPress(juce::KeyPress::returnKey)));
+    juce::MessageManager::getInstance()->runDispatchLoopUntil(20);
+    ASSERT_EQ(r.asked.size(), 2u);
+    EXPECT_EQ(r.asked[1], std::make_pair(1, juce::String("Peak hour"))) << "Enter confirms";
+}
+
+// NEW PLAYLIST names the new one "Playlist N": the name is edited at once.
+TEST(LibraryList, ANewPlaylistStartsInItsRename)
+{
+    Renaming r;
+    r.list.onNewPlaylist = [&r] {
+        Playlist warm, peak, fresh;
+        warm.name = "Warmup";
+        peak.name = "Peak";
+        fresh.name = "Playlist 1";
+        r.list.setPlaylists({warm, peak, fresh});
+    };
+    r.list.newPlaylistKey().triggerClick();
+    juce::MessageManager::getInstance()->runDispatchLoopUntil(20);
+    ASSERT_TRUE(r.list.isRenaming());
+    EXPECT_EQ(r.list.renameField().getText(), "Playlist 1");
+    r.list.renameField().setText("Afterhours");
+    r.list.confirmRename();
+    ASSERT_EQ(r.asked.size(), 1u);
+    EXPECT_EQ(r.asked[0], std::make_pair(2, juce::String("Afterhours")));
+}
+
+// Not a check: the BROWSE view at the laptop's and the full HD size, with sub-folders, the TAGS branch open, a
+// header with more columns and REFRESH, when A3TUNES_TEST_PICTURES names a folder.
+TEST(LibraryList, PicturesOfTheBrowseViewWhenAsked)
+{
+    const auto folder = juce::SystemStats::getEnvironmentVariable("A3TUNES_TEST_PICTURES", {});
+    if (folder.isEmpty())
+        GTEST_SKIP() << "A3TUNES_TEST_PICTURES is not set";
+    LibraryList list;
+    list.setVocabulary(tags::Vocabulary({{"Genre", juce::StringArray{"Deep House", "Melodic", "Techno"}},
+                                         {"Situation", juce::StringArray{"Peak", "Chill"}}}));
+    auto tracks = nestedTracks();
+    tracks.push_back(tagged("/lib/sub/deep/f.a3mkv", "Lanterns", {"Deep House", "Chill"}));
+    tracks.push_back(tagged("/lib/house/g.a3mkv", "Glow", {"Deep House", "Peak"}));
+    for (size_t i = 0; i < tracks.size(); ++i)
+    {
+        tracks[i].details.bpm = 118.0 + 2.0 * (double)i;
+        tracks[i].details.key = juce::String((int)i + 3) + "A";
+        tracks[i].details.genre = i % 2 == 0 ? "Deep House" : "Techno";
+    }
+    list.setTracks(tracks);
+    list.setRoots({juce::File("/lib")});
+    Playlist warm, peak;
+    warm.name = "Warmup";
+    peak.name = "Peak time";
+    list.setPlaylists({warm, peak});
+    list.setOpenNodes({"folder:/lib", "folder:/lib/sub", "tags:Genre", "tags:Situation"});
+    list.setShownColumns({librarycolumns::title, librarycolumns::artist, librarycolumns::bpm, librarycolumns::key,
+                          librarycolumns::genre, librarycolumns::length, librarycolumns::status});
+    list.clickTreeItem("folder:/lib/sub/deep");
+    list.clickTreeItem("tag:Deep House");
+    for (const auto size : {juce::Point<int>{1920, 1080}, juce::Point<int>{1366, 768}})
+    {
+        list.setSize(size.x, size.y / 2);
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(50); // the tree lays its items out asynchronously
+        const auto image = list.createComponentSnapshot(list.getLocalBounds());
+        const auto out = juce::File(folder).getChildFile("library-browse-" + juce::String(size.x) + "x" + juce::String(size.y) + ".png");
+        out.deleteFile();
+        juce::FileOutputStream stream(out);
+        ASSERT_TRUE(stream.openedOk());
+        EXPECT_TRUE(juce::PNGImageFormat().writeImageToStream(image, stream));
+    }
+    list.startRename(1);
+    juce::MessageManager::getInstance()->runDispatchLoopUntil(50);
+    const auto image = list.createComponentSnapshot(list.getLocalBounds());
+    const auto out = juce::File(folder).getChildFile("library-rename-1366x768.png");
+    out.deleteFile();
+    juce::FileOutputStream stream(out);
+    ASSERT_TRUE(stream.openedOk());
+    EXPECT_TRUE(juce::PNGImageFormat().writeImageToStream(image, stream));
 }

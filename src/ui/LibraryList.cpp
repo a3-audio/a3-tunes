@@ -32,49 +32,82 @@ constexpr float countWordLines = 0.62f;    // "of N" and "tracks"
 constexpr float filterTextLines = 0.75f;   // the active filter
 constexpr float clearKeyLines = 3.6f;      // CLEAR's width
 constexpr float analyzeKeyLines = 4.2f;    // ANALYZE's width, as a view key's
+constexpr float refreshKeyLines = 4.2f;     // REFRESH's width, as ANALYZE's
+constexpr float keyboardLines = 7.5f;       // the rename's keyboard, over the table's foot
+constexpr float groupDotShare = 0.3f;       // a tag group's dot, of a line
 const juce::String defaultHint = "double-click a row, drag it onto a deck, or press LOAD under a deck";
+const juce::String renameHint = "Enter or OK keeps the name, Esc or CANCEL leaves it";
 
-juce::String minutesSeconds(double seconds)
+// A playlist entry no track of the library matches, as a track: what the entry itself says, missing.
+IndexedTrack entryAsTrack(const PlaylistEntry& entry)
 {
-    if (!(seconds > 0.0))
-        return "-";
-    const auto whole = (int)std::lround(seconds);
-    return juce::String(whole / 60) + ":" + juce::String(whole % 60).paddedLeft('0', 2);
+    IndexedTrack shown;
+    shown.file = juce::File::isAbsolutePath(entry.path) ? juce::File(entry.path) : juce::File();
+    shown.info.title = entry.title.isNotEmpty() ? entry.title : juce::File(entry.path).getFileNameWithoutExtension();
+    shown.info.artist = entry.artist;
+    shown.info.lengthSeconds = entry.seconds;
+    shown.missing = true;
+    return shown;
+}
+
+// The keys the settings keep: a folder's and a tag group's openness.
+bool isRememberedKey(const juce::String& key)
+{
+    return key.startsWith("folder:") || key.startsWith("tags:");
 }
 } // namespace
 
-// One source in the tree on the left; a header groups the folders or the playlists.
+// One item of the tree on the left: a source (All tracks, a folder, a playlist), a tag of the TAGS branch, or a
+// header that groups them (a tag group is one too).
 class LibraryList::SourceItem : public juce::TreeViewItem
 {
 public:
-    SourceItem(LibraryList& owner, Source source, int index, juce::String text, bool header = false)
-        : owner(owner), source(source), index(index), text(std::move(text)), header(header)
+    SourceItem(LibraryList& owner, Source source, int index, juce::String text, juce::String key, juce::File folder,
+               bool heading)
+        : owner(owner), source(source), index(index), text(std::move(text)), key(std::move(key)), folder(std::move(folder)),
+          heading(heading)
     {
         setDrawsInLeftMargin(false);
     }
 
-    bool mightContainSubItems() override { return header; }
-    bool canBeSelected() const override { return !header; }
-    juce::String getUniqueName() const override { return text + juce::String((int)source) + juce::String(index); }
+    bool mightContainSubItems() override { return source == Source::header || getNumSubItems() > 0; }
+    bool canBeSelected() const override
+    {
+        return source == Source::all || source == Source::folder || source == Source::playlist;
+    }
+    juce::String getUniqueName() const override { return key; }
+    int getItemHeight() const override { return owner.lineHeight(); }
 
     void paintItem(juce::Graphics& g, int width, int height) override
     {
-        if (isSelected())
+        const auto tagOn = source == Source::tag && owner.filter.isOn(text);
+        if (isSelected() || tagOn)
             g.fillAll(palette::outline);
-        g.setColour(header ? palette::textDim : palette::text);
+        auto area = juce::Rectangle<int>(0, 0, width, height);
+        if (source == Source::header && !heading)
+        {
+            const auto dot = juce::roundToInt((float)height * groupDotShare);
+            g.setColour(palette::tagGroup(index));
+            g.fillEllipse(area.removeFromLeft(dot * 2).withSizeKeepingCentre(dot, dot).toFloat());
+        }
+        g.setColour(heading ? palette::textDim : (tagOn ? palette::selected : palette::text));
         g.setFont(juce::FontOptions((float)height * textShare));
-        g.drawFittedText(header ? text.toUpperCase() : text, 0, 0, width, height, juce::Justification::centredLeft, 1);
+        g.drawFittedText(heading ? text.toUpperCase() : text, area, juce::Justification::centredLeft, 1);
     }
 
     void itemSelectionChanged(bool isNowSelected) override
     {
-        if (isNowSelected && !header)
-            owner.show(source, index);
+        if (isNowSelected && canBeSelected())
+            owner.show(source, index, folder);
     }
+
+    void itemOpennessChanged(bool isNowOpen) override { owner.opennessChanged(key, isNowOpen); }
+    void itemClicked(const juce::MouseEvent&) override { owner.itemClicked(*this); }
+    void itemDoubleClicked(const juce::MouseEvent&) override { owner.itemDoubleClicked(*this); }
 
     bool isInterestedInDragSource(const juce::DragAndDropTarget::SourceDetails& details) override
     {
-        return source == Source::playlist && !header && isTrackDrag(details.description);
+        return source == Source::playlist && isTrackDrag(details.description);
     }
 
     void itemDropped(const juce::DragAndDropTarget::SourceDetails& details, int) override
@@ -85,20 +118,41 @@ public:
     Source sourceKind() const { return source; }
     const juce::String& label() const { return text; }
     int sourceIndex() const { return index; }
+    const juce::File& folderShown() const { return folder; }
 
 private:
     LibraryList& owner;
     Source source;
     int index;
-    juce::String text;
-    bool header;
+    juce::String text, key;
+    juce::File folder;
+    bool heading;
+};
+
+// The table's header: its right-click menu is every column (LibraryColumns.h), a tick shows or hides one.
+class LibraryList::Header : public juce::TableHeaderComponent
+{
+public:
+    explicit Header(LibraryList& owner) : owner(owner) {}
+
+    void addMenuItems(juce::PopupMenu& menu, int) override
+    {
+        const auto columns = owner.headerMenu();
+        for (juce::PopupMenu::MenuItemIterator it(columns); it.next();)
+            menu.addItem(it.getItem());
+    }
+
+    void reactToMenuItem(int id, int) override { owner.chooseColumn(id); }
+
+private:
+    LibraryList& owner;
 };
 
 LibraryList::LibraryList()
 {
     tree.setRootItemVisible(false);
     tree.setColour(juce::TreeView::backgroundColourId, palette::panel);
-    tree.setDefaultOpenness(true);
+    tree.setDefaultOpenness(false);
     addAndMakeVisible(tree);
 
     searchField.setTextToShowWhenEmpty("Search title, artist, tags", palette::textDim);
@@ -111,10 +165,17 @@ LibraryList::LibraryList()
     };
     addAndMakeVisible(searchField);
 
+    // A new playlist is named "Playlist N": its name is edited at once.
     newPlaylistButton.onClick = [this] {
+        const auto before = playlists.size();
         if (onNewPlaylist)
             onNewPlaylist();
+        if (playlists.size() > before)
+            startRename((int)playlists.size() - 1);
     };
+    newPlaylistButton.setWantsKeyboardFocus(false);
+    newPlaylistButton.setColour(juce::TextButton::buttonColourId, palette::key);
+    newPlaylistButton.setTooltip("A new playlist; type its name");
     addAndMakeVisible(newPlaylistButton);
 
     const std::array<const char*, 3> viewTips{"Every source: all tracks, the folders, the playlists",
@@ -153,17 +214,42 @@ LibraryList::LibraryList()
     analyzeButton.setEnabled(false);
     analyzeButton.onClick = [this] { pressAnalyze(); };
     addAndMakeVisible(analyzeButton);
+    refreshButton.setWantsKeyboardFocus(false);
+    refreshButton.setColour(juce::TextButton::buttonColourId, palette::key);
+    refreshButton.setTooltip("Look through every library folder again: new files appear, deleted ones go");
+    refreshButton.onClick = [this] {
+        if (onRefresh)
+            onRefresh();
+    };
+    addAndMakeVisible(refreshButton);
+
+    nameField.setColour(juce::TextEditor::backgroundColourId, palette::panel);
+    nameField.setColour(juce::TextEditor::textColourId, palette::text);
+    nameField.setColour(juce::TextEditor::outlineColourId, palette::selected);
+    nameField.setColour(juce::TextEditor::focusedOutlineColourId, palette::selected);
+    nameField.onReturnKey = [this] { confirmRename(); };
+    nameField.onEscapeKey = [this] { cancelRename(); };
+    addChildComponent(nameField);
+    keyboardPanel.setTarget(&nameField);
+    keyboardPanel.onOk = [this] { confirmRename(); };
+    keyboardPanel.onCancel = [this] { cancelRename(); };
+    addChildComponent(keyboardPanel);
 
     table.setModel(this);
     table.setColour(juce::ListBox::backgroundColourId, palette::background);
     table.setMultipleSelectionEnabled(true);
+    table.setHeader(std::make_unique<Header>(*this));
     auto& header = table.getHeader();
-    const auto flags = juce::TableHeaderComponent::defaultFlags;
-    header.addColumn("Title", title, 400, 40, -1, flags);
-    header.addColumn("Artist", artist, 300, 40, -1, flags);
-    header.addColumn("Length", length, 100, 40, -1, flags);
-    header.addColumn("Status", status, 140, 40, -1, flags);
+    const auto line = (float)lineHeight();
+    for (const auto& column : librarycolumns::all())
+    {
+        int flags = juce::TableHeaderComponent::defaultFlags;
+        if (!column.shownAtFirst)
+            flags &= ~juce::TableHeaderComponent::visible;
+        header.addColumn(column.heading, column.id, juce::roundToInt(column.widthLines * line), 40, -1, flags);
+    }
     header.setStretchToFitActive(true);
+    header.setPopupMenuActive(true);
     addAndMakeVisible(table);
 
     rebuildTree();
@@ -181,18 +267,20 @@ void LibraryList::setTracks(const std::vector<IndexedTrack>& newTracks)
     for (const auto& track : tracks)
         trackTags.push_back(track.myTags);
     refreshTags();
+    rebuildTree(); // the folders come from the tracks
     refreshRows();
 }
 
 void LibraryList::setVocabulary(const tags::Vocabulary& newVocabulary)
 {
     vocabulary = newVocabulary;
-    refreshTags();
+    if (refreshTags())
+        rebuildTree();
     refreshRows();
 }
 
-// The groups the chips stand in (the free tags change with the tracks).
-void LibraryList::refreshTags()
+// The groups the chips and the TAGS branch stand in (the free tags change with the tracks).
+bool LibraryList::refreshTags()
 {
     auto groups = tags::filterGroups(vocabulary, trackTags);
     const auto same = groups.size() == filterGroups.size()
@@ -201,10 +289,11 @@ void LibraryList::refreshTags()
                                         return a.name == b.name && a.tags == b.tags && a.colour == b.colour;
                                     });
     if (same)
-        return;
+        return false;
     filterGroups = std::move(groups);
     tagChips.setGroups(filterGroups);
     fitTagPanel();
+    return true;
 }
 
 // The panel as wide as the scroller (less its bar when the chips need more than its height), as tall as its chips.
@@ -249,8 +338,17 @@ bool LibraryList::passesTags(const Row& row) const
 }
 
 // BROWSE and PLAYLIST under a filter say so; else the PLAY browser's line about loading.
+// A rename says what it needs or why a name was refused.
 void LibraryList::showHint()
 {
+    if (isRenaming())
+    {
+        const auto refused = renameProblem.isNotEmpty();
+        hint.setText(refused ? renameProblem : renameHint, juce::dontSendNotification);
+        hint.setColour(juce::Label::textColourId, refused ? palette::rec : palette::textDim);
+        hint.setVisible(true);
+        return;
+    }
     const auto filtered = filter.active() && shownView != View::tags;
     hint.setText(filtered ? "Tags: " + filterText() + "  (" + countText() + ")" : defaultHint, juce::dontSendNotification);
     hint.setColour(juce::Label::textColourId, filtered ? palette::selected : palette::textDim);
@@ -260,7 +358,7 @@ void LibraryList::showHint()
 void LibraryList::setRoots(const juce::Array<juce::File>& newRoots)
 {
     roots = newRoots;
-    if (source == Source::folder && sourceIndex >= roots.size())
+    if (source == Source::folder && !sourceFolders().contains(shownFolder))
         source = Source::all;
     rebuildTree();
     refreshRows();
@@ -271,6 +369,8 @@ void LibraryList::setPlaylists(const std::vector<Playlist>& newPlaylists)
     playlists = newPlaylists;
     if (source == Source::playlist && sourceIndex >= (int)playlists.size())
         source = Source::all;
+    if (renaming >= (int)playlists.size())
+        endRename();
     rebuildTree();
     refreshRows();
 }
@@ -284,6 +384,7 @@ void LibraryList::setView(View v)
 {
     if (v == shownView || !viewKey(v).isEnabled())
         return;
+    endRename();
     shownView = v;
     for (size_t k = 0; k < viewKeys.size(); ++k)
         viewKeys[k].setToggleState((View)k == v, juce::dontSendNotification);
@@ -312,48 +413,196 @@ juce::StringArray LibraryList::sourcesShown() const
     return out;
 }
 
+LibraryList::SourceItem* LibraryList::addItem(juce::TreeViewItem& parent, Source kind, int index, const juce::String& text,
+                                               const juce::String& key, const juce::File& folder)
+{
+    auto* item = new SourceItem(*this, kind, index, text, key, folder, false);
+    parent.addSubItem(item);
+    return item;
+}
+
+// Every folder that holds a track, below a root or a root itself.
+juce::Array<juce::File> LibraryList::sourceFolders() const
+{
+    juce::Array<juce::File> folders;
+    for (const auto& root : roots)
+        folders.addIfNotAlreadyThere(root);
+    for (const auto& track : tracks)
+        for (const auto& root : roots)
+            for (auto folder = track.file.getParentDirectory(); folder.isAChildOf(root); folder = folder.getParentDirectory())
+                if (folders.addIfNotAlreadyThere(folder) == false)
+                    break; // its parents are in already
+    return folders;
+}
+
+// Each root, and under it the folders below it that hold tracks (or folders that do), by name.
+void LibraryList::addFolderItems(juce::TreeViewItem& parent)
+{
+    const auto folders = sourceFolders();
+    std::function<void(juce::TreeViewItem&, const juce::File&)> addChildren = [&](juce::TreeViewItem& item,
+                                                                                const juce::File& folder) {
+        juce::Array<juce::File> children;
+        for (const auto& candidate : folders)
+            if (candidate.getParentDirectory() == folder && !roots.contains(candidate))
+                children.add(candidate);
+        std::sort(children.begin(), children.end(), [](const juce::File& a, const juce::File& b) {
+            return a.getFileName().compareNatural(b.getFileName()) < 0;
+        });
+        for (const auto& child : children)
+            addChildren(*addItem(item, Source::folder, -1, child.getFileName(), "folder:" + child.getFullPathName(), child), child);
+    };
+    for (int i = 0; i < roots.size(); ++i)
+        addChildren(*addItem(parent, Source::folder, i, roots[i].getFileName(), "folder:" + roots[i].getFullPathName(), roots[i]),
+                    roots[i]);
+}
+
+// The TAGS branch: the groups as the TAGS view has them, each tag under its group.
+void LibraryList::addTagItems(juce::TreeViewItem& parent)
+{
+    for (size_t g = 0; g < filterGroups.size(); ++g)
+    {
+        const auto& group = filterGroups[g];
+        auto* groupItem = addItem(parent, Source::header, (int)g, group.name, "tags:" + group.name);
+        for (const auto& tag : group.tags)
+            addItem(*groupItem, Source::tag, -1, tag, "tag:" + tag);
+    }
+}
+
+void LibraryList::addPlaylistItems(juce::TreeViewItem& parent)
+{
+    for (int i = 0; i < (int)playlists.size(); ++i)
+        addItem(parent, Source::playlist, i, playlists[(size_t)i].name, "playlist:" + juce::String(i));
+}
+
+// The tree made again (the sources changed): what was open is open again, the shown source marked, the scroll kept.
 void LibraryList::rebuildTree()
 {
+    const auto scrolled = tree.getViewport()->getViewPosition();
+    const juce::ScopedValueSetter<bool> quiet(rebuilding, true);
     tree.setRootItem(nullptr);
+    const auto heading = [this](const juce::String& text, const juce::String& key) {
+        return std::make_unique<SourceItem>(*this, Source::header, -1, text, key, juce::File(), true);
+    };
     if (shownView == View::playlist)
     {
-        treeRoot = std::make_unique<SourceItem>(*this, Source::playlist, -1, "Playlists", true);
-        for (int i = 0; i < (int)playlists.size(); ++i)
-            treeRoot->addSubItem(new SourceItem(*this, Source::playlist, i, playlists[(size_t)i].name));
-        tree.setRootItem(treeRoot.get());
-        treeRoot->setOpen(true);
-        for (int i = 0; i < treeRoot->getNumSubItems(); ++i)
-            if (source == Source::playlist && i == sourceIndex)
-                treeRoot->getSubItem(i)->setSelected(true, true, juce::dontSendNotification);
-        return;
+        treeRoot = heading("Playlists", "playlists");
+        addPlaylistItems(*treeRoot);
     }
-    treeRoot = std::make_unique<SourceItem>(*this, Source::all, -1, "Library", true);
-    treeRoot->addSubItem(new SourceItem(*this, Source::all, -1, "All tracks"));
-    auto* folders = new SourceItem(*this, Source::folder, -1, "Folders", true);
-    for (int i = 0; i < roots.size(); ++i)
-        folders->addSubItem(new SourceItem(*this, Source::folder, i, roots[i].getFileName()));
-    treeRoot->addSubItem(folders);
-    auto* lists = new SourceItem(*this, Source::playlist, -1, "Playlists", true);
-    for (int i = 0; i < (int)playlists.size(); ++i)
-        lists->addSubItem(new SourceItem(*this, Source::playlist, i, playlists[(size_t)i].name));
-    treeRoot->addSubItem(lists);
-    tree.setRootItem(treeRoot.get());
-    treeRoot->setOpen(true);
-
-    // Mark the shown source without showing it again.
-    for (int g = 0; g < treeRoot->getNumSubItems(); ++g)
+    else
     {
-        auto* group = treeRoot->getSubItem(g);
-        auto check = [this](juce::TreeViewItem* item) {
-            const auto* sourceItem = dynamic_cast<SourceItem*>(item);
-            if (sourceItem != nullptr && item->canBeSelected() && sourceItem->sourceKind() == source
-                && (source == Source::all || sourceItem->sourceIndex() == sourceIndex))
-                item->setSelected(true, true, juce::dontSendNotification);
-        };
-        check(group);
-        for (int i = 0; i < group->getNumSubItems(); ++i)
-            check(group->getSubItem(i));
+        treeRoot = heading("Library", "library");
+        addItem(*treeRoot, Source::all, -1, "All tracks", "all");
+        auto folders = heading("Folders", "folders");
+        addFolderItems(*folders);
+        treeRoot->addSubItem(folders.release());
+        auto lists = heading("Playlists", "playlists");
+        addPlaylistItems(*lists);
+        treeRoot->addSubItem(lists.release());
+        auto tagsBranch = heading("Tags", "tags");
+        addTagItems(*tagsBranch);
+        treeRoot->addSubItem(tagsBranch.release());
     }
+    // Opened before the tree takes them: it lays them out at once (an opening later is laid out asynchronously).
+    std::function<void(juce::TreeViewItem*)> open = [&](juce::TreeViewItem* item) {
+        const auto key = item->getUniqueName();
+        if (item->mightContainSubItems() && (!isRememberedKey(key) || openKeys.contains(key)))
+            item->setOpen(true);
+        for (int i = 0; i < item->getNumSubItems(); ++i)
+            open(item->getSubItem(i));
+    };
+    open(treeRoot.get());
+    tree.setRootItem(treeRoot.get());
+    markShownSource();
+    tree.getViewport()->setViewPosition(scrolled);
+    if (isRenaming())
+        placeRename();
+}
+
+// Mark the shown source without showing it again.
+void LibraryList::markShownSource()
+{
+    std::function<bool(juce::TreeViewItem*)> mark = [&](juce::TreeViewItem* item) {
+        const auto* sourceItem = dynamic_cast<SourceItem*>(item);
+        if (sourceItem != nullptr && item->canBeSelected() && sourceItem->sourceKind() == source
+            && (source == Source::all || (source == Source::folder && sourceItem->folderShown() == shownFolder)
+                || (source == Source::playlist && sourceItem->sourceIndex() == sourceIndex)))
+        {
+            item->setSelected(true, true, juce::dontSendNotification);
+            return true;
+        }
+        for (int i = 0; i < item->getNumSubItems(); ++i)
+            if (mark(item->getSubItem(i)))
+                return true;
+        return false;
+    };
+    mark(treeRoot.get());
+}
+
+juce::TreeViewItem* LibraryList::treeItem(const juce::String& key) const
+{
+    std::function<juce::TreeViewItem*(juce::TreeViewItem*)> find = [&](juce::TreeViewItem* item) -> juce::TreeViewItem* {
+        if (item == nullptr)
+            return nullptr;
+        if (item->getUniqueName() == key)
+            return item;
+        for (int i = 0; i < item->getNumSubItems(); ++i)
+            if (auto* found = find(item->getSubItem(i)))
+                return found;
+        return nullptr;
+    };
+    return find(treeRoot.get());
+}
+
+void LibraryList::clickTreeItem(const juce::String& key)
+{
+    auto* item = dynamic_cast<SourceItem*>(treeItem(key));
+    if (item == nullptr)
+        return;
+    if (item->canBeSelected())
+        item->setSelected(true, true);
+    itemClicked(*item);
+}
+
+void LibraryList::doubleClickTreeItem(const juce::String& key)
+{
+    if (auto* item = dynamic_cast<SourceItem*>(treeItem(key)))
+        itemDoubleClicked(*item);
+}
+
+// A tag is a tap on its chip; a header or tag group opens or closes (its name is the whole target, for the finger).
+void LibraryList::itemClicked(SourceItem& item)
+{
+    if (item.sourceKind() == Source::tag)
+        return toggleTag(item.label());
+    if (item.sourceKind() == Source::header)
+        item.setOpen(!item.isOpen());
+}
+
+// A playlist's name is edited; anything else that holds items opens or closes, as a tree does.
+void LibraryList::itemDoubleClicked(SourceItem& item)
+{
+    if (item.sourceKind() == Source::playlist && item.sourceIndex() >= 0)
+        return startRename(item.sourceIndex());
+    if (item.canBeSelected() && item.getNumSubItems() > 0)
+        item.setOpen(!item.isOpen());
+}
+
+void LibraryList::opennessChanged(const juce::String& key, bool open)
+{
+    if (rebuilding || !isRememberedKey(key) || open == openKeys.contains(key))
+        return;
+    if (open)
+        openKeys.add(key);
+    else
+        openKeys.removeString(key);
+    if (onOpenNodesChanged)
+        onOpenNodesChanged(openKeys);
+}
+
+void LibraryList::setOpenNodes(const juce::StringArray& keys)
+{
+    openKeys = keys;
+    rebuildTree();
 }
 
 void LibraryList::showAll()
@@ -364,7 +613,13 @@ void LibraryList::showAll()
 void LibraryList::showFolder(int root)
 {
     if (root >= 0 && root < roots.size())
-        show(Source::folder, root);
+        show(Source::folder, root, roots[root]);
+}
+
+void LibraryList::showFolder(const juce::File& folder)
+{
+    if (sourceFolders().contains(folder))
+        show(Source::folder, roots.indexOf(folder), folder);
 }
 
 void LibraryList::showPlaylist(int playlist)
@@ -373,12 +628,13 @@ void LibraryList::showPlaylist(int playlist)
         show(Source::playlist, playlist);
 }
 
-void LibraryList::show(Source newSource, int index)
+void LibraryList::show(Source newSource, int index, const juce::File& folder)
 {
-    if (newSource == source && index == sourceIndex)
+    if (newSource == source && index == sourceIndex && folder == shownFolder)
         return;
     source = newSource;
     sourceIndex = index;
+    shownFolder = folder;
     table.deselectAllRows();
     refreshRows();
 }
@@ -408,43 +664,30 @@ void LibraryList::refreshRows()
         for (size_t e = 0; e < entries.size(); ++e)
         {
             const auto track = resolveEntry(tracks, entries[e]);
-            IndexedTrack shown;
-            if (track < 0)
-            {
-                shown.info.title = entries[e].title.isNotEmpty() ? entries[e].title
-                                                                 : juce::File(entries[e].path).getFileNameWithoutExtension();
-                shown.info.artist = entries[e].artist;
-            }
             const Row row{track, (int)e};
-            if (matchesSearch(track >= 0 ? tracks[(size_t)track] : shown, search) && passesTags(row))
+            IndexedTrack scratch;
+            if (matchesSearch(trackOrEntry(row, scratch), search) && passesTags(row))
                 rows.push_back(row);
         }
     }
     else
     {
-        const auto folder = source == Source::folder && sourceIndex >= 0 && sourceIndex < roots.size()
-                                ? roots[sourceIndex]
-                                : juce::File();
+        // A folder lists its own files; its sub-folders are its items in the tree.
+        const auto folder = source == Source::folder ? shownFolder : juce::File();
         for (size_t t = 0; t < tracks.size(); ++t)
-            if ((folder == juce::File() || tracks[t].file.isAChildOf(folder)) && matchesSearch(tracks[t], search)
+            if ((folder == juce::File() || tracks[t].file.getParentDirectory() == folder) && matchesSearch(tracks[t], search)
                 && passesTags({(int)t, -1}))
                 rows.push_back({(int)t, -1});
     }
 
     if (sortColumn != 0)
         std::stable_sort(rows.begin(), rows.end(), [this](const Row& a, const Row& b) {
-            int order = 0;
-            if (sortColumn == length)
-            {
-                const auto la = a.track >= 0 ? tracks[(size_t)a.track].info.lengthSeconds : 0.0;
-                const auto lb = b.track >= 0 ? tracks[(size_t)b.track].info.lengthSeconds : 0.0;
-                order = la < lb ? -1 : (lb < la ? 1 : 0);
-            }
-            else
-                order = textOf(a, sortColumn).compareNatural(textOf(b, sortColumn));
+            IndexedTrack scratchA, scratchB;
+            const auto order = librarycolumns::compare(trackOrEntry(a, scratchA), trackOrEntry(b, scratchB), sortColumn);
             return sortForwards ? order < 0 : order > 0;
         });
     table.updateContent();
+    tree.repaint(); // a tag's mark in the TAGS branch
     tagChips.show(filter, trackTags);
     fitTagPanel();
     showHint();
@@ -458,29 +701,139 @@ juce::String LibraryList::textAt(int rowIndex, int column) const
     return textOf(rows[(size_t)rowIndex], column);
 }
 
+// The row's track, or for a playlist entry no track matches, what the entry says (in `scratch`).
+const IndexedTrack& LibraryList::trackOrEntry(const Row& row, IndexedTrack& scratch) const
+{
+    if (row.track >= 0)
+        return tracks[(size_t)row.track];
+    scratch = entryAsTrack(playlists[(size_t)sourceIndex].entries[(size_t)row.entry]);
+    return scratch;
+}
+
 juce::String LibraryList::textOf(const Row& row, int column) const
 {
-    if (row.track < 0)
+    IndexedTrack scratch;
+    return librarycolumns::text(trackOrEntry(row, scratch), column);
+}
+
+// ---- the header's columns ----------------------------------------------------------------------------------------
+
+juce::PopupMenu LibraryList::headerMenu() const
+{
+    juce::PopupMenu menu;
+    for (const auto& column : librarycolumns::all())
     {
-        const auto& entry = playlists[(size_t)sourceIndex].entries[(size_t)row.entry];
-        switch (column)
-        {
-            case title: return entry.title.isNotEmpty() ? entry.title : juce::File(entry.path).getFileNameWithoutExtension();
-            case artist: return entry.artist;
-            case length: return minutesSeconds(entry.seconds);
-            case status: return "missing";
-            default: return {};
-        }
+        const auto shown = columnsShown.contains(column.id);
+        menu.addItem(column.id, column.heading, !(shown && columnsShown.size() == 1), shown);
     }
-    const auto& track = tracks[(size_t)row.track];
-    switch (column)
+    return menu;
+}
+
+void LibraryList::chooseColumn(int id)
+{
+    const auto next = librarycolumns::toggled(columnsShown, id);
+    if (next == columnsShown)
+        return;
+    columnsShown = next;
+    showColumns();
+    if (onColumnsChanged)
+        onColumnsChanged(columnsShown);
+}
+
+void LibraryList::setShownColumns(const juce::Array<int>& ids)
+{
+    juce::Array<int> known;
+    for (const auto id : ids)
+        if (librarycolumns::find(id) != nullptr)
+            known.addIfNotAlreadyThere(id);
+    columnsShown = known.isEmpty() ? librarycolumns::shownAtFirst() : known;
+    showColumns();
+}
+
+juce::Array<int> LibraryList::shownColumns() const
+{
+    return columnsShown;
+}
+
+void LibraryList::showColumns()
+{
+    auto& header = table.getHeader();
+    for (const auto& column : librarycolumns::all())
+        header.setColumnVisible(column.id, columnsShown.contains(column.id));
+    table.updateContent();
+    table.repaint();
+}
+
+// ---- a playlist's rename -------------------------------------------------------------------------------------------
+
+void LibraryList::startRename(int playlist)
+{
+    if (playlist < 0 || playlist >= (int)playlists.size() || shownView == View::tags)
+        return;
+    renaming = playlist;
+    renameProblem.clear();
+    nameField.setText(playlists[(size_t)playlist].name, juce::dontSendNotification);
+    nameField.selectAll();
+    nameField.setVisible(true);
+    keyboardPanel.setVisible(true);
+    resized();
+    if (nameField.isShowing())
+        nameField.grabKeyboardFocus();
+}
+
+void LibraryList::confirmRename()
+{
+    if (!isRenaming())
+        return;
+    const auto name = nameField.getText().trim();
+    if (name == playlists[(size_t)renaming].name)
+        return endRename();
+    if (const auto problem = playlistNameProblem(playlists, renaming, name); problem.isNotEmpty())
+        return showRenameProblem(problem);
+    const auto answer = onRenamePlaylist ? onRenamePlaylist(renaming, name) : juce::String("nothing renames playlists here");
+    if (answer.isNotEmpty())
+        return showRenameProblem(answer);
+    endRename();
+}
+
+void LibraryList::cancelRename()
+{
+    endRename();
+}
+
+void LibraryList::showRenameProblem(const juce::String& problem)
+{
+    renameProblem = problem;
+    showHint();
+}
+
+void LibraryList::endRename()
+{
+    if (!isRenaming())
+        return;
+    renaming = -1;
+    renameProblem.clear();
+    nameField.setVisible(false);
+    keyboardPanel.setVisible(false);
+    resized();
+}
+
+// The field over the playlist's name in the tree (the tree scrolled to it); the keyboard is laid out by resized().
+void LibraryList::placeRename()
+{
+    auto* item = treeItem("playlist:" + juce::String(renaming));
+    if (item == nullptr)
     {
-        case title: return track.info.title;
-        case artist: return track.info.artist;
-        case length: return minutesSeconds(track.info.lengthSeconds);
-        case status: return statusColumnText(track);
-        default: return {};
+        nameField.setBounds(sources.withHeight(lineHeight()));
+        return;
     }
+    for (auto* parent = item->getParentItem(); parent != nullptr; parent = parent->getParentItem())
+        parent->setOpen(true);
+    tree.scrollToKeepItemVisible(item);
+    const auto row = item->getItemPosition(true).translated(tree.getX(), tree.getY());
+    const auto field = row.withLeft(tree.getX()).withRight(tree.getRight()).getIntersection(tree.getBounds());
+    // Not laid out yet (a parent just opened): at the tree's top, where it is seen.
+    nameField.setBounds(field.getHeight() > 0 ? field : tree.getBounds().withHeight(lineHeight()));
 }
 
 bool LibraryList::rowIsMissing(const Row& row) const
@@ -737,6 +1090,8 @@ void LibraryList::resized()
         analyzeButton.setBounds(row.removeFromRight(juce::roundToInt((float)lineHeight * analyzeKeyLines)));
         row.removeFromRight(gap);
     }
+    refreshButton.setBounds(row.removeFromRight(juce::roundToInt((float)lineHeight * refreshKeyLines)));
+    row.removeFromRight(gap);
     showHint();
     hint.setFont(juce::FontOptions((float)lineHeight * textShare));
     hint.setBounds(row);
@@ -767,6 +1122,12 @@ void LibraryList::resized()
     newPlaylistButton.setBounds(left.removeFromBottom(lineHeight + lineHeight / 2).reduced(lineHeight / 6));
     tree.setBounds(left);
     tree.setIndentSize(lineHeight);
+    keyboardPanel.setLineHeight(lineHeight);
+    if (isRenaming())
+    {
+        keyboardPanel.setBounds(area.removeFromBottom(std::min(area.getHeight() / 2, juce::roundToInt((float)lineHeight * keyboardLines))));
+        placeRename();
+    }
     table.setRowHeight(rowHeight());
     table.getHeader().setSize(area.getWidth(), lineHeight);
     table.setHeaderHeight(lineHeight);
@@ -805,8 +1166,10 @@ void LibraryList::paintCell(juce::Graphics& g, int row, int column, int width, i
     }
     g.setColour(dim ? palette::textDim : palette::text);
     g.setFont(juce::FontOptions((float)line * textShare));
+    const auto* shown = librarycolumns::find(column);
+    const auto numeric = shown != nullptr && shown->numeric;
     g.drawFittedText(text, left, 0, width - left - right, height,
-                     column == length ? juce::Justification::centredRight : juce::Justification::centredLeft, 1);
+                     numeric ? juce::Justification::centredRight : juce::Justification::centredLeft, 1);
 }
 
 // "A" in the selected deck's orange, "B" in light grey; "AB" as the two side by side.
@@ -852,3 +1215,4 @@ juce::var LibraryList::getDragSourceDescription(const juce::SparseSet<int>& sele
 {
     return dragDescription(selected);
 }
+
