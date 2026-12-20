@@ -83,6 +83,7 @@ struct RunLines
     int analysed = 0, skipped = 0;
     int eventsRenewed = 0, cuesSet = 0;
     int enriched = 0, tagsSet = 0;
+    bool noDiscogsToken = false;
     juce::StringArray notEnriched;        // "x.a3mkv: why"
     juce::StringArray notEnrichedReasons; // each why once
     juce::StringArray warnings; // the server's, as the CLI prints them ("warning: ...")
@@ -111,6 +112,8 @@ juce::String doneMessage(const RunLines& lines)
     if (!lines.notEnriched.isEmpty())
         message += "; " + juce::String(lines.notEnriched.size()) + " not enriched: "
                    + lines.notEnrichedReasons.joinIntoString("; ");
+    if (lines.noDiscogsToken)
+        message += "; " + enrichset::noTokenHint;
     return message;
 }
 
@@ -119,6 +122,11 @@ void countEnriched(RunLines& lines, const juce::File& file, const enrichset::Enr
 {
     if (!enriched.ran)
         return;
+    if (enriched.noToken)
+    {
+        lines.noDiscogsToken = true;
+        return;
+    }
     if (enriched.enriched)
     {
         ++lines.enriched;
@@ -141,6 +149,7 @@ AnalyzeReport reportOf(int exit, bool stopped, const RunLines& lines)
     report.enriched = lines.enriched;
     report.tagsSet = lines.tagsSet;
     report.notEnriched = lines.notEnriched;
+    report.noDiscogsToken = lines.noDiscogsToken;
     if (stopped)
         report.message = "cancelled; nothing more was written";
     else if (lines.error.isNotEmpty())

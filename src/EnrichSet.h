@@ -11,8 +11,9 @@
 // vocabulary is not changed (it is the GUI's, saved from its own copy): the style stays in the genre field when this
 // step filled it, so the TAGS page offers it there as a dashed suggestion, one tap from a new tag.
 //
-// The step never fails the chain: without a Discogs token, without a match, on a refused token or a network error
-// the set keeps all the chain did before and the result carries "not enriched: <reason>" (never the token).
+// The step never fails the chain. Without a Discogs token set at all it is skipped silently (noToken; the run says
+// noTokenHint once). With one, no match, a refused or unreadable token or a network error leave the set with all
+// the chain did before and the result carries "not enriched: <reason>" (never the token).
 #pragma once
 
 #include "Enrichment.h"

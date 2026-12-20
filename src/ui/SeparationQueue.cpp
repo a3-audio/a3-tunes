@@ -189,7 +189,8 @@ SetAnalyser analyzeRunner(SeparationPlace place)
         AnalyseOutcome outcome;
         outcome.ok = analysed.ok;
         outcome.stopped = analysed.stopped;
-        if (analysed.ok && analysed.enriched.ran && !analysed.enriched.enriched)
+        outcome.noDiscogsToken = analysed.ok && analysed.enriched.noToken;
+        if (analysed.ok && analysed.enriched.ran && !analysed.enriched.enriched && !analysed.enriched.noToken)
             outcome.notEnriched = withoutToken(analysed.enriched.reason, tokenOf(place));
         if (!analysed.ok)
             outcome.message = withoutToken(analysed.problem, tokenOf(place));
@@ -214,7 +215,8 @@ juce::String QueueReport::summary() const
     // Last: these are finished too, so the counts before it still add up to the jobs.
     if (notEnriched > 0)
         parts.add(juce::String(notEnriched) + " not enriched");
-    return juce::String(jobs()) + (jobs() == 1 ? " track: " : " tracks: ") + parts.joinIntoString(", ");
+    return juce::String(jobs()) + (jobs() == 1 ? " track: " : " tracks: ") + parts.joinIntoString(", ")
+           + (noDiscogsToken ? "; " + enrichset::noTokenHint : juce::String());
 }
 
 juce::String QueueReport::details() const
@@ -434,6 +436,7 @@ void SeparationQueue::finished(int job, const Ended& ended)
     current.result = outcome.ok ? placed.file : juce::File();
     current.notAnalysed = outcome.ok && analysisFailed;
     current.notEnriched = outcome.ok && ended.analysed && ended.analysis.ok ? ended.analysis.notEnriched : juce::String();
+    current.noDiscogsToken = outcome.ok && ended.analysed && ended.analysis.ok && ended.analysis.noDiscogsToken;
     if (!outcome.ok)
         current.message = outcome.message;
     else if (current.notAnalysed)
@@ -468,10 +471,16 @@ void SeparationQueue::count(const SeparationSnapshot& job)
     else
         ++report.finished;
     if (job.state == SeparationState::failed || job.notAnalysed)
+    {
         report.problems.push_back({job.input, job.notAnalysed ? job.message.fromFirstOccurrenceOf("not analysed: ", false, false)
                                                               : job.message,
                                    job.notAnalysed});
-    else if (job.state == SeparationState::done && job.notEnriched.isNotEmpty())
+        return;
+    }
+    if (job.state != SeparationState::done)
+        return;
+    report.noDiscogsToken = report.noDiscogsToken || job.noDiscogsToken;
+    if (job.notEnriched.isNotEmpty())
     {
         ++report.notEnriched;
         report.problems.push_back({job.input, job.notEnriched, false, true});

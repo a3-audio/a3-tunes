@@ -59,6 +59,12 @@ enrichment::Fields offeredBy(const enrichment::Candidate& candidate)
     return fields;
 }
 
+// Neither DISCOGS_TOKEN nor the token file: the DJ has not set one up, which is a choice, not the set's fault.
+bool noTokenSet(const Place& place)
+{
+    return place.environment["DISCOGS_TOKEN"].trim().isEmpty() && !discogs::tokenFile(place.home).exists();
+}
+
 Enriched notEnriched(Enriched result, const juce::String& why)
 {
     result.enriched = false;
@@ -76,12 +82,12 @@ juce::File defaultVocabularyFile(const juce::File& home)
 
 juce::String Enriched::note() const
 {
-    return ran && !enriched ? "not enriched: " + reason : juce::String();
+    return ran && !enriched && !noToken ? "not enriched: " + reason : juce::String();
 }
 
 juce::String Enriched::line() const
 {
-    if (!ran)
+    if (!ran || noToken)
         return {};
     if (!enriched)
         return note();
@@ -117,6 +123,11 @@ Enriched enrichSet(const juce::File& a3mkv, const Place& place, const std::funct
 
     juce::String problem;
     const auto token = discogs::readToken(place.environment, place.home, problem);
+    if (!token && noTokenSet(place))
+    {
+        result.noToken = true;
+        return result;
+    }
     if (!token)
         return notEnriched(result, problem);
     const auto own = a3t::openTrack(a3mkv);

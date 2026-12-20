@@ -512,6 +512,8 @@ private:
                                            environment.seams.makeClient, enrichPlace()};
         const auto analysed = analyzefinish::analyzeAndFinish(
             output, server, false, [this] { return stopRequested(); }, environment.seams.onStage, out, err);
+        if (analysed.enriched.noToken)
+            out << enrichset::noTokenHint << "\n" << std::flush;
         if (analysed.ok)
             return exitOk;
         err << "a3tunes prepare: " << output.getFullPathName() << " is written but not analysed: "

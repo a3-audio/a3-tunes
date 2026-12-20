@@ -155,9 +155,11 @@ album, year, ISRC) into the file; a value already there is never replaced. Disco
 tags of the TAGS vocabulary (any group) are set as the set's MY TAGS, in the vocabulary's spelling; a
 tag the set has stays, none is cleared. A style the vocabulary lacks is not set and the vocabulary is
 not changed: it stays in the genre field, where the TAGS page offers it as a suggestion. This step
-never fails the chain: without a token, without a match or on a network error the set keeps the rest
-and the line says `not enriched: <reason>` (the status line, prepare's output, the drop queue's end
-report). `a3tunes analyze` itself does not run it.
+never fails the chain. Without a Discogs token set at all it is skipped, and the run says `no Discogs
+token: metadata not looked up` once (prepare's output, the ANALYZE status line, the drop queue's
+summary), never per set. With a token, no match, a refused token or a network error leave the set
+with the rest and its line says `not enriched: <reason>` (the status line, prepare's output, the drop
+queue's end report). `a3tunes analyze` itself does not run it.
 
 What a `prepare` failure leaves depends on whether the stems were already paid for:
 - before the separator was started (bad input or `--out`, missing tool, no token): nothing;

@@ -116,6 +116,7 @@ struct SeparationSnapshot
     bool analyseOnly = false; // the running job's, or the last finished one's
     bool notAnalysed = false; // done: the set is in the library, its analysis failed (`message` says why)
     juce::String notEnriched; // done and analysed: why the enrich step did not enrich it
+    bool noDiscogsToken = false; // done and analysed: the enrich step found no Discogs token set
     int number = 0, total = 0; // the running job is track `number` of `total` in this run of the queue
 };
 

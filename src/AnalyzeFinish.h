@@ -7,7 +7,8 @@
 //   2. hot cues from the analysis on the pads it leaves free (analyzecues::suggest, which decides where);
 //   3. its metadata looked up and its empty fields filled, Discogs styles of the TAGS vocabulary set as tags
 //      (EnrichSet.h): into the file, as LOOK UP's SAVE and `a3tunes enrich --apply` write. Its failure fails
-//      nothing: the set keeps the rest and the result notes "not enriched: <reason>".
+//      nothing: the set keeps the rest and the result notes "not enriched: <reason>"; with no Discogs token set
+//      the step is skipped without a line, and the caller says enrichset::noTokenHint once a run.
 // Both go into the set's sidecar beside it, as the rig's changes do; the file itself is not touched. A
 // damaged, newer or foreign sidecar is left alone and the set gets neither.
 //
