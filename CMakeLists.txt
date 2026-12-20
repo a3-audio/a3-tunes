@@ -113,7 +113,7 @@ add_library(a3tunes-core STATIC src/Options.cpp src/OwnerOnlyFile.cpp src/ModalT
     src/InputTags.cpp src/AddWaveform.cpp src/EnrichLibrary.cpp src/AddSections.cpp src/Rephase.cpp src/EventsBatch.cpp src/Analysis.cpp src/PreparedEvents.cpp src/Prepare.cpp
     src/Enrichment.cpp src/DiscogsToken.cpp src/SeparationToken.cpp src/SeparationCost.cpp src/SeparationService.cpp src/SeparationServer.cpp src/ServerCommand.cpp
     src/AnalyzeResult.cpp src/AnalyzeStore.cpp src/AnalyzeCommand.cpp src/EventRulesV5.cpp src/AnalyzeCues.cpp src/AnalyzeFinish.cpp
-    src/AnalyzeOnGrid.cpp src/CueRoles.cpp src/ColourDifference.cpp)
+    src/AnalyzeOnGrid.cpp src/CueRoles.cpp src/ColourDifference.cpp src/EnrichSet.cpp src/ui/Tags.cpp)
 target_include_directories(a3tunes-core PUBLIC src)
 target_link_libraries(a3tunes-core PUBLIC a3tunes-juce a3tunes-waveform a3tunes-http a3t a3-analysis)
 
@@ -131,7 +131,7 @@ add_library(a3tunes-tabs STATIC src/ui/TabModel.cpp)
 target_include_directories(a3tunes-tabs PUBLIC src)
 
 # The STEM and GRID pages' models (TrackEdit, BeatGridEdit): pure on a3t's model, so the CLI's runner tests them.
-add_library(a3tunes-edits STATIC src/ui/BeatGridEdit.cpp src/ui/TrackEdit.cpp src/ui/LookupTake.cpp src/ui/Tags.cpp src/ui/TagEdits.cpp)
+add_library(a3tunes-edits STATIC src/ui/BeatGridEdit.cpp src/ui/TrackEdit.cpp src/ui/LookupTake.cpp src/ui/TagEdits.cpp)
 target_include_directories(a3tunes-edits PUBLIC src)
 target_link_libraries(a3tunes-edits PUBLIC a3t-read a3tunes-core)
 
@@ -142,7 +142,7 @@ add_executable(a3tunes-tests tests/OptionsTest.cpp tests/TabModelTest.cpp tests/
     tests/SeparationTokenTest.cpp tests/SeparationCostTest.cpp tests/SeparationServiceTest.cpp tests/SeparationClientTest.cpp
     tests/EnrichmentTest.cpp tests/DiscogsTokenTest.cpp tests/LookupTakeTest.cpp tests/SeparationSocketTest.cpp tests/SimSeparationService.cpp tests/SeparationServerTest.cpp
     tests/AnalyzeResultTest.cpp tests/AnalyzeClientTest.cpp tests/AnalyzeCommandTest.cpp tests/EventRulesV5Test.cpp tests/AnalyzeCuesTest.cpp
-    tests/AnalyzeOnGridTest.cpp tests/CueRolesTest.cpp)
+    tests/AnalyzeOnGridTest.cpp tests/CueRolesTest.cpp tests/EnrichSetTest.cpp)
 target_include_directories(a3tunes-tests PRIVATE tests)
 target_link_libraries(a3tunes-tests PRIVATE a3tunes-core a3tunes-tabs a3tunes-edits a3-analysis a3t-read GTest::gtest_main)
 target_compile_definitions(a3tunes-tests PRIVATE A3T_FAKE_TOOLS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fake-tools"

@@ -11,6 +11,7 @@
 // reference: a job destroyed meanwhile hears nothing, and its run is stopped.
 #pragma once
 
+#include <EnrichSet.h>
 #include <SeparationServer.h>
 
 #include <juce_core/juce_core.h>
@@ -24,6 +25,7 @@ struct AnalyzePlace
     juce::File home;
     juce::StringPairArray environment;  // A3SEP_TOKEN
     SeparationClientFactory makeClient; // empty: the real client over libcurl
+    enrichset::Place enrich;            // the chain's last step; off unless turned on (the window does)
 };
 
 struct AnalyzeReport
@@ -33,6 +35,9 @@ struct AnalyzeReport
     int analysed = 0, skipped = 0;
     int eventsRenewed = 0; // analysed sets whose 3D events rules v5 made again
     int cuesSet = 0;       // hot cues put on free pads, over all sets
+    int enriched = 0;      // analysed sets whose metadata was looked up
+    int tagsSet = 0;       // tags the enrich step set, over all sets
+    juce::StringArray notEnriched; // "x.a3mkv: why" for each analysed set the step could not enrich
     juce::String message; // ok: what was done; else why not, without the CLI's prefix
 };
 

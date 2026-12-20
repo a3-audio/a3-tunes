@@ -59,6 +59,18 @@ TEST(ParsePrepare, TheAnalyzeChainRunsByDefaultAndNoAnalyzeSkipsIt)
     EXPECT_FALSE(skipped->analyze);
 }
 
+TEST(ParsePrepare, TheEnrichStepRunsByDefaultAndNoEnrichSkipsIt)
+{
+    juce::String error;
+    auto plain = parsePrepare(args({"/tmp/a.flac", "--out", "/tmp/o"}), error);
+    ASSERT_TRUE(plain.has_value()) << error;
+    EXPECT_TRUE(plain->enrich);
+    auto skipped = parsePrepare(args({"/tmp/a.flac", "--out", "/tmp/o", "--no-enrich"}), error);
+    ASSERT_TRUE(skipped.has_value()) << error;
+    EXPECT_FALSE(skipped->enrich);
+    EXPECT_TRUE(skipped->analyze);
+}
+
 TEST(ParsePrepare, FlagsAndValuesAreParsed)
 {
     juce::String error;

@@ -17,6 +17,7 @@
 #include "TinyA3mkv.h"
 
 #include <AnalyzeStore.h>
+#include <EnrichSet.h>
 #include <SeparationServer.h>
 #include <SeparationToken.h>
 
@@ -24,6 +25,9 @@
 #include <a3t/Sidecar.h>
 
 #include <gtest/gtest.h>
+
+#include <atomic>
+#include <memory>
 
 namespace
 {
@@ -278,6 +282,98 @@ TEST(AnalyzeJobTest, WithoutWarningsTheFinishedLineNamesNone)
     EXPECT_FALSE(heard.report->message.contains("warning")) << heard.report->message;
 }
 
+namespace
+{
+// MusicBrainz and Discogs for the enrich step: a table's answers, on whichever thread asks.
+struct LookupWeb : HttpTransport
+{
+    std::shared_ptr<std::atomic<int>> requests;
+    explicit LookupWeb(std::shared_ptr<std::atomic<int>> count) : requests(std::move(count)) {}
+
+    HttpResponse send(const HttpRequest& request) override
+    {
+        ++*requests;
+        HttpResponse r;
+        r.status = 200;
+        if (request.url.find("/ws/2/recording?") != std::string::npos)
+            r.body = R"({"recordings":[]})";
+        else
+            r.body = R"({"results":[{"id":1,"title":"Test Artist - Test Album","year":"2019","style":["Techno"],
+                         "label":["Test Label"]}]})";
+        return r;
+    }
+};
+
+enrichset::Place enrichPlace(const juce::File& home, bool withToken, std::shared_ptr<std::atomic<int>> requests)
+{
+    enrichset::Place p;
+    p.enabled = true;
+    p.home = home;
+    if (withToken)
+        p.environment.set("DISCOGS_TOKEN", "dg-GuiAnalyzeSecret-3a9");
+    p.makeTransport = [requests] { return std::make_unique<LookupWeb>(requests); };
+    p.wait = [](int) {};
+    return p;
+}
+
+juce::File namedSet(Rig& rig)
+{
+    tiny::Spec spec;
+    spec.seconds = 3.0;
+    spec.title = "Test Title";
+    spec.artist = "Test Artist";
+    spec.myTags = {"Peak"};
+    return tiny::write(rig.music, "named", spec);
+}
+} // namespace
+
+TEST(AnalyzeJobTest, ANewlyAnalysedSetIsEnrichedLastAndKeepsItsTags)
+{
+    Rig rig;
+    const auto file = namedSet(rig);
+    auto requests = std::make_shared<std::atomic<int>>(0);
+    auto place = rig.place();
+    place.enrich = enrichPlace(rig.home, true, requests);
+    AnalyzeJob job(place);
+    Heard heard;
+    heard.listen(job);
+    ASSERT_TRUE(job.start({file}));
+    ASSERT_TRUE(heard.ended());
+    ASSERT_TRUE(heard.report->ok) << heard.report->message;
+    EXPECT_GT(requests->load(), 0);
+    EXPECT_EQ(heard.report->enriched, 1);
+    EXPECT_EQ(heard.report->tagsSet, 1);
+    const auto track = a3t::openTrack(file).data.track;
+    EXPECT_EQ(track.label, "Test Label");
+    EXPECT_EQ(track.myTags, juce::StringArray({"Peak", "Techno"}));
+    EXPECT_TRUE(rig.analysed(file)) << "the analysis stays in the file the step rewrote";
+    EXPECT_TRUE(heard.report->message.contains("1 tag set")) << heard.report->message;
+    EXPECT_FALSE(heard.report->message.contains("dg-GuiAnalyzeSecret-3a9"));
+    EXPECT_TRUE(heard.progress.joinIntoString("\n").contains("named.a3mkv: metadata: ")) << heard.progress.joinIntoString("\n");
+}
+
+TEST(AnalyzeJobTest, WithoutADiscogsTokenTheRunSucceedsAndTheLineSaysNotEnriched)
+{
+    Rig rig;
+    const auto file = namedSet(rig);
+    auto requests = std::make_shared<std::atomic<int>>(0);
+    auto place = rig.place();
+    place.enrich = enrichPlace(rig.home, false, requests);
+    AnalyzeJob job(place);
+    Heard heard;
+    heard.listen(job);
+    ASSERT_TRUE(job.start({file}));
+    ASSERT_TRUE(heard.ended());
+    EXPECT_TRUE(heard.report->ok) << heard.report->message;
+    EXPECT_EQ(heard.report->analysed, 1);
+    EXPECT_EQ(heard.report->enriched, 0);
+    EXPECT_EQ(requests->load(), 0);
+    ASSERT_EQ(heard.report->notEnriched.size(), 1);
+    EXPECT_TRUE(heard.report->notEnriched[0].startsWith("named.a3mkv: no Discogs token")) << heard.report->notEnriched[0];
+    EXPECT_TRUE(heard.report->message.contains("1 not enriched: no Discogs token")) << heard.report->message;
+    EXPECT_TRUE(rig.analysed(file));
+}
+
 TEST(AnalyzeJobTest, AnAlreadyAnalysedSetIsSkippedAndKeepsItsEventsUnlessForced)
 {
     Rig rig;
@@ -394,6 +490,18 @@ TEST(GuiAnalyze, TheLibrarysAnalyzeKeyAnalysesTheSelectedSetAndTheListSaysAnalyz
     EXPECT_TRUE(rig.analysed(file));
     ASSERT_TRUE(uitest::pumpUntil([&] { return library.textAt(0, LibraryList::status).contains("ANALYZED"); }, 10000))
         << library.textAt(0, LibraryList::status);
+}
+
+// The window turns the chain's enrich step on: without a Discogs token its note reaches the status line.
+TEST(GuiAnalyze, TheStatusLineSaysWhenASetWasNotEnriched)
+{
+    Rig rig;
+    rig.set("a");
+    auto& window = rig.open();
+    window.library().selectRow(0);
+    window.library().analyzeKey().triggerClick();
+    ASSERT_TRUE(uitest::pumpUntil([&] { return window.status().contains("1 analysed"); }, 20000)) << window.status();
+    EXPECT_TRUE(window.status().contains("not enriched: no Discogs token")) << window.status();
 }
 
 namespace

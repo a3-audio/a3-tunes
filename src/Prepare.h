@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "EnrichSet.h"
 #include "Options.h"
 #include "SeparationServer.h"
 #include "ToolRunner.h"
@@ -32,6 +33,9 @@ struct PrepareSeams
     std::function<bool()> shouldStop;
     // Called once when prepare fails, before it returns 2.
     std::function<void(const PrepareFailure&)> onFailure;
+    // How the chain's enrich step reaches MusicBrainz and Discogs, and how it waits; default libcurl and sleeping.
+    enrichset::TransportFactory makeLookupTransport;
+    enrichment::Waiter lookupWait;
 };
 
 struct PrepareEnvironment

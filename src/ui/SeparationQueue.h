@@ -73,6 +73,7 @@ struct AnalyseOutcome
     bool ok = false;
     bool stopped = false;
     juce::String message; // !ok: plain words, never the token; ok: what was done
+    juce::String notEnriched; // ok: why the enrich step did not enrich it (empty: it did, or it was off)
 };
 
 // The ANALYZE chain on a set in the library; the hooks as a runner's.
@@ -85,6 +86,7 @@ struct SeparationPlace
     juce::StringPairArray environment; // A3SEP_TOKEN
     SeparationClientFactory makeClient; // empty: the real client over libcurl
     juce::File workRoot;                // where the staging folders are made; the system temp when empty
+    enrichset::Place enrich;            // the analyser's last step; off unless turned on (the window does)
 };
 
 // prepare on the server path into a fresh staging folder below workRoot, without its analyze chain: the
@@ -112,6 +114,7 @@ struct SeparationSnapshot
     int waiting = 0;        // jobs queued behind the running one
     bool analyseOnly = false; // the running job's, or the last finished one's
     bool notAnalysed = false; // done: the set is in the library, its analysis failed (`message` says why)
+    juce::String notEnriched; // done and analysed: why the enrich step did not enrich it
     int number = 0, total = 0; // the running job is track `number` of `total` in this run of the queue
 };
 
@@ -121,6 +124,7 @@ struct QueueProblem
     juce::File input;
     juce::String reason;
     bool notAnalysed = false; // the set is in the library without an analysis
+    bool notEnriched = false; // finished, but the enrich step did not enrich it
 };
 
 // A run of the queue, from the first job added to an idle queue until it runs dry.
@@ -128,14 +132,16 @@ struct QueueReport
 {
     int finished = 0;    // separated (or already there) and analysed
     int notAnalysed = 0; // in the library, analysis failed
+    int notEnriched = 0; // of the finished: the enrich step did not enrich them
     int failed = 0;
     int cancelled = 0;
     std::vector<QueueProblem> problems; // the not analysed and the failed, in order
 
     int jobs() const { return finished + notAnalysed + failed + cancelled; }
-    // "5 tracks: 3 finished, 1 not analysed, 1 failed"
+    // "5 tracks: 3 finished, 1 not analysed, 1 failed"; "..., 1 not enriched" counts among the finished
     juce::String summary() const;
-    // The summary, then a line per problem: "Song.wav: not analysed: the server is busy".
+    // The summary, then a line per problem: "Song.wav: not analysed: the server is busy",
+    // "Song.wav: not enriched: no Discogs token ...".
     juce::String details() const;
 };
 

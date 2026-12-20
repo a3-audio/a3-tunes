@@ -696,7 +696,7 @@ TEST_F(PrepareWithAnalysis, TheStagesRunInOrderAndNoOlderRulesEventsStepIsLeft)
     environment.seams.onStage = [this](const juce::String& stage) { stagesSeen.add(stage); };
     ASSERT_EQ(run(), 0) << errors.str() << progress.str();
     const juce::StringArray expected{"upload", "queued", "running", "download", "analysis", "waveform", "write",
-                                     "analyze", "finish"};
+                                     "analyze", "finish", "enrich"};
     EXPECT_EQ(firstOfEach(stagesSeen), expected) << stagesSeen.joinIntoString(",");
     EXPECT_FALSE(stagesSeen.contains("events")) << "the older rules never run as a step of their own";
     EXPECT_EQ(progress.str().find("preparing events"), std::string::npos) << progress.str();
@@ -721,6 +721,76 @@ TEST_F(PrepareWithAnalysis, TheWrittenSetIsAnalysedAndGetsRulesVFiveEventsAndHot
     EXPECT_GT(hot, 0) << "hot cues on the free pads";
     EXPECT_EQ(sim->jobsCreated(), 2) << "one separation, one analysis";
     EXPECT_NE(progress.str().find("3D events: "), std::string::npos) << progress.str();
+}
+
+namespace
+{
+// MusicBrainz and Discogs as the enrich step sees them: the answers of a table, every request noted.
+struct LookupWeb : HttpTransport
+{
+    std::vector<std::string>& urls;
+    explicit LookupWeb(std::vector<std::string>& seen) : urls(seen) {}
+
+    HttpResponse send(const HttpRequest& request) override
+    {
+        urls.push_back(request.url);
+        HttpResponse r;
+        r.status = 200;
+        if (request.url.find("/ws/2/recording?") != std::string::npos)
+            r.body = R"({"recordings":[{"id":"11111111-1111-1111-1111-111111111111","score":100}]})";
+        else if (request.url.find("/ws/2/recording/") != std::string::npos)
+            r.body = R"({"id":"11111111-1111-1111-1111-111111111111","releases":[{"title":"Test Album"}]})";
+        else
+            r.body = R"({"results":[{"id":1,"title":"Test Artist - Test Album","year":"2019","style":["Techno"],
+                         "label":["Test Label"]}]})";
+        return r;
+    }
+};
+} // namespace
+
+// The chain's last step: no Discogs token is a note, never a failed prepare.
+TEST_F(PrepareWithAnalysis, WithoutADiscogsTokenTheSetIsFinishedAndTheNoteSaysWhy)
+{
+    std::vector<std::string> urls;
+    environment.seams.makeLookupTransport = [&urls] { return std::make_unique<LookupWeb>(urls); };
+    environment.seams.lookupWait = [](int) {};
+    ASSERT_EQ(run(), 0) << errors.str() << progress.str();
+    EXPECT_NE(progress.str().find("My Track.a3mkv: not enriched: no Discogs token"), std::string::npos) << progress.str();
+    EXPECT_TRUE(urls.empty());
+    EXPECT_TRUE(analyzestore::read(a3t::openTrack(output()).data).has_value()) << "the analysis stays";
+}
+
+TEST_F(PrepareWithAnalysis, WithADiscogsTokenTheSetGetsItsMetadataAndTags)
+{
+    const auto named = input.getSiblingFile("Test Artist - Test Title.wav");
+    ASSERT_TRUE(input.copyFileTo(named));
+    options.input = named;
+    environment.variables.set("DISCOGS_TOKEN", "dg-PrepareSecret-91c");
+    std::vector<std::string> urls;
+    environment.seams.makeLookupTransport = [&urls] { return std::make_unique<LookupWeb>(urls); };
+    environment.seams.lookupWait = [](int) {};
+    ASSERT_EQ(run(), 0) << errors.str() << progress.str();
+    const auto track = a3t::openTrack(out.getChildFile("Test Artist - Test Title.a3mkv")).data.track;
+    EXPECT_EQ(track.label, "Test Label");
+    EXPECT_EQ(track.album, "Test Album");
+    EXPECT_EQ(track.genre, "Techno");
+    EXPECT_TRUE(track.myTags.contains("Techno")) << track.myTags.joinIntoString("|");
+    EXPECT_NE(progress.str().find("Test Artist - Test Title.a3mkv: metadata: "), std::string::npos) << progress.str();
+    EXPECT_EQ(progress.str().find("dg-PrepareSecret-91c"), std::string::npos);
+    EXPECT_FALSE(urls.empty());
+}
+
+TEST_F(PrepareWithAnalysis, NoEnrichSkipsTheStep)
+{
+    options.enrich = false;
+    environment.variables.set("DISCOGS_TOKEN", "dg-PrepareSecret-91c");
+    std::vector<std::string> urls;
+    environment.seams.makeLookupTransport = [&urls] { return std::make_unique<LookupWeb>(urls); };
+    environment.seams.lookupWait = [](int) {};
+    ASSERT_EQ(run(), 0) << errors.str() << progress.str();
+    EXPECT_TRUE(urls.empty());
+    EXPECT_EQ(progress.str().find("enriched"), std::string::npos) << progress.str();
+    EXPECT_EQ(progress.str().find("metadata: "), std::string::npos) << progress.str();
 }
 
 TEST_F(PrepareWithAnalysis, AFailedAnalysisLeavesTheWrittenSetAndExitsThree)

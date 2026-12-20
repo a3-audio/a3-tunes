@@ -4,7 +4,10 @@
 // analysed with its 3D events and hot cues:
 //   1. its 3D events made again by rules v5: `a3tunes events --rules v5 --replace --only <set>`'s own code
 //      (eventsbatch::prepareA3mkvFile), so hand events stay and only prepared shots are redone;
-//   2. hot cues from the analysis on the pads it leaves free (analyzecues::suggest, which decides where).
+//   2. hot cues from the analysis on the pads it leaves free (analyzecues::suggest, which decides where);
+//   3. its metadata looked up and its empty fields filled, Discogs styles of the TAGS vocabulary set as tags
+//      (EnrichSet.h): into the file, as LOOK UP's SAVE and `a3tunes enrich --apply` write. Its failure fails
+//      nothing: the set keeps the rest and the result notes "not enriched: <reason>".
 // Both go into the set's sidecar beside it, as the rig's changes do; the file itself is not touched. A
 // damaged, newer or foreign sidecar is left alone and the set gets neither.
 //
@@ -13,6 +16,7 @@
 // (analyzeLibrary), then finishSet on a set it analysed.
 #pragma once
 
+#include "EnrichSet.h"
 #include "SeparationServer.h"
 
 #include <juce_core/juce_core.h>
@@ -39,6 +43,7 @@ struct Server
     juce::StringPairArray environment; // A3SEP_TOKEN
     juce::File home;
     SeparationClientFactory makeClient; // empty: the real client over libcurl
+    enrichset::Place enrich;            // the last step; off unless the caller turns it on
 };
 
 struct Analysed
@@ -48,11 +53,14 @@ struct Analysed
     bool stopped = false; // `cancelled` said so
     bool serverUnusable = false; // the server could not be used at all: the next set would hear the same
     Finished finished;    // when analysed now
+    enrichset::Enriched enriched; // when analysed now: the last step's outcome (ran = false when it was off)
     juce::String problem; // !ok: why, in the analyze command's words without its prefix
 };
 
 // The analyze command on one set (its lines to `out`, its errors to `err`), then, if it analysed the set,
-// finishSet ("3D events: ..." and the cues line to `out`). onStage hears "analyze", then "finish".
+// finishSet ("3D events: ..." and the cues line to `out`), then the enrich step when server.enrich is on (its line,
+// "x.a3mkv: metadata: ..." or "x.a3mkv: not enriched: ...", to `out`). onStage hears "analyze", "finish", then
+// "enrich".
 Analysed analyzeAndFinish(const juce::File& a3mkv, const Server&, bool force, const std::function<bool()>& cancelled,
                           const std::function<void(const juce::String& stage)>& onStage, std::ostream& out,
                           std::ostream& err);
