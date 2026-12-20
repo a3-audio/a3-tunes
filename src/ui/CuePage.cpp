@@ -553,18 +553,39 @@ float CuePage::viewX(double seconds) const
     return (float)zoomed.getX() + zoomed.xForSeconds(seconds);
 }
 
+std::array<std::optional<CuePage::PadFlag>, (size_t)HotCues::pads> CuePage::padFlags() const
+{
+    std::array<std::optional<PadFlag>, (size_t)HotCues::pads> shown;
+    if (!editable())
+        return shown;
+    const auto view = zoomed.getBounds().toFloat();
+    std::vector<int> pads;
+    std::vector<cueflag::Mark> marks;
+    for (int pad = 0; pad < HotCues::pads; ++pad)
+    {
+        if (!cues->isSet(pad))
+            continue;
+        const auto x = viewX(cues->timeOf(pad));
+        if (x < view.getX() || x > view.getRight())
+            continue;
+        const auto label = HotCues::letter(pad) + (loops->hasLoop(pad) ? " " + utf8("\xe2\x86\xbb") : juce::String());
+        pads.push_back(pad);
+        marks.push_back({x, label, colourOf(pad), cues->nameOf(pad)});
+    }
+    const auto height = (float)line * flagLines;
+    const auto band = juce::Rectangle<float>(view.getX(), view.getY() + height * 0.3f, view.getWidth(), height * (float)cueflag::maxRows);
+    const auto placed = cueflag::layout(marks, band, height);
+    for (size_t i = 0; i < pads.size(); ++i)
+        shown[(size_t)pads[i]] = PadFlag{marks[i], placed[i]};
+    return shown;
+}
+
 juce::Rectangle<int> CuePage::flagArea(int pad) const
 {
-    if (!editable() || !cues->isSet(pad))
+    if (pad < 0 || pad >= HotCues::pads)
         return {};
-    const auto x = viewX(cues->timeOf(pad));
-    const auto view = zoomed.getBounds().toFloat();
-    if (x < view.getX() || x > view.getRight())
-        return {};
-    const auto height = (float)line * flagLines;
-    const auto width = height * (loops->hasLoop(pad) ? 2.0f : 1.3f);
-    return juce::Rectangle<float>(x, view.getY() + height * 0.3f, std::min(width, view.getRight() - x), height)
-        .toNearestInt();
+    const auto flags = padFlags();
+    return flags[(size_t)pad] ? flags[(size_t)pad]->placed.box.toNearestInt() : juce::Rectangle<int>();
 }
 
 juce::Rectangle<int> CuePage::loopArea(int pad) const
@@ -676,7 +697,7 @@ void CuePage::paint(juce::Graphics& g)
                                    .withSizeKeepingCentre(lines(line, letterLines), lines(line, letterLines));
         g.setColour(set ? colourOf(pad) : palette::key);
         g.fillRoundedRectangle(letterBox.toFloat(), corner);
-        g.setColour(set ? palette::background : palette::textDim);
+        g.setColour(set ? cueflag::inkOn(colourOf(pad)) : palette::textDim);
         g.setFont(fontOf(line, valueFontLines, true));
         g.drawText(HotCues::letter(pad), letterBox, juce::Justification::centred, false);
         auto right = parts.removeFromRight(lines(line, timeLines + barLines + kindLines));
@@ -772,20 +793,15 @@ void CuePage::paintOverChildren(juce::Graphics& g)
                        .reduced((float)line * padLines, 0.0f),
                    juce::Justification::centredRight, true);
     }
-    for (int pad = 0; pad < HotCues::pads; ++pad)
-    {
-        const auto flag = flagArea(pad);
-        if (flag.isEmpty())
-            continue;
-        const auto width = std::max(1.0f, (float)line * flagLineWidthLines);
-        g.setColour(colourOf(pad));
-        g.fillRect((float)flag.getX(), view.getY(), width, view.getHeight());
-        g.fillRoundedRectangle(flag.toFloat(), corner);
-        g.setColour(palette::background);
-        g.setFont(fontOf(line, valueFontLines, true));
-        g.drawText(HotCues::letter(pad) + (loops->hasLoop(pad) ? " " + utf8("\xe2\x86\xbb") : juce::String()), flag,
-                   juce::Justification::centred, false);
-    }
+    std::vector<cueflag::Mark> marks;
+    std::vector<cueflag::Placed> placed;
+    for (const auto& flag : padFlags())
+        if (flag)
+        {
+            marks.push_back(flag->mark);
+            placed.push_back(flag->placed);
+        }
+    cueflag::paintAll(g, marks, placed, view.getY(), view.getBottom());
     g.restoreState();
 }
 
@@ -809,13 +825,14 @@ void CuePage::dragFrom(juce::Point<float> point)
                     drag = Drag{pad, edge, false, 0.0};
                     return select(pad);
                 }
+        const auto flags = padFlags();
         for (const auto pad : order)
         {
-            const auto flag = flagArea(pad);
-            if (flag.isEmpty())
+            const auto& flag = flags[(size_t)pad];
+            if (!flag)
                 continue;
-            const auto onLine = std::abs(point.x - (float)flag.getX()) <= grab;
-            if (flag.toFloat().expanded(grab).contains(point) || onLine)
+            const auto onLine = std::abs(point.x - flag->placed.lineX) <= grab;
+            if (flag->placed.box.expanded(grab).contains(point) || onLine)
             {
                 drag = Drag{pad, std::nullopt, false, zoomed.secondsAtX(point.x - (float)zoomed.getX()) - cues->timeOf(pad)};
                 return select(pad);

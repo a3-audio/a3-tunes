@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "CueFlag.h"
 #include "GridView.h"
 #include "HotCues.h"
 #include "LoadedTrack.h"
@@ -148,6 +149,13 @@ private:
     bool setEdge(int pad, Edge, double seconds);
     float viewX(double seconds) const;
     juce::Colour colourOf(int pad) const;
+    // Each set pad in view as its marker (CueFlag.h): the mark and where its flag goes; none for the others.
+    struct PadFlag
+    {
+        cueflag::Mark mark;
+        cueflag::Placed placed;
+    };
+    std::array<std::optional<PadFlag>, (size_t)HotCues::pads> padFlags() const;
 
     std::shared_ptr<const LoadedTrack> track;
     TrackEdit* edit = nullptr;

@@ -263,13 +263,17 @@ juce::String phraseName(const a3t::Phrase& phrase)
     return {};
 }
 
-juce::String cueName(const a3t::Cue& cue)
+// A hot cue's pad letter, "CUE" for any other cue.
+juce::String cueLetter(const a3t::Cue& cue)
 {
-    if (cue.name.isNotEmpty())
-        return cue.name;
     if (cue.kind == a3t::Cue::Kind::hot && cue.slot >= 0 && cue.slot < 26)
         return juce::String::charToString((juce::juce_wchar)('A' + cue.slot));
     return "CUE";
+}
+
+juce::String cueName(const a3t::Cue& cue)
+{
+    return cue.name.isNotEmpty() ? cue.name : cueLetter(cue);
 }
 } // namespace
 
@@ -287,8 +291,8 @@ std::vector<StripFlag> stripFlags(const std::vector<a3t::Phrase>& phrases, const
     {
         std::optional<juce::Colour> colour;
         if (cue.kind == a3t::Cue::Kind::hot)
-            colour = HotCues::parseColour(cue.colour).value_or(HotCues::defaultColour());
-        flags.push_back({StripFlag::Kind::cue, cue.time, cueName(cue), colour});
+            colour = HotCues::colourOfCue(cue);
+        flags.push_back({StripFlag::Kind::cue, cue.time, cueName(cue), colour, cueLetter(cue), cue.name});
     }
     std::stable_sort(flags.begin(), flags.end(), [](const StripFlag& a, const StripFlag& b) { return a.seconds < b.seconds; });
     return flags;

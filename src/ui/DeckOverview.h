@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "CueFlag.h"
 #include "LoadedTrack.h"
 #include "LoopBand.h"
 
@@ -13,7 +14,8 @@
 
 // A deck's whole track in one slim strip under its zoomed strip, as a CDJ shows it: the track's
 // waveform (the original's, from the stored one: no decoding) across the full width, the part
-// already played dimmed, the playhead as a line, and a tick for each cue in its colour. A click
+// already played dimmed, the playhead as a line, and each cue's marker (CueFlag.h: its line, its flag with the
+// pad letter in the cue's colour). A click
 // seeks there. Everything is a share of its own size.
 class DeckOverview : public juce::Component
 {
@@ -36,6 +38,8 @@ public:
     std::vector<juce::Rectangle<float>> loopAreas() const;
     // The x of each cue's tick.
     std::vector<float> cueTicks() const;
+    // Each cue's flag (CueFlag.h), in time order.
+    std::vector<juce::Rectangle<float>> cueFlags() const;
     // What it says instead of a waveform; empty when it draws one.
     juce::String notice() const;
 
@@ -49,6 +53,8 @@ public:
 private:
     void paintPeaks(juce::Graphics&) const;
     void paintCues(juce::Graphics&) const;
+    std::vector<cueflag::Mark> cueMarks() const;
+    std::vector<cueflag::Placed> placedFlags(const std::vector<cueflag::Mark>&) const;
 
     std::shared_ptr<const LoadedTrack> track;
     double length = 0.0;

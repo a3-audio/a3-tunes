@@ -140,6 +140,9 @@ struct StripFlag
     juce::String text;
     // A hot cue's own colour (the pad's); none: the kind's, the section green or the cue orange.
     std::optional<juce::Colour> colour;
+    // A cue's marker text (CueFlag.h): the pad letter (A..) of a hot cue, "CUE" for a memory cue; its name apart.
+    juce::String letter;
+    juce::String name;
 };
 
 // The track's phrases and cues in time order, as flags: a phrase by its label, else its kind's name; a

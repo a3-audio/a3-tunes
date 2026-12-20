@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "CueFlag.h"
 #include "LoadedTrack.h"
 #include "LoopBand.h"
 #include "StripModel.h"
@@ -38,6 +39,8 @@ public:
     int flagCount() const { return (int)flags.size(); }
     // The x of every cue's line that lies in the view.
     std::vector<float> cueLinesShown() const;
+    // The flag of every cue whose flag lies in view on the label strip (CueFlag.h), in the strip's coordinates.
+    std::vector<juce::Rectangle<float>> cueFlagsShown() const;
     const std::vector<a3t::Event>& shownEvents() const { return events; }
     void setMode(StripMode);
     StripMode mode() const { return stripMode; }
@@ -133,6 +136,8 @@ private:
     void paintMarkers(juce::Graphics&) const;
     void paintCueLines(juce::Graphics&) const;
     void rebuildFlags();
+    std::vector<cueflag::Mark> cueMarks() const;
+    std::vector<cueflag::Placed> placedFlags(const std::vector<cueflag::Mark>&) const;
     bool runsUnderPlayhead(int index) const;
     bool carriesLabel(int index) const;
     std::vector<eventmarkers::ChipVisibility> chipVisibility() const;

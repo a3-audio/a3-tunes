@@ -160,3 +160,41 @@ TEST_F(Overview, ALoopIsABandBetweenItsEdges)
     const auto beside = band.withX(juce::roundToInt(overview.xForSeconds(6.0)));
     EXPECT_EQ(near(image, beside, blue), 0) << "none outside the loop";
 }
+
+// The whole track's cue marker (CueFlag.h): a flag in the cue's colour with its pad letter, not a tick alone.
+TEST_F(Overview, ACueShowsAsAFlagWithItsLetter)
+{
+    overview.setTrack(track());
+    a3t::Cue cue;
+    cue.kind = a3t::Cue::Kind::hot;
+    cue.slot = 3;
+    cue.time = 2.0;
+    cue.colour = "#ff2d2d";
+    overview.setCues({cue});
+    const auto flags = overview.cueFlags();
+    ASSERT_EQ(flags.size(), 1u);
+    const auto box = flags[0].toNearestInt();
+    EXPECT_NEAR(flags[0].getX(), 150.0f, 0.5f);
+    EXPECT_EQ(flags[0].getY(), 0.0f) << "at the top of the strip";
+    EXPECT_GE(flags[0].getHeight(), 60.0f * 0.35f) << "a share of the strip's height";
+    const auto image = picture();
+    EXPECT_GT(near(image, box, juce::Colour(0xffff2d2d)), box.getWidth() * box.getHeight() / 3) << "the flag's colour";
+    EXPECT_GT(near(image, box, palette::background), 5) << "the letter D in dark ink";
+}
+
+TEST_F(Overview, TwoCuesCloseTogetherKeepBothLetters)
+{
+    overview.setTrack(track());
+    a3t::Cue a;
+    a.kind = a3t::Cue::Kind::hot;
+    a.slot = 0;
+    a.time = 2.0;
+    a3t::Cue b = a;
+    b.slot = 1;
+    b.time = 2.05;
+    overview.setCues({a, b});
+    const auto flags = overview.cueFlags();
+    ASSERT_EQ(flags.size(), 2u);
+    EXPECT_FALSE(flags[0].intersects(flags[1]) && flags[0].getIntersection(flags[1]).getWidth() > 0.01f
+                 && flags[0].getIntersection(flags[1]).getHeight() > 0.01f);
+}

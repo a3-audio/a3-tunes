@@ -968,3 +968,25 @@ TEST_F(Strip, ShortEventsKeepTheirLaneIcon)
         EXPECT_GT(pixelsNearColour(image, icon.toNearestInt(), palette::stem(i == 0 ? 0 : 1)), 0) << "drawn, " << i;
     }
 }
+
+// On the label strip, a hot cue is the same flag as on the overview (CueFlag.h): its colour, its letter in ink.
+TEST_F(Strip, AHotCuesFlagCarriesItsLetter)
+{
+    strip.setTrack(five());
+    strip.setPlayheadSeconds(1.0);
+    strip.setSpanSeconds(4.0);
+    a3t::Cue cue;
+    cue.kind = a3t::Cue::Kind::hot;
+    cue.slot = 1;
+    cue.time = 1.25;
+    cue.name = "DROP";
+    strip.setCues({cue});
+    const auto image = paint(strip);
+    const auto flags = strip.cueFlagsShown();
+    ASSERT_EQ(flags.size(), 1u);
+    EXPECT_TRUE(strip.labelArea().toFloat().contains(flags[0].getCentre()));
+    EXPECT_NEAR(flags[0].getX(), strip.xForSeconds(1.25), 0.5f);
+    const auto box = flags[0].toNearestInt();
+    EXPECT_GT(pixelsNear(image, box, juce::Colour(0xffff2d2d)), box.getWidth() * box.getHeight() / 4) << "DROP is red";
+    EXPECT_GT(pixelsNear(image, box, palette::background), 5) << "its letter in ink";
+}

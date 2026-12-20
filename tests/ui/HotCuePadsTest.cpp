@@ -218,3 +218,31 @@ TEST(HotCuePads, ANamedPadSaysItsNameInItsTooltip)
     EXPECT_TRUE(pads.padTip(1).startsWith("B")) << pads.padTip(1);
     EXPECT_TRUE(pads.padTip(0).isEmpty()) << "an empty pad: the row's tip";
 }
+
+// The letter's ink follows the pad's colour (cueflag::inkOn): light on a dark cue colour, dark on a light one.
+TEST(HotCuePads, ALetterOnADarkCueColourIsLight)
+{
+    HotCuePads pads("A");
+    pads.setSize(900, 60);
+    a3t::Cue dark;
+    dark.kind = a3t::Cue::Kind::hot;
+    dark.slot = 1;
+    dark.time = 1.0;
+    dark.colour = "#102080";
+    a3t::Cue light = dark;
+    light.slot = 2;
+    light.colour = "#ffe600";
+    pads.show(HotCues({dark, light}), true);
+    const auto image = pads.createComponentSnapshot(pads.getLocalBounds());
+    const auto count = [&](juce::Rectangle<int> area, auto test) {
+        int n = 0;
+        for (int y = area.getY(); y < area.getBottom(); ++y)
+            for (int x = area.getX(); x < area.getRight(); ++x)
+                if (test(image.getPixelAt(x, y)))
+                    ++n;
+        return n;
+    };
+    EXPECT_GT(count(pads.letterArea(1), [](juce::Colour c) { return c.getBrightness() > 0.7f && c.getSaturation() < 0.3f; }), 5)
+        << "light ink on the dark blue";
+    EXPECT_GT(count(pads.letterArea(2), [](juce::Colour c) { return c.getBrightness() < 0.25f; }), 5) << "dark ink on the yellow";
+}

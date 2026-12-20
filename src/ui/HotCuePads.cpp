@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "HotCuePads.h"
 
+#include "CueFlag.h"
 #include "DeckHeader.h"
 #include "Palette.h"
 
@@ -228,7 +229,7 @@ void HotCuePads::paint(juce::Graphics& g)
             g.setColour(palette::outline.withMultipliedAlpha(alpha));
             g.drawRoundedRectangle(area.reduced(outline * 0.5f), corner, outline);
         }
-        g.setColour((p.set ? palette::background : palette::textDim).withMultipliedAlpha(alpha));
+        g.setColour((p.set ? cueflag::inkOn(p.colour) : palette::textDim).withMultipliedAlpha(alpha));
         g.setFont(juce::FontOptions(height * letterShare, juce::Font::bold));
         const auto narrow = stacked(padArea(pad));
         g.drawText(HotCues::letter(pad), letterArea(pad), narrow ? juce::Justification::centred : juce::Justification::centredLeft, false);

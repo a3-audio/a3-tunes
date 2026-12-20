@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "DeckOverview.h"
 
-#include "HotCues.h"
+#include "CueFlag.h"
+
 #include "Palette.h"
 #include "StripModel.h"
 
@@ -13,7 +14,7 @@ namespace
 {
 constexpr float peakHeightShare = 0.9f;  // of the height the biggest peak reaches
 constexpr float playedAlpha = 0.45f;     // the part already played
-constexpr float tickHeightShare = 0.35f; // of the height
+constexpr float flagShare = 0.42f;       // a cue's flag, of the height: two rows of flags leave the wave its middle
 constexpr float tickWidthShare = 0.005f; // of the width, at least one pixel either side
 constexpr float lineWidthShare = 0.003f;
 constexpr float textHeightShare = 0.4f;
@@ -70,6 +71,28 @@ std::vector<float> DeckOverview::cueTicks() const
         if (cue.time >= 0.0 && cue.time <= length)
             ticks.push_back(xForSeconds(cue.time));
     return ticks;
+}
+
+std::vector<cueflag::Mark> DeckOverview::cueMarks() const
+{
+    std::vector<cueflag::Mark> marks;
+    for (const auto& flag : stripFlags({}, cues))
+        if (flag.seconds >= 0.0 && flag.seconds <= length)
+            marks.push_back(cueflag::markOf(flag, xForSeconds(flag.seconds)));
+    return marks;
+}
+
+std::vector<cueflag::Placed> DeckOverview::placedFlags(const std::vector<cueflag::Mark>& marks) const
+{
+    return cueflag::layout(marks, getLocalBounds().toFloat(), (float)getHeight() * flagShare);
+}
+
+std::vector<juce::Rectangle<float>> DeckOverview::cueFlags() const
+{
+    std::vector<juce::Rectangle<float>> boxes;
+    for (const auto& placed : placedFlags(cueMarks()))
+        boxes.push_back(placed.box);
+    return boxes;
 }
 
 juce::String DeckOverview::notice() const
@@ -169,16 +192,10 @@ void DeckOverview::paintLoops(juce::Graphics& g) const
     }
 }
 
+// Each cue as its marker (CueFlag.h): the line through the wave, the flag with its letter at the top.
 void DeckOverview::paintCues(juce::Graphics& g) const
 {
-    const auto half = std::max(1.0f, (float)getWidth() * tickWidthShare);
-    for (const auto& cue : cues)
-    {
-        if (cue.time < 0.0 || cue.time > length)
-            continue;
-        const auto colour = cue.kind == a3t::Cue::Kind::hot ? HotCues::parseColour(cue.colour).value_or(HotCues::defaultColour())
-                                                            : palette::selected;
-        g.setColour(colour);
-        g.fillRect(xForSeconds(cue.time) - half, 0.0f, 2.0f * half, (float)getHeight() * tickHeightShare);
-    }
+    const auto marks = cueMarks();
+    const auto placed = placedFlags(marks);
+    cueflag::paintAll(g, marks, placed, 0.0f, (float)getHeight());
 }

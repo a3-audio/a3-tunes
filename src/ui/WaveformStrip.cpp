@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "WaveformStrip.h"
 
+#include "CueFlag.h"
 #include "Palette.h"
 
 #include <algorithm>
@@ -32,7 +33,6 @@ constexpr float passedFactor = 0.45f;       // the part before the playhead, aga
 constexpr float cornerShare = 0.2f;         // of a block's height
 constexpr float outlineShare = 0.12f;       // the selection's outline, of a block's height
 constexpr float chipPadShare = 0.3f;        // left of the chip, of a block's height
-constexpr float cueLineAlpha = 0.8f;        // a cue's line through the lanes
 constexpr float flagHeightShare = 0.55f;    // a flag, of the label strip
 
 juce::Rectangle<float> toJuce(const eventmarkers::Rect& r)
@@ -372,6 +372,16 @@ std::vector<float> WaveformStrip::cueLinesShown() const
             lines.push_back(x);
     }
     return lines;
+}
+
+std::vector<juce::Rectangle<float>> WaveformStrip::cueFlagsShown() const
+{
+    std::vector<juce::Rectangle<float>> shown;
+    const auto wave = waveArea().toFloat();
+    for (const auto& placed : placedFlags(cueMarks()))
+        if (!placed.box.isEmpty() && placed.box.getRight() > wave.getX() && placed.box.getX() < wave.getRight())
+            shown.push_back(placed.box);
+    return shown;
 }
 
 double WaveformStrip::trackSeconds() const
@@ -714,7 +724,7 @@ void WaveformStrip::paintCueLines(juce::Graphics& g) const
         const auto x = xForSeconds(flag.seconds);
         if (x < (float)waveArea().getX() || x >= (float)waveArea().getRight())
             continue;
-        g.setColour(flag.colour.value_or(palette::selected).withAlpha(cueLineAlpha));
+        g.setColour(flag.colour.value_or(palette::selected).withAlpha(cueflag::lineAlpha));
         g.fillRect(x - width * 0.5f, top, width, bottom - top);
     }
 }
@@ -859,17 +869,43 @@ void WaveformStrip::paintLabelStrip(juce::Graphics& g) const
     g.setFont(flagFont);
     for (const auto& flag : flags)
     {
+        if (flag.kind == StripFlag::Kind::cue)
+            continue; // the cue markers below, over the sections
         const auto x = xForSeconds(flag.seconds);
         const auto width = textWidth(flagFont, flag.text) + flagHeight * 0.8f;
         if (x + width < (float)waveArea().getX() || x > (float)getWidth())
             continue;
         const juce::Rectangle<float> chip(x, height - flagHeight - 1.0f, width, flagHeight);
-        const auto fill = flag.colour.value_or(flag.kind == StripFlag::Kind::section ? palette::section : palette::selected);
+        const auto fill = flag.colour.value_or(palette::section);
         g.setColour(fill);
         g.fillRoundedRectangle(chip, flagHeight * 0.25f);
-        g.setColour(fill.getPerceivedBrightness() > 0.35f ? palette::background : palette::text);
+        g.setColour(cueflag::inkOn(fill));
         g.drawText(flag.text, chip, juce::Justification::centred, false);
     }
+    const auto marks = cueMarks();
+    const auto placed = placedFlags(marks);
+    for (size_t i = 0; i < marks.size(); ++i)
+        cueflag::paintFlag(g, marks[i], placed[i]);
+}
+
+std::vector<cueflag::Mark> WaveformStrip::cueMarks() const
+{
+    std::vector<cueflag::Mark> marks;
+    for (const auto& flag : flags)
+        if (flag.kind == StripFlag::Kind::cue)
+            marks.push_back(cueflag::markOf(flag, xForSeconds(flag.seconds)));
+    return marks;
+}
+
+// The cue flags' band: the label strip's lower part, one row (the bar numbers keep the upper part).
+std::vector<cueflag::Placed> WaveformStrip::placedFlags(const std::vector<cueflag::Mark>& marks) const
+{
+    const auto area = labelArea().toFloat();
+    if (area.isEmpty())
+        return std::vector<cueflag::Placed>(marks.size());
+    const auto flagHeight = area.getHeight() * flagHeightShare;
+    const juce::Rectangle<float> band(0.0f, area.getBottom() - flagHeight - 1.0f, (float)getWidth(), flagHeight);
+    return cueflag::layout(marks, band, flagHeight);
 }
 
 void WaveformStrip::resized()

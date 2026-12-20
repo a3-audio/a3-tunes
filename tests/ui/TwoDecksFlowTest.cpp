@@ -355,6 +355,56 @@ TEST_F(TwoDecksFlow, PicturesWhenAsked)
                 (double)player(0).decodedBytes() / 1e6, (double)player(1).decodedBytes() / 1e6, status.toRawUTF8());
 }
 
+// Pictures of the hot cue markers (CueFlag.h, CueRoles.h) when A3TUNES_TEST_PICTURES names a folder: deck A
+// holds a cue of every role on its eight pads, two pairs close together (E/F, G/H) so the crowding rule shows,
+// at 1920x1080 and 1366x768, and each also at a quarter of its size (the glance test).
+TEST_F(TwoDecksFlow, HotCueMarkerPicturesWhenAsked)
+{
+    const auto folder = juce::SystemStats::getEnvironmentVariable("A3TUNES_TEST_PICTURES", {});
+    if (folder.isEmpty())
+        GTEST_SKIP() << "A3TUNES_TEST_PICTURES is not set";
+    tiny::Spec spec;
+    spec.title = "Every Role";
+    spec.seconds = 120.0;
+    const std::pair<double, const char*> cues[] = {{0.5, "INTRO"}, {15.0, "PHRASE"}, {30.0, "BUILD"}, {45.0, "DROP"},
+                                                   {70.0, "BREAK"}, {72.0, "DROP"},   {105.0, "OUTRO"}, {106.5, ""}};
+    for (int pad = 0; pad < 8; ++pad)
+    {
+        a3t::Cue cue;
+        cue.kind = a3t::Cue::Kind::hot;
+        cue.slot = pad;
+        cue.time = cues[pad].first;
+        cue.name = cues[pad].second;
+        spec.cues.push_back(cue);
+    }
+    const auto roles = tiny::write(music, "roles", spec);
+    ASSERT_TRUE(loads(0, roles));
+    ASSERT_TRUE(loads(1, two));
+    player(0).setPosition(40.0);
+    window->selectDeck(0);
+    window->refreshTransport();
+
+    const auto picture = [&](int width, int height) {
+        window->setSize(width, height);
+        uitest::pumpFor(100);
+        auto* content = window->getContentComponent();
+        const auto image = content->createComponentSnapshot(content->getLocalBounds());
+        const auto save = [&](const juce::Image& picture, const juce::String& name) {
+            const auto out = juce::File(folder).getChildFile(name);
+            out.deleteFile();
+            juce::FileOutputStream stream(out);
+            ASSERT_TRUE(stream.openedOk());
+            EXPECT_TRUE(juce::PNGImageFormat().writeImageToStream(picture, stream));
+        };
+        const auto size = juce::String(width) + "x" + juce::String(height);
+        save(image, "hotcue-roles-" + size + ".png");
+        save(image.rescaled(image.getWidth() / 4, image.getHeight() / 4, juce::Graphics::highResamplingQuality),
+             "hotcue-roles-" + size + "-quarter.png");
+    };
+    picture(1920, 1080);
+    picture(1366, 768);
+}
+
 // The first risk of the S3 map: Ctrl+S rewrites the .a3mkv while its deck may still be decoding it.
 // The rewrite goes to a temporary file renamed over the original (a3t::rewriteMetadata), so the
 // deck's decoders keep reading the file they opened. A3TUNES_TEST_SAVE_SET (a copy of a real set,

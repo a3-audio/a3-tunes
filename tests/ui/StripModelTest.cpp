@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/HotCues.h"
 #include "ui/StripModel.h"
+#include "CueRoles.h"
 
 #include <gtest/gtest.h>
 
@@ -510,4 +511,25 @@ TEST(PeakColumnRect, ASilentStemOfAWaveformGivesTheBaselineAndAColumnOutsideTheT
     EXPECT_EQ(low, 0);
     EXPECT_EQ(high, 0);
     EXPECT_FLOAT_EQ(peakColumnRect(0.0f, 10.0f, 1.0f, low, high).getHeight(), 1.0f);
+}
+
+// A cue flag carries its pad letter and its name apart (the marker draws the letter, the name where there is
+// room), and a hot cue without a colour takes its role's by its name (CueRoles.h).
+TEST(StripModel, ACueFlagCarriesLetterNameAndItsRolesColour)
+{
+    a3t::Cue drop;
+    drop.kind = a3t::Cue::Kind::hot;
+    drop.slot = 3;
+    drop.time = 1.0;
+    drop.name = "DROP";
+    a3t::Cue memory;
+    memory.kind = a3t::Cue::Kind::memory;
+    memory.time = 2.0;
+    const auto flags = stripFlags({}, {drop, memory});
+    ASSERT_EQ(flags.size(), 2u);
+    EXPECT_EQ(flags[0].letter, "D");
+    EXPECT_EQ(flags[0].name, "DROP");
+    EXPECT_EQ(flags[0].colour, juce::Colour(cueroles::colourOf(cueroles::Role::drop)));
+    EXPECT_EQ(flags[1].letter, "CUE");
+    EXPECT_EQ(flags[1].name, "");
 }
