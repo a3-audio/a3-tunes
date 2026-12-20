@@ -578,3 +578,40 @@ TEST(Settings, TheOutputsSwitchesAreSavedAndOnWithoutThem)
     EXPECT_FALSE(again.phonesOn);
     EXPECT_NE(again, OutputSettings{});
 }
+
+// The library list's columns and its tree's open nodes (2026-12-20): kept in "library", as words and keys; the
+// default (empty) before the DJ chose; a value that is no list of strings is left out, a list past the cap cut.
+TEST(Settings, TheLibrarysColumnsAndOpenNodesAreKept)
+{
+    tiny::TempDir temp;
+    const auto file = settingsFileIn(temp.dir.getChildFile("config"));
+    SettingsStore store(file);
+    EXPECT_TRUE(store.get().libraryColumns.isEmpty());
+    EXPECT_TRUE(store.get().libraryOpen.isEmpty());
+    ASSERT_TRUE(store.update([](Settings& s) {
+        s.libraryColumns = juce::StringArray{"title", "bpm", "key"};
+        s.libraryOpen = juce::StringArray{"folder:/music", "tags:Genre"};
+    })) << store.problem();
+    const auto again = loadSettings(file).settings;
+    EXPECT_EQ(again.libraryColumns, (juce::StringArray{"title", "bpm", "key"}));
+    EXPECT_EQ(again.libraryOpen, (juce::StringArray{"folder:/music", "tags:Genre"}));
+    EXPECT_EQ(again.libraryRoots, store.get().libraryRoots);
+
+    const auto odd = loadKept(file, "{\"version\": 4, \"library\": {\"columns\": \"title\", \"open\": [3, \"tags:Genre\"]}}");
+    EXPECT_TRUE(odd.writable) << odd.problem;
+    EXPECT_TRUE(odd.settings.libraryColumns.isEmpty());
+    EXPECT_EQ(odd.settings.libraryOpen, juce::StringArray{"tags:Genre"});
+}
+
+TEST(Settings, TheOpenNodesAreCappedSoTheFileStaysSmall)
+{
+    Settings settings;
+    juce::StringArray many;
+    for (int i = 0; i < 500; ++i)
+        many.add("folder:/music/" + juce::String(i));
+    many.add("folder:/" + juce::String::repeatedString("x", 2000));
+    setLibraryOpen(settings, many);
+    EXPECT_EQ(settings.libraryOpen.size(), maxLibraryOpenNodes);
+    for (const auto& key : settings.libraryOpen)
+        EXPECT_LE(key.length(), maxLibraryOpenKeyLength);
+}

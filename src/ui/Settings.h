@@ -138,6 +138,11 @@ struct Settings
     // and KEY (key lock), as last chosen on either deck; ±8 and on at first (decided 2026-12-09).
     tempo::Range tempoRange = tempo::defaultRange;
     bool keyLock = true;
+    // The library list ("library": {"columns", "open"}, 2026-12-20): the columns shown, by their settings words
+    // (LibraryColumns.h; empty: the first four), and the tree's open nodes, by key ("folder:<path>",
+    // "tags:<group>"; setLibraryOpen caps them).
+    juce::StringArray libraryColumns;
+    juce::StringArray libraryOpen;
 
     bool operator==(const Settings&) const;
     bool operator!=(const Settings& other) const { return !(*this == other); }
@@ -168,6 +173,11 @@ bool importRootsOnce(Settings&, const juce::Array<juce::File>& indexRoots);
 bool addLibraryRoot(Settings&, const juce::File& folder);
 bool removeLibraryRoot(Settings&, const juce::File& folder);
 constexpr int maxSettingsRoots = 256;
+
+// The tree's open nodes as the settings keep them: at most maxLibraryOpenNodes, none longer than
+// maxLibraryOpenKeyLength (left out), so the file stays far below maxSettingsBytes.
+void setLibraryOpen(Settings&, const juce::StringArray& keys);
+constexpr int maxLibraryOpenNodes = 64, maxLibraryOpenKeyLength = 256, maxLibraryColumns = 64;
 
 // The settings of one run: loaded once, saved after every change while the file may be written.
 // An empty file keeps them in memory only (a run without a home, and the tests that do not care).

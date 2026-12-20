@@ -290,6 +290,25 @@ void readTempo(const juce::var& tempoBlock, Settings& settings)
         settings.keyLock = (bool)keyLock;
 }
 
+// A list of strings, the rest left out; anything else is none.
+juce::StringArray stringsIn(const juce::var& value)
+{
+    juce::StringArray out;
+    if (const auto* list = value.getArray())
+        for (const auto& item : *list)
+            if (item.isString())
+                out.add(item.toString());
+    return out;
+}
+
+juce::var stringList(const juce::StringArray& strings)
+{
+    juce::Array<juce::var> out;
+    for (const auto& s : strings)
+        out.add(s);
+    return out;
+}
+
 LoadedSettings unreadable(const juce::File& file, const juce::String& why)
 {
     LoadedSettings loaded;
@@ -335,6 +354,10 @@ std::optional<Settings> settingsFrom(const juce::var& root, juce::String& why)
                 if (path.isString() && juce::File::isAbsolutePath(path.toString()))
                     addLibraryRoot(settings, juce::File(path.toString()));
         settings.rootsImported = (bool)library.getProperty("rootsImported", false);
+        for (const auto& word : stringsIn(library["columns"]))
+            if (settings.libraryColumns.size() < maxLibraryColumns)
+                settings.libraryColumns.addIfNotAlreadyThere(word);
+        setLibraryOpen(settings, stringsIn(library["open"]));
     }
     if (const auto& preview = root["preview"]; !preview.isVoid())
     {
@@ -359,6 +382,8 @@ juce::String jsonOf(const Settings& settings)
     auto library = std::make_unique<juce::DynamicObject>();
     library->setProperty("roots", roots);
     library->setProperty("rootsImported", settings.rootsImported);
+    library->setProperty("columns", stringList(settings.libraryColumns));
+    library->setProperty("open", stringList(settings.libraryOpen));
     auto preview = std::make_unique<juce::DynamicObject>();
     preview->setProperty("on", settings.previewOn);
     preview->setProperty("mode", modeWord(settings.previewMode));
@@ -395,7 +420,8 @@ bool Settings::operator==(const Settings& other) const
            && checkedCostHint.measured == other.checkedCostHint.measured
            && separationNoticeSeen == other.separationNoticeSeen && output == other.output
            && audioBlock == other.audioBlock && playLayout == other.playLayout
-           && phonesMix == other.phonesMix && tempoRange == other.tempoRange && keyLock == other.keyLock;
+           && phonesMix == other.phonesMix && tempoRange == other.tempoRange && keyLock == other.keyLock
+           && libraryColumns == other.libraryColumns && libraryOpen == other.libraryOpen;
 }
 
 juce::File settingsFolderIn(const juce::File& home)
@@ -452,6 +478,14 @@ bool addLibraryRoot(Settings& settings, const juce::File& folder)
         return false;
     settings.libraryRoots.add(folder);
     return true;
+}
+
+void setLibraryOpen(Settings& settings, const juce::StringArray& keys)
+{
+    settings.libraryOpen.clear();
+    for (const auto& key : keys)
+        if (key.isNotEmpty() && key.length() <= maxLibraryOpenKeyLength && settings.libraryOpen.size() < maxLibraryOpenNodes)
+            settings.libraryOpen.addIfNotAlreadyThere(key);
 }
 
 bool removeLibraryRoot(Settings& settings, const juce::File& folder)
