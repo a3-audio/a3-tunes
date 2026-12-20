@@ -241,7 +241,7 @@ TEST(AnalyzeJobTest, ANewlyAnalysedSetGetsHotCuesOnItsFreePadsAndItsOwnCueStays)
     ASSERT_NE(intro, nullptr);
     ASSERT_NE(drop, nullptr);
     EXPECT_EQ(intro->name, "INTRO");
-    EXPECT_DOUBLE_EQ(intro->time, barSeconds(0));
+    EXPECT_DOUBLE_EQ(intro->time, 0.0) << "the beat before the first sound: the sine sounds from the first sample, on beat -2";
     EXPECT_EQ(drop->name, "DROP");
     EXPECT_DOUBLE_EQ(drop->time, barSeconds(10));
     EXPECT_EQ(hotCueOn(cues, 3), nullptr);
