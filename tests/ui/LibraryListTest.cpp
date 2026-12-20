@@ -110,7 +110,7 @@ TEST(LibraryList, SearchFiltersAndSortingOrdersTheRows)
     EXPECT_EQ(list.rowCount(), 3);
 }
 
-TEST(LibraryList, APlaylistShowsItsOwnOrderAndDroppedTracksAreAdded)
+TEST(LibraryList, APlaylistShowsItsOwnOrderWithoutAbsentFilesAndDroppedTracksAreAdded)
 {
     LibraryList list;
     list.setSize(900, 400);
@@ -128,9 +128,10 @@ TEST(LibraryList, APlaylistShowsItsOwnOrderAndDroppedTracksAreAdded)
     set.entries = {c, a, foreign};
     list.setPlaylists({set});
 
+    // An entry whose file is not there (decided 2026-12-20) is not shown; the playlist keeps it, so it is back once
+    // its file is.
     list.showPlaylist(0);
-    EXPECT_EQ(titles(list), (juce::StringArray{"Damaio", "Humanoid", "Foreign"}));
-    EXPECT_EQ(list.textAt(2, LibraryList::status), "missing");
+    EXPECT_EQ(titles(list), (juce::StringArray{"Damaio", "Humanoid"}));
 
     int addedTo = -1;
     std::vector<int> added;
@@ -834,4 +835,23 @@ TEST(LibraryList, PicturesOfTheBrowseViewWhenAsked)
     juce::FileOutputStream stream(out);
     ASSERT_TRUE(stream.openedOk());
     EXPECT_TRUE(juce::PNGImageFormat().writeImageToStream(image, stream));
+}
+
+// A playlist entry whose track the library lists as missing (an index from before 2026-12-20) is not shown either.
+TEST(LibraryList, APlaylistHidesAnEntryWhoseFileIsMissing)
+{
+    LibraryList list;
+    list.setSize(900, 400);
+    list.setTracks(threeTracks()); // "Gone" is missing
+    Playlist set;
+    set.name = "Set";
+    PlaylistEntry gone, a;
+    gone.uuid = "ub";
+    gone.path = "/lib/b.a3mkv";
+    a.uuid = "ua";
+    a.path = "/lib/a.a3mkv";
+    set.entries = {gone, a};
+    list.setPlaylists({set});
+    list.showPlaylist(0);
+    EXPECT_EQ(titles(list), juce::StringArray{"Humanoid"});
 }

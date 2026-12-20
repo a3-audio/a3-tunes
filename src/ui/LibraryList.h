@@ -196,7 +196,7 @@ private:
 
     struct Row
     {
-        int track = -1; // index into tracks; -1 for a playlist entry no track matches
+        int track = -1; // index into tracks (a playlist entry no present track matches is not a row)
         int entry = -1; // index into the shown playlist's entries, else -1
     };
 
@@ -217,7 +217,6 @@ private:
     void itemClicked(SourceItem&);
     void itemDoubleClicked(SourceItem&);
     void showColumns();
-    const IndexedTrack& trackOrEntry(const Row&, IndexedTrack& scratch) const;
     void showRenameProblem(const juce::String&);
     void endRename();
     void placeRename();

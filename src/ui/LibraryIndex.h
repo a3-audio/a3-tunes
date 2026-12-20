@@ -38,7 +38,7 @@ struct IndexedTrack
     A3mkvInfo info;
     juce::StringArray tags;      // the track's own tags (myTags) and its genre, for the search
     juce::StringArray myTags;    // the track's own tags alone, for the TAGS filter
-    bool missing = false;        // the file was not found by the last scan
+    bool missing = false;        // an index from before 2026-12-20: not found by its last scan (a rescan drops it)
     bool analyzed = false;       // a3t.json holds a schema-1 analysis (`a3tunes analyze`)
     TrackDetails details;
 };
@@ -97,9 +97,9 @@ public:
 
     // Walks the roots (no symbolic links, at most maxFiles files), keeps an entry whose path, size
     // and modification time match, reads the file otherwise, and moves an entry whose uuid turns up at
-    // a new path. An entry whose file is gone leaves the index when its root folder is there (the file was
-    // deleted); under a root that is not there (a stick not plugged in) it stays, marked missing. Tracks
-    // sort by path. False when cancelled, and then nothing has changed.
+    // a new path. An entry whose file is gone leaves the index, also when its whole folder is not there (a
+    // stick not plugged in; decided 2026-12-20: no "missing" rows); the next rescan with the file there brings
+    // it back. Tracks sort by path. False when cancelled, and then nothing has changed.
     bool rescan(const std::atomic<bool>& cancel);
     enum class Check
     {
@@ -147,7 +147,6 @@ public:
 
 private:
     std::vector<juce::File> walk(const std::atomic<bool>& cancel, bool& cancelled);
-    bool underAReachableRoot(const juce::File&) const;
 
     Reader read;
     juce::Array<juce::File> rootFolders;

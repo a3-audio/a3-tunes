@@ -38,18 +38,6 @@ constexpr float groupDotShare = 0.3f;       // a tag group's dot, of a line
 const juce::String defaultHint = "double-click a row, drag it onto a deck, or press LOAD under a deck";
 const juce::String renameHint = "Enter or OK keeps the name, Esc or CANCEL leaves it";
 
-// A playlist entry no track of the library matches, as a track: what the entry itself says, missing.
-IndexedTrack entryAsTrack(const PlaylistEntry& entry)
-{
-    IndexedTrack shown;
-    shown.file = juce::File::isAbsolutePath(entry.path) ? juce::File(entry.path) : juce::File();
-    shown.info.title = entry.title.isNotEmpty() ? entry.title : juce::File(entry.path).getFileNameWithoutExtension();
-    shown.info.artist = entry.artist;
-    shown.info.lengthSeconds = entry.seconds;
-    shown.missing = true;
-    return shown;
-}
-
 // The keys the settings keep: a folder's and a tag group's openness.
 bool isRememberedKey(const juce::String& key)
 {
@@ -663,10 +651,12 @@ void LibraryList::refreshRows()
         const auto& entries = playlists[(size_t)sourceIndex].entries;
         for (size_t e = 0; e < entries.size(); ++e)
         {
+            // An entry whose file is not there is not shown; the playlist keeps it (2026-12-20).
             const auto track = resolveEntry(tracks, entries[e]);
+            if (track < 0 || tracks[(size_t)track].missing)
+                continue;
             const Row row{track, (int)e};
-            IndexedTrack scratch;
-            if (matchesSearch(trackOrEntry(row, scratch), search) && passesTags(row))
+            if (matchesSearch(tracks[(size_t)track], search) && passesTags(row))
                 rows.push_back(row);
         }
     }
@@ -682,8 +672,7 @@ void LibraryList::refreshRows()
 
     if (sortColumn != 0)
         std::stable_sort(rows.begin(), rows.end(), [this](const Row& a, const Row& b) {
-            IndexedTrack scratchA, scratchB;
-            const auto order = librarycolumns::compare(trackOrEntry(a, scratchA), trackOrEntry(b, scratchB), sortColumn);
+            const auto order = librarycolumns::compare(tracks[(size_t)a.track], tracks[(size_t)b.track], sortColumn);
             return sortForwards ? order < 0 : order > 0;
         });
     table.updateContent();
@@ -701,19 +690,9 @@ juce::String LibraryList::textAt(int rowIndex, int column) const
     return textOf(rows[(size_t)rowIndex], column);
 }
 
-// The row's track, or for a playlist entry no track matches, what the entry says (in `scratch`).
-const IndexedTrack& LibraryList::trackOrEntry(const Row& row, IndexedTrack& scratch) const
-{
-    if (row.track >= 0)
-        return tracks[(size_t)row.track];
-    scratch = entryAsTrack(playlists[(size_t)sourceIndex].entries[(size_t)row.entry]);
-    return scratch;
-}
-
 juce::String LibraryList::textOf(const Row& row, int column) const
 {
-    IndexedTrack scratch;
-    return librarycolumns::text(trackOrEntry(row, scratch), column);
+    return librarycolumns::text(tracks[(size_t)row.track], column);
 }
 
 // ---- the header's columns ----------------------------------------------------------------------------------------

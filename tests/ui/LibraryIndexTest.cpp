@@ -229,28 +229,34 @@ TEST(LibraryIndex, AFileDeletedFromAFolderThatIsThereLeavesTheIndex)
     EXPECT_FALSE(byUuid(index, "u1")->missing);
 }
 
-// A root that is not there (a stick not plugged in): its tracks stay, marked missing, until it is back.
-TEST(LibraryIndex, TheTracksOfAFolderThatIsNotThereStayAsMissing)
+// A root that is not there (a stick not plugged in): its tracks leave the library at once too (decided 2026-12-20, no
+// "missing" rows); plugged in again, the next rescan brings them back.
+TEST(LibraryIndex, TheTracksOfAFolderThatIsNotThereLeaveTheIndexAndComeBackWithIt)
 {
     tiny::TempDir temp;
     const auto stick = temp.dir.getChildFile("stick");
-    fake(stick.getChildFile("goes.a3mkv"), "u2", "Gone Title");
+    const auto goes = fake(stick.getChildFile("goes.a3mkv"), "u2", "Gone Title");
     fake(temp.dir.getChildFile("home/stays.a3mkv"), "u1");
     FakeReader fakeReader;
     LibraryIndex index(fakeReader.reader());
     index.addRoot(stick);
     index.addRoot(temp.dir.getChildFile("home"));
     ASSERT_TRUE(index.rescan(noCancel));
+    const auto saved = temp.dir.getChildFile("saved.a3mkv");
+    ASSERT_TRUE(goes.copyFileTo(saved));
     ASSERT_TRUE(stick.deleteRecursively());
 
     ASSERT_TRUE(index.rescan(noCancel));
-    ASSERT_EQ(index.tracks().size(), 2u);
-    const auto* gone = byUuid(index, "u2");
-    ASSERT_NE(gone, nullptr);
-    EXPECT_TRUE(gone->missing);
-    EXPECT_EQ(gone->info.title, "Gone Title");
-    EXPECT_EQ(statusText(*gone), "missing");
-    EXPECT_FALSE(byUuid(index, "u1")->missing);
+    ASSERT_EQ(index.tracks().size(), 1u);
+    EXPECT_EQ(byUuid(index, "u2"), nullptr) << "no missing entry";
+    for (const auto& track : index.tracks())
+        EXPECT_FALSE(track.missing);
+
+    ASSERT_TRUE(stick.createDirectory());
+    ASSERT_TRUE(saved.copyFileTo(goes));
+    ASSERT_TRUE(index.rescan(noCancel));
+    ASSERT_NE(byUuid(index, "u2"), nullptr) << "plugged in again: back";
+    EXPECT_FALSE(byUuid(index, "u2")->missing);
 }
 
 TEST(LibraryIndex, AFileDeletedDuringTheScanIsSkipped)

@@ -447,14 +447,6 @@ std::vector<juce::File> LibraryIndex::walk(const std::atomic<bool>& cancel, bool
     return found;
 }
 
-bool LibraryIndex::underAReachableRoot(const juce::File& file) const
-{
-    for (const auto& root : rootFolders)
-        if (file.isAChildOf(root) && root.isDirectory())
-            return true;
-    return false;
-}
-
 bool LibraryIndex::rescan(const std::atomic<bool>& cancel)
 {
     // Before the walk: a file added while it runs changes a folder's time after this, so the next check sees it.
@@ -499,7 +491,7 @@ bool LibraryIndex::rescan(const std::atomic<bool>& cancel)
         next.push_back(std::move(track));
     }
 
-    // An entry not found at its path either moved (its uuid is now elsewhere) or is missing.
+    // An entry not found at its path either moved (its uuid is now elsewhere) or is gone.
     std::set<juce::String> uuidsFound;
     for (const auto& track : next)
         if (track.uuid.isNotEmpty())
@@ -508,11 +500,7 @@ bool LibraryIndex::rescan(const std::atomic<bool>& cancel)
     {
         if (carried[i] || (entries[i].uuid.isNotEmpty() && uuidsFound.count(entries[i].uuid) > 0))
             continue;
-        if (underAReachableRoot(entries[i].file))
-            continue; // deleted from a folder that is there: it leaves the library
-        auto gone = entries[i];
-        gone.missing = true;
-        next.push_back(std::move(gone));
+        // Gone (deleted, or its folder not there): it leaves the library; playlists keep their entries.
     }
 
     std::sort(next.begin(), next.end(), [](const IndexedTrack& a, const IndexedTrack& b) {

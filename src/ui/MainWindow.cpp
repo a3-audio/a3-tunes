@@ -3263,11 +3263,8 @@ private:
             return rootsChanged();
         saveIndex();
         showLibrary();
-        int missing = 0;
-        for (const auto& track : index.tracks())
-            missing += track.missing ? 1 : 0;
-        auto text = juce::String((int)index.tracks().size()) + " tracks in the library, " + juce::String(missing)
-                    + " missing (scanned in " + juce::String(ms / 1000.0, 1) + " s)";
+        auto text = juce::String((int)index.tracks().size()) + " tracks in the library (scanned in "
+                    + juce::String(ms / 1000.0, 1) + " s)";
         if (index.lastScanHitTheCap())
             text << "; stopped at " << maxLibraryFiles << " files";
         if (!index.playlistProblems().isEmpty())

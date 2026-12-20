@@ -215,7 +215,9 @@ a3tunes-gui [--library <dir>] [--index <library.json>] [--open <file.a3mkv>] [--
 The status line is also printed on stdout.
 
 **Library.** As rekordbox and Traktor keep a collection: a JSON index that caches what the files say,
-keyed by each track's uuid, so a moved file is found again and a vanished one stays listed as `missing`.
+keyed by each track's uuid, so a moved file is found again. A file that is gone, or whose whole folder is
+not there (a stick unplugged), leaves the list at the next rescan; a playlist keeps its entry, hidden until
+the file is back.
 A rescan reads only files whose path, size or modification time changed; it follows no symbolic links and
 stops at 20000 files. Playlists are standard extended M3U8 (any player reads them); A3 Tunes adds a
 `#A3UUID:` comment before each entry, and an M3U8 from another program loads by path. On the left: All
