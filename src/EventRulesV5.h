@@ -12,7 +12,8 @@
 //                (4 bars) and CROSS by turns
 //   breakdown -> nothing new: a breakdown is room, not a reason to move
 //
-// An event counts at confidence >= 0.5 (the contract's threshold); the analysis' cues are not read here
+// Starts and lengths come from the events' times on the set's own grid (AnalyzeOnGrid.h), never from the
+// server's bar numbers. An event counts at confidence >= 0.5 (the contract's threshold); the analysis' cues are not read here
 // (hot-cue suggestions, not movement). A prepared shot
 // on the same stem whose span meets the new one gives way to it (it is moved onto the event); a hand
 // shot is never touched, and nothing lands within two beats of one on its stem.

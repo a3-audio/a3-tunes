@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "AnalyzeCues.h"
 
+#include "AnalyzeOnGrid.h"
+
 #include <algorithm>
 #include <cmath>
 #include <optional>
@@ -23,11 +25,9 @@ struct Candidate
 
 std::optional<double> barLineOf(double seconds, const Context& context)
 {
-    const auto bar = std::round(context.grid.beatsAt(seconds) / context.beatsPerBar);
-    const auto at = context.grid.firstBeat + bar * context.beatsPerBar * context.grid.beatLength();
-    if (at < 0 || at >= context.lengthSeconds)
-        return std::nullopt;
-    return bar;
+    const auto bar = analyze::barLineOnGrid(seconds, context.grid, context.beatsPerBar,
+                                            context.grid.beatsAt(context.lengthSeconds));
+    return bar ? std::optional<double>(*bar) : std::nullopt;
 }
 
 double secondsOf(double bar, const Context& context)
@@ -63,14 +63,14 @@ std::vector<Candidate> fromServerCues(const analyze::Result& analysis, const Con
     std::vector<Candidate> found;
     for (const auto& cue : analysis.cues)
     {
-        const auto bar = barLineOf(cue.time, context);
-        if (cue.confidence < minConfidence || !bar)
+        if (cue.confidence < minConfidence)
             continue;
-        Candidate candidate{*bar, cue.confidence, Rank::phrase, "PHRASE"};
+        const auto bar = (double) cue.bar;
+        Candidate candidate{bar, cue.confidence, Rank::phrase, "PHRASE"};
         for (const auto& event : analysis.events)
-            if (countsAsCue(event) && barLineOf(event.start, context) == bar)
+            if (countsAsCue(event) && event.startBar == cue.bar)
             {
-                const auto named = fromEvent(event, *bar);
+                const auto named = fromEvent(event, bar);
                 candidate.rank = named.rank;
                 candidate.name = named.name;
                 break;
@@ -89,8 +89,7 @@ std::vector<Candidate> fromEvents(const analyze::Result& analysis, const Context
         found.push_back({*bar, 1.0, Rank::phrase, "INTRO"});
     for (const auto& event : analysis.events)
         if (countsAsCue(event))
-            if (const auto bar = barLineOf(event.start, context))
-                found.push_back(fromEvent(event, *bar));
+            found.push_back(fromEvent(event, (double) event.startBar));
     return found;
 }
 
@@ -124,7 +123,10 @@ std::vector<a3t::Cue> suggest(const analyze::Result& analysis, const std::vector
                          [pad](const a3t::Cue& cue) { return isPad(cue) && cue.slot == pad; }))
             freePads.push_back(pad);
 
-    auto candidates = analysis.cues.empty() ? fromEvents(analysis, context) : fromServerCues(analysis, context);
+    // Bars from the times on the set's grid, never the server's numbers; what lies outside the track is gone.
+    const auto onGrid = analyze::onSetGrid(analysis, context.grid, context.beatsPerBar,
+                                           context.grid.beatsAt(context.lengthSeconds));
+    auto candidates = analysis.cues.empty() ? fromEvents(onGrid, context) : fromServerCues(onGrid, context);
     std::stable_sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) {
         if (a.rank != b.rank)
             return a.rank < b.rank;

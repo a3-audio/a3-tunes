@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "EventRulesV5.h"
 
+#include "AnalyzeOnGrid.h"
+
 #include "EventRules/RuleConstants.h"
 
 #include <juce_cryptography/juce_cryptography.h>
@@ -28,15 +30,10 @@ struct Wish
     double speed = 1;
 };
 
+// `event` is on the set's grid (analyze::onSetGrid): its bars are the set's, not the server's.
 double barsOf(const analyze::Event& event, int shortest, int longest)
 {
     return (double) std::clamp(event.endBar - event.startBar, shortest, longest);
-}
-
-// The event's start on the set's own grid, on the nearest bar line of it.
-double anchorBeat(const analyze::Event& event, const BeatGrid& grid)
-{
-    return std::round(grid.beatsAt(event.start) / beatsPerBar) * beatsPerBar;
 }
 
 // The seed of a v5 shot: the first 8 bytes of SHA-256("<name>|v5|<stem>|<beat>"), never 0.
@@ -68,7 +65,8 @@ std::vector<a3t::Event> apply(std::vector<a3t::Event> prepared, const analyze::R
     if (!context.grid.isValid())
         return prepared;
     int drops = 0;
-    for (const auto& event : analysis.events)
+    const auto onGrid = analyze::onSetGrid(analysis, context.grid, beatsPerBar, context.lengthBeats);
+    for (const auto& event : onGrid.events)
     {
         if (event.kind == analyze::EventKind::breakdown || event.confidence < minConfidence)
             continue;
@@ -88,8 +86,8 @@ std::vector<a3t::Event> apply(std::vector<a3t::Event> prepared, const analyze::R
             case analyze::EventKind::breakdown: continue;
         }
 
-        const auto beat = anchorBeat(event, context.grid);
-        if (beat < 0.0 || beat >= context.lengthBeats || nearHandShot(context.handSlots, wish.stem, beat))
+        const auto beat = (double) event.startBar * beatsPerBar;
+        if (beat < 0.0 || nearHandShot(context.handSlots, wish.stem, beat))
             continue;
         const auto end = beat + wish.bars * beatsPerBar;
         prepared.erase(std::remove_if(prepared.begin(), prepared.end(),

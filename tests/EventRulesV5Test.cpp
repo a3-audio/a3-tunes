@@ -166,3 +166,36 @@ TEST(RulesV5, TheSameInputGivesTheSameSeeds)
     const auto b = rulesv5::apply({}, analysisWith({event(analyze::EventKind::roll, 38, 40)}), context());
     EXPECT_EQ(a, b);
 }
+
+// The server's bar numbers count its downbeats, and many of its "bars" hold one to three beats: only the
+// times are musical. The length of a shot comes from them on the set's grid.
+TEST(RulesV5, AnEventsLengthComesFromItsTimesNotFromTheServersBars)
+{
+    auto rollOverIrregularBars = event(analyze::EventKind::roll, 38, 40);
+    rollOverIrregularBars.startBar = 61;
+    rollOverIrregularBars.endBar = 68; // 7 server "bars" for 2 real ones
+    auto out = rulesv5::apply({}, analysisWith({rollOverIrregularBars}), context());
+    ASSERT_EQ(out.size(), 1u);
+    EXPECT_EQ(out[0].bars, 2.0);
+
+    auto shortLookingBuildUp = event(analyze::EventKind::buildUp, 32, 38);
+    shortLookingBuildUp.endBar = shortLookingBuildUp.startBar + 1; // 1 server "bar" for 6 real ones
+    out = rulesv5::apply({}, analysisWith({shortLookingBuildUp}), context());
+    ASSERT_EQ(out.size(), 1u);
+    EXPECT_EQ(out[0].bars, 6.0);
+}
+
+TEST(RulesV5, IrregularServerBarsGiveTheSameShotsAsRegularOnes)
+{
+    const std::vector<analyze::Event> regular{event(analyze::EventKind::buildUp, 32, 38), event(analyze::EventKind::roll, 38, 40),
+                                              event(analyze::EventKind::drop, 40, 48), event(analyze::EventKind::drop, 64, 72)};
+    auto irregular = regular;
+    int counted = 0;
+    for (auto& e : irregular)
+    {
+        e.startBar = (counted += 3);
+        e.endBar = (counted += 5);
+    }
+    const std::vector<a3t::Event> v4{prepared(1, 16), prepared(3, 32)};
+    EXPECT_EQ(rulesv5::apply(v4, analysisWith(irregular), context()), rulesv5::apply(v4, analysisWith(regular), context()));
+}

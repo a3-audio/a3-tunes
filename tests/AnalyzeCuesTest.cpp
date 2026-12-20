@@ -204,3 +204,30 @@ TEST(AnalyzeCues, NoPadFreeNoCue)
     const auto r = analysis({event(analyze::EventKind::drop, 48, 64)});
     EXPECT_TRUE(analyzecues::suggest(r, existing, context()).empty());
 }
+
+// The server's bar numbers count its downbeats, which are no regular bar grid: a cue goes by its time.
+TEST(AnalyzeCues, IrregularServerBarsGiveTheSameCuesAsRegularOnes)
+{
+    const auto regular = analysis({event(analyze::EventKind::drop, 48, 64), event(analyze::EventKind::breakdown, 80, 96)},
+                                  {serverCue(barAt(16), 16), serverCue(barAt(48), 48), serverCue(barAt(80), 80)});
+    auto irregular = regular;
+    irregular.events[0].startBar = 77;
+    irregular.events[0].endBar = 101;
+    irregular.events[1].startBar = 130;
+    irregular.events[1].endBar = 151;
+    irregular.cues[0].bar = 25;
+    irregular.cues[1].bar = 77;
+    irregular.cues[2].bar = 130;
+    EXPECT_EQ(timesOf(analyzecues::suggest(irregular, {}, context())), timesOf(analyzecues::suggest(regular, {}, context())));
+    EXPECT_EQ(timesOf(analyzecues::suggest(irregular, {}, context())), (std::vector<double>{barAt(16), barAt(48), barAt(80)}));
+}
+
+TEST(AnalyzeCues, AServerCueWhoseBarLineLiesBeforeTheTrackIsDropped)
+{
+    auto offset = context();
+    offset.grid.firstBeat = 1.5; // the bar line nearest to 0.2 s lies at -0.5 s
+    analyze::Result r;
+    r.bpm = 120;
+    r.cues = {serverCue(0.2, 0)};
+    EXPECT_TRUE(analyzecues::suggest(r, {}, offset).empty());
+}
