@@ -7,6 +7,7 @@
 #include "EventRules/Heights.h"
 #include "EventRules/RuleConstants.h"
 #include "EventRules/Rules.h"
+#include "EventRules/StemRoles.h"
 
 #include <juce_cryptography/juce_cryptography.h>
 
@@ -22,7 +23,7 @@ namespace
 constexpr int beatsPerBar = 4;
 constexpr int topsStem = 1;  // eventrules' TOPS: hats, snares, rolls
 constexpr int musicStem = eventrules::musicStem;
-constexpr double rollLaps = 2.0; // a roll's ORBIT laps twice in its shot, as "double speed" did
+constexpr a3t::NoteValue rollHop = a3t::NoteValue::eighth; // a roll's SCAT hops twice a beat, as v4's roll steps up
 constexpr int longestRollBars = 4;
 constexpr int dropScatBars = eventrules::breakScatBars;
 
@@ -35,11 +36,17 @@ struct Wish
     eventrules::Height height; // nothing set: the shape's own
 };
 
-// The one place where a rule asks which note value a shot plays at: a roll's ORBIT laps twice in its bars (as "double
-// speed" did, through eventrules::cyclesIn), the rest at the shape's own (a lap a bar, a hop a beat).
-a3t::NoteValue speedFor(analyze::EventKind kind, a3t::Shape shape, double bars)
+// The one place where a rule asks which note value a shot plays at: a roll's SCAT hops in eighths, the rest at the
+// shape's own (a lap a bar, a hop a beat).
+a3t::NoteValue speedFor(analyze::EventKind kind, a3t::Shape shape)
 {
-    return kind == analyze::EventKind::roll ? eventrules::cyclesIn(bars, rollLaps) : a3t::defaultRate(shape);
+    return kind == analyze::EventKind::roll ? rollHop : a3t::defaultRate(shape);
+}
+
+// The stem is silent where the shot would land (a3-analysis StemRoles.h): nothing goes there.
+bool silentAt(const Context& context, int stem, double beat)
+{
+    return context.bars != nullptr && eventrules::silentOn(*context.bars, stem, beat);
 }
 
 void setHeight(a3t::Event& shot, const eventrules::Height& height)
@@ -93,8 +100,8 @@ a3t::Event preparedShot(int stem, double beat, a3t::Shape shape, double bars, co
     return shot;
 }
 
-// A breakdown makes room: bass and drums sink (RISE, so the azimuth holds), on each stem only where nothing
-// prepared already runs and no hand shot is near.
+// A breakdown makes room: the bass sinks (RISE, so the azimuth holds; the drums never RISE, they hold still), only
+// where nothing prepared already runs, no hand shot is near and the bass sounds.
 void sinkTheFloor(std::vector<a3t::Event>& prepared, const analyze::Event& breakdown, const Context& context)
 {
     const auto beat = (double) breakdown.startBar * beatsPerBar;
@@ -106,7 +113,7 @@ void sinkTheFloor(std::vector<a3t::Event>& prepared, const analyze::Event& break
     {
         const auto taken = std::any_of(prepared.begin(), prepared.end(),
                                        [&](const a3t::Event& shot) { return overlaps(shot, stem, beat, end); });
-        if (taken || nearHandShot(context.handSlots, stem, beat))
+        if (taken || nearHandShot(context.handSlots, stem, beat) || silentAt(context, stem, beat))
             continue;
         auto shot = preparedShot(stem, beat, a3t::Shape::rise, bars, context);
         setHeight(shot, eventrules::breakdownSink(bars));
@@ -153,27 +160,27 @@ std::vector<a3t::Event> apply(std::vector<a3t::Event> prepared, const analyze::R
             case analyze::EventKind::buildUp:
             {
                 const auto bars = barsOf(event, 1, eventrules::riseMaxBars);
-                wish = {musicStem, a3t::Shape::rise, bars, speedFor(event.kind, a3t::Shape::rise, bars), eventrules::buildUpRise(bars)};
+                wish = {musicStem, a3t::Shape::rise, bars, speedFor(event.kind, a3t::Shape::rise), eventrules::buildUpRise(bars)};
                 break;
             }
             case analyze::EventKind::roll:
             {
                 const auto bars = barsOf(event, 1, longestRollBars);
-                wish = {topsStem, a3t::Shape::orbit, bars, speedFor(event.kind, a3t::Shape::orbit, bars), eventrules::rollLift(bars)};
+                wish = {topsStem, a3t::Shape::scat, bars, speedFor(event.kind, a3t::Shape::scat), eventrules::rollLift(bars)};
                 break;
             }
             case analyze::EventKind::drop:
                 // The CROSS swells with the drop's other tops CROSS shots (swellTheDropsCross), after all are placed.
                 wish = drops++ % 2 == 0 ? Wish{topsStem, a3t::Shape::ping, (double) eventrules::pingBars,
-                                               speedFor(event.kind, a3t::Shape::ping, eventrules::pingBars)}
+                                               speedFor(event.kind, a3t::Shape::ping)}
                                         : Wish{topsStem, a3t::Shape::scat, (double) dropScatBars,
-                                               speedFor(event.kind, a3t::Shape::scat, dropScatBars)};
+                                               speedFor(event.kind, a3t::Shape::scat)};
                 break;
             case analyze::EventKind::breakdown: continue;
         }
 
         const auto beat = (double) event.startBar * beatsPerBar;
-        if (beat < 0.0 || nearHandShot(context.handSlots, wish.stem, beat))
+        if (beat < 0.0 || nearHandShot(context.handSlots, wish.stem, beat) || silentAt(context, wish.stem, beat))
             continue;
         const auto end = beat + wish.bars * beatsPerBar;
         prepared.erase(std::remove_if(prepared.begin(), prepared.end(),

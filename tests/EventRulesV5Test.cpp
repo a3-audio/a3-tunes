@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "EventRulesV5.h"
 
+#include "EventRules/StemRoles.h"
+
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -86,14 +88,15 @@ TEST(RulesV5, ALongBuildUpRisesForEightBarsAtMost)
     EXPECT_EQ(out[0].bars, 8.0);
 }
 
-TEST(RulesV5, ARollOrbitsTheTopsAtDoubleSpeed)
+TEST(RulesV5, ARollScattersTheTopsInEighths)
 {
+    // The tops hold no surface and no melody: they never ORBIT (a3-analysis StemRoles.h). A roll is a fill: SCAT.
     const auto out = rulesv5::apply({}, analysisWith({event(analyze::EventKind::roll, 38, 40)}), context());
     ASSERT_EQ(out.size(), 1u);
     EXPECT_EQ(out[0].stem, 1);
     EXPECT_EQ(out[0].beat, 152.0);
-    EXPECT_EQ(out[0].shape, a3t::Shape::orbit);
-    EXPECT_EQ(out[0].speed, a3t::NoteValue::oneBar) << "twice in its two bars, as double speed was";
+    EXPECT_EQ(out[0].shape, a3t::Shape::scat);
+    EXPECT_EQ(out[0].speed, a3t::NoteValue::eighth) << "twice the hop of a beat, as v4's roll steps up";
     EXPECT_EQ(out[0].bars, 2.0);
 }
 
@@ -111,11 +114,12 @@ TEST(RulesV5, DropsCrossThenScatterByTurns)
     EXPECT_EQ(out[2].shape, a3t::Shape::ping);
 }
 
-TEST(RulesV5, ABreakdownSinksBassAndDrumsAndLeavesTheRest)
+TEST(RulesV5, ABreakdownSinksTheBassAndLeavesTheRest)
 {
+    // The drums (tops) never RISE: they hold still; the bass sinks.
     const auto out = rulesv5::apply({}, analysisWith({event(analyze::EventKind::breakdown, 2, 10)}), context());
-    ASSERT_EQ(out.size(), 2u);
-    for (const int stem : {0, 1})
+    ASSERT_EQ(out.size(), 1u);
+    for (const int stem : {0})
     {
         const auto* sink = findAt(out, stem, 8.0);
         ASSERT_NE(sink, nullptr) << stem;
@@ -141,7 +145,7 @@ TEST(RulesV5, ABreakdownGivesWayToAShotAlreadyThere)
 TEST(RulesV5, ALongBreakdownSinksForEightBarsAtMost)
 {
     const auto out = rulesv5::apply({}, analysisWith({event(analyze::EventKind::breakdown, 2, 30)}), context());
-    ASSERT_EQ(out.size(), 2u);
+    ASSERT_EQ(out.size(), 1u);
     EXPECT_EQ(out[0].bars, 8.0);
 }
 
@@ -239,9 +243,7 @@ TEST(RulesV5, NoSinkNearAHandShot)
 {
     auto c = context();
     c.handSlots = {{0, 9.0}};
-    const auto out = rulesv5::apply({}, analysisWith({event(analyze::EventKind::breakdown, 2, 10)}), c);
-    ASSERT_EQ(out.size(), 1u);
-    EXPECT_EQ(out[0].stem, 1);
+    EXPECT_TRUE(rulesv5::apply({}, analysisWith({event(analyze::EventKind::breakdown, 2, 10)}), c).empty());
 }
 
 TEST(RulesV5, AnEventBelowHalfConfidenceIsIgnored)
@@ -327,4 +329,74 @@ TEST(RulesV5, IrregularServerBarsGiveTheSameShotsAsRegularOnes)
     }
     const std::vector<a3t::Event> v4{prepared(1, 16), prepared(3, 32)};
     EXPECT_EQ(rulesv5::apply(v4, analysisWith(irregular), context()), rulesv5::apply(v4, analysisWith(regular), context()));
+}
+
+namespace
+{
+// 120 bars of four stems, every beat loud; `silent` names (stem, beat) pairs that are not.
+eventrules::Bars loudBars(std::initializer_list<std::pair<int, int>> silent = {})
+{
+    eventrules::Bars bars;
+    for (int s = 0; s < eventrules::Bars::stems; ++s)
+    {
+        bars.level[(size_t)s].assign(120, -15.0);
+        bars.bright[(size_t)s].assign(120, -35.0);
+        bars.beatLevel[(size_t)s].assign(480, -15.0);
+    }
+    bars.flux.assign(120, 1.0);
+    for (const auto& [stem, beat] : silent)
+        bars.beatLevel[(size_t)stem][(size_t)beat] = -90.0;
+    return bars;
+}
+
+analyze::Result everyKind()
+{
+    return analysisWith({event(analyze::EventKind::breakdown, 2, 10), event(analyze::EventKind::buildUp, 16, 24),
+                         event(analyze::EventKind::drop, 24, 32), event(analyze::EventKind::roll, 36, 40),
+                         event(analyze::EventKind::drop, 40, 48), event(analyze::EventKind::breakdown, 50, 66)});
+}
+} // namespace
+
+TEST(RulesV5, TheTopsNeverOrbitNorRise)
+{
+    const auto out = rulesv5::apply({}, everyKind(), context());
+    int tops = 0;
+    for (const auto& e : out)
+        if (e.stem == 1)
+        {
+            ++tops;
+            EXPECT_TRUE(e.shape == a3t::Shape::ping || e.shape == a3t::Shape::scat) << "beat " << e.beat;
+        }
+    EXPECT_GE(tops, 3);
+}
+
+TEST(RulesV5, NothingLandsWhereItsStemIsSilent)
+{
+    // The music is silent where the build-up starts (beat 64), the tops where the first drop lands (beat 96), the
+    // bass where the first breakdown starts (beat 8): none of those three is placed; the rest are.
+    const auto bars = loudBars({{2, 64}, {1, 96}, {0, 8}});
+    auto c = context();
+    c.bars = &bars;
+    const auto out = rulesv5::apply({}, everyKind(), c);
+    EXPECT_EQ(findAt(out, 2, 64), nullptr);
+    EXPECT_EQ(findAt(out, 1, 96), nullptr);
+    EXPECT_EQ(findAt(out, 0, 8), nullptr);
+    EXPECT_NE(findAt(out, 1, 144), nullptr) << "the roll's tops sound";
+    EXPECT_NE(findAt(out, 1, 160), nullptr) << "the second drop's tops sound";
+    EXPECT_NE(findAt(out, 0, 200), nullptr) << "the second breakdown's bass sounds";
+    for (const auto& e : out)
+        EXPECT_FALSE(eventrules::silentOn(bars, e.stem, e.beat)) << e.stem << " " << e.beat;
+}
+
+TEST(RulesV5, ASilentEventsShotTakesNothingsPlace)
+{
+    // The drop's CROSS would land where the tops are silent: it is not placed, and the prepared tops shot it would
+    // have replaced stays.
+    const auto bars = loudBars({{1, 160}});
+    auto c = context();
+    c.bars = &bars;
+    const std::vector<a3t::Event> v4{prepared(1, 158, a3t::Shape::ping, 1)};
+    const auto out = rulesv5::apply(v4, analysisWith({event(analyze::EventKind::drop, 40, 48)}), c);
+    ASSERT_EQ(out.size(), 1u);
+    EXPECT_EQ(out[0].beat, 158.0);
 }

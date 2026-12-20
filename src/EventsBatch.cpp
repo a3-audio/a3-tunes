@@ -228,9 +228,15 @@ SetResult prepareA3mkvSet(const StemSet& set, const std::optional<BeatGrid>& gri
         preparedShots.push_back(prepareevents::toA3tEvent(shot));
     if (analysisRules)
         if (const auto analysis = analyzestore::read(own.data))
-            preparedShots = rulesv5::apply(std::move(preparedShots), *analysis,
-                                           {*grid, grid->beatsAt(prepareevents::trackSeconds(set, formats)),
-                                            seedName, handSlots});
+        {
+            rulesv5::Context context;
+            context.grid = *grid;
+            context.lengthBeats = grid->beatsAt(prepareevents::trackSeconds(set, formats));
+            context.seedName = seedName;
+            context.handSlots = handSlots;
+            context.bars = prepared.bars ? &*prepared.bars : nullptr;
+            preparedShots = rulesv5::apply(std::move(preparedShots), *analysis, context);
+        }
 
     // The cap holds every kind: positions and widths take room too. The shots come in time order, so
     // the earliest stay, as the rules' own cap keeps them.

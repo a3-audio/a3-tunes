@@ -6,13 +6,13 @@
 //
 //   build-up  -> RISE on the music stem from the build-up's first downbeat, as long as the build-up
 //                (at most 8 bars, the rules' RISE_MAX_BARS), climbing 80 degrees above its start
-//   roll      -> ORBIT on the tops stem from the roll's first downbeat, at double speed, as long as the
+//   roll      -> SCAT on the tops stem from the roll's first downbeat, hopping in eighths, as long as the
 //                roll (1 to 4 bars), lifting 30 degrees (LIFT) up to the roll's end
 //   drop      -> on the tops stem at the drop's downbeat: CROSS (1 bar) on the first drop, then SCAT
 //                (4 bars) and CROSS by turns; every prepared tops CROSS inside the drop swells (SWELL, one
 //                wave per 4-bar phrase, a shorter shot one shallower wave)
-//   breakdown -> bass and drums sink from 15 degrees to the horizon and back (RISE, the azimuth holds), each
-//                only where no prepared shot of its own runs; music and vocals stay
+//   breakdown -> the bass sinks from 15 degrees to the horizon and back (RISE, the azimuth holds), only where
+//                no prepared shot of its own runs; drums, music and vocals stay
 //
 // The heights are a3-analysis' EventRules/Heights.h, every number in its RuleConstants.h; none goes below the
 // horizon, and between events nothing moves. speedFor is the one place a rule picks a shot's tempo step.
@@ -20,7 +20,8 @@
 // server's bar numbers. An event counts at confidence >= 0.5 (the contract's threshold); the analysis' cues are not read here
 // (hot-cue suggestions, not movement). A prepared shot
 // on the same stem whose span meets the new one gives way to it (it is moved onto the event); a hand
-// shot is never touched, and nothing lands within two beats of one on its stem.
+// shot is never touched, and nothing lands within two beats of one on its stem. As every rule set's shots
+// (a3-analysis StemRoles.h), none lands where its stem is silent, and the tops (drums) never ORBIT or RISE.
 #pragma once
 
 #include "AnalyzeResult.h"
@@ -42,6 +43,7 @@ struct Context
     double lengthBeats = 0;  // nothing starts at or after the track's end
     std::string seedName;    // as the prepared shots' seeds are named
     std::vector<eventrules::KeptSlot> handSlots;
+    const eventrules::Bars* bars = nullptr; // the stems' levels the prepared shots were made from: none, nothing is silent
 };
 
 
