@@ -4,12 +4,15 @@
 
 #include "AnalyzeOnGrid.h"
 
+#include "EventRules/Heights.h"
 #include "EventRules/RuleConstants.h"
 
 #include <juce_cryptography/juce_cryptography.h>
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
+#include <utility>
 
 namespace rulesv5
 {
@@ -28,7 +31,22 @@ struct Wish
     a3t::Shape shape = a3t::Shape::orbit;
     double bars = 1;
     double speed = 1;
+    eventrules::Height height; // nothing set: the shape's own
 };
+
+// The one place where a rule asks which tempo step (note value) a shot plays at: today a roll doubles, the rest x1.
+double speedFor(analyze::EventKind kind)
+{
+    return kind == analyze::EventKind::roll ? doubleSpeed : 1.0;
+}
+
+void setHeight(a3t::Event& shot, const eventrules::Height& height)
+{
+    shot.elevBase = height.base ? std::optional<double>(*height.base) : std::nullopt;
+    shot.elevDepth = height.depth ? std::optional<double>(*height.depth) : std::nullopt;
+    shot.elevRate = height.rate;
+    shot.elevInvert = height.invert;
+}
 
 // `event` is on the set's grid (analyze::onSetGrid): its bars are the set's, not the server's.
 double barsOf(const analyze::Event& event, int shortest, int longest)
@@ -58,6 +76,54 @@ bool nearHandShot(const std::vector<eventrules::KeptSlot>& hand, int stem, doubl
         return slot.stem == stem && std::abs(slot.beat - beat) < eventrules::minGapBeats;
     });
 }
+
+a3t::Event preparedShot(int stem, double beat, a3t::Shape shape, double bars, const Context& context)
+{
+    a3t::Event shot;
+    shot.type = a3t::EventType::shot;
+    shot.origin = a3t::Origin::prepared;
+    shot.stem = stem;
+    shot.beat = beat;
+    shot.shape = shape;
+    shot.bars = bars;
+    shot.seed = seedOf(context.seedName, stem, beat);
+    return shot;
+}
+
+// A breakdown makes room: bass and drums sink (RISE, so the azimuth holds), on each stem only where nothing
+// prepared already runs and no hand shot is near.
+void sinkTheFloor(std::vector<a3t::Event>& prepared, const analyze::Event& breakdown, const Context& context)
+{
+    const auto beat = (double) breakdown.startBar * beatsPerBar;
+    const auto bars = barsOf(breakdown, 1, eventrules::riseMaxBars);
+    const auto end = beat + bars * beatsPerBar;
+    if (beat < 0.0)
+        return;
+    for (const int stem : eventrules::breakdownSinkStems)
+    {
+        const auto taken = std::any_of(prepared.begin(), prepared.end(),
+                                       [&](const a3t::Event& shot) { return overlaps(shot, stem, beat, end); });
+        if (taken || nearHandShot(context.handSlots, stem, beat))
+            continue;
+        auto shot = preparedShot(stem, beat, a3t::Shape::rise, bars, context);
+        setHeight(shot, eventrules::breakdownSink(bars));
+        prepared.push_back(shot);
+    }
+}
+
+// Every prepared CROSS on the tops that starts inside a drop swells, v4's and the drop's own alike.
+void swellTheDropsCross(std::vector<a3t::Event>& prepared, const std::vector<std::pair<double, double>>& dropSpans)
+{
+    for (auto& shot : prepared)
+    {
+        if (shot.stem != topsStem || shot.shape != a3t::Shape::ping || shot.origin != a3t::Origin::prepared)
+            continue;
+        const auto inDrop = std::any_of(dropSpans.begin(), dropSpans.end(),
+                                        [&](const auto& span) { return shot.beat >= span.first && shot.beat < span.second; });
+        if (inDrop)
+            setHeight(shot, eventrules::dropSwell(shot.bars));
+    }
+}
 } // namespace
 
 std::vector<a3t::Event> apply(std::vector<a3t::Event> prepared, const analyze::Result& analysis, const Context& context)
@@ -65,23 +131,38 @@ std::vector<a3t::Event> apply(std::vector<a3t::Event> prepared, const analyze::R
     if (!context.grid.isValid())
         return prepared;
     int drops = 0;
+    std::vector<std::pair<double, double>> dropSpans;
     const auto onGrid = analyze::onSetGrid(analysis, context.grid, beatsPerBar, context.lengthBeats);
     for (const auto& event : onGrid.events)
     {
-        if (event.kind == analyze::EventKind::breakdown || event.confidence < minConfidence)
+        if (event.confidence < minConfidence)
             continue;
+        if (event.kind == analyze::EventKind::breakdown)
+        {
+            sinkTheFloor(prepared, event, context);
+            continue;
+        }
+        if (event.kind == analyze::EventKind::drop)
+            dropSpans.push_back({(double) event.startBar * beatsPerBar, (double) event.endBar * beatsPerBar});
         Wish wish;
         switch (event.kind)
         {
             case analyze::EventKind::buildUp:
-                wish = {musicStem, a3t::Shape::rise, barsOf(event, 1, eventrules::riseMaxBars), 1.0};
+            {
+                const auto bars = barsOf(event, 1, eventrules::riseMaxBars);
+                wish = {musicStem, a3t::Shape::rise, bars, speedFor(event.kind), eventrules::buildUpRise(bars)};
                 break;
+            }
             case analyze::EventKind::roll:
-                wish = {topsStem, a3t::Shape::orbit, barsOf(event, 1, longestRollBars), doubleSpeed};
+            {
+                const auto bars = barsOf(event, 1, longestRollBars);
+                wish = {topsStem, a3t::Shape::orbit, bars, speedFor(event.kind), eventrules::rollLift(bars)};
                 break;
+            }
             case analyze::EventKind::drop:
-                wish = drops++ % 2 == 0 ? Wish{topsStem, a3t::Shape::ping, (double) eventrules::pingBars, 1.0}
-                                        : Wish{topsStem, a3t::Shape::scat, (double) dropScatBars, 1.0};
+                // The CROSS swells with the drop's other tops CROSS shots (swellTheDropsCross), after all are placed.
+                wish = drops++ % 2 == 0 ? Wish{topsStem, a3t::Shape::ping, (double) eventrules::pingBars, speedFor(event.kind)}
+                                        : Wish{topsStem, a3t::Shape::scat, (double) dropScatBars, speedFor(event.kind)};
                 break;
             case analyze::EventKind::breakdown: continue;
         }
@@ -94,17 +175,12 @@ std::vector<a3t::Event> apply(std::vector<a3t::Event> prepared, const analyze::R
                                       [&](const a3t::Event& shot) { return overlaps(shot, wish.stem, beat, end); }),
                        prepared.end());
 
-        a3t::Event shot;
-        shot.type = a3t::EventType::shot;
-        shot.origin = a3t::Origin::prepared;
-        shot.stem = wish.stem;
-        shot.beat = beat;
-        shot.shape = wish.shape;
-        shot.bars = wish.bars;
+        auto shot = preparedShot(wish.stem, beat, wish.shape, wish.bars, context);
         shot.speed = wish.speed;
-        shot.seed = seedOf(context.seedName, wish.stem, beat);
+        setHeight(shot, wish.height);
         prepared.push_back(shot);
     }
+    swellTheDropsCross(prepared, dropSpans);
     a3t::sortEvents(prepared);
     return prepared;
 }

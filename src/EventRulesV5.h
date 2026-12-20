@@ -5,13 +5,17 @@
 // adds is anchored on an analysed event (never on a timer); without an analysis the shots are v4's.
 //
 //   build-up  -> RISE on the music stem from the build-up's first downbeat, as long as the build-up
-//                (at most 8 bars, the rules' RISE_MAX_BARS)
+//                (at most 8 bars, the rules' RISE_MAX_BARS), climbing 80 degrees above its start
 //   roll      -> ORBIT on the tops stem from the roll's first downbeat, at double speed, as long as the
-//                roll (1 to 4 bars)
+//                roll (1 to 4 bars), lifting 30 degrees (LIFT) up to the roll's end
 //   drop      -> on the tops stem at the drop's downbeat: CROSS (1 bar) on the first drop, then SCAT
-//                (4 bars) and CROSS by turns
-//   breakdown -> nothing new: a breakdown is room, not a reason to move
+//                (4 bars) and CROSS by turns; every prepared tops CROSS inside the drop swells (SWELL, one
+//                wave per 4-bar phrase, a shorter shot one shallower wave)
+//   breakdown -> bass and drums sink from 15 degrees to the horizon and back (RISE, the azimuth holds), each
+//                only where no prepared shot of its own runs; music and vocals stay
 //
+// The heights are a3-analysis' EventRules/Heights.h, every number in its RuleConstants.h; none goes below the
+// horizon, and between events nothing moves. speedFor is the one place a rule picks a shot's tempo step.
 // Starts and lengths come from the events' times on the set's own grid (AnalyzeOnGrid.h), never from the
 // server's bar numbers. An event counts at confidence >= 0.5 (the contract's threshold); the analysis' cues are not read here
 // (hot-cue suggestions, not movement). A prepared shot

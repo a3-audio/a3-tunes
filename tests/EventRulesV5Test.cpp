@@ -4,6 +4,8 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+
 namespace
 {
 // 120 bpm, first beat at 0.5 s: bar n starts at 0.5 + 2 n seconds, beat 4 n.
@@ -109,10 +111,134 @@ TEST(RulesV5, DropsCrossThenScatterByTurns)
     EXPECT_EQ(out[2].shape, a3t::Shape::ping);
 }
 
-TEST(RulesV5, ABreakdownMovesNothing)
+TEST(RulesV5, ABreakdownSinksBassAndDrumsAndLeavesTheRest)
+{
+    const auto out = rulesv5::apply({}, analysisWith({event(analyze::EventKind::breakdown, 2, 10)}), context());
+    ASSERT_EQ(out.size(), 2u);
+    for (const int stem : {0, 1})
+    {
+        const auto* sink = findAt(out, stem, 8.0);
+        ASSERT_NE(sink, nullptr) << stem;
+        EXPECT_EQ(sink->shape, a3t::Shape::rise); // RISE: the azimuth holds
+        EXPECT_EQ(sink->bars, 8.0);
+        EXPECT_EQ(sink->speed, 1.0);
+        EXPECT_EQ(sink->elevBase, std::optional<double>(15.0));
+        EXPECT_EQ(sink->elevDepth, std::optional<double>(15.0));
+        EXPECT_TRUE(sink->elevInvert);
+        EXPECT_EQ(sink->elevRate, 1.0);
+    }
+}
+
+TEST(RulesV5, ABreakdownGivesWayToAShotAlreadyThere)
 {
     const std::vector<a3t::Event> v4{prepared(1, 16)};
-    EXPECT_EQ(rulesv5::apply(v4, analysisWith({event(analyze::EventKind::breakdown, 2, 10)}), context()), v4);
+    const auto out = rulesv5::apply(v4, analysisWith({event(analyze::EventKind::breakdown, 2, 10)}), context());
+    ASSERT_EQ(out.size(), 2u);
+    EXPECT_EQ(*findAt(out, 1, 16), v4[0]);
+    EXPECT_NE(findAt(out, 0, 8.0), nullptr);
+}
+
+TEST(RulesV5, ALongBreakdownSinksForEightBarsAtMost)
+{
+    const auto out = rulesv5::apply({}, analysisWith({event(analyze::EventKind::breakdown, 2, 30)}), context());
+    ASSERT_EQ(out.size(), 2u);
+    EXPECT_EQ(out[0].bars, 8.0);
+}
+
+TEST(RulesV5, ADropSwellsTheTopsCrossOncePerPhrase)
+{
+    // The drop's own CROSS (1 bar) swells once, shallower; a prepared 4-bar CROSS on the tops in the drop swells as
+    // the tile's SWELL; the vocals' CROSS and a tops CROSS after the drop keep their height.
+    const std::vector<a3t::Event> v4{prepared(1, 168, a3t::Shape::ping, 4), prepared(3, 168, a3t::Shape::ping, 1),
+                                     prepared(1, 200, a3t::Shape::ping, 1)};
+    const auto out = rulesv5::apply(v4, analysisWith({event(analyze::EventKind::drop, 40, 48)}), context());
+    const auto* own = findAt(out, 1, 160);
+    ASSERT_NE(own, nullptr);
+    EXPECT_EQ(own->elevDepth, std::optional<double>(15.0));
+    EXPECT_FALSE(own->elevBase.has_value());
+    EXPECT_FALSE(own->elevInvert);
+    EXPECT_EQ(own->elevRate, 1.0);
+    const auto* phrase = findAt(out, 1, 168);
+    ASSERT_NE(phrase, nullptr);
+    EXPECT_EQ(phrase->elevDepth, std::optional<double>(60.0));
+    EXPECT_EQ(phrase->elevRate, 1.0);
+    EXPECT_FALSE(findAt(out, 3, 168)->elevDepth.has_value());
+    EXPECT_FALSE(findAt(out, 1, 200)->elevDepth.has_value());
+}
+
+TEST(RulesV5, ADropsScatterKeepsItsOwnHeight)
+{
+    const auto out = rulesv5::apply({}, analysisWith({event(analyze::EventKind::drop, 40, 48), event(analyze::EventKind::drop, 60, 68)}),
+                                    context());
+    ASSERT_EQ(out.size(), 2u);
+    EXPECT_EQ(out[1].shape, a3t::Shape::scat);
+    EXPECT_FALSE(out[1].elevDepth.has_value());
+}
+
+TEST(RulesV5, ARollLiftsTheTopsUpToItsEnd)
+{
+    const auto out = rulesv5::apply({}, analysisWith({event(analyze::EventKind::roll, 38, 40)}), context());
+    ASSERT_EQ(out.size(), 1u);
+    EXPECT_FALSE(out[0].elevBase.has_value());
+    EXPECT_EQ(out[0].elevDepth, std::optional<double>(30.0));
+    EXPECT_EQ(out[0].elevRate, 0.5);
+    EXPECT_FALSE(out[0].elevInvert);
+}
+
+TEST(RulesV5, ABuildUpRisesHigherThanTheOwnRise)
+{
+    const auto out = rulesv5::apply({}, analysisWith({event(analyze::EventKind::buildUp, 32, 40)}), context());
+    ASSERT_EQ(out.size(), 1u);
+    EXPECT_FALSE(out[0].elevBase.has_value());
+    EXPECT_EQ(out[0].elevDepth, std::optional<double>(80.0));
+    EXPECT_EQ(out[0].elevRate, 1.0);
+}
+
+TEST(RulesV5, NoHeightBelowTheHorizonOrAboveTheZenith)
+{
+    const std::vector<a3t::Event> v4{prepared(1, 168, a3t::Shape::ping, 4), prepared(1, 100, a3t::Shape::ping, 0.5),
+                                     prepared(2, 300, a3t::Shape::orbit, 8)};
+    const auto out = rulesv5::apply(v4,
+                                    analysisWith({event(analyze::EventKind::breakdown, 2, 10), event(analyze::EventKind::buildUp, 16, 24),
+                                                  event(analyze::EventKind::drop, 24, 32), event(analyze::EventKind::roll, 36, 40),
+                                                  event(analyze::EventKind::drop, 40, 48), event(analyze::EventKind::breakdown, 50, 66),
+                                                  event(analyze::EventKind::drop, 66, 82)}),
+                                    context());
+    const std::vector<double> rateSteps{0.25, 0.5, 1.0, 2.0, 4.0};
+    int waves = 0;
+    for (const auto& e : out)
+    {
+        if (!e.elevDepth)
+            continue;
+        ++waves;
+        EXPECT_GE(*e.elevDepth, 0.0);
+        EXPECT_GE(e.elevBase.value_or(0.0), 0.0);
+        EXPECT_LE(e.elevBase.value_or(0.0) + *e.elevDepth, 90.0);
+        if (e.elevInvert)
+        {
+            ASSERT_TRUE(e.elevBase.has_value());
+            EXPECT_GE(*e.elevBase - *e.elevDepth, 0.0);
+        }
+        EXPECT_NE(std::find(rateSteps.begin(), rateSteps.end(), e.elevRate), rateSteps.end()) << e.elevRate;
+    }
+    EXPECT_GE(waves, 6);
+}
+
+TEST(RulesV5, HeightsAreTheSameEveryRun)
+{
+    const auto analysis = analysisWith({event(analyze::EventKind::breakdown, 2, 10), event(analyze::EventKind::buildUp, 16, 24),
+                                        event(analyze::EventKind::roll, 22, 24), event(analyze::EventKind::drop, 24, 32)});
+    const std::vector<a3t::Event> v4{prepared(1, 100, a3t::Shape::ping, 1)};
+    EXPECT_EQ(rulesv5::apply(v4, analysis, context()), rulesv5::apply(v4, analysis, context()));
+}
+
+TEST(RulesV5, NoSinkNearAHandShot)
+{
+    auto c = context();
+    c.handSlots = {{0, 9.0}};
+    const auto out = rulesv5::apply({}, analysisWith({event(analyze::EventKind::breakdown, 2, 10)}), c);
+    ASSERT_EQ(out.size(), 1u);
+    EXPECT_EQ(out[0].stem, 1);
 }
 
 TEST(RulesV5, AnEventBelowHalfConfidenceIsIgnored)
