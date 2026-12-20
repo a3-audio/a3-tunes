@@ -80,3 +80,74 @@ TEST(GridPage, KeysEditTheGridAsOneUndoStepEach)
     page.press(GridPage::Action::undo);
     EXPECT_FALSE(edit.dirty()) << "a run of taps is one step";
 }
+
+namespace
+{
+void wheel(GridView& view, float deltaX, float deltaY, juce::ModifierKeys mods)
+{
+    juce::MouseWheelDetails details{};
+    details.deltaX = deltaX;
+    details.deltaY = deltaY;
+    details.isSmooth = deltaX != 0.0f;
+    const auto at = view.getLocalBounds().getCentre().toFloat();
+    auto mouse = juce::Desktop::getInstance().getMainMouseSource();
+    const juce::MouseEvent event(mouse, at, mods, juce::MouseInputSource::defaultPressure, 0.0f, 0.0f, 0.0f, 0.0f, &view,
+                                 &view, juce::Time::getCurrentTime(), at, juce::Time::getCurrentTime(), 0, false);
+    view.mouseWheelMove(event, details);
+}
+
+constexpr float notch = 50.0f / 256.0f;
+const juce::ModifierKeys ctrl(juce::ModifierKeys::ctrlModifier);
+
+struct WheelView
+{
+    Track t;
+    GridView view;
+    WheelView()
+    {
+        view.setTrack(t.loaded);
+        view.setBounds(0, 0, 1000, 300);
+        view.setSpanSeconds(4.0);
+        view.setPlayheadSeconds(4.0);
+    }
+};
+} // namespace
+
+// The GRID (and CUE) view's wheel: the stem lanes' rule (wheelScrollSeconds).
+TEST(GridView, ThePlainWheelScrollsTheViewNotThePlayhead)
+{
+    WheelView w;
+    const auto start = w.view.startSeconds();
+    wheel(w.view, 0.0f, -notch, {});
+    EXPECT_GT(w.view.startSeconds(), start) << "wheel down looks later";
+    EXPECT_DOUBLE_EQ(w.view.playheadSeconds(), 4.0);
+    EXPECT_DOUBLE_EQ(w.view.spanSeconds(), 4.0) << "no zoom";
+    wheel(w.view, 0.2f, 0.0f, {});
+    wheel(w.view, 0.2f, 0.0f, {});
+    EXPECT_LT(w.view.startSeconds(), start) << "a sideways swipe to the right looks earlier";
+    const auto here = w.view.startSeconds();
+    wheel(w.view, 0.0f, -notch, juce::ModifierKeys(juce::ModifierKeys::shiftModifier));
+    EXPECT_GT(w.view.startSeconds(), here) << "SHIFT scrolls too";
+}
+
+TEST(GridView, CtrlAndTheWheelZoomWithoutScrolling)
+{
+    WheelView w;
+    wheel(w.view, 0.0f, -notch, ctrl);
+    EXPECT_GT(w.view.spanSeconds(), 4.0) << "Ctrl + wheel down zooms out";
+    EXPECT_DOUBLE_EQ(w.view.viewAnchorSeconds(), 4.0) << "and never scrolls";
+}
+
+TEST(GridView, TheScrolledViewStaysWithinTheTrackAndASeekRecentres)
+{
+    WheelView w;
+    for (int i = 0; i < 200; ++i)
+        wheel(w.view, 0.0f, -notch, {});
+    EXPECT_DOUBLE_EQ(w.view.viewAnchorSeconds(), 8.0) << "the end of the track, no further";
+    double seeked = -1.0;
+    w.view.onSeek = [&seeked](double s) { seeked = s; };
+    w.view.clickAt({w.view.xForSeconds(7.0), 150.0f});
+    EXPECT_NEAR(seeked, 7.0, 0.01) << "a click seeks to the time under it, scrolled or not";
+    w.view.setPlayheadSeconds(seeked);
+    EXPECT_DOUBLE_EQ(w.view.viewAnchorSeconds(), seeked) << "a seek follows the playhead again";
+}

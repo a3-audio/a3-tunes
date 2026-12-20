@@ -155,7 +155,7 @@ private:
     StripMode stripMode = StripMode::stems;
     double playhead = 0.0;
     double span = 16.0;
-    double viewOffset = 0.0; // seconds the view's centre lies after the playhead (scrolled by hand)
+    FollowingView view; // the view's centre, scrolled by hand or at the playhead
     int selected = -1;
     int highlightedStem = -1;
     bool deckLanes = false;

@@ -379,6 +379,20 @@ std::optional<double> wheelScrollSeconds(const juce::MouseWheelDetails& wheel, c
     return -(double)delta * spanSeconds * shareOfSpan;
 }
 
+double FollowingView::anchor(double playheadSeconds, double lengthSeconds) const
+{
+    if (offset == 0.0)
+        return playheadSeconds;
+    return std::clamp(playheadSeconds + offset, 0.0, std::max(0.0, lengthSeconds));
+}
+
+void FollowingView::scrollBy(double seconds, double playheadSeconds, double lengthSeconds)
+{
+    if (lengthSeconds <= 0.0 || !std::isfinite(seconds))
+        return;
+    offset = std::clamp(anchor(playheadSeconds, lengthSeconds) + seconds, 0.0, lengthSeconds) - playheadSeconds;
+}
+
 double zoomedSpan(double spanSeconds, float wheelDelta)
 {
     constexpr double stepFactor = 1.25;

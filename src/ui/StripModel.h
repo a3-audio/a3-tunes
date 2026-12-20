@@ -174,4 +174,14 @@ double zoomedSpan(double spanSeconds, float wheelDelta);
 // Ctrl held the wheel zooms (zoomedSpan) and never scrolls. Otherwise the wheel scrolls, by the larger of its two
 // deltas: a mouse wheel or two fingers up and down (deltaY), a sideways swipe (deltaX); SHIFT changes nothing.
 // The step is a share of the view's span.
+// A view that follows the playhead, at the distance a hand scrolled it to (the wheel): its anchor is the time
+// that stands where the playhead stands unscrolled. It stays within the track; recentre() follows the playhead again.
+struct FollowingView
+{
+    double offset = 0.0; // seconds the anchor lies after the playhead
+    double anchor(double playheadSeconds, double lengthSeconds) const;
+    void scrollBy(double seconds, double playheadSeconds, double lengthSeconds);
+    void recentre() { offset = 0.0; }
+};
+
 std::optional<double> wheelScrollSeconds(const juce::MouseWheelDetails&, const juce::ModifierKeys&, double spanSeconds);

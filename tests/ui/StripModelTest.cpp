@@ -178,6 +178,29 @@ TEST(StripModel, AReversedWheelScrollsTheSameWayAsAViewport)
               wheelScrollSeconds(wheelOf(0.0f, -notch, false, false), none, 16.0));
 }
 
+TEST(StripModel, AFollowingViewStandsAtThePlayheadUntilScrolled)
+{
+    FollowingView view;
+    EXPECT_DOUBLE_EQ(view.anchor(5.0, 20.0), 5.0);
+    view.scrollBy(2.0, 5.0, 20.0);
+    EXPECT_DOUBLE_EQ(view.anchor(5.0, 20.0), 7.0);
+    EXPECT_DOUBLE_EQ(view.anchor(6.0, 20.0), 8.0) << "it travels with the playhead at its distance";
+    view.recentre();
+    EXPECT_DOUBLE_EQ(view.anchor(6.0, 20.0), 6.0);
+}
+
+TEST(StripModel, AFollowingViewStaysWithinTheTrack)
+{
+    FollowingView view;
+    view.scrollBy(100.0, 5.0, 20.0);
+    EXPECT_DOUBLE_EQ(view.anchor(5.0, 20.0), 20.0);
+    view.scrollBy(-100.0, 5.0, 20.0);
+    EXPECT_DOUBLE_EQ(view.anchor(5.0, 20.0), 0.0);
+    FollowingView none;
+    none.scrollBy(3.0, 5.0, 0.0);
+    EXPECT_DOUBLE_EQ(none.anchor(5.0, 0.0), 5.0) << "no track: nothing to scroll";
+}
+
 TEST(StripModel, SecondsToBeatInvertsBeatToSeconds)
 {
     const auto data = withGrid(120.0, 0.5);

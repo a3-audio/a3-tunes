@@ -338,7 +338,7 @@ WaveformStrip::WaveformStrip()
 void WaveformStrip::setTrack(std::shared_ptr<const LoadedTrack> newTrack)
 {
     if (newTrack != track)
-        viewOffset = 0.0;
+        view.recentre();
     track = std::move(newTrack);
     selected = -1;
     phrases = track != nullptr ? track->open.data.phrases : std::vector<a3t::Phrase>{};
@@ -449,17 +449,12 @@ void WaveformStrip::zoomBy(float wheelDelta)
 
 double WaveformStrip::viewCentreSeconds() const
 {
-    if (viewOffset == 0.0)
-        return playhead;
-    return std::clamp(playhead + viewOffset, 0.0, trackSeconds());
+    return view.anchor(playhead, trackSeconds());
 }
 
 void WaveformStrip::scrollBy(double seconds)
 {
-    const auto length = trackSeconds();
-    if (length <= 0.0 || !std::isfinite(seconds))
-        return;
-    viewOffset = std::clamp(viewCentreSeconds() + seconds, 0.0, length) - playhead;
+    view.scrollBy(seconds, playhead, trackSeconds());
     repaint();
 }
 
@@ -961,7 +956,7 @@ void WaveformStrip::clickAt(juce::Point<float> point)
         chooseStemAt(point.y);
     }
     const auto seconds = juce::jlimit(0.0, trackSeconds(), secondsAtX(point.x));
-    viewOffset = 0.0; // the hand touched the playhead: the view centres on it again
+    view.recentre(); // the hand touched the playhead: the view centres on it again
     if (onSeek)
         onSeek(seconds);
 }

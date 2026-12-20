@@ -21,6 +21,8 @@ constexpr float rulerFontShare = 0.8f;   // of the ruler's height
 
 void GridView::setTrack(std::shared_ptr<const LoadedTrack> newTrack)
 {
+    if (newTrack != track)
+        view.recentre();
     track = std::move(newTrack);
     repaint();
 }
@@ -43,6 +45,18 @@ void GridView::setSpanSeconds(double seconds)
 {
     span = std::clamp(seconds, minStripSpanSeconds, maxStripSpanSeconds);
     repaint();
+}
+
+double GridView::trackSeconds() const
+{
+    if (track == nullptr || track->open.layout.sampleRate <= 0)
+        return 0.0;
+    return (double)track->open.layout.lengthFrames / track->open.layout.sampleRate;
+}
+
+double GridView::viewAnchorSeconds() const
+{
+    return view.anchor(playhead, trackSeconds());
 }
 
 float GridView::xForSeconds(double seconds) const
@@ -89,7 +103,9 @@ void GridView::clickAt(juce::Point<float> point)
 {
     if (track == nullptr || !onSeek)
         return;
-    onSeek(std::max(0.0, secondsAtX(point.x)));
+    const auto seconds = std::max(0.0, secondsAtX(point.x));
+    view.recentre();
+    onSeek(seconds);
 }
 
 void GridView::mouseDown(const juce::MouseEvent& e)
@@ -97,9 +113,15 @@ void GridView::mouseDown(const juce::MouseEvent& e)
     clickAt(e.position);
 }
 
-void GridView::mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails& wheel)
+void GridView::mouseWheelMove(const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel)
 {
-    setSpanSeconds(zoomedSpan(span, wheel.deltaY));
+    if (const auto seconds = wheelScrollSeconds(wheel, event.mods, span))
+    {
+        view.scrollBy(*seconds, playhead, trackSeconds());
+        repaint();
+    }
+    else if (event.mods.isCtrlDown())
+        setSpanSeconds(zoomedSpan(span, wheel.deltaY));
 }
 
 void GridView::paintPeaks(juce::Graphics& g, juce::Rectangle<int> area) const
