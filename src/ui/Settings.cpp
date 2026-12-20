@@ -309,6 +309,13 @@ juce::var stringList(const juce::StringArray& strings)
     return out;
 }
 
+// The Settings window's page as its word, when it is a string no longer than a word can be; anything else is none.
+juce::String readSettingsPage(const juce::var& window)
+{
+    const auto& page = window["page"];
+    return page.isString() && page.toString().length() <= maxSettingsPageLength ? page.toString() : juce::String();
+}
+
 LoadedSettings unreadable(const juce::File& file, const juce::String& why)
 {
     LoadedSettings loaded;
@@ -371,6 +378,7 @@ std::optional<Settings> settingsFrom(const juce::var& root, juce::String& why)
     settings.playLayout = readPlayLayout(root["play"]);
     settings.phonesMix = readPhonesMix(root["phones"]);
     readTempo(root["tempo"], settings);
+    settings.settingsPage = readSettingsPage(root["settingsWindow"]);
     return settings;
 }
 
@@ -406,6 +414,9 @@ juce::String jsonOf(const Settings& settings)
     tempoBlock->setProperty("range", tempo::percent(settings.tempoRange));
     tempoBlock->setProperty("keyLock", settings.keyLock);
     root->setProperty("tempo", tempoBlock.release());
+    auto window = std::make_unique<juce::DynamicObject>();
+    window->setProperty("page", settings.settingsPage);
+    root->setProperty("settingsWindow", window.release());
     return juce::JSON::toString(juce::var(root.release())) + "\n";
 }
 } // namespace
@@ -421,7 +432,8 @@ bool Settings::operator==(const Settings& other) const
            && separationNoticeSeen == other.separationNoticeSeen && output == other.output
            && audioBlock == other.audioBlock && playLayout == other.playLayout
            && phonesMix == other.phonesMix && tempoRange == other.tempoRange && keyLock == other.keyLock
-           && libraryColumns == other.libraryColumns && libraryOpen == other.libraryOpen;
+           && libraryColumns == other.libraryColumns && libraryOpen == other.libraryOpen
+           && settingsPage == other.settingsPage;
 }
 
 juce::File settingsFolderIn(const juce::File& home)

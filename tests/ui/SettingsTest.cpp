@@ -98,6 +98,7 @@ TEST(Settings, ARoundTripKeepsEveryField)
     settings.output.booth = {juce::File("/home/u/.config/a3-tunes/layouts/Booth pair"), true, 120.0f};
     settings.output.phonesEq = "Sennheiser-HD650";
     settings.audioBlock = 256;
+    settings.settingsPage = "separation.models";
     juce::String problem;
     ASSERT_TRUE(saveSettings(file, settings, problem)) << problem;
     const auto loaded = loadSettings(file);
@@ -121,6 +122,7 @@ TEST(Settings, ARoundTripKeepsEveryField)
         [](Settings& c) { c.output.booth.crossoverHz = 0.0f; },
         [](Settings& c) { c.output.phonesEq = {}; },
         [](Settings& c) { c.audioBlock = 512; },
+        [](Settings& c) { c.settingsPage = "output.main"; },
     };
     for (size_t i = 0; i < changes.size(); ++i)
     {
@@ -614,4 +616,23 @@ TEST(Settings, TheOpenNodesAreCappedSoTheFileStaysSmall)
     EXPECT_EQ(settings.libraryOpen.size(), maxLibraryOpenNodes);
     for (const auto& key : settings.libraryOpen)
         EXPECT_LE(key.length(), maxLibraryOpenKeyLength);
+}
+
+// The Settings window's page (2026-12-20): kept in "settingsWindow" as the page's word, none at first; a value that
+// is no string, or longer than any word, is none (the window then opens on its first page).
+TEST(Settings, TheSettingsWindowsPageIsKept)
+{
+    tiny::TempDir temp;
+    const auto file = settingsFileIn(temp.dir.getChildFile("config"));
+    SettingsStore store(file);
+    EXPECT_TRUE(store.get().settingsPage.isEmpty());
+    ASSERT_TRUE(store.update([](Settings& s) { s.settingsPage = "output.booth"; })) << store.problem();
+    EXPECT_EQ(loadSettings(file).settings.settingsPage, "output.booth");
+
+    const auto number = loadKept(file, "{\"version\": 4, \"settingsWindow\": {\"page\": 3}}");
+    EXPECT_TRUE(number.writable) << number.problem;
+    EXPECT_TRUE(number.settings.settingsPage.isEmpty());
+    const auto longer = loadKept(file, "{\"version\": 4, \"settingsWindow\": {\"page\": \""
+                                           + juce::String::repeatedString("x", maxSettingsPageLength + 1) + "\"}}");
+    EXPECT_TRUE(longer.settings.settingsPage.isEmpty());
 }

@@ -143,6 +143,9 @@ struct Settings
     // "tags:<group>"; setLibraryOpen caps them).
     juce::StringArray libraryColumns;
     juce::StringArray libraryOpen;
+    // The Settings window's page at its next opening ("settingsWindow": {"page"}, 2026-12-20): the page's word
+    // (SettingsPanel::pages()); empty or unknown: the first page. At most maxSettingsPageLength characters.
+    juce::String settingsPage;
 
     bool operator==(const Settings&) const;
     bool operator!=(const Settings& other) const { return !(*this == other); }
@@ -177,6 +180,7 @@ constexpr int maxSettingsRoots = 256;
 // The tree's open nodes as the settings keep them: at most maxLibraryOpenNodes, none longer than
 // maxLibraryOpenKeyLength (left out), so the file stays far below maxSettingsBytes.
 void setLibraryOpen(Settings&, const juce::StringArray& keys);
+constexpr int maxSettingsPageLength = 64;
 constexpr int maxLibraryOpenNodes = 64, maxLibraryOpenKeyLength = 256, maxLibraryColumns = 64;
 
 // The settings of one run: loaded once, saved after every change while the file may be written.
