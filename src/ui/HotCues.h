@@ -43,7 +43,7 @@ public:
     bool isSet(int pad) const;
     // Seconds of a set pad; 0 for an empty one.
     double timeOf(int pad) const;
-    // The pad's colour: the cue's own when it reads, else the default green.
+    // The pad's colour (colourOfCue); an empty pad's is the default green.
     juce::Colour colourOf(int pad) const;
     juce::String colourTextOf(int pad) const;
     juce::String nameOf(int pad) const;
@@ -77,6 +77,10 @@ public:
     std::vector<a3t::Cue> mergedInto(const std::vector<a3t::Cue>& fileCues) const;
 
     static juce::String letter(int pad);
+    // A cue's colour: its own when it reads (a colour the user or the file set stays), else its role's by its
+    // name (CueRoles.h: INTRO white, DROP red, ...), else the manual green.
+    static juce::Colour colourOfCue(const a3t::Cue&);
+    // The manual role's colour: the CDJ's own cue point green.
     static juce::Colour defaultColour();
     // "#rrggbb" (or "#aarrggbb"), the '#' optional; none for anything else.
     static std::optional<juce::Colour> parseColour(const juce::String&);

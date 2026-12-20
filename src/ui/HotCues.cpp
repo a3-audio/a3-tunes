@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "HotCues.h"
 
+#include "CueRoles.h"
+
 #include <GridEdit.h>
 
 #include <algorithm>
@@ -9,9 +11,6 @@
 
 namespace
 {
-// The CDJ-3000's own default hot cue green.
-const juce::Colour hotCueGreen{0xff28e214};
-
 // One frame at 44.1 kHz short of the end: a cue on the very last sample would play nothing, and
 // the player restarts a deck that is asked to play from its end.
 constexpr double lastFrameSeconds = 1.0 / 44100.0;
@@ -36,7 +35,7 @@ double HotCues::timeOf(int pad) const
 
 juce::Colour HotCues::colourOf(int pad) const
 {
-    return isSet(pad) ? parseColour(slots[(size_t)pad]->colour).value_or(defaultColour()) : defaultColour();
+    return isSet(pad) ? colourOfCue(*slots[(size_t)pad]) : defaultColour();
 }
 
 juce::String HotCues::colourTextOf(int pad) const
@@ -71,8 +70,7 @@ HotCues::Press HotCues::press(int pad, double seconds, double lengthSeconds)
     a3t::Cue cue;
     cue.kind = a3t::Cue::Kind::hot;
     cue.slot = pad;
-    cue.time = std::clamp(seconds, 0.0, latest);
-    cue.colour = colourText(defaultColour());
+    cue.time = std::clamp(seconds, 0.0, latest); // no colour of its own: its name gives it its role's
     slot = cue;
     changed = true;
     return {Action::set, cue.time};
@@ -111,7 +109,6 @@ void HotCues::put(int pad, double seconds, double lengthSeconds)
         a3t::Cue cue;
         cue.kind = a3t::Cue::Kind::hot;
         cue.slot = pad;
-        cue.colour = colourText(defaultColour());
         slot = cue;
     }
     slot->time = time;
@@ -172,9 +169,16 @@ juce::String HotCues::letter(int pad)
     return juce::String::charToString((juce::juce_wchar)('A' + pad));
 }
 
+juce::Colour HotCues::colourOfCue(const a3t::Cue& cue)
+{
+    if (const auto own = parseColour(cue.colour))
+        return *own;
+    return juce::Colour(cueroles::colourOf(cueroles::roleOfName(cue.name)));
+}
+
 juce::Colour HotCues::defaultColour()
 {
-    return hotCueGreen;
+    return juce::Colour(cueroles::colourOf(cueroles::Role::manual));
 }
 
 std::optional<juce::Colour> HotCues::parseColour(const juce::String& text)

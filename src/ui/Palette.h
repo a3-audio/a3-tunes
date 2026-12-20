@@ -4,6 +4,8 @@
 // editor and on the deck.
 #pragma once
 
+#include "CueRoles.h"
+
 #include <juce_graphics/juce_graphics.h>
 
 namespace palette
@@ -36,15 +38,16 @@ inline const juce::Colour deckB{0xff4da3ff};
 // A loop's overlay on the deck lanes (mockup play-mirrored): the same blue, drawn translucent.
 inline const juce::Colour loop{0xff4da3ff};
 
-// The CUE page's eight swatches for a cue's colour (mockup tunes-pages-stem-grid-cue), repeated past eight.
+// The CUE page's swatches for a cue's colour: the cue roles' colours (CueRoles.h, the one cue palette), in
+// the order a track runs through them; repeated past the last.
 inline juce::Colour cueColour(int index)
 {
-    static const juce::Colour colours[] = {juce::Colour(0xffff9a4d), juce::Colour(0xff4da3ff), juce::Colour(0xff7bd88f),
-                                           juce::Colour(0xffe0609c), juce::Colour(0xfff0a830), juce::Colour(0xff38c0c8),
-                                           juce::Colour(0xff8890e0), juce::Colour(0xffd8d9dc)};
-    return colours[((index % 8) + 8) % 8];
+    using cueroles::Role;
+    static const Role roles[] = {Role::intro, Role::phrase, Role::build, Role::drop, Role::breakdown, Role::outro};
+    constexpr int count = (int)(sizeof(roles) / sizeof(roles[0]));
+    return juce::Colour(cueroles::colourOf(roles[((index % count) + count) % count]));
 }
-constexpr int cueColours = 8;
+constexpr int cueColours = 6;
 
 // StemDeck's stem colours, repeated for files with more than four stems.
 inline juce::Colour stem(int slot)

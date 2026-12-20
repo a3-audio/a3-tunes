@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Raphael Eismann
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/HotCues.h"
+#include "CueRoles.h"
 
 #include <gtest/gtest.h>
 
@@ -156,7 +157,7 @@ TEST(HotCues, SaveKeepsEveryOtherCueAndItsPlace)
     EXPECT_EQ(merged[4].kind, a3t::Cue::Kind::hot);
     EXPECT_EQ(merged[4].slot, 0);
     EXPECT_DOUBLE_EQ(merged[4].time, 3.0);
-    EXPECT_EQ(merged[4].colour, "#28e214");
+    EXPECT_EQ(merged[4].colour, "") << "a new pad cue has no colour of its own: its name gives it one";
 }
 
 TEST(HotCues, AnUnchangedPadKeepsItsFileFieldsIncludingUnknownKeys)
@@ -190,4 +191,36 @@ TEST(HotCues, QuantisesToTheNearestBeatOrLeavesTheTimeAlone)
     EXPECT_NEAR(hotcues::cueTime(1.0, {120.0, 0.1}, false), 1.0, 1e-9) << "QUANTIZE off";
     EXPECT_NEAR(hotcues::cueTime(1.0, {0.0, 0.0}, true), 1.0, 1e-9) << "no grid: unquantised";
     EXPECT_NEAR(hotcues::cueTime(0.02, {120.0, 0.4}, true), 0.0, 1e-9) << "never before the track";
+}
+
+// The cue colour concept (CueRoles.h): a cue's own colour first, else its role's by its name, else green.
+TEST(HotCues, ACueWithoutAColourOfItsOwnTakesItsRolesColourByName)
+{
+    using cueroles::Role;
+    HotCues hot({cue(a3t::Cue::Kind::hot, 0, 1.0, "", "INTRO"), cue(a3t::Cue::Kind::hot, 1, 2.0, "", "DROP"),
+                 cue(a3t::Cue::Kind::hot, 2, 3.0, "", "BREAK"), cue(a3t::Cue::Kind::hot, 3, 4.0, "", "vocal in"),
+                 cue(a3t::Cue::Kind::hot, 4, 5.0, "#ff00ff", "DROP")});
+    EXPECT_EQ(hot.colourOf(0), juce::Colour(cueroles::colourOf(Role::intro)));
+    EXPECT_EQ(hot.colourOf(1), juce::Colour(cueroles::colourOf(Role::drop)));
+    EXPECT_EQ(hot.colourOf(2), juce::Colour(cueroles::colourOf(Role::breakdown)));
+    EXPECT_EQ(hot.colourOf(3), HotCues::defaultColour()) << "a name of the DJ's own: the manual green";
+    EXPECT_EQ(hot.colourOf(4), juce::Colour(0xffff00ff)) << "a colour the user set stays";
+}
+
+TEST(HotCues, APadCueNamedLaterTakesItsRolesColour)
+{
+    HotCues hot;
+    hot.press(5, 10.0, 200.0);
+    EXPECT_EQ(hot.colourTextOf(5), "") << "no colour of its own";
+    EXPECT_EQ(hot.colourOf(5), HotCues::defaultColour());
+    hot.setName(5, "BREAK");
+    EXPECT_EQ(hot.colourOf(5), juce::Colour(cueroles::colourOf(cueroles::Role::breakdown)));
+    hot.setColour(5, juce::Colour(0xff00ffff));
+    EXPECT_EQ(hot.colourOf(5), juce::Colour(0xff00ffff)) << "the CUE page's choice wins";
+}
+
+TEST(HotCues, TheDefaultIsTheManualRolesGreen)
+{
+    EXPECT_EQ(HotCues::defaultColour(), juce::Colour(cueroles::colourOf(cueroles::Role::manual)));
+    EXPECT_EQ(HotCues::defaultColour(), juce::Colour(0xff28e214));
 }

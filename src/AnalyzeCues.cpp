@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Raphael Eismann
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "AnalyzeCues.h"
+#include "CueRoles.h"
 
 #include "AnalyzeOnGrid.h"
 
@@ -183,6 +184,7 @@ std::vector<a3t::Cue> suggest(const analyze::Result& analysis, const std::vector
         cue.slot = freePads[i];
         cue.time = std::max(0.0, secondsOf(chosen[i].bar, context)); // the start's beat may lie before the track
         cue.name = chosen[i].name;
+        cue.colour = cueroles::colourText(cueroles::roleOfName(cue.name)); // its role's colour, written so a deck shows the same
         cues.push_back(cue);
     }
     return cues;

@@ -36,6 +36,6 @@ std::optional<double> firstSoundSeconds(const a3t::Waveform&);
 
 // The new hot cues for the pads `existing` leaves free (the first on the beat before the first sound, when known) (hot cues of slot 0..7 count as taken; every other
 // cue is only kept clear of), sorted by time, in the free slots from the lowest up. Never more than the
-// free pads; none without a grid.
+// free pads; none without a grid. Each carries its role's colour (CueRoles.h) in its colour text.
 std::vector<a3t::Cue> suggest(const analyze::Result&, const std::vector<a3t::Cue>& existing, const Context&);
 } // namespace analyzecues
