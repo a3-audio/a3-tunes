@@ -8,9 +8,9 @@
 //                (at most 8 bars, the rules' RISE_MAX_BARS), climbing 80 degrees above its start
 //   roll      -> SCAT on the tops stem from the roll's first downbeat, hopping in eighths, as long as the
 //                roll (1 to 4 bars), lifting 30 degrees (LIFT) up to the roll's end
-//   drop      -> on the tops stem at the drop's downbeat: CROSS (1 bar) on the first drop, then SCAT
-//                (4 bars) and CROSS by turns; every prepared tops CROSS inside the drop swells (SWELL, one
-//                wave per 4-bar phrase, a shorter shot one shallower wave)
+//   drop      -> on the music stem at the drop's downbeat, a bar long (round 2, a3-analysis EventRules/Drops.h): a
+//                CROSS, then a SCAT, by turns, hopping at the note value the music's attacks play there; the CROSS
+//                swells (SWELL, one shallow wave). Never on the drums: the kick stays put
 //   breakdown -> the bass sinks from 15 degrees to the horizon and back (RISE, the azimuth holds), only where
 //                no prepared shot of its own runs; drums, music and vocals stay
 //
@@ -21,12 +21,18 @@
 //   step 3    the drums (tops) hold still in the groove -- kick and backbeat snare share the stem with the hats -- and
 //             move only on a deviation (a fill, a roll, a dropped hit, an analysed roll), cut to it, at its hits'
 //             note value; a drop in a steady groove moves them no more
-//   step 4    music and vocals tell their phrases: each phrase a held CROSS, a fast run at the music's phrase end a
+//   step 4    the music tells its phrases: each phrase a CROSS hopping a bar at a time, a fast run at its end a
 //             short ORBIT; a phrase gives way to an analysed event's shot and takes a prepared one's place
 //   variety   no stem moves the same way more than three times in a row
 //   places    seeds re-picked so every drum shot starts away from home and from the hit before, every phrase in
 //             another sector than the one before (after a run: where the run ended)
-// Steps 3 and 4 need the bars (Context::bars); without them only variety and places run.
+//   round 2   (a3-analysis EventRules/Places.h, Percussion.h) the drums move only on a genuine roll; the vocals hold
+//             places: a position (setpos) and a STEADY shot per phrase from the beat of its first attack, each in
+//             another sector and height, and nothing else moves them; in a breakdown the drums' sparse hits get places
+//             too (a position and a STEADY, now and then an ORBIT); where a voice enters on a dropped hit the tops
+//             circle once in the bar before it and end at its place. A place ends with a resetpos unless the stem's
+//             next place starts there. No place overlaps a hand event of its stem; a stem with a hand position gets none
+// Steps 3 and 4 and round 2's places need the bars (Context::bars); without them only variety and the seeds run.
 //
 // The heights are a3-analysis' EventRules/Heights.h, every number in its RuleConstants.h; none goes below the
 // horizon, and between events nothing moves. speedFor is the one place a rule picks a shot's tempo step.
@@ -35,7 +41,8 @@
 // (hot-cue suggestions, not movement). A prepared shot
 // on the same stem whose span meets the new one gives way to it (it is moved onto the event); a hand
 // shot is never touched, and nothing lands within two beats of one on its stem. As every rule set's shots
-// (a3-analysis StemRoles.h), none lands where its stem is silent, and the tops (drums) never ORBIT or RISE.
+// (a3-analysis StemRoles.h), none lands where its stem is silent, and the tops (drums) never RISE and ORBIT only as a
+// place (round 2).
 #pragma once
 
 #include "AnalyzeResult.h"
@@ -57,6 +64,7 @@ struct Context
     double lengthBeats = 0;  // nothing starts at or after the track's end
     std::string seedName;    // as the prepared shots' seeds are named
     std::vector<eventrules::KeptSlot> handSlots;
+    std::vector<a3t::Event> hand; // the hand events (shots and positions): no place overlaps one on its stem
     const eventrules::Bars* bars = nullptr; // the stems' levels the prepared shots were made from: none, nothing is silent
 };
 

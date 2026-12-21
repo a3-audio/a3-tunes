@@ -6,9 +6,11 @@
 
 #include "A3tAdapter.h"
 #include "EventRules/Directions.h"
+#include "EventRules/Drops.h"
 #include "EventRules/Heights.h"
 #include "EventRules/Percussion.h"
 #include "EventRules/Phrases.h"
+#include "EventRules/Places.h"
 #include "EventRules/Rolls.h"
 #include "EventRules/RuleConstants.h"
 #include "EventRules/Rules.h"
@@ -32,7 +34,6 @@ constexpr int topsStem = 1;  // eventrules' TOPS: hats, snares, rolls
 constexpr int musicStem = eventrules::musicStem;
 constexpr a3t::NoteValue rollHop = a3t::NoteValue::eighth; // a roll's SCAT hops twice a beat, as v4's roll steps up
 constexpr int longestRollBars = 4;
-constexpr int dropScatBars = eventrules::breakScatBars;
 
 using Anchors = std::vector<std::pair<int, double>>; // (stem, beat) of the shots laid on an analysed event
 
@@ -165,10 +166,13 @@ std::vector<Wish> wishesFor(const analyze::Event& event, int& drops, const Conte
             return {{topsStem, a3t::Shape::scat, bars, speedFor(event.kind, a3t::Shape::scat), eventrules::rollLift(bars), beat}};
         }
         case analyze::EventKind::drop:
-            // The CROSS swells with the drop's other tops CROSS shots (swellTheDropsCross), after all are placed.
-            if (drops++ % 2 == 0)
-                return {{topsStem, a3t::Shape::ping, (double) eventrules::pingBars, speedFor(event.kind, a3t::Shape::ping), {}, beat}};
-            return {{topsStem, a3t::Shape::scat, (double) dropScatBars, speedFor(event.kind, a3t::Shape::scat), {}, beat}};
+        {
+            // Round 2: the drop enters on the music at the note value its audio plays, never on the drums.
+            static const eventrules::Bars noBars;
+            const auto entry = eventrules::dropEntry(context.bars != nullptr ? *context.bars : noBars, event.startBar, drops++);
+            const auto shape = (a3t::Shape) entry.shape;
+            return {{entry.stem, shape, entry.bars, entry.speed.value_or(speedFor(event.kind, shape)), entry.height, beat}};
+        }
         case analyze::EventKind::breakdown: break;
     }
     return {};
@@ -189,20 +193,6 @@ void place(std::vector<a3t::Event>& prepared, const Wish& wish, const Context& c
     setHeight(shot, wish.height);
     prepared.push_back(shot);
     anchors.push_back({wish.stem, wish.beat});
-}
-
-// Every prepared CROSS on the tops that starts inside a drop swells, v4's and the drop's own alike.
-void swellTheDropsCross(std::vector<a3t::Event>& prepared, const std::vector<std::pair<double, double>>& dropSpans)
-{
-    for (auto& shot : prepared)
-    {
-        if (shot.stem != topsStem || shot.shape != a3t::Shape::ping || shot.origin != a3t::Origin::prepared)
-            continue;
-        const auto inDrop = std::any_of(dropSpans.begin(), dropSpans.end(),
-                                        [&](const auto& span) { return shot.beat >= span.first && shot.beat < span.second; });
-        if (inDrop)
-            setHeight(shot, eventrules::dropSwell(shot.bars));
-    }
 }
 
 eventrules::Shot shotOf(const a3t::Event& e)
@@ -268,7 +258,8 @@ bool anchored(const Anchors& anchors, const a3t::Event& shot)
 void placePhrases(std::vector<a3t::Event>& prepared, const Anchors& anchors, const Context& context)
 {
     for (const int stem : eventrules::phraseStems)
-        for (auto phrase : eventrules::phraseShots(eventrules::findPhrases(*context.bars, stem), stem))
+        for (auto phrase : stem == eventrules::vocalsStem ? std::vector<eventrules::Shot>{}
+                                                          : eventrules::phraseShots(eventrules::findPhrases(*context.bars, stem), stem))
         {
             const auto from = phrase.beat, to = phrase.beat + phrase.bars * beatsPerBar;
             const auto meets = [&](const a3t::Event& shot) {
@@ -286,6 +277,108 @@ void placePhrases(std::vector<a3t::Event>& prepared, const Anchors& anchors, con
         }
 }
 
+// A hand event of `stem` meets [from, to): a shot's span, a position's beat. A stem with any hand position takes no
+// place at all: a prepared position would move the home the hand shots were made around.
+bool meetsHand(const Context& context, int stem, double from, double to)
+{
+    return std::any_of(context.hand.begin(), context.hand.end(), [&](const a3t::Event& e) {
+        if (e.stem != stem)
+            return false;
+        if (e.type != a3t::EventType::shot)
+            return e.type == a3t::EventType::setpos || e.type == a3t::EventType::resetpos;
+        return e.beat < to && e.beat + e.bars * beatsPerBar > from;
+    });
+}
+
+// A place goes where its stem is free: inside the track, clear of the hand events and of every prepared shot of its stem,
+// and where its stem carries sound over its span.
+bool freeFor(const eventrules::Place& place, const std::vector<a3t::Event>& prepared, const Context& context)
+{
+    const auto end = place.beat + place.bars * beatsPerBar;
+    const auto taken = std::any_of(prepared.begin(), prepared.end(), [&](const a3t::Event& e) {
+        return e.type == a3t::EventType::shot && overlaps(e, place.stem, place.beat, end);
+    });
+    return place.beat >= 0.0 && place.beat < context.lengthBeats && !taken && !nearHandShot(context.handSlots, place.stem, place.beat)
+           && !meetsHand(context, place.stem, place.beat, end) && !silentAt(context, place.stem, place.beat)
+           && !eventrules::silentOver(*context.bars, place.stem, place.beat, place.bars * beatsPerBar);
+}
+
+std::vector<eventrules::Place> freePlaces(std::vector<eventrules::Place> places, const std::vector<a3t::Event>& prepared,
+                                          const Context& context)
+{
+    places.erase(std::remove_if(places.begin(), places.end(),
+                                [&](const eventrules::Place& p) { return !freeFor(p, prepared, context); }),
+                 places.end());
+    return places;
+}
+
+a3t::Event positionEvent(a3t::EventType type, int stem, double beat)
+{
+    a3t::Event e;
+    e.type = type;
+    e.origin = a3t::Origin::prepared;
+    e.stem = stem;
+    e.beat = beat;
+    return e;
+}
+
+// Each place as the file holds it: its position and its shot from its beat, and its stem's home back where it ends
+// (unless the stem's next place starts there, or the track ends).
+void writePlaces(std::vector<a3t::Event>& prepared, std::vector<eventrules::Place> places, const Context& context)
+{
+    std::stable_sort(places.begin(), places.end(), [](const eventrules::Place& a, const eventrules::Place& b) { return a.beat < b.beat; });
+    for (size_t i = 0; i < places.size(); ++i)
+    {
+        const auto& place = places[i];
+        auto position = positionEvent(a3t::EventType::setpos, place.stem, place.beat);
+        position.azimuth = place.azimuth;
+        position.elevation = place.elevation;
+        prepared.push_back(position);
+        auto held = eventrules::heldShot(place);
+        auto shot = preparedShot(place.stem, place.beat, (a3t::Shape)held.shape, held.bars, context);
+        held.seed = shot.seed;
+        writeShot(shot, held);
+        prepared.push_back(shot);
+        const auto end = place.beat + place.bars * beatsPerBar;
+        const auto handsOver = std::any_of(places.begin() + (long)i + 1, places.end(),
+                                           [&](const eventrules::Place& next) { return next.stem == place.stem && next.beat <= end; });
+        if (!handsOver && end < context.lengthBeats)
+            prepared.push_back(positionEvent(a3t::EventType::resetpos, place.stem, end));
+    }
+}
+
+// Round 2: the places (a3-analysis EventRules/Places.h). The vocals' per phrase, the drums' sparse hits in a breakdown,
+// their directions spread; then the tops' lead-in into a voice that enters on a dropped hit, at the voice's direction.
+void placeThePlaces(std::vector<a3t::Event>& prepared, const Context& context, const eventrules::BarSpans& breakdowns)
+{
+    const auto& bars = *context.bars;
+    auto voices = freePlaces(eventrules::voicePlaces(bars), prepared, context);
+    auto places = voices;
+    for (const auto& hit : freePlaces(eventrules::sparseHitPlaces(bars, breakdowns), prepared, context))
+        places.push_back(hit);
+    const auto seed = [&](const eventrules::Place& p) { return seedOf(context.seedName, p.stem, p.beat); };
+    eventrules::spreadPlaces(places, seed);
+    const auto gaps = eventrules::findGaps(bars);
+    double voiceEnd = 0.0;
+    std::vector<eventrules::Place> leadIns;
+    for (const auto& voice : places)
+    {
+        if (voice.stem != eventrules::vocalsStem)
+            continue;
+        const auto lead = eventrules::leadInOrbit(bars, voice, voiceEnd, gaps);
+        voiceEnd = voice.beat + voice.bars * beatsPerBar;
+        if (!lead || !freeFor(*lead, prepared, context))
+            continue;
+        const auto clash = std::any_of(places.begin(), places.end(), [&](const eventrules::Place& p) {
+            return p.stem == lead->stem && p.beat < voice.beat && p.beat + p.bars * beatsPerBar > lead->beat;
+        });
+        if (!clash)
+            leadIns.push_back(*lead);
+    }
+    places.insert(places.end(), leadIns.begin(), leadIns.end());
+    writePlaces(prepared, std::move(places), context);
+}
+
 } // namespace
 
 std::vector<a3t::Event> apply(std::vector<a3t::Event> prepared, const analyze::Result& analysis, const Context& context)
@@ -293,8 +386,7 @@ std::vector<a3t::Event> apply(std::vector<a3t::Event> prepared, const analyze::R
     if (!context.grid.isValid())
         return prepared;
     int drops = 0;
-    std::vector<std::pair<double, double>> dropSpans;
-    eventrules::BarSpans rollSpans;
+    eventrules::BarSpans rollSpans, breakdownSpans;
     Anchors anchors;
     const auto onGrid = analyze::onSetGrid(analysis, context.grid, beatsPerBar, context.lengthBeats);
     for (const auto& event : onGrid.events)
@@ -303,11 +395,10 @@ std::vector<a3t::Event> apply(std::vector<a3t::Event> prepared, const analyze::R
             continue;
         if (event.kind == analyze::EventKind::breakdown)
         {
+            breakdownSpans.push_back({event.startBar, event.endBar});
             sinkTheFloor(prepared, event, context, anchors);
             continue;
         }
-        if (event.kind == analyze::EventKind::drop)
-            dropSpans.push_back({(double) event.startBar * beatsPerBar, (double) event.endBar * beatsPerBar});
         if (event.kind == analyze::EventKind::roll)
             rollSpans.push_back({event.startBar, event.startBar + (int) barsOf(event, 1, longestRollBars)});
         for (const auto& wish : wishesFor(event, drops, context))
@@ -317,7 +408,6 @@ std::vector<a3t::Event> apply(std::vector<a3t::Event> prepared, const analyze::R
         prepared = throughStep(prepared, [&](std::vector<eventrules::Shot> shots) {
             return eventrules::holdTheGroove(std::move(shots), *context.bars, context.grid.bpm, rollSpans);
         });
-    swellTheDropsCross(prepared, dropSpans);
     if (context.bars != nullptr)
         placePhrases(prepared, anchors, context);
     prepared = throughStep(prepared, [](std::vector<eventrules::Shot> shots) { return eventrules::varyRuns(std::move(shots)); });
@@ -326,6 +416,11 @@ std::vector<a3t::Event> apply(std::vector<a3t::Event> prepared, const analyze::R
         eventrules::movePhrasesAround(shots, hitAzimuth);
         return shots;
     });
+    if (context.bars != nullptr)
+    {
+        prepared = throughStep(prepared, [](std::vector<eventrules::Shot> shots) { return eventrules::keepVocalsInPlace(std::move(shots)); });
+        placeThePlaces(prepared, context, breakdownSpans);
+    }
     a3t::sortEvents(prepared);
     return prepared;
 }
