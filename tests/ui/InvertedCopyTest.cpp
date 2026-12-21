@@ -196,15 +196,17 @@ TEST(InvertedCopy, OrbitIsTheOriginalMirroredInTime)
     }
 }
 
-// CROSS and SCAT are hops: each starts on its first hit and its last beat goes home. The copy's home is where the
-// original ended, its own last beat lands there too, and the stem stands after it where it stood before. CROSS runs
-// its jumps backwards (reversed); SCAT cannot (its hits are drawn from the seed in order), so it repeats its hits.
+// CROSS and SCAT are hops: each starts on its first hit, and where a hit would start in its last beat (a quarter and
+// faster) that beat goes home. The copy's home is where the original ended, its own last beat lands where the original
+// started, and the stem stands after it where it stood before. CROSS runs its jumps backwards (reversed); SCAT cannot
+// (its hits are drawn from the seed in order), so it repeats its hits.
 TEST(InvertedCopy, CrossAndScatRestWhereTheOriginalEnded)
 {
     for (const auto shape : {a3t::Shape::ping, a3t::Shape::scat})
         for (const auto rate : std::vector<std::optional<N>>{N::fourBars, std::nullopt})
         {
             auto original = shotAt(8.0, shape);
+            original.speed = N::quarter;
             original.reversed = false;
             original.elevDepth = 20.0;
             original.elevRate = rate;
@@ -229,6 +231,35 @@ TEST(InvertedCopy, CrossAndScatRestWhereTheOriginalEnded)
             EXPECT_LT(arc(after.azimuth, before.azimuth), tolerance);
             EXPECT_NEAR(after.elevation, before.elevation, tolerance);
         }
+}
+
+// At a half and slower a hit held into the last beat holds to the end (a3-analysis MotionLite, 2026-12-21): the
+// original ends on its last hit, the copy starts its home there and holds its own last hit; after both the stem stands
+// where it stood before.
+TEST(InvertedCopy, SlowHopsHoldTheirLastHitToTheEnd)
+{
+    for (const auto shape : {a3t::Shape::ping, a3t::Shape::scat})
+    {
+        auto original = shotAt(8.0, shape);
+        original.speed = N::oneBar;
+        original.reversed = false;
+        EventDocument document({positionAt(8.0, 30.0, 10.0), original});
+        const auto before = a3t::poseAt(document.events(), 1, 24.0, {});
+        ASSERT_TRUE(invertedcopy::insert(document, original, {}, perBar).error.empty());
+        const auto& copy = shotOn(document, 16.0);
+        const auto& now = document.events();
+        const auto length = motionlite::shotLengthBeats(original.bars);
+        const auto originalEnd = played(now, original, length - justBefore);
+        const auto originalHeld = played(now, original, length - 1.0 - justBefore);
+        EXPECT_LT(arc(originalEnd.azimuth, originalHeld.azimuth), tolerance) << (int)shape;
+        const auto copyHome = a3t::poseAt(now, 1, 16.0, {});
+        EXPECT_LT(arc(originalEnd.azimuth, copyHome.azimuth), tolerance) << (int)shape;
+        const auto copyEnd = played(now, copy, length - justBefore);
+        const auto copyHeld = played(now, copy, length - 1.0 - justBefore);
+        EXPECT_LT(arc(copyEnd.azimuth, copyHeld.azimuth), tolerance) << (int)shape;
+        const auto after = a3t::poseAt(now, 1, 24.0, {});
+        EXPECT_LT(arc(after.azimuth, before.azimuth), tolerance);
+    }
 }
 
 // The copy keeps what DUPLICATE keeps (stem, shape, length, tempo, seed) and is a hand event; its start position
