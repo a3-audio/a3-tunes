@@ -196,7 +196,7 @@ TEST_F(AnalyzeKey, TheRealDetectorFindsTheKeyOfARealChordWhereLibKeyFinderIsBuil
 {
     auto real = keydetect::makeLibKeyFinderDetector();
     if (!real)
-        GTEST_SKIP() << "libKeyFinder is not built in (a3-analysis found no keyfinder/keyfinder.h at configure time)";
+        GTEST_SKIP() << "libKeyFinder is not built in (a3-analysis was configured with A3_ANALYSIS_KEYFINDER=OFF)";
     // The fixture's original is a plain sine, no key a detector is bound to name: this only shows that the real one
     // runs through the step (read, mono, detect) without a note. The key itself is a3-analysis's KeyDetector tests.
     const auto file = set(30.0);
