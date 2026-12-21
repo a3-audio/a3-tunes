@@ -4,6 +4,7 @@
 
 #include "A3mkvInfo.h"
 #include "A3mkvStemSet.h"
+#include "InputAudio.h"
 #include "StemReader.h"
 
 #include <a3t/Reader.h>
@@ -52,16 +53,11 @@ Place libKeyFinderPlace()
     return place;
 }
 
-Mono readMono(const juce::File& a3mkv, const std::function<bool()>& cancelled)
+namespace
 {
-    if (cancelled && cancelled())
-        return failed("interrupted");
-    const auto info = readA3mkvInfo(a3mkv);
-    auto set = a3mkvStemSet(a3mkv, info);
-    set.a3mkvOriginal = true; // slot 0 reads the original, track 0
-    juce::AudioFormatManager formats;
-    formats.registerBasicFormats();
-    const std::unique_ptr<juce::AudioFormatReader> reader(createStemReader(set, 0, formats));
+// The middle window of what `reader` holds, as one channel.
+Mono readWindow(juce::AudioFormatReader* reader, const std::function<bool()>& cancelled)
+{
     if (!reader || reader->numChannels < 1 || reader->sampleRate <= 0.0 || reader->lengthInSamples <= 0)
         return failed("the original does not read");
 
@@ -87,6 +83,31 @@ Mono readMono(const juce::File& a3mkv, const std::function<bool()>& cancelled)
         }
     }
     return mono;
+}
+} // namespace
+
+Mono readMono(const juce::File& a3mkv, const std::function<bool()>& cancelled)
+{
+    if (cancelled && cancelled())
+        return failed("interrupted");
+    const auto info = readA3mkvInfo(a3mkv);
+    auto set = a3mkvStemSet(a3mkv, info);
+    set.a3mkvOriginal = true; // slot 0 reads the original, track 0
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    const std::unique_ptr<juce::AudioFormatReader> reader(createStemReader(set, 0, formats));
+    return readWindow(reader.get(), cancelled);
+}
+
+Mono readInputMono(const juce::File& audio, const std::function<bool()>& cancelled)
+{
+    if (cancelled && cancelled())
+        return failed("interrupted");
+    juce::String problem;
+    const auto reader = openInputAudio(audio, problem);
+    if (reader == nullptr)
+        return failed(problem.isNotEmpty() ? problem : juce::String("the original does not read"));
+    return readWindow(reader.get(), cancelled);
 }
 
 Detection detect(keydetect::KeyDetector& detector, const Mono& mono)
@@ -160,6 +181,30 @@ Keyed store(const juce::File& a3mkv, const Detection& detection)
     keyed.camelot = data.analysis.key->camelot;
     keyed.musical = data.analysis.key->musical;
     return keyed;
+}
+
+Background::Background(const Place& place, std::function<Mono()> read)
+{
+    if (!place.active())
+        return;
+    const auto detector = place.detector;
+    pending = std::async(std::launch::async, [detector, read = std::move(read)] {
+        try
+        {
+            return detect(*detector, read());
+        }
+        catch (const std::exception& e) // detect() never throws; a reader might
+        {
+            Detection failedRead;
+            failedRead.failure = textOf(e.what());
+            return failedRead;
+        }
+    });
+}
+
+Keyed Background::finish(const juce::File& a3mkv)
+{
+    return pending.valid() ? store(a3mkv, pending.get()) : Keyed{};
 }
 
 Keyed keySet(const juce::File& a3mkv, const Place& place, const std::function<bool()>& cancelled)

@@ -225,6 +225,7 @@ SeparationRunner prepareRunner(SeparationPlace place)
         environment.seams.onStage = hooks.onStage;
         environment.seams.shouldStop = hooks.shouldStop;
         environment.seams.enrich = place.enrich;
+        environment.seams.key = place.key;
         environment.seams.placeSet = placeSetInLibrary(request, hooks, outcome);
         environment.seams.onEnriched = [&outcome, &place](const enrichset::Enriched& enriched) {
             outcome.noDiscogsToken = enriched.noToken;

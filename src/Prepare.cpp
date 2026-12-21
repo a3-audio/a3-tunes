@@ -405,6 +405,11 @@ private:
 
     int oneUploadIn(const juce::File& output, SeparationClient& client, const juce::File& work)
     {
+        // The key from the original while the server works; a set taken up again for its stems is not keyed here.
+        if (!stemsOnly)
+            keyJob = analyzekey::Background(keyPlace(), [this, input = options.input] {
+                return analyzekey::readInputMono(input, [this] { return stopRequested(); });
+            });
         PrepareJob job;
         job.input = options.input;
         job.workDir = work.getChildFile("stems");
@@ -449,7 +454,7 @@ private:
     }
 
     // Stage 1: the set with the original alone, the server's grid, its analysis and hot cues, placed where it goes
-    // (placeSet), then enriched. A local key step belongs beside this one: it reads the original, not the stems.
+    // (placeSet), keyed (the detection that ran on the input beside the job), then enriched.
     juce::String stageOne(const analyze::Result& grid, const juce::File& output)
     {
         enterStage("write");
@@ -479,8 +484,19 @@ private:
         }
         setFile = placed;
         out << "wrote " << setFile.getFullPathName() << " (original, grid, hot cues)\n" << std::flush;
+        keyStageOne();
         enrichStageOne();
         return {};
+    }
+
+    // Never fails stage 1: a key the set holds by now stays, a failure is a line.
+    void keyStageOne()
+    {
+        if (!keyJob.running() || stopRequested())
+            return;
+        const auto keyed = keyJob.finish(setFile);
+        if (const auto line = keyed.line(); line.isNotEmpty())
+            out << setFile.getFileName() << ": " << line << "\n" << std::flush;
     }
 
     void enrichStageOne()
@@ -670,10 +686,12 @@ private:
         return place;
     }
 
-    // The key step: libKeyFinder where this build has it, unless --no-key.
+    // The key step: libKeyFinder where this build has it (or the seam's), unless --no-key.
     analyzekey::Place keyPlace() const
     {
-        return options.key ? analyzekey::libKeyFinderPlace() : analyzekey::Place{};
+        if (!options.key)
+            return {};
+        return environment.seams.key ? *environment.seams.key : analyzekey::libKeyFinderPlace();
     }
 
     // The ANALYZE chain on the written set, the library's own (AnalyzeFinish.h). The set stays whatever
@@ -833,6 +851,8 @@ private:
     juce::String lastError; // what fail() said last
     juce::String serviceCode; // the server's or the client's code of the failure, if it came from there
     WorkDirGuard* guard = nullptr; // set while the stages run
+    // The one upload's key step, running beside the server's job; last, so it is waited for before the rest goes.
+    analyzekey::Background keyJob;
     juce::File keptFolder;         // once keepStems has made it
 };
 } // namespace

@@ -101,7 +101,7 @@ struct SeparationPlace
     SeparationClientFactory makeClient; // empty: the real client over libcurl
     juce::File workRoot;                // where the staging folders are made; the system temp when empty
     enrichset::Place enrich;            // the analyser's last step; off unless turned on (the window does)
-    analyzekey::Place key;              // the analyser's key step; off unless turned on (the window does)
+    analyzekey::Place key;              // the key step of stage 1 and of the analyser; off unless turned on (the window does)
 };
 
 // prepare on the server path, one upload: stage 1's set is written in a fresh staging folder below workRoot,

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "AnalyzeKey.h"
 #include "EnrichSet.h"
 #include "OneUpload.h"
 #include "Options.h"
@@ -40,6 +41,8 @@ struct PrepareSeams
     std::optional<enrichset::Place> enrich;
     // What stage 1's enrich step did, once it ran (the GUI's report: no token, or why not enriched).
     std::function<void(const enrichset::Enriched&)> onEnriched;
+    // The key step's place (the GUI's, a test's detector); empty: libKeyFinder where the build has it. --no-key wins.
+    std::optional<analyzekey::Place> key;
     SeparationClientFactory makeClient; // default makeHttpSeparationClient
     // Asked wherever prepare looks for Ctrl-C; default interruptRequested. The GUI's Cancel.
     std::function<bool()> shouldStop;
@@ -78,7 +81,8 @@ constexpr double longestTrackSeconds = 20 * 60;
 // tool). Then the server and its token are read, the server is asked what it serves (API 1.2), and the licence and
 // cost lines are printed, all before the paid upload. Then the one upload (the server's prepare job): as soon as the
 // server has the grid, stage 1 writes the set with the original alone, the grid, the stored analysis and the hot
-// cues, places it (seams.placeSet) and enriches it; when the job is done, stage 2 adds the four stems to that file,
+// cues, places it (seams.placeSet), writes its musical key (found from the input beside the job, never over a key the
+// set holds, never failing the run) and enriches it; when the job is done, stage 2 adds the four stems to that file,
 // with sections, the five-track waveform, the final analysis and the 3D events by rules v5 (OneUpload.h).
 // Ctrl-C (interruptRequested) stops the job and deletes it on the server.
 // With --separator-tool the stemseparator program and the Modal token replace the server, as before: separation,

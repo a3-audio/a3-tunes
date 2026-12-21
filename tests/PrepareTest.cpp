@@ -19,6 +19,9 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <future>
+#include <mutex>
 #include <cstdlib>
 #include <map>
 #include <regex>
@@ -192,6 +195,8 @@ struct PrepareFixture : ::testing::Test
         options.out = out;
         // No Discogs token and no lookup over the network: the enrich step of stage 1 says so once.
         environment.seams.makeLookupTransport = [] { return std::make_unique<NoWeb>(); };
+        // The key step off: a test that is not about it runs no detector (the key tests below turn on a fake one).
+        environment.seams.key = analyzekey::Place{};
         environment.seams.addStems = [this](const juce::File& set, const a3t::AddStemsRequest& request) {
             if (!adderFails)
                 return a3t::addStems(set, request);
@@ -945,6 +950,149 @@ TEST_F(PrepareFixture, NoEnrichSkipsTheStep)
     EXPECT_EQ(progress.str().find("metadata: "), std::string::npos) << progress.str();
 }
 
+
+// ---- the key step in the one upload ------------------------------------------------------------------------
+
+namespace
+{
+// Answers 8A (Am), or throws; tells a waiting test when it was asked. Runs on the key step's own thread.
+struct SignallingDetector : keydetect::KeyDetector
+{
+    bool throws = false;
+    std::atomic<int> calls{0};
+    std::atomic<size_t> samplesSeen{0};
+    std::promise<void> asked;
+    std::shared_future<void> wasAsked = asked.get_future().share();
+
+    std::optional<keydetect::Key> detect(const std::vector<float>& mono, double) override
+    {
+        samplesSeen = mono.size();
+        if (calls++ == 0)
+            asked.set_value();
+        if (throws)
+            throw std::runtime_error("the detector fell over");
+        return keydetect::keyOfIndex(1); // A minor
+    }
+};
+
+struct PrepareKey : PrepareFixture
+{
+    std::shared_ptr<SignallingDetector> detector = std::make_shared<SignallingDetector>();
+
+    void SetUp() override
+    {
+        PrepareFixture::SetUp();
+        environment.seams.key = analyzekey::Place{true, detector};
+    }
+
+    std::optional<a3t::Key> keyOf(const juce::File& file) const { return a3t::openTrack(file).data.analysis.key; }
+};
+} // namespace
+
+// The detector hears the input itself while the server works: it is asked before the job's grid is in, so before
+// stage 1 writes the set; the key is in the set when stage 1 is done and stays through stage 2.
+TEST_F(PrepareKey, TheKeyIsFoundFromTheInputWhileTheServerWorksAndWrittenInStageOne)
+{
+    bool askedDuringTheJob = false;
+    bool keyBeforeTheStems = false;
+    bool sawStems = false;
+    service().before = [&](const SimRequest& request, int) -> std::optional<SimResponse> {
+        const bool poll = request.method == "GET" && request.path.rfind("/v1/jobs/", 0) == 0;
+        if (poll && !askedDuringTheJob && !output().exists())
+            askedDuringTheJob = detector->wasAsked.wait_for(std::chrono::seconds(10)) == std::future_status::ready;
+        if (!sawStems && request.path.find("/stems/") != std::string::npos)
+        {
+            sawStems = true;
+            const auto key = keyOf(output());
+            keyBeforeTheStems = key.has_value() && key->camelot == "8A";
+        }
+        return std::nullopt;
+    };
+    ASSERT_EQ(run(), 0) << errors.str() << progress.str();
+    EXPECT_TRUE(askedDuringTheJob) << "detected beside the job, before stage 1's write";
+    EXPECT_TRUE(keyBeforeTheStems) << "written by stage 1";
+    EXPECT_EQ(detector->calls.load(), 1);
+    EXPECT_GE(detector->samplesSeen.load(), (size_t)(44100 * (trackSeconds - 1))) << "the whole input, as one channel";
+    const auto after = a3t::openTrack(output());
+    EXPECT_EQ(after.layout.audioTracks, 5);
+    ASSERT_TRUE(after.data.analysis.key.has_value()) << "stage 2 keeps it";
+    EXPECT_EQ(after.data.analysis.key->camelot, "8A");
+    EXPECT_EQ(after.data.analysis.key->musical, "Am");
+    EXPECT_NE(progress.str().find("My Track.a3mkv: key: 8A (Am)"), std::string::npos) << progress.str();
+}
+
+// The enrich step comes after the key: it sees the set with its key.
+TEST_F(PrepareKey, TheKeyIsInTheSetBeforeTheEnrichStep)
+{
+    bool enrichSawTheKey = false;
+    environment.seams.onEnriched = [&](const enrichset::Enriched&) { enrichSawTheKey = keyOf(output()).has_value(); };
+    ASSERT_EQ(run(), 0) << errors.str();
+    EXPECT_TRUE(enrichSawTheKey);
+    const auto text = progress.str();
+    const auto keyLine = text.find("key: 8A (Am)");
+    const auto enrichHint = text.find("no Discogs token");
+    ASSERT_NE(keyLine, std::string::npos) << text;
+    ASSERT_NE(enrichHint, std::string::npos) << text;
+    EXPECT_LT(keyLine, enrichHint) << text;
+}
+
+// A key the set holds by the time the detection is done (the input's tags, the DJ in the library) is never replaced.
+TEST_F(PrepareKey, AKeyTheSetHoldsStays)
+{
+    environment.seams.placeSet = [](const juce::File& written, juce::String&) -> std::optional<juce::File> {
+        auto opened = a3t::openTrack(written);
+        auto data = opened.data;
+        data.analysis.key = a3t::Key{"5A", "Cm", 1.0, {}};
+        data.revision = opened.data.revision + 1;
+        EXPECT_TRUE(a3t::rewriteMetadata(written, data).ok);
+        return written;
+    };
+    ASSERT_EQ(run(), 0) << errors.str();
+    const auto key = keyOf(output());
+    ASSERT_TRUE(key.has_value());
+    EXPECT_EQ(key->camelot, "5A");
+    EXPECT_EQ(progress.str().find("key: 8A"), std::string::npos) << progress.str();
+}
+
+// A detector that fails is a line: stage 1, the stems and the 3D events all go on.
+TEST_F(PrepareKey, ADetectorThatThrowsFailsNothing)
+{
+    detector->throws = true;
+    ASSERT_EQ(run(), 0) << errors.str();
+    const auto after = a3t::openTrack(output());
+    EXPECT_EQ(after.layout.audioTracks, 5);
+    EXPECT_FALSE(after.data.analysis.key.has_value());
+    EXPECT_NE(progress.str().find("key not detected: the detector fell over"), std::string::npos) << progress.str();
+    EXPECT_NE(progress.str().find("3D events: "), std::string::npos) << progress.str();
+}
+
+TEST_F(PrepareKey, NoKeySkipsTheStep)
+{
+    options.key = false;
+    ASSERT_EQ(run(), 0) << errors.str();
+    EXPECT_EQ(detector->calls.load(), 0);
+    EXPECT_FALSE(keyOf(output()).has_value());
+}
+
+// A failed job before the grid writes no set: the detection that ran is dropped, nothing is left behind.
+TEST_F(PrepareKey, AJobThatFailsBeforeTheGridWritesNoKeyAnywhere)
+{
+    separatorFails = true;
+    EXPECT_EQ(run(), 2) << errors.str();
+    EXPECT_FALSE(output().exists());
+}
+
+// The set taken up again for its stems is not keyed here: its stage 1 ran before.
+TEST_F(PrepareKey, ASetTakenUpForItsStemsIsNotKeyedAgain)
+{
+    service().jobFailures = {{"separation_failed", false}};
+    EXPECT_EQ(run(), prepareStemsMissing) << errors.str();
+    ASSERT_EQ(keyOf(output())->camelot, "8A");
+    const int before = detector->calls.load();
+    ASSERT_EQ(run(), 0) << errors.str();
+    EXPECT_EQ(detector->calls.load(), before);
+    EXPECT_EQ(keyOf(output())->camelot, "8A");
+}
 
 TEST_F(PrepareFixture, TheWholeChainNeedsNoPythonAndNoFfmpeg)
 {

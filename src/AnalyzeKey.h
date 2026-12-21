@@ -11,7 +11,9 @@
 // and never fails the chain.
 //
 // The chain reads the original first (readMono, quick) and lets the detector work on that copy while the server
-// analyses; only the write at the end touches the file, so no read ever meets the analysis's own write.
+// analyses; only the write at the end touches the file, so no read ever meets the analysis's own write. prepare's one
+// upload reads the input track itself (readInputMono) beside the server's job and writes the key into stage 1's set
+// before its enrich step (Background).
 #pragma once
 
 #include "KeyDetector.h"
@@ -19,6 +21,7 @@
 #include <juce_core/juce_core.h>
 
 #include <functional>
+#include <future>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -52,6 +55,9 @@ struct Mono
 // At most maxSeconds, from the middle; nothing is read once `cancelled` says so (failure "interrupted").
 Mono readMono(const juce::File& a3mkv, const std::function<bool()>& cancelled);
 
+// The same from prepare's input track (WAV, AIFF, FLAC: InputAudio.h), before any set is written.
+Mono readInputMono(const juce::File& audio, const std::function<bool()>& cancelled);
+
 struct Detection
 {
     std::optional<keydetect::Key> key;
@@ -79,6 +85,21 @@ bool hasKey(const juce::File& a3mkv);
 
 // Writes the detection as the set's key unless the set holds one by now; revision + 1 as the other steps do.
 Keyed store(const juce::File& a3mkv, const Detection&);
+
+// The step beside other work: `read` and the detector run on their own thread; finish() waits for them and writes the
+// key into the set (store). Off (nothing runs, finish() is a no-op) when the place is not active.
+class Background
+{
+public:
+    Background() = default;
+    Background(const Place&, std::function<Mono()> read);
+
+    bool running() const { return pending.valid(); }
+    Keyed finish(const juce::File& a3mkv);
+
+private:
+    std::future<Detection> pending;
+};
 
 // The whole step on one set, in order: skip when a key is there, read, detect, write.
 Keyed keySet(const juce::File& a3mkv, const Place&, const std::function<bool()>& cancelled);

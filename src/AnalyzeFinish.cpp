@@ -14,7 +14,6 @@
 #include <a3t/Reader.h>
 #include <a3t/Sidecar.h>
 
-#include <future>
 #include <memory>
 #include <optional>
 #include <ostream>
@@ -139,28 +138,13 @@ private:
 
 // The key step beside the server's job: the original is read now (nothing else writes the file yet), the detector
 // works on that copy on its own thread, and the key is written once the analysis is stored.
-class KeyJob
+analyzekey::Background startKey(const juce::File& file, const analyzekey::Place& place, const std::function<bool()>& cancelled)
 {
-public:
-    KeyJob(const juce::File& file, const analyzekey::Place& place, const std::function<bool()>& cancelled)
-    {
-        if (!place.active() || analyzekey::hasKey(file))
-            return;
-        auto mono = std::make_shared<analyzekey::Mono>(analyzekey::readMono(file, cancelled));
-        const auto detector = place.detector;
-        pending = std::async(std::launch::async, [mono, detector] { return analyzekey::detect(*detector, *mono); });
-    }
-
-    bool running() const { return pending.valid(); }
-
-    analyzekey::Keyed finish(const juce::File& file)
-    {
-        return pending.valid() ? analyzekey::store(file, pending.get()) : analyzekey::Keyed{};
-    }
-
-private:
-    std::future<analyzekey::Detection> pending;
-};
+    if (!place.active() || analyzekey::hasKey(file))
+        return {};
+    auto mono = std::make_shared<analyzekey::Mono>(analyzekey::readMono(file, cancelled));
+    return analyzekey::Background(place, [mono] { return *mono; });
+}
 
 bool holdsAnalysis(const juce::File& a3mkv)
 {
@@ -201,7 +185,7 @@ Analysed analyzeAndFinish(const juce::File& a3mkv, const Server& server, bool fo
 {
     Analysed result;
     const auto had = holdsAnalysis(a3mkv);
-    KeyJob keyJob = (had && !force) ? KeyJob(a3mkv, analyzekey::Place{}, cancelled) : KeyJob(a3mkv, server.key, cancelled);
+    auto keyJob = (had && !force) ? analyzekey::Background{} : startKey(a3mkv, server.key, cancelled);
     if (onStage)
         onStage("analyze");
     AnalyzeOptions options;
