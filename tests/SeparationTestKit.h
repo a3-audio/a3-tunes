@@ -68,9 +68,10 @@ public:
     }
 
     std::variant<ServiceInfo, ServiceError> info() override { return client.info(); }
-    SeparationResult separate(const SeparationJob& job, const ProgressFn& progress, const StopFn& stop) override
+    PrepareOutcome prepareTrack(const PrepareJob& job, const GridFn& onGrid, const ProgressFn& progress,
+                                const StopFn& stop) override
     {
-        return client.separate(job, progress, stop);
+        return client.prepareTrack(job, onGrid, progress, stop);
     }
     AnalyzeOutcome analyze(const juce::File& input, const juce::StringArray& stems, const ProgressFn& progress,
                            const StopFn& stop) override
@@ -117,15 +118,25 @@ protected:
 
     void TearDown() override { dir.deleteRecursively(); }
 
-    SeparationResult run(const StopFn& stop = {}, const juce::String& withToken = token)
+    // The grids the client handed over, and what onGrid answers (empty: taken).
+    std::vector<analyze::Result> grids;
+    juce::String gridAnswer;
+
+    PrepareOutcome run(const StopFn& stop = {}, const juce::String& withToken = token)
     {
         HttpSeparationClient client(*transport, ServiceEndpoint{juce::String(base), withToken}, clock.timing(chunkCap),
                                     [this](const juce::String& line) { logLines.push_back(line); });
-        SeparationJob job;
+        PrepareJob job;
         job.input = input;
         job.workDir = work;
         job.models = modelSet;
-        return client.separate(job, [this](const SeparationProgress& p) { progress.push_back(p); }, stop);
+        return client.prepareTrack(
+            job,
+            [this](const analyze::Result& grid) {
+                grids.push_back(grid);
+                return gridAnswer;
+            },
+            [this](const SeparationProgress& p) { progress.push_back(p); }, stop);
     }
 
     std::vector<SimRequest> requestsTo(const std::string& method, const std::string& pathPart) const
@@ -138,7 +149,7 @@ protected:
     }
 
     // Everything the client said: log, progress, the error. The token must be in none of it.
-    juce::String everythingSaid(const SeparationResult& result) const
+    juce::String everythingSaid(const PrepareOutcome& result) const
     {
         juce::String all = result.error + "\n" + result.errorCode + "\n";
         for (const auto& line : logLines)
@@ -148,7 +159,7 @@ protected:
         return all;
     }
 
-    void expectStemsAsTheServerHasThem(const SeparationResult& result) const
+    void expectStemsAsTheServerHasThem(const PrepareOutcome& result) const
     {
         ASSERT_TRUE(result.ok) << result.error;
         const juce::StringArray names{"1 - low.flac", "2 - tops.flac", "3 - music.flac", "4 - vocals.flac"};

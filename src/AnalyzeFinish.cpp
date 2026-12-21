@@ -21,8 +21,6 @@
 
 namespace analyzefinish
 {
-namespace
-{
 std::pair<bool, juce::String> renewEvents(const juce::File& a3mkv, const std::function<bool()>& cancelled)
 {
     // `--rules v5 --replace`, as Options.cpp reads them.
@@ -36,6 +34,9 @@ std::pair<bool, juce::String> renewEvents(const juce::File& a3mkv, const std::fu
     const auto result = eventsbatch::prepareA3mkvFile(a3mkv, options, formats, progress, true);
     return {eventsbatch::groupOf(result.outcome) == eventsbatch::Group::done, result.line};
 }
+
+namespace
+{
 
 juce::String namesOf(const std::vector<a3t::Cue>& cues)
 {

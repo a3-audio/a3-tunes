@@ -140,9 +140,10 @@ public:
     explicit OwningHttpClient(const ServiceEndpoint& endpoint) : client(transport, endpoint) {}
 
     std::variant<ServiceInfo, ServiceError> info() override { return client.info(); }
-    SeparationResult separate(const SeparationJob& job, const ProgressFn& progress, const StopFn& stop) override
+    PrepareOutcome prepareTrack(const PrepareJob& job, const GridFn& onGrid, const ProgressFn& progress,
+                                const StopFn& stop) override
     {
-        return client.separate(job, progress, stop);
+        return client.prepareTrack(job, onGrid, progress, stop);
     }
     AnalyzeOutcome analyze(const juce::File& input, const juce::StringArray& stems, const ProgressFn& progress,
                            const StopFn& stop) override

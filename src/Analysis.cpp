@@ -67,6 +67,24 @@ AnalysisResult runAnalysis(const std::array<juce::File, 4>& stems, const std::ar
     return result;
 }
 
+std::optional<a3t::SectionFeatures> runSectionAnalysis(const std::array<juce::File, 4>& stems,
+                                                       const std::array<juce::String, 4>& labels, const BeatGrid& grid,
+                                                       juce::String& problem, const std::function<bool()>& shouldAbort)
+{
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    problem = unreadableStem(stems, formats);
+    if (problem.isNotEmpty())
+        return std::nullopt;
+    const auto features = SectionAnalysis::analyse(stemSetOf(stems, labels, formats), formats, grid, shouldAbort);
+    if (!features)
+    {
+        problem = "the section analysis failed on the stems";
+        return std::nullopt;
+    }
+    return toSectionFeatures(*features);
+}
+
 a3t::SectionFeatures toSectionFeatures(const sections::Features& features)
 {
     a3t::SectionFeatures converted;

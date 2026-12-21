@@ -3,6 +3,7 @@
 #pragma once
 
 #include "EnrichSet.h"
+#include "OneUpload.h"
 #include "Options.h"
 #include "SeparationServer.h"
 #include "ToolRunner.h"
@@ -17,6 +18,7 @@ struct PrepareFailure
     juce::String serviceCode; // the separation server's or client's error code; empty for a local refusal
     bool stopped = false;     // the stop (Ctrl-C or shouldStop) ended it
     juce::File keptStems;     // the folder the paid stems were kept in; none when nothing was paid for
+    juce::File setWithoutStems; // the one upload's stage 1 set, there without its stems (prepareStemsMissing)
 };
 
 // Where prepare finds the server, the token and the separator; the process's own in the program,
@@ -25,9 +27,19 @@ struct PrepareFailure
 struct PrepareSeams
 {
     std::function<bool(const juce::File& from, const juce::File& to)> moveFile; // default moveStem
-    // Called as each stage starts: the separation's upload, queued, running and download (on the
-    // server), then analysis, waveform, write, analyze and finish (the ANALYZE chain), and keep after a failure.
+    // Called as each stage starts. On the server: the job's upload, queued, running, grid, then stage 1's write and
+    // enrich, then download, stems and events (stage 2), and keep after a failure. With --separator-tool:
+    // analysis, waveform, write, analyze and finish (the ANALYZE chain).
     std::function<void(const juce::String& stage)> onStage;
+    // Stage 1's set, written to <out>/<name>.a3mkv, put where it goes (the GUI: into the library, at once). Returns
+    // where it is now, or nullopt and why not. Empty: it stays where it was written.
+    std::function<std::optional<juce::File>(const juce::File& written, juce::String& problem)> placeSet;
+    // How stage 2 puts the stems into the set; empty: a3t::addStems.
+    oneupload::StemAdder addStems;
+    // The enrich step's place as a whole (the GUI's vocabulary and transports); empty: from the options and home.
+    std::optional<enrichset::Place> enrich;
+    // What stage 1's enrich step did, once it ran (the GUI's report: no token, or why not enriched).
+    std::function<void(const enrichset::Enriched&)> onEnriched;
     SeparationClientFactory makeClient; // default makeHttpSeparationClient
     // Asked wherever prepare looks for Ctrl-C; default interruptRequested. The GUI's Cancel.
     std::function<bool()> shouldStop;
@@ -49,23 +61,31 @@ struct PrepareEnvironment
 
 PrepareEnvironment processPrepareEnvironment();
 
-// prepare's exit when the set was written but the ANALYZE chain after it did not finish: the set (and its paid
-// stems) stays; `a3tunes analyze <set>` does the rest.
+// prepare's exit when the set was written with its stems but what follows did not finish (the ANALYZE chain with
+// --separator-tool; the waveform, final analysis or 3D events of the one upload): the set (and its paid stems)
+// stays; `a3tunes analyze <set>` does the rest.
 constexpr int prepareNotAnalysed = 3;
+// The one upload's set is written (original, grid, hot cues) but its stems are missing: the job or adding them
+// failed. Running prepare on the same input and --out again adds them to it (its changes stay).
+constexpr int prepareStemsMissing = 4;
 
 // The separator refuses longer tracks without --long; prepare refuses them before any upload.
 constexpr double longestTrackSeconds = 20 * 60;
 
 // `a3tunes prepare`: <out>/<input name>.a3mkv from one track. Order: an existing output without
-// --force stops it; the input is checked; a dry run prints the offline cost line and ends there
-// (no server, no token, no tool). Then the server and its token are read, the server is asked what
-// it serves, and the licence and cost lines are printed, all before the paid upload; then
-// separation, the local analysis (grid, sections), waveform and the write, which verifies the file before it
-// takes the output's name; then, unless options.analyze is off, the ANALYZE chain on the written set (the
-// server's analysis, 3D events by rules v5, hot cues: analyzefinish::analyzeAndFinish), 3 when it fails. Ctrl-C (interruptRequested) stops the separation and deletes the server's job.
-// With --separator-tool the stemseparator program and the Modal token replace the server, as
-// before. Progress goes to `out`, errors to `err`; neither ever carries a token. 0 on success, 2
-// on any failure, which leaves nothing behind but stems already paid for.
+// --force stops it (unless it holds the original only: a set of the one upload whose stems are missing, which gets
+// them now); the input is checked; a dry run prints the offline cost line and ends there (no server, no token, no
+// tool). Then the server and its token are read, the server is asked what it serves (API 1.2), and the licence and
+// cost lines are printed, all before the paid upload. Then the one upload (the server's prepare job): as soon as the
+// server has the grid, stage 1 writes the set with the original alone, the grid, the stored analysis and the hot
+// cues, places it (seams.placeSet) and enriches it; when the job is done, stage 2 adds the four stems to that file,
+// with sections, the five-track waveform, the final analysis and the 3D events by rules v5 (OneUpload.h).
+// Ctrl-C (interruptRequested) stops the job and deletes it on the server.
+// With --separator-tool the stemseparator program and the Modal token replace the server, as before: separation,
+// local analysis, the five-track write, then the ANALYZE chain (options.analyze), 3 when that fails.
+// Progress goes to `out`, errors to `err`; neither ever carries a token. 0 on success; prepareStemsMissing when
+// stage 1's set is there without stems; prepareNotAnalysed when the stems are in but what follows failed; 2 on any
+// other failure, which leaves nothing behind but stems already paid for.
 int prepare(const PrepareOptions& options, const PrepareEnvironment& environment, ToolRunner& runner,
             std::ostream& out, std::ostream& err);
 

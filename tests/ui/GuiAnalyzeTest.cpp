@@ -91,7 +91,6 @@ struct Rig
         juce::String stored, problem;
         EXPECT_TRUE(saveSeparationEndpoint(home, "https://sep.example.org", stored, problem)) << problem;
         EXPECT_TRUE(saveSeparationToken(home, {serverToken}, problem)) << problem;
-        sim->apiMinor = 1;
         sim->analysisJson = analysisJson;
     }
 

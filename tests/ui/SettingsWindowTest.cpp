@@ -70,7 +70,7 @@ public:
         ++state->calls;
         return state->answer;
     }
-    SeparationResult separate(const SeparationJob&, const ProgressFn&, const StopFn&) override { return {}; }
+    PrepareOutcome prepareTrack(const PrepareJob&, const GridFn&, const ProgressFn&, const StopFn&) override { return {}; }
 
 private:
     std::shared_ptr<Answering> state;

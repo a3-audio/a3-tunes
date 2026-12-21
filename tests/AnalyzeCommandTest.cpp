@@ -43,7 +43,6 @@ protected:
         ASSERT_TRUE(library.createDirectory().wasOk());
         juce::String stored, problem;
         ASSERT_TRUE(saveSeparationEndpoint(home, "https://sep.test", stored, problem)) << problem;
-        sim.apiMinor = 1;
         sim.analysisJson = analysisJson;
     }
 
@@ -297,7 +296,7 @@ TEST_F(AnalyzeCommand, AnApi10ServerIsRefusedBeforeAnyUpload)
     track("a");
     sim.apiMinor = 0;
     EXPECT_EQ(run(library), 2);
-    EXPECT_NE(err.str().find("1.1"), std::string::npos) << err.str();
+    EXPECT_NE(err.str().find("1.2"), std::string::npos) << err.str();
     EXPECT_EQ(sim.jobsCreated(), 0);
 }
 

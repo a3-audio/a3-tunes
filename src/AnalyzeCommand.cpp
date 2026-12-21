@@ -362,7 +362,7 @@ int analyzeLibrary(const AnalyzeOptions& options, const juce::StringPairArray& e
         return exitFailure;
     }
     const auto& info = std::get<ServiceInfo>(answer);
-    if (const auto refused = checkCompatible(info, analyzeApiMinor))
+    if (const auto refused = checkCompatible(info))
     {
         err << "a3tunes analyze: " << refused->message << "\n";
         return exitFailure;
