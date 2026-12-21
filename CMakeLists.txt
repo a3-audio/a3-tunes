@@ -12,6 +12,21 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
 endif()
 
+# ccache, when it is installed: every target created below (JUCE modules, the subprojects added with
+# add_subdirectory, the tests) picks the launcher up from these variables. A tree that already sets
+# its own launcher, or a machine without ccache, is left alone.
+option(A3TUNES_CCACHE "Compile through ccache when it is found" ON)
+if(A3TUNES_CCACHE)
+  find_program(A3TUNES_CCACHE_PROGRAM ccache)
+  if(A3TUNES_CCACHE_PROGRAM)
+    foreach(lang C CXX)
+      if(NOT CMAKE_${lang}_COMPILER_LAUNCHER)
+        set(CMAKE_${lang}_COMPILER_LAUNCHER ${A3TUNES_CCACHE_PROGRAM})
+      endif()
+    endforeach()
+  endif()
+endif()
+
 find_package(JUCE CONFIG REQUIRED)
 find_package(GTest REQUIRED)
 
