@@ -225,7 +225,6 @@ protected:
         ASSERT_TRUE(library.createDirectory().wasOk());
         juce::String stored, problem;
         ASSERT_TRUE(saveSeparationEndpoint(home, "https://sep.test", stored, problem)) << problem;
-        sim.apiMinor = 1;
         sim.analysisJson = analysisJson;
     }
 
