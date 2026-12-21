@@ -14,6 +14,8 @@
 #include <a3t/Reader.h>
 #include <a3t/Sidecar.h>
 
+#include <future>
+#include <memory>
 #include <optional>
 #include <ostream>
 #include <streambuf>
@@ -134,6 +136,31 @@ private:
     std::string pending;
 };
 
+// The key step beside the server's job: the original is read now (nothing else writes the file yet), the detector
+// works on that copy on its own thread, and the key is written once the analysis is stored.
+class KeyJob
+{
+public:
+    KeyJob(const juce::File& file, const analyzekey::Place& place, const std::function<bool()>& cancelled)
+    {
+        if (!place.active() || analyzekey::hasKey(file))
+            return;
+        auto mono = std::make_shared<analyzekey::Mono>(analyzekey::readMono(file, cancelled));
+        const auto detector = place.detector;
+        pending = std::async(std::launch::async, [mono, detector] { return analyzekey::detect(*detector, *mono); });
+    }
+
+    bool running() const { return pending.valid(); }
+
+    analyzekey::Keyed finish(const juce::File& file)
+    {
+        return pending.valid() ? analyzekey::store(file, pending.get()) : analyzekey::Keyed{};
+    }
+
+private:
+    std::future<analyzekey::Detection> pending;
+};
+
 bool holdsAnalysis(const juce::File& a3mkv)
 {
     const auto opened = a3t::openTrack(a3mkv);
@@ -173,6 +200,7 @@ Analysed analyzeAndFinish(const juce::File& a3mkv, const Server& server, bool fo
 {
     Analysed result;
     const auto had = holdsAnalysis(a3mkv);
+    KeyJob keyJob = (had && !force) ? KeyJob(a3mkv, analyzekey::Place{}, cancelled) : KeyJob(a3mkv, server.key, cancelled);
     if (onStage)
         onStage("analyze");
     AnalyzeOptions options;
@@ -205,6 +233,12 @@ Analysed analyzeAndFinish(const juce::File& a3mkv, const Server& server, bool fo
         out << a3mkv.getFileName() << ": " << result.finished.cuesLine << "\n";
     out << std::flush;
     result.ok = true;
+    if (keyJob.running())
+    {
+        result.keyed = keyJob.finish(a3mkv);
+        if (const auto line = result.keyed.line(); line.isNotEmpty())
+            out << a3mkv.getFileName() << ": " << line << "\n" << std::flush;
+    }
     if (!server.enrich.enabled || cancelled())
         return result;
     if (onStage)

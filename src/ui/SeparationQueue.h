@@ -19,6 +19,7 @@
 
 #include "LibraryPlacement.h"
 
+#include <AnalyzeKey.h>
 #include <Prepare.h>
 
 #include <juce_core/juce_core.h>
@@ -88,6 +89,7 @@ struct SeparationPlace
     SeparationClientFactory makeClient; // empty: the real client over libcurl
     juce::File workRoot;                // where the staging folders are made; the system temp when empty
     enrichset::Place enrich;            // the analyser's last step; off unless turned on (the window does)
+    analyzekey::Place key;              // the analyser's key step; off unless turned on (the window does)
 };
 
 // prepare on the server path into a fresh staging folder below workRoot, without its analyze chain: the

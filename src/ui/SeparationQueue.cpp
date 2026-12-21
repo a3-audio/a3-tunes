@@ -183,7 +183,7 @@ SeparationRunner prepareRunner(SeparationPlace place)
 SetAnalyser analyzeRunner(SeparationPlace place)
 {
     return [place](const juce::File& set, const SeparationHooks& hooks) {
-        const analyzefinish::Server server{{}, place.environment, place.home, place.makeClient, place.enrich};
+        const analyzefinish::Server server{{}, place.environment, place.home, place.makeClient, place.enrich, place.key};
         std::ostringstream out, err;
         const auto analysed = analyzefinish::analyzeAndFinish(set, server, false, hooks.shouldStop, hooks.onStage, out, err);
         AnalyseOutcome outcome;

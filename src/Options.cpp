@@ -54,6 +54,8 @@ std::optional<PrepareOptions> parsePrepare(const juce::StringArray& args, juce::
             options.analyze = false;
         else if (arg == "--no-enrich")
             options.enrich = false;
+        else if (arg == "--no-key")
+            options.key = false;
         else if (arg == "--models" || arg == "--out" || arg == "--tools-dir" || arg == "--endpoint")
         {
             if (!takeValue(args, i, value, error))

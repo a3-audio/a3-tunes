@@ -2758,9 +2758,9 @@ public:
     // After the bar: it goes first, so a job's last report never reaches a bar that is gone.
     SeparationQueue separation{
         prepareRunner({tokenPlace.home, tokenPlace.environment, tokenPlace.makeClient, workRoot}), {},
-        analyzeRunner({tokenPlace.home, tokenPlace.environment, tokenPlace.makeClient, workRoot, enrichPlace()})};
+        analyzeRunner({tokenPlace.home, tokenPlace.environment, tokenPlace.makeClient, workRoot, enrichPlace(), analyzekey::libKeyFinderPlace()})};
     // The library's ANALYZE: `a3tunes analyze` on the selected sets, one run at a time.
-    AnalyzeJob analyzeJob{AnalyzePlace{tokenPlace.home, tokenPlace.environment, tokenPlace.makeClient, enrichPlace()}};
+    AnalyzeJob analyzeJob{AnalyzePlace{tokenPlace.home, tokenPlace.environment, tokenPlace.makeClient, enrichPlace(), analyzekey::libKeyFinderPlace()}};
     juce::Array<juce::File> analysing; // the running run's sets
     juce::String refusal;  // why the last Separate press was refused before any job
     juce::File refusedFile; // the original it was refused for

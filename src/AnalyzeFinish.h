@@ -9,6 +9,8 @@
 //      (EnrichSet.h): into the file, as LOOK UP's SAVE and `a3tunes enrich --apply` write. Its failure fails
 //      nothing: the set keeps the rest and the result notes "not enriched: <reason>"; with no Discogs token set
 //      the step is skipped without a line, and the caller says enrichset::noTokenHint once a run.
+//   4. its musical key, found locally from the original (AnalyzeKey.h; libKeyFinder) while the server analyses, written
+//      into the file after the analysis is stored. A key the set holds stays; a failure is a note, never a failed chain.
 // Both go into the set's sidecar beside it, as the rig's changes do; the file itself is not touched. A
 // damaged, newer or foreign sidecar is left alone and the set gets neither.
 //
@@ -17,6 +19,7 @@
 // (analyzeLibrary), then finishSet on a set it analysed.
 #pragma once
 
+#include "AnalyzeKey.h"
 #include "EnrichSet.h"
 #include "SeparationServer.h"
 
@@ -45,6 +48,7 @@ struct Server
     juce::File home;
     SeparationClientFactory makeClient; // empty: the real client over libcurl
     enrichset::Place enrich;            // the last step; off unless the caller turns it on
+    analyzekey::Place key;              // the key step, beside the server's job; off unless the caller turns it on
 };
 
 struct Analysed
@@ -55,6 +59,7 @@ struct Analysed
     bool serverUnusable = false; // the server could not be used at all: the next set would hear the same
     Finished finished;    // when analysed now
     enrichset::Enriched enriched; // when analysed now: the last step's outcome (ran = false when it was off)
+    analyzekey::Keyed keyed;      // when analysed now: the key step's outcome (ran = false when it was off or the set had one)
     juce::String problem; // !ok: why, in the analyze command's words without its prefix
 };
 
