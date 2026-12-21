@@ -15,6 +15,7 @@
 #include "EventRules/RuleConstants.h"
 #include "EventRules/Rules.h"
 #include "EventRules/StemRoles.h"
+#include "EventRules/Sweeps.h"
 #include "EventRules/Variety.h"
 #include "MotionLite.h"
 
@@ -291,7 +292,7 @@ bool meetsHand(const Context& context, int stem, double from, double to)
 }
 
 // A place goes where its stem is free: inside the track, clear of the hand events and of every prepared shot of its stem,
-// and where its stem carries sound over its span.
+// and where its stem carries sound over its span. Its first beat may be quiet: a voice's place starts a beat ahead of it.
 bool freeFor(const eventrules::Place& place, const std::vector<a3t::Event>& prepared, const Context& context)
 {
     const auto end = place.beat + place.bars * beatsPerBar;
@@ -299,7 +300,7 @@ bool freeFor(const eventrules::Place& place, const std::vector<a3t::Event>& prep
         return e.type == a3t::EventType::shot && overlaps(e, place.stem, place.beat, end);
     });
     return place.beat >= 0.0 && place.beat < context.lengthBeats && !taken && !nearHandShot(context.handSlots, place.stem, place.beat)
-           && !meetsHand(context, place.stem, place.beat, end) && !silentAt(context, place.stem, place.beat)
+           && !meetsHand(context, place.stem, place.beat, end)
            && !eventrules::silentOver(*context.bars, place.stem, place.beat, place.bars * beatsPerBar);
 }
 
@@ -379,6 +380,101 @@ void placeThePlaces(std::vector<a3t::Event>& prepared, const Context& context, c
     writePlaces(prepared, std::move(places), context);
 }
 
+bool handPositionOn(const Context& context, int stem)
+{
+    return std::any_of(context.hand.begin(), context.hand.end(), [&](const a3t::Event& e) {
+        return e.stem == stem && (e.type == a3t::EventType::setpos || e.type == a3t::EventType::resetpos);
+    });
+}
+
+using BeatSpans = std::vector<std::pair<int, int>>;
+
+// `spans` without the beats [from, to) of every obstacle, in order.
+BeatSpans without(const BeatSpans& spans, std::vector<std::pair<double, double>> obstacles)
+{
+    std::sort(obstacles.begin(), obstacles.end());
+    BeatSpans result;
+    for (auto [from, to] : spans)
+    {
+        for (const auto& [start, end] : obstacles)
+        {
+            const auto cutFrom = (int)std::floor(start), cutTo = (int)std::ceil(end);
+            if (cutTo <= from || cutFrom >= to)
+                continue;
+            if (cutFrom > from)
+                result.push_back({from, cutFrom});
+            from = std::max(from, cutTo);
+        }
+        if (to > from)
+            result.push_back({from, to});
+    }
+    return result;
+}
+
+// Round 3: the music's sustained passages panned in one piece (a3-analysis EventRules/Sweeps.h). Inside the track and
+// around what must stay -- an analysed event's shot (a build-up's RISE, a drop's entry: the deliberate change of place)
+// and a hand shot with the rules' gap -- every other prepared shot of the stem over a passage gives way to its sweep: a
+// position and an ORBIT per piece, chained, and where a chain ends a position where it stopped, so what plays next on the
+// stem starts from there. A stem with a hand position keeps its home: no sweep.
+void placeSweeps(std::vector<a3t::Event>& prepared, const Anchors& anchors, const Context& context)
+{
+    for (const int stem : eventrules::sweepStems)
+    {
+        if (handPositionOn(context, stem))
+            continue;
+        std::vector<std::pair<double, double>> keep{{context.lengthBeats, std::max(context.lengthBeats, 1e9)}};
+        for (const auto& e : prepared)
+            if (e.type == a3t::EventType::shot && e.stem == stem && anchored(anchors, e))
+                keep.push_back({e.beat, e.beat + e.bars * beatsPerBar});
+        for (const auto& e : context.hand)
+            if (e.type == a3t::EventType::shot && e.stem == stem)
+                keep.push_back({e.beat - eventrules::minGapBeats, e.beat + e.bars * beatsPerBar});
+        const auto spans = without(eventrules::sustainedSpans(*context.bars, stem), keep);
+        if (spans.empty())
+            continue;
+        prepared.erase(std::remove_if(prepared.begin(), prepared.end(),
+                                      [&](const a3t::Event& e) {
+                                          return e.type == a3t::EventType::shot && e.stem == stem && !anchored(anchors, e)
+                                                 && std::any_of(spans.begin(), spans.end(), [&](const std::pair<int, int>& span) {
+                                                        return overlaps(e, stem, span.first, span.second);
+                                                    });
+                                      }),
+                       prepared.end());
+        const auto seed = [&](int s, double beat) { return seedOf(context.seedName, s, beat); };
+        const auto chain = eventrules::sweepsOver(spans, stem, context.grid.bpm, seed);
+        for (size_t i = 0; i < chain.size(); ++i)
+        {
+            const auto& piece = chain[i];
+            auto position = positionEvent(a3t::EventType::setpos, stem, piece.beat);
+            position.azimuth = piece.azimuth;
+            position.elevation = piece.elevation;
+            prepared.push_back(position);
+            auto orbit = eventrules::sweepShot(piece);
+            auto shot = preparedShot(stem, piece.beat, a3t::Shape::orbit, piece.bars, context);
+            orbit.seed = shot.seed;
+            writeShot(shot, orbit);
+            prepared.push_back(shot);
+            const auto end = piece.beat + piece.bars * beatsPerBar;
+            const auto chained = i + 1 < chain.size() && chain[i + 1].beat == end;
+            if (chained || end >= context.lengthBeats)
+                continue;
+            const auto nextSweep = i + 1 < chain.size() ? chain[i + 1].beat : context.lengthBeats;
+            const auto handNext = std::any_of(context.hand.begin(), context.hand.end(), [&](const a3t::Event& e) {
+                return e.type == a3t::EventType::shot && e.stem == stem && e.beat >= end && e.beat < nextSweep;
+            });
+            if (handNext)
+            {
+                prepared.push_back(positionEvent(a3t::EventType::resetpos, stem, end)); // the hand shot's own home
+                continue;
+            }
+            auto rest = positionEvent(a3t::EventType::setpos, stem, end);
+            rest.azimuth = eventrules::sweepEndAzimuth(piece);
+            rest.elevation = piece.elevation;
+            prepared.push_back(rest);
+        }
+    }
+}
+
 } // namespace
 
 std::vector<a3t::Event> apply(std::vector<a3t::Event> prepared, const analyze::Result& analysis, const Context& context)
@@ -420,6 +516,7 @@ std::vector<a3t::Event> apply(std::vector<a3t::Event> prepared, const analyze::R
     {
         prepared = throughStep(prepared, [](std::vector<eventrules::Shot> shots) { return eventrules::keepVocalsInPlace(std::move(shots)); });
         placeThePlaces(prepared, context, breakdownSpans);
+        placeSweeps(prepared, anchors, context);
     }
     a3t::sortEvents(prepared);
     return prepared;
