@@ -2542,9 +2542,9 @@ public:
                 continue;
             const auto analyseOnly = track.work == DropWork::analyseOnly;
             separation.add({analyseOnly ? track.set : track.source.file, track.set.getParentDirectory(),
-                            store.get().models, PlaceChoice::newName, analyseOnly});
+                            store.get().models, PlaceChoice::newName, analyseOnly, track.work == DropWork::addStems});
         }
-        showStatus("Queued " + juce::String(plan.toSeparate + plan.toAnalyse) + " of "
+        showStatus("Queued " + juce::String(plan.toSeparate + plan.toAddStems + plan.toAnalyse) + " of "
                    + juce::String((int)plan.tracks.size()) + " dropped tracks; " + juce::String(plan.skipped())
                    + " skipped");
     }
@@ -2672,7 +2672,7 @@ public:
         const auto track = session.track();
         if (track != nullptr && track->file == job.input)
             return openFile(job.result, job.message);
-        if (job.notAnalysed)
+        if (job.notAnalysed || job.stemsMissing.isNotEmpty())
             return showStatus(job.message);
         showStatus((job.analyseOnly ? "Analysed " : "Separated ") + job.input.getFileName() + ": "
                    + job.result.getFileName() + " is in the library");
@@ -2757,7 +2757,7 @@ public:
     juce::ThreadPool tagPool{1};
     // After the bar: it goes first, so a job's last report never reaches a bar that is gone.
     SeparationQueue separation{
-        prepareRunner({tokenPlace.home, tokenPlace.environment, tokenPlace.makeClient, workRoot}), {},
+        prepareRunner({tokenPlace.home, tokenPlace.environment, tokenPlace.makeClient, workRoot, enrichPlace()}), {},
         analyzeRunner({tokenPlace.home, tokenPlace.environment, tokenPlace.makeClient, workRoot, enrichPlace()})};
     // The library's ANALYZE: `a3tunes analyze` on the selected sets, one run at a time.
     AnalyzeJob analyzeJob{AnalyzePlace{tokenPlace.home, tokenPlace.environment, tokenPlace.makeClient, enrichPlace()}};
@@ -2876,6 +2876,7 @@ private:
             showStatus("Cancelling the separation: the server's job is deleted");
         };
         separation.onChange = [this] { refreshBar(); };
+        separation.onPlaced = [this](const juce::File&) { startScan(); }; // stage 1's set shows while its stems are made
         separation.onFinished = [this](const SeparationSnapshot& job) { separationFinished(job); };
         separation.onDrained = [this](const QueueReport& report) { queueRunEnded(report); };
         library.onAnalyze = [this](juce::Array<juce::File> files) { analyse(std::move(files)); };

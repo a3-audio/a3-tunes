@@ -3,6 +3,7 @@
 #include "DropPlan.h"
 
 #include <AnalyzeStore.h>
+#include <OneUpload.h>
 #include <Prepare.h>
 
 #include <a3t/Reader.h>
@@ -102,6 +103,7 @@ DropFacts libraryFacts(const juce::Array<juce::File>& roots)
         const auto opened = a3t::openTrack(set);
         return opened.status == a3t::Status::ok && analyzestore::read(opened.data).has_value();
     };
+    facts.hasStems = [](const juce::File& set) { return !oneupload::holdsOriginalOnly(set); };
     facts.header = [](const juce::File& file) -> std::optional<AudioHeader> {
         juce::AudioFormatManager formats;
         formats.registerBasicFormats();
@@ -132,7 +134,21 @@ DropPlan planDrop(const std::vector<DroppedAudio>& dropped, const juce::File& ro
         else if (const auto existing = facts.existingSet(name))
         {
             track.set = *existing;
-            if (facts.analysed(*existing))
+            if (facts.hasStems && !facts.hasStems(*existing))
+            {
+                if (const auto header = facts.header(source.file); headerRefusal(header).isNotEmpty())
+                {
+                    track.why = source.file.getFileName() + ": " + headerRefusal(header);
+                    ++plan.notSeparable;
+                }
+                else
+                {
+                    track.work = DropWork::addStems;
+                    ++plan.toAddStems;
+                    plan.separateSeconds += header->seconds;
+                }
+            }
+            else if (facts.analysed(*existing))
             {
                 track.why = name + " is in the library and analysed";
                 ++plan.alreadyDone;
@@ -165,13 +181,16 @@ juce::String DropPlan::question(const juce::File& root, const juce::String& cost
     if (toSeparate > 0)
         parts.add("Separate and analyse " + plural(toSeparate, "track", "tracks") + " into " + root.getFullPathName()
                   + " (sub-folders as dropped).");
+    if (toAddStems > 0)
+        parts.add("Add the stems to " + plural(toAddStems, "set", "sets") + " already in the library without them.");
     if (toAnalyse > 0)
         parts.add("Analyse " + plural(toAnalyse, "set", "sets") + " already in the library without an analysis.");
     if (skipped() > 0)
         parts.add(juce::String(skipped()) + " skipped (" + juce::String(alreadyDone) + " already in the library and analysed, "
                   + juce::String(notSeparable) + " not separable).");
-    if (toSeparate > 0)
-        parts.add(costHint + " for the separation; the analysis is billed by the server too, without an estimate.");
+    if (toSeparate + toAddStems > 0)
+        parts.add(costHint + " for the separation; the grid and hot cues come from the same job, one upload a track, "
+                             "and add a little that is not estimated.");
     parts.add("Everything then runs on its own, one track after another; failures are listed at the end.");
     return parts.joinIntoString("\n");
 }

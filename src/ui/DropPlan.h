@@ -3,7 +3,8 @@
 // What a drop of original tracks (files, or whole folders) asks of the library, decided before anything
 // runs: every audio file below the dropped folders, where its set goes (the first library folder plus the
 // path the track had below the folder dropped, so dropping /x/Techno puts its sets into <root>/Techno/...),
-// and what is left to do for each: separate it (and then analyse it), only analyse the set already in the
+// and what is left to do for each: separate it (one upload: the grid and hot cues first, then the stems and
+// 3D events), add the stems to a set already in the library without them, only analyse a set already in the
 // library, or nothing. A set of the same name anywhere in the library counts as made: a second drop of the
 // same folder pays for nothing twice. The window asks once, from the plan's question, and queues the rest.
 // Pure: the library and the files are reached through DropFacts, so the rules are tested with fakes.
@@ -43,6 +44,8 @@ struct DropFacts
     std::function<std::optional<juce::File>(const juce::String& fileName)> existingSet;
     // The set holds the server's analysis.
     std::function<bool(const juce::File& set)> analysed;
+    // The set holds its stems; false: only the original (a one upload whose stems did not come). Empty: all do.
+    std::function<bool(const juce::File& set)> hasStems;
     // nullopt: the file does not read as audio.
     std::function<std::optional<AudioHeader>(const juce::File&)> header;
 };
@@ -52,15 +55,16 @@ DropFacts libraryFacts(const juce::Array<juce::File>& roots);
 
 enum class DropWork
 {
-    separate,    // no set yet: separation, then the ANALYZE chain
-    analyseOnly, // the set is there without an analysis: the ANALYZE chain on it
+    separate,    // no set yet: one upload, the set with grid and hot cues, then its stems and 3D events
+    addStems,    // the set is there with the original only: the same job, its stems added to it
+    analyseOnly, // the set is there with stems, without an analysis: the ANALYZE chain on it
     skip         // done already, or not separable
 };
 
 struct PlannedTrack
 {
     DroppedAudio source;
-    juce::File set; // separate: where the new set goes; analyseOnly and a made skip: the set that is there
+    juce::File set; // separate: where the new set goes; addStems, analyseOnly and a made skip: the set that is there
     DropWork work = DropWork::skip;
     juce::String why; // skip: one line
 };
@@ -68,12 +72,12 @@ struct PlannedTrack
 struct DropPlan
 {
     std::vector<PlannedTrack> tracks;
-    int toSeparate = 0, toAnalyse = 0;
+    int toSeparate = 0, toAddStems = 0, toAnalyse = 0;
     int alreadyDone = 0;     // a set of that name is in the library and analysed
     int notSeparable = 0;    // the header refuses it (rate, channels, length, unreadable)
-    double separateSeconds = 0; // the audio of the tracks to separate, for the cost estimate
+    double separateSeconds = 0; // the audio of the tracks to separate or add stems to, for the cost estimate
 
-    bool nothingToDo() const { return toSeparate == 0 && toAnalyse == 0; }
+    bool nothingToDo() const { return toSeparate == 0 && toAddStems == 0 && toAnalyse == 0; }
     int skipped() const { return alreadyDone + notSeparable; }
     // The one confirmation: what runs, what is skipped and the cost estimate `costHint` (for separateSeconds).
     juce::String question(const juce::File& root, const juce::String& costHint) const;
