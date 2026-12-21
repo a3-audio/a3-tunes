@@ -605,7 +605,11 @@ TEST(RulesV5, TheDrumsSparseHitsInABreakdownGetPlaces)
 {
     auto bars = grooveBars();
     for (int beat = 40 * 4; beat < 48 * 4; ++beat)
+    {
         bars.onsetsPerBeat[1][(size_t)beat] = beat % 8 == 0 ? 1.0 : 0.0; // a hit every other bar
+        if (beat % 8 != 0)
+            bars.beatLevel[1][(size_t)beat] -= 12.0; // ringing out
+    }
     quietIn(bars, 2, 0, 480);
     quietIn(bars, 3, 0, 480);
     auto c = context();
@@ -625,6 +629,21 @@ TEST(RulesV5, TheDrumsSparseHitsInABreakdownGetPlaces)
     }
     EXPECT_LT(orbits, 4);
     EXPECT_TRUE(ofType(rulesv5::apply({}, analysisWith({}), c), 1, a3t::EventType::shot).empty()) << "no breakdown: the drums keep still";
+}
+
+// Faithless bar 124: the tops stem carries the main melody with the drums. A breakdown where it sounds without
+// pulsing but no hit opens a bar moves nothing on it.
+TEST(RulesV5, TheTopsMelodyInABreakdownStaysPut)
+{
+    auto bars = grooveBars();
+    for (int beat = 40 * 4; beat < 48 * 4; ++beat)
+        bars.onsetsPerBeat[1][(size_t)beat] = beat % 4 == 0 ? 0.0 : 1.0;
+    quietIn(bars, 2, 0, 480);
+    quietIn(bars, 3, 0, 480);
+    auto c = context();
+    c.bars = &bars;
+    const auto out = rulesv5::apply({}, analysisWith({event(analyze::EventKind::breakdown, 40, 48)}), c);
+    EXPECT_TRUE(onStem(out, 1).empty());
 }
 
 TEST(RulesV5, ADropEntersAtTheNoteValueTheMusicPlays)
