@@ -5,6 +5,7 @@
 #include "AnalyzeOnGrid.h"
 
 #include "A3tAdapter.h"
+#include "EventRules/Brightness.h"
 #include "EventRules/Directions.h"
 #include "EventRules/Drops.h"
 #include "EventRules/Heights.h"
@@ -358,7 +359,7 @@ void placeThePlaces(std::vector<a3t::Event>& prepared, const Context& context, c
     for (const auto& hit : freePlaces(eventrules::sparseHitPlaces(bars, breakdowns), prepared, context))
         places.push_back(hit);
     const auto seed = [&](const eventrules::Place& p) { return seedOf(context.seedName, p.stem, p.beat); };
-    eventrules::spreadPlaces(places, seed);
+    eventrules::spreadPlaces(places, seed, &bars);
     const auto gaps = eventrules::findGaps(bars);
     double voiceEnd = 0.0;
     std::vector<eventrules::Place> leadIns;
@@ -417,7 +418,7 @@ BeatSpans without(const BeatSpans& spans, std::vector<std::pair<double, double>>
 // shot (it would cut the hand shot short), gives way; over a passage to its sweep: a
 // position and an ORBIT per piece, chained, and where a chain ends a position where it stopped, so what plays next on the
 // stem starts from there. A stem with a hand position keeps its home: no sweep.
-void placeSweeps(std::vector<a3t::Event>& prepared, const Anchors& anchors, const Context& context)
+void placeSweeps(std::vector<a3t::Event>& prepared, const Anchors& anchors, const Context& context, const std::vector<int>& dropBeats)
 {
     for (const int stem : eventrules::sweepStems)
     {
@@ -448,7 +449,7 @@ void placeSweeps(std::vector<a3t::Event>& prepared, const Anchors& anchors, cons
         if (spans.empty())
             continue;
         const auto seed = [&](int s, double beat) { return seedOf(context.seedName, s, beat); };
-        const auto chain = eventrules::sweepsOver(spans, stem, context.grid.bpm, seed);
+        const auto chain = eventrules::sweepsOver(spans, stem, context.grid.bpm, seed, eventrules::sweepHeights(*context.bars, stem, dropBeats));
         for (size_t i = 0; i < chain.size(); ++i)
         {
             const auto& piece = chain[i];
@@ -476,7 +477,7 @@ void placeSweeps(std::vector<a3t::Event>& prepared, const Anchors& anchors, cons
             }
             auto rest = positionEvent(a3t::EventType::setpos, stem, end);
             rest.azimuth = eventrules::sweepEndAzimuth(piece);
-            rest.elevation = piece.elevation;
+            rest.elevation = eventrules::sweepEndElevation(piece);
             prepared.push_back(rest);
         }
     }
@@ -484,10 +485,36 @@ void placeSweeps(std::vector<a3t::Event>& prepared, const Anchors& anchors, cons
 
 } // namespace
 
-std::vector<a3t::Event> apply(std::vector<a3t::Event> prepared, const analyze::Result& analysis, const Context& context)
+namespace
 {
-    if (!context.grid.isValid())
+// The bars with the analysis' centroids on the set's beats (plan v6, Brightness.h), into `withCurves`; the bars as they
+// are where the analysis has no curves the rules can read.
+const eventrules::Bars* barsWithCurves(const eventrules::Bars* bars, const analyze::Result& analysis, const BeatGrid& grid,
+                                       eventrules::Bars& withCurves)
+{
+    if (bars == nullptr)
+        return nullptr;
+    int beats = bars->count() * beatsPerBar;
+    for (const auto& levels : bars->beatLevel)
+        beats = std::max(beats, (int) levels.size());
+    auto centroids = analyze::centroidsOnSetGrid(analysis, grid, beats);
+    if (centroids[0].empty())
+        return bars;
+    withCurves = *bars;
+    for (size_t stem = 0; stem < centroids.size(); ++stem)
+        withCurves.centroidPerBeat[stem] = std::move(centroids[stem]);
+    return &withCurves;
+}
+} // namespace
+
+std::vector<a3t::Event> apply(std::vector<a3t::Event> prepared, const analyze::Result& analysis, const Context& given)
+{
+    if (!given.grid.isValid())
         return prepared;
+    eventrules::Bars withCurves;
+    auto context = given;
+    context.bars = barsWithCurves(given.bars, analysis, given.grid, withCurves);
+    std::vector<int> dropBeats;
     int drops = 0;
     eventrules::BarSpans rollSpans, breakdownSpans;
     Anchors anchors;
@@ -502,6 +529,8 @@ std::vector<a3t::Event> apply(std::vector<a3t::Event> prepared, const analyze::R
             sinkTheFloor(prepared, event, context, anchors);
             continue;
         }
+        if (event.kind == analyze::EventKind::drop)
+            dropBeats.push_back(event.startBar * beatsPerBar);
         if (event.kind == analyze::EventKind::roll)
             rollSpans.push_back({event.startBar, event.startBar + (int) barsOf(event, 1, longestRollBars)});
         for (const auto& wish : wishesFor(event, drops, context))
@@ -523,7 +552,7 @@ std::vector<a3t::Event> apply(std::vector<a3t::Event> prepared, const analyze::R
     {
         prepared = throughStep(prepared, [](std::vector<eventrules::Shot> shots) { return eventrules::keepVocalsInPlace(std::move(shots)); });
         placeThePlaces(prepared, context, breakdownSpans);
-        placeSweeps(prepared, anchors, context);
+        placeSweeps(prepared, anchors, context, dropBeats);
     }
     a3t::sortEvents(prepared);
     return prepared;

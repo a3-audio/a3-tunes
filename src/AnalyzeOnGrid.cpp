@@ -21,6 +21,13 @@ double medianInterval(const std::vector<double>& beats)
     return intervals[intervals.size() / 2];
 }
 
+// The set's stem slot of a curves role (the contract's section 3.10), -1 for another.
+int slotOfRole(const juce::String& role)
+{
+    const juce::StringArray roles{"bass", "drums", "music", "vocals"};
+    return roles.indexOf(role);
+}
+
 int nearestBar(double seconds, const BeatGrid& grid, int beatsPerBar)
 {
     return (int) std::lround(grid.beatsAt(seconds) / beatsPerBar);
@@ -108,5 +115,41 @@ std::optional<BeatGrid> setGridFrom(const Result& result)
     grid.bpm = normal.bpm;
     grid.firstBeat = normal.firstBeat;
     return grid;
+}
+
+std::array<std::vector<double>, 4> centroidsOnSetGrid(const Result& result, const BeatGrid& grid, int beatCount)
+{
+    std::array<std::vector<double>, 4> none;
+    const auto serverBeats = result.beats.size();
+    const auto& curves = result.curves;
+    const auto* stems = curves["stems"].getArray();
+    if (!curves.isObject() || stems == nullptr || serverBeats < 2 || !grid.isValid() || beatCount <= 0
+        || (int) curves["beat_count"] != (int) serverBeats)
+        return none;
+    std::array<const juce::Array<juce::var>*, 4> centroidOf{};
+    for (const auto& stem : *stems)
+    {
+        const auto slot = slotOfRole(stem["role"].toString());
+        const auto* centroid = stem["centroid_hz"].getArray();
+        if (slot < 0 || centroid == nullptr || (size_t) centroid->size() != serverBeats)
+            return none;
+        centroidOf[(size_t) slot] = centroid;
+    }
+    if (std::find(centroidOf.begin(), centroidOf.end(), nullptr) != centroidOf.end())
+        return none;
+    const auto end = result.beats.back() + medianInterval(result.beats);
+    std::array<std::vector<double>, 4> centroids;
+    for (size_t slot = 0; slot < centroids.size(); ++slot)
+        centroids[slot].assign((size_t) beatCount, 0.0);
+    for (int beat = 0; beat < beatCount; ++beat)
+    {
+        const auto middle = grid.firstBeat + (beat + 0.5) * grid.beatLength();
+        if (middle < result.beats.front() || middle >= end)
+            continue;
+        const auto at = (size_t) (std::upper_bound(result.beats.begin(), result.beats.end(), middle) - result.beats.begin()) - 1;
+        for (size_t slot = 0; slot < centroids.size(); ++slot)
+            centroids[slot][(size_t) beat] = (double) (*centroidOf[slot])[(int) at];
+    }
+    return centroids;
 }
 } // namespace analyze

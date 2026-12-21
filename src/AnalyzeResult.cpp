@@ -203,6 +203,14 @@ bool completeFrom(const juce::var& json)
     return (bool) value;
 }
 
+// Optional (API 1.2): kept as sent when an object; absent, null or anything else is none. Never a reason to refuse the
+// result: the events stand without them, and their shape is checked where they are read (AnalyzeOnGrid.h).
+juce::var curvesFrom(const juce::var& json)
+{
+    const auto& curves = json.getDynamicObject()->getProperty("curves");
+    return curves.isObject() ? curves : juce::var();
+}
+
 Result resultFrom(const juce::var& json)
 {
     if (!json.isObject())
@@ -233,6 +241,7 @@ Result resultFrom(const juce::var& json)
     result.cues = cuesFrom(json);
     result.warnings = warningsFrom(json);
     result.complete = completeFrom(json);
+    result.curves = curvesFrom(json);
     return result;
 }
 
@@ -300,7 +309,7 @@ bool Result::operator==(const Result& o) const
 {
     return schema == o.schema && analyzer == o.analyzer && bpm == o.bpm && tempoConfidence == o.tempoConfidence
            && beats == o.beats && downbeats == o.downbeats && events == o.events && cues == o.cues && warnings == o.warnings
-           && complete == o.complete;
+           && complete == o.complete && sameJson(curves, o.curves);
 }
 
 std::variant<Result, juce::String> parse(const juce::var& json)
@@ -357,6 +366,8 @@ juce::var toVar(const Result& result)
     }
     if (!result.complete)
         made.getDynamicObject()->setProperty("complete", false);
+    if (result.curves.isObject())
+        made.getDynamicObject()->setProperty("curves", result.curves);
     return made;
 }
 

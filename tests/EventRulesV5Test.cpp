@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 
 namespace
 {
@@ -785,8 +786,10 @@ spatial::Pose playedAt(const std::vector<a3t::Event>& events, const a3t::Event& 
 {
     const auto home = a3t::poseAt(events, e.stem, e.beat, {});
     motionlite::ElevationMod elev;
+    elev.base = e.elevBase ? std::optional<float>((float)*e.elevBase) : std::nullopt;
     elev.depth = e.elevDepth ? std::optional<float>((float)*e.elevDepth) : std::nullopt;
     elev.rate = e.elevRate;
+    elev.invert = e.elevInvert;
     return motionlite::shapePose(a3tadapter::shapeOf(e.shape), spatial::Pose{(float)home.azimuth, (float)home.elevation, 60.0f}, t,
                                  e.bars * 4.0, e.seed, e.reversed, e.speed, elev);
 }
@@ -955,4 +958,117 @@ TEST(RulesV5, NoPreparedShotCutsAHandShotOfTheSweptStemShort)
     const auto out = rulesv5::apply({prepared(2, 123, a3t::Shape::ping, 1)}, analysisWith({}), c);
     for (const auto& e : ofType(out, 2, a3t::EventType::shot))
         EXPECT_FALSE(e.beat >= 100.0 && e.beat < 132.0) << "a prepared shot inside the hand ORBIT at " << e.beat;
+}
+
+namespace
+{
+// `r` with the server's curves (plan v6) on the context's beats (0.5 + 0.5 i s, 480 of them): each stem's centroid by
+// `hz` (stem slot, beat), every stem at -12 dB.
+analyze::Result withCurves(analyze::Result r, const std::function<double(int, int)>& hz)
+{
+    constexpr int beats = 480;
+    r.beats.clear();
+    for (int i = 0; i < beats; ++i)
+        r.beats.push_back(0.5 + 0.5 * i);
+    juce::Array<juce::var> stems;
+    const char* roles[] = {"bass", "drums", "music", "vocals"};
+    for (int slot = 0; slot < 4; ++slot)
+    {
+        juce::Array<juce::var> level, onsets, centroid, flatness;
+        for (int i = 0; i < beats; ++i)
+        {
+            level.add(-12.0);
+            onsets.add(0);
+            centroid.add(hz(slot, i));
+            flatness.add(0.1);
+        }
+        auto* stem = new juce::DynamicObject();
+        stem->setProperty("name", roles[slot]);
+        stem->setProperty("role", roles[slot]);
+        stem->setProperty("level_db", level);
+        stem->setProperty("onsets", onsets);
+        stem->setProperty("centroid_hz", centroid);
+        stem->setProperty("flatness", flatness);
+        stem->setProperty("pitch_hz", juce::var());
+        stems.add(juce::var(stem));
+    }
+    auto* curves = new juce::DynamicObject();
+    curves->setProperty("beat_count", beats);
+    curves->setProperty("stems", stems);
+    r.curves = juce::var(curves);
+    return r;
+}
+
+// 500 Hz, but from bar 24 to the drop at bar 32 climbing two octaves, back to 500 Hz at the drop.
+double buildUpHz(int, int beat)
+{
+    return beat >= 96 && beat < 128 ? 500.0 * std::pow(4.0, (beat - 96) / 32.0) : 500.0;
+}
+
+// The height the stem's sweep has at the end of the last piece before `beat`, as the player turns it.
+double heightBefore(const std::vector<a3t::Event>& events, int stem, double beat)
+{
+    for (const auto& e : ofType(events, stem, a3t::EventType::shot))
+        if (e.beat + e.bars * 4.0 == beat)
+            return playedAt(events, e, e.bars * 4.0 - 1e-6).elevation;
+    return -1.0;
+}
+} // namespace
+
+// Plan v6, step 3: "a build-up with pitch rise should pull elevation along". The music's sweep climbs with its
+// brightness into the drop, piece by piece and without a jump; the drop's entry brings it back.
+TEST(RulesV5, AMusicSweepClimbsWithItsBrightnessIntoTheDropAndTheDropBringsItBack)
+{
+    auto bars = heldMusic();
+    quietIn(bars, 3, 0, 480);
+    auto c = context();
+    c.bars = &bars;
+    const auto drop = analysisWith({event(analyze::EventKind::drop, 32, 40)});
+    const auto plain = rulesv5::apply({}, drop, c);
+    const auto bright = rulesv5::apply({}, withCurves(drop, buildUpHz), c);
+    EXPECT_EQ(jumpsAtSeams(bright, 2), 0);
+    EXPECT_GT(heightBefore(bright, 2, 128), heightBefore(plain, 2, 128) + 20.0) << "the build-up lifts the music";
+    EXPECT_GE(heightBefore(bright, 2, 128), 60.0);
+    double last = -1.0;
+    for (const auto& e : ofType(bright, 2, a3t::EventType::setpos))
+        if (e.beat >= 96 && e.beat < 128)
+        {
+            EXPECT_GE(e.elevation, last) << "the climb falls back at " << e.beat;
+            last = e.elevation;
+        }
+    const auto* entry = shotAt(bright, 2, 128);
+    ASSERT_NE(entry, nullptr);
+    ASSERT_TRUE(entry->elevBase.has_value()) << "the drop's CROSS names its height";
+    EXPECT_LT(*entry->elevBase, heightBefore(bright, 2, 128) - 20.0) << "the drop brings the height back";
+}
+
+// Without curves (or with curves the reader cannot use) the rules write what they wrote before.
+TEST(RulesV5, CurvesThatDoNotFitTheBeatsChangeNothing)
+{
+    auto bars = heldMusic();
+    quietIn(bars, 3, 0, 480);
+    auto c = context();
+    c.bars = &bars;
+    const auto drop = analysisWith({event(analyze::EventKind::drop, 32, 40)});
+    auto broken = withCurves(drop, buildUpHz);
+    broken.curves.getDynamicObject()->setProperty("beat_count", 7);
+    EXPECT_EQ(rulesv5::apply({}, broken, c), rulesv5::apply({}, drop, c));
+}
+
+// A voice's place sits as high as the voice is bright there.
+TEST(RulesV5, AVoicePlaceSitsAsHighAsTheVoiceIsBright)
+{
+    auto bars = grooveBars();
+    quietIn(bars, 3, 0, 40);
+    for (int start = 40; start < 80; start += 8)
+        quietIn(bars, 3, start + 6, start + 8);
+    quietIn(bars, 3, 80, 480);
+    auto c = context();
+    c.bars = &bars;
+    const auto voiceHz = [](int slot, int beat) { return slot == 3 && beat >= 64 ? 3000.0 : 300.0; };
+    const auto out = rulesv5::apply({}, withCurves(analysisWith({}), voiceHz), c);
+    const auto positions = ofType(out, 3, a3t::EventType::setpos);
+    ASSERT_EQ(positions.size(), 5u);
+    EXPECT_LE(positions[0].elevation, eventrules::placeBrightJitterDegrees) << "dark: near the horizon";
+    EXPECT_GE(positions[4].elevation, eventrules::placeMaxElevationDegrees - eventrules::placeBrightJitterDegrees) << "bright: high";
 }

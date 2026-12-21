@@ -212,3 +212,76 @@ TEST(SetGridFromAnalysis, FewerThanTwoBeatsGiveNoGrid)
     EXPECT_FALSE(analyze::setGridFrom(beatsAt(120.0, 0.25, 1, 0)).has_value());
     EXPECT_FALSE(analyze::setGridFrom(analyze::Result{}).has_value());
 }
+
+namespace
+{
+// Server beats on the grid's own beats (0.5 + 0.5 i s), with curves whose stems come in the order vocals, music, drums,
+// bass; a stem's centroid on beat i is 1000 * (its slot in the set + 1) + i.
+analyze::Result withCurves(int beats)
+{
+    analyze::Result r;
+    r.bpm = 120;
+    for (int i = 0; i < beats; ++i)
+        r.beats.push_back(0.5 + 0.5 * i);
+    juce::Array<juce::var> stems;
+    const std::pair<const char*, int> roles[] = {{"vocals", 3}, {"music", 2}, {"drums", 1}, {"bass", 0}};
+    for (const auto& [role, slot] : roles)
+    {
+        juce::Array<juce::var> level, onsets, centroid, flatness;
+        for (int i = 0; i < beats; ++i)
+        {
+            level.add(-12.0);
+            onsets.add(1);
+            centroid.add(1000.0 * (slot + 1) + i);
+            flatness.add(0.1);
+        }
+        auto* stem = new juce::DynamicObject();
+        stem->setProperty("name", role);
+        stem->setProperty("role", role);
+        stem->setProperty("level_db", level);
+        stem->setProperty("onsets", onsets);
+        stem->setProperty("centroid_hz", centroid);
+        stem->setProperty("flatness", flatness);
+        stem->setProperty("pitch_hz", juce::var());
+        stems.add(juce::var(stem));
+    }
+    auto* curves = new juce::DynamicObject();
+    curves->setProperty("beat_count", beats);
+    curves->setProperty("stems", stems);
+    r.curves = juce::var(curves);
+    return r;
+}
+} // namespace
+
+TEST(CentroidsOnSetGrid, EachSetBeatTakesTheServerBeatItsMiddleFallsInAndEachStemItsRolesSlot)
+{
+    const auto centroids = analyze::centroidsOnSetGrid(withCurves(8), grid(), 8);
+    for (int slot = 0; slot < 4; ++slot)
+    {
+        ASSERT_EQ(centroids[(size_t)slot].size(), 8u) << slot;
+        for (int beat = 0; beat < 8; ++beat)
+            EXPECT_EQ(centroids[(size_t)slot][(size_t)beat], 1000.0 * (slot + 1) + beat) << slot << " " << beat;
+    }
+}
+
+TEST(CentroidsOnSetGrid, ASetBeatOutsideTheServersBeatsHasNone)
+{
+    // The server's last beat is closed by the median spacing; set beats past it (or before its first) read 0.
+    auto r = withCurves(4);
+    const auto centroids = analyze::centroidsOnSetGrid(r, grid(), 6);
+    EXPECT_EQ(centroids[2][3], 3003.0);
+    EXPECT_EQ(centroids[2][4], 0.0);
+    EXPECT_EQ(centroids[2][5], 0.0);
+}
+
+TEST(CentroidsOnSetGrid, WithoutOrWithBrokenCurvesThereAreNone)
+{
+    auto r = withCurves(8);
+    r.curves = juce::var();
+    for (const auto& stem : analyze::centroidsOnSetGrid(r, grid(), 8))
+        EXPECT_TRUE(stem.empty());
+    auto broken = withCurves(8);
+    broken.curves.getDynamicObject()->setProperty("beat_count", 9);   // not the number of beats
+    for (const auto& stem : analyze::centroidsOnSetGrid(broken, grid(), 8))
+        EXPECT_TRUE(stem.empty());
+}

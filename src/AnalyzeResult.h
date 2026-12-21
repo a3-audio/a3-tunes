@@ -61,8 +61,12 @@ struct Result
     juce::StringArray warnings;           // optional (absent = none): e.g. a cue model that failed, the only trace of it
     // false only for the grid of a prepare job that still runs (API 1.2): no events yet, the rest final. Absent = true.
     bool complete = true;
+    // API 1.2: per-beat curves of the stems, kept as the server sent them (void: none, as from a mix or before 1.2) so the
+    // stored analysis keeps them; read for the rules by AnalyzeOnGrid.h's centroidsOnSetGrid, which checks their shape.
+    juce::var curves;
 
     bool operator==(const Result& other) const;
+    bool operator!=(const Result& other) const { return !(*this == other); }
 };
 
 // The result, or why it is refused (one English line).

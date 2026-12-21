@@ -38,6 +38,11 @@
 //             analysed event's shot (a drop's entry, a build-up's RISE) and a hand shot stay, and the sweep goes on
 //             after them from where it was. Hops stay where the music plays 8ths or denser. Every vocal chop gets a
 //             place of its own, far from the one before, and every voice place starts a beat ahead of the voice
+//   plan v6   (a3-analysis EventRules/Brightness.h) where the analysis carries the server's curves, the stems' brightness
+//             (spectral centroid per beat) sets the height: a sweep climbs and sinks with it piece by piece, each piece
+//             starting where the last ended; a build-up whose brightness climbs before a drop lifts it further, and the
+//             drop's CROSS enters at the drop's own brightness; every place sits as high as its stem is bright there.
+//             Without curves (or curves that break the contract's shape) nothing changes
 // Steps 3 and 4 and rounds 2 and 3 need the bars (Context::bars); without them only variety and the seeds run.
 //
 // The heights are a3-analysis' EventRules/Heights.h, every number in its RuleConstants.h; none goes below the

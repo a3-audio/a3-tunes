@@ -9,7 +9,9 @@
 #include "AnalyzeResult.h"
 #include "TempoAnalysis.h"
 
+#include <array>
 #include <optional>
+#include <vector>
 
 namespace analyze
 {
@@ -29,4 +31,10 @@ Result onSetGrid(const Result& result, const BeatGrid& grid, int beatsPerBar, do
 // downbeats), moved by whole bars to the track's start as every grid edit leaves it (GridEdit::normalised).
 // nullopt with fewer than two beats.
 std::optional<BeatGrid> setGridFrom(const Result& result);
+
+// The stems' spectral centroids (Hz) from `result`'s curves on the set's beats 0..beatCount-1 (beat i is
+// grid.firstBeat + i beat lengths): each takes the server beat its middle falls in (the last one closed by the median
+// spacing), else 0. Stems by role in the set's slots: bass 0, drums 1, music 2, vocals 3. All empty without curves or
+// with curves that break the contract's shape (beat_count not the number of beats, a role missing, an array short).
+std::array<std::vector<double>, 4> centroidsOnSetGrid(const Result& result, const BeatGrid& grid, int beatCount);
 } // namespace analyze

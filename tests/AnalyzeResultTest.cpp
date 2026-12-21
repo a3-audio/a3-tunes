@@ -77,13 +77,38 @@ TEST(AnalyzeResult, UnknownFieldsAnywhereAreIgnored)
     EXPECT_EQ(refusalOf(json), "");
 }
 
-TEST(AnalyzeResult, TheServersAnalysisExampleReadsAndItsCurvesAreIgnored)
+TEST(AnalyzeResult, TheServersAnalysisExampleReadsWithItsCurves)
 {
-    // API 1.2 documents carry "curves" (per-stem level curves); the reader does not use them and must not refuse them.
+    // API 1.2 documents carry "curves" (per-stem curves): the reader keeps them (plan v6) and must not refuse them.
     const auto file = juce::File(A3TUNES_FIXTURES_DIR).getChildFile("separation-api-v1/analysis.json");
     const auto json = juce::JSON::parse(file.loadFileAsString())["response"]["json"];
     ASSERT_TRUE(json["curves"].isObject());
     EXPECT_EQ(refusalOf(json), "");
+}
+
+TEST(AnalyzeResult, TheCurvesSurviveTheRoundTripSoTheStoredAnalysisKeepsThem)
+{
+    // Plan v6: the rules read the curves from the analysis stored in the .a3mkv (AnalyzeStore.h), which is toVar's.
+    const auto file = juce::File(A3TUNES_FIXTURES_DIR).getChildFile("separation-api-v1/analysis.json");
+    const auto json = juce::JSON::parse(file.loadFileAsString())["response"]["json"];
+    const auto parsed = analyze::parse(json);
+    ASSERT_TRUE(std::holds_alternative<analyze::Result>(parsed));
+    const auto stored = analyze::toVar(std::get<analyze::Result>(parsed));
+    EXPECT_EQ(juce::JSON::toString(stored["curves"], true), juce::JSON::toString(json["curves"], true));
+    const auto again = analyze::parse(stored);
+    ASSERT_TRUE(std::holds_alternative<analyze::Result>(again));
+    EXPECT_EQ(std::get<analyze::Result>(again), std::get<analyze::Result>(parsed));
+}
+
+TEST(AnalyzeResult, ResultsWithOtherCurvesDiffer)
+{
+    auto json = good();
+    const auto without = std::get<analyze::Result>(analyze::parse(json));
+    auto* curves = new juce::DynamicObject();
+    curves->setProperty("beat_count", 5);
+    set(json, "curves", juce::var(curves));
+    EXPECT_NE(std::get<analyze::Result>(analyze::parse(json)), without);
+    EXPECT_FALSE(analyze::toVar(without).getDynamicObject()->hasProperty("curves")) << "none stored where none came";
 }
 
 TEST(AnalyzeResult, ACurvesObjectInADocumentIsIgnored)
