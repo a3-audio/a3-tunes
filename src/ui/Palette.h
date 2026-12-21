@@ -21,6 +21,8 @@ inline const juce::Colour selected{0xffff8a3d}; // orange
 inline const juce::Colour original{0xffb7bac0};
 // A phrase flag on the strip's label strip (the mockup's green section tag); cues use `selected`.
 inline const juce::Colour section{0xff3ec27f};
+// The thumbs-up: GOOD lit on tile 1, and the mark on a block the maintainer approved (same green as `section`).
+inline const juce::Colour good = section;
 // Record: the armed REC key and the blob it moves; idle, the key keeps a dark red ground so it is
 // found by its colour before it is armed (the mockup's --rec).
 inline const juce::Colour rec{0xffe0566b};

@@ -29,6 +29,8 @@
 #include "ui/TransportBar.h"
 #include "SphereView.h"
 #include "ui/WaveformStrip.h"
+#include "ui/Palette.h"
+#include <a3t/Reader.h>
 #include "MessagePump.h"
 #include "TinyA3mkv.h"
 #include "UiTestImages.h"
@@ -1636,4 +1638,110 @@ TEST(MainWindow, SwitchingDecksEndsTheListenLoop)
     EXPECT_FALSE(player.hasLoop()) << "the first deck no longer loops the event";
     EXPECT_FALSE(window.listenKey().getToggleState()) << "no STOP LISTENING left for a loop on another deck";
     player.pause();
+}
+
+// ---- The thumbs-up (2026-12-21) -----------------------------------------------------------------------------------
+
+namespace
+{
+juce::Colour pixelOfBlockTop(WaveformStrip& strip, int index)
+{
+    const auto frame = strip.createComponentSnapshot(strip.getLocalBounds());
+    const auto block = strip.blockBounds(index);
+    return frame.getPixelAt(juce::roundToInt(block.getCentreX()), juce::roundToInt(block.getY()) + 1);
+}
+} // namespace
+
+// GOOD marks the selected event, one undo step: UNDO takes the mark off, REDO puts it back; nothing else of the event
+// changes (it stays the rules' own if it was). The tile's key is lit while marked, the block carries the mark.
+TEST(MainWindow, GoodMarksTheSelectedEventAndUndoTakesItOff)
+{
+    tiny::TempDir temp;
+    MainWindow window(temp.dir, indexIn(temp));
+    window.setSize(1920, 1080);
+    window.tabBar().select(tabs::Tab::edit);
+    auto rule = tiny::shot(1, 2.0);
+    rule.origin = a3t::Origin::prepared;
+    window.showTrack(trackWith(temp, {rule}));
+    auto& tile = window.eventTile();
+    EXPECT_FALSE(tile.goodKey().isEnabled()) << "nothing selected";
+
+    window.nextTile().nextKey().onClick();
+    ASSERT_EQ(window.document()->selected(), 0);
+    ASSERT_TRUE(tile.goodKey().isEnabled());
+    EXPECT_FALSE(tile.goodKey().getToggleState());
+    EXPECT_FALSE(window.document()->canUndo());
+    tile.goodKey().onClick();
+    const auto& marked = window.document()->events()[0];
+    EXPECT_TRUE(marked.good);
+    EXPECT_EQ(marked.origin, a3t::Origin::prepared) << "still the rules' event: that is what the thumbs-ups measure";
+    EXPECT_TRUE(tile.goodKey().getToggleState()) << "lit";
+    EXPECT_TRUE(window.strip().markedGood(0));
+    EXPECT_TRUE(window.status().contains("good")) << window.status();
+    EXPECT_TRUE(window.document()->dirty());
+
+    tile.undoKey().onClick();
+    EXPECT_FALSE(window.document()->events()[0].good) << "one undo step";
+    EXPECT_FALSE(tile.goodKey().getToggleState());
+    EXPECT_FALSE(window.strip().markedGood(0));
+    tile.redoKey().onClick();
+    EXPECT_TRUE(window.document()->events()[0].good);
+    tile.goodKey().onClick();
+    EXPECT_FALSE(window.document()->events()[0].good) << "a second press takes the mark off";
+}
+
+// T is GOOD's key on the 3D page; it does nothing without a selection and on the other pages.
+TEST(MainWindow, TheTKeyTogglesTheThumbsUp)
+{
+    tiny::TempDir temp;
+    MainWindow window(temp.dir, indexIn(temp));
+    window.setSize(1920, 1080);
+    window.tabBar().select(tabs::Tab::edit);
+    window.showTrack(trackWith(temp, {tiny::shot(1, 2.0)}));
+    const auto press = [&window] { return window.keyPressedInContent(juce::KeyPress('t', juce::ModifierKeys(), 't')); };
+    press();
+    EXPECT_FALSE(window.document()->events()[0].good) << "nothing selected: nothing to mark";
+    window.nextTile().nextKey().onClick();
+    EXPECT_TRUE(press());
+    EXPECT_TRUE(window.document()->events()[0].good);
+    EXPECT_TRUE(press());
+    EXPECT_FALSE(window.document()->events()[0].good);
+}
+
+// The mark is on the block as the strip paints it: a bar in the thumbs-up colour along its top edge; an unrated block
+// has none.
+TEST(MainWindow, AThumbedBlockPaintsTheMark)
+{
+    tiny::TempDir temp;
+    MainWindow window(temp.dir, indexIn(temp));
+    window.setSize(1920, 1080);
+    window.tabBar().select(tabs::Tab::edit);
+    auto liked = tiny::shot(1, 2.0);
+    liked.good = true;
+    window.showTrack(trackWith(temp, {liked, tiny::shot(2, 2.0)}));
+    auto& strip = window.strip();
+    ASSERT_TRUE(strip.markedGood(0));
+    ASSERT_FALSE(strip.markedGood(1));
+    EXPECT_EQ(pixelOfBlockTop(strip, 0), palette::good) << "the marked block's top edge";
+    EXPECT_NE(pixelOfBlockTop(strip, 1), palette::good) << "an unrated block has no bar";
+}
+
+// Ctrl+S writes the thumbs-up into the file; a reopened file shows it.
+TEST(MainWindow, TheThumbsUpIsSavedWithTheEvent)
+{
+    tiny::TempDir temp;
+    MainWindow window(temp.dir, indexIn(temp));
+    window.setSize(1920, 1080);
+    window.tabBar().select(tabs::Tab::edit);
+    tiny::Spec spec;
+    spec.events = {tiny::shot(1, 2.0)};
+    const auto file = tiny::write(temp.dir, "thumbs", spec);
+    window.openFile(file);
+    ASSERT_TRUE(uitest::pumpUntil([&] { return window.session().track() != nullptr && !window.session().loading(); }));
+    window.nextTile().nextKey().onClick();
+    window.eventTile().goodKey().onClick();
+    ASSERT_TRUE(window.keyPressedInContent(juce::KeyPress('s', juce::ModifierKeys::commandModifier, 0)));
+    const auto reread = a3t::openTrack(file);
+    ASSERT_EQ(reread.data.events.size(), 1u);
+    EXPECT_TRUE(reread.data.events[0].good);
 }

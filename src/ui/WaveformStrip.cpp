@@ -32,6 +32,7 @@ constexpr float dimAlpha = 0.35f;           // an inactive event: fill and outli
 constexpr float passedFactor = 0.45f;       // the part before the playhead, against the rest
 constexpr float cornerShare = 0.2f;         // of a block's height
 constexpr float outlineShare = 0.12f;       // the selection's outline, of a block's height
+constexpr float goodBarShare = 0.1f;        // the thumbs-up's bar along a block's top edge, of its height
 constexpr float chipPadShare = 0.3f;        // left of the chip, of a block's height
 constexpr float flagHeightShare = 0.55f;    // a flag, of the label strip
 
@@ -227,6 +228,7 @@ struct BlockLook
     int countdownBars = 0; // the bars still to come, for that label
     double bars = 0.0;
     float pathRight = 0.0f; // x where the path's brighter part ends; <= the block's left: none
+    bool good = false;      // the event carries a thumbs-up: a bar in palette::good along the block's top edge
     bool lane = false;      // the deck lanes' look: square bottom corners, the icon in the corner
     juce::String countdown; // lane look, under the playhead: bar.beat still to come
 };
@@ -259,6 +261,12 @@ void paintBlockBody(juce::Graphics& g, const StripMarker& m, const juce::Rectang
         g.strokePath(laneBlockPath(block.reduced(0.5f), corner), juce::PathStrokeType(1.0f));
     else
         g.drawRoundedRectangle(block.reduced(0.5f), corner, 1.0f);
+
+    if (look.good)
+    {
+        g.setColour(palette::good.withAlpha((active ? 1.0f : dimAlpha) * alpha));
+        g.fillRect(block.withHeight(std::max(2.0f, block.getHeight() * goodBarShare)));
+    }
 
     // The lane look gives every event its icon, a tick and a block narrower than the icon too.
     if (look.lane && look.chip && !look.now)
@@ -844,6 +852,7 @@ void WaveformStrip::paintMarkers(juce::Graphics& g) const
         look.now = carriesLabel(i);
         look.countdownBars = look.now ? barsLeft(track->open.data, m, playhead) : 0;
         look.lane = deckLanes;
+        look.good = markedGood(i);
         if (look.now)
             look.countdown = countdownText(track->open.data, m, playhead);
         if (m.pathEndSeconds > m.seconds && m.pathEndSeconds < m.runEndSeconds)
