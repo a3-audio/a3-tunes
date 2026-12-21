@@ -413,7 +413,8 @@ BeatSpans without(const BeatSpans& spans, std::vector<std::pair<double, double>>
 
 // Round 3: the music's sustained passages panned in one piece (a3-analysis EventRules/Sweeps.h). Inside the track and
 // around what must stay -- an analysed event's shot (a build-up's RISE, a drop's entry: the deliberate change of place)
-// and a hand shot with the rules' gap -- every other prepared shot of the stem over a passage gives way to its sweep: a
+// and a hand shot with the rules' gap -- every other prepared shot of the stem over a passage, or starting inside a hand
+// shot (it would cut the hand shot short), gives way; over a passage to its sweep: a
 // position and an ORBIT per piece, chained, and where a chain ends a position where it stopped, so what plays next on the
 // stem starts from there. A stem with a hand position keeps its home: no sweep.
 void placeSweeps(std::vector<a3t::Event>& prepared, const Anchors& anchors, const Context& context)
@@ -430,16 +431,22 @@ void placeSweeps(std::vector<a3t::Event>& prepared, const Anchors& anchors, cons
             if (e.type == a3t::EventType::shot && e.stem == stem)
                 keep.push_back({e.beat - eventrules::minGapBeats, e.beat + e.bars * beatsPerBar});
         const auto spans = without(eventrules::sustainedSpans(*context.bars, stem), keep);
-        if (spans.empty())
-            continue;
+        const auto insideHand = [&](const a3t::Event& e) {
+            return std::any_of(context.hand.begin(), context.hand.end(), [&](const a3t::Event& h) {
+                return h.type == a3t::EventType::shot && h.stem == stem && e.beat >= h.beat && e.beat < h.beat + h.bars * beatsPerBar;
+            });
+        };
         prepared.erase(std::remove_if(prepared.begin(), prepared.end(),
                                       [&](const a3t::Event& e) {
                                           return e.type == a3t::EventType::shot && e.stem == stem && !anchored(anchors, e)
-                                                 && std::any_of(spans.begin(), spans.end(), [&](const std::pair<int, int>& span) {
-                                                        return overlaps(e, stem, span.first, span.second);
-                                                    });
+                                                 && (insideHand(e)
+                                                     || std::any_of(spans.begin(), spans.end(), [&](const std::pair<int, int>& span) {
+                                                            return overlaps(e, stem, span.first, span.second);
+                                                        }));
                                       }),
                        prepared.end());
+        if (spans.empty())
+            continue;
         const auto seed = [&](int s, double beat) { return seedOf(context.seedName, s, beat); };
         const auto chain = eventrules::sweepsOver(spans, stem, context.grid.bpm, seed);
         for (size_t i = 0; i < chain.size(); ++i)

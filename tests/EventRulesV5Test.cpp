@@ -939,3 +939,20 @@ TEST(RulesV5, EveryVocalChopIsAtItsOwnPlaceFarFromTheLast)
     }
     EXPECT_EQ(ofType(out, 3, a3t::EventType::resetpos).size(), 1u) << "chained: home only after the last";
 }
+
+// Faithless bar 158.75: a prepared CROSS started inside the maintainer's own 8-bar music ORBIT from bar 153 and cut it
+// off. On the swept stem a prepared shot inside a hand shot gives way: the hand shot plays to its end.
+TEST(RulesV5, NoPreparedShotCutsAHandShotOfTheSweptStemShort)
+{
+    auto bars = heldMusic();
+    quietIn(bars, 3, 0, 480);
+    auto c = context();
+    c.bars = &bars;
+    auto hand = prepared(2, 100, a3t::Shape::orbit, 8);
+    hand.origin = a3t::Origin::hand;
+    c.hand = {hand};
+    c.handSlots = {{2, 100.0}};
+    const auto out = rulesv5::apply({prepared(2, 123, a3t::Shape::ping, 1)}, analysisWith({}), c);
+    for (const auto& e : ofType(out, 2, a3t::EventType::shot))
+        EXPECT_FALSE(e.beat >= 100.0 && e.beat < 132.0) << "a prepared shot inside the hand ORBIT at " << e.beat;
+}
