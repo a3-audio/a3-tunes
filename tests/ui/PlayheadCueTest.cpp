@@ -4,6 +4,7 @@
 // (the wheel) is centred on the playhead again, so the playhead stands at the follow model's fixed place.
 #include "ui/CuePage.h"
 #include "ui/DeckEngine.h"
+#include "ui/DeckHeader.h"
 #include "ui/GridPage.h"
 #include "ui/GridView.h"
 #include "ui/HotCuePads.h"
