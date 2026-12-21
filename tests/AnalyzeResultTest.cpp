@@ -275,3 +275,23 @@ TEST(AnalyzeResult, BadWarningsAreRefused)
         EXPECT_TRUE(refusalOf(json).contains("warnings")) << warnings;
     }
 }
+
+TEST(AnalyzeResult, CompleteIsTrueWhenAbsentAndAGridWithoutEventsSaysFalse)
+{
+    const auto plain = std::get<analyze::Result>(analyze::parse(good()));
+    EXPECT_TRUE(plain.complete);
+    EXPECT_FALSE(analyze::toJson(plain).contains("complete")) << "a finished analysis is stored as before";
+
+    auto json = good();
+    set(json, "events", juce::Array<juce::var>());
+    set(json, "complete", false);
+    const auto parsed = analyze::parse(json);
+    ASSERT_TRUE(std::holds_alternative<analyze::Result>(parsed)) << std::get<juce::String>(parsed);
+    const auto& grid = std::get<analyze::Result>(parsed);
+    EXPECT_FALSE(grid.complete);
+    EXPECT_FALSE(grid == plain);
+    EXPECT_EQ(std::get<analyze::Result>(analyze::parse(analyze::toJson(grid))), grid) << "the stored JSON keeps it";
+
+    set(json, "complete", "no");
+    EXPECT_TRUE(refusalOf(json).contains("complete"));
+}
