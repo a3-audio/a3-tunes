@@ -14,6 +14,20 @@
 //   breakdown -> the bass sinks from 15 degrees to the horizon and back (RISE, the azimuth holds), only where
 //                no prepared shot of its own runs; drums, music and vocals stay
 //
+// Where the bars carry attacks, a roll is a chain instead: per stage (rollOver/rollShots) a CROSS at 1/4, a SCAT at
+// 1/8, 1/16, 1/32, each the note value its hits play.
+//
+// Then, on every prepared shot (2026-12-21; a3-analysis EventRules/Percussion.h, Phrases.h, Variety.h, Directions.h):
+//   step 3    the drums (tops) hold still in the groove -- kick and backbeat snare share the stem with the hats -- and
+//             move only on a deviation (a fill, a roll, a dropped hit, an analysed roll), cut to it, at its hits'
+//             note value; a drop in a steady groove moves them no more
+//   step 4    music and vocals tell their phrases: each phrase a held CROSS, a fast run at the music's phrase end a
+//             short ORBIT; a phrase gives way to an analysed event's shot and takes a prepared one's place
+//   variety   no stem moves the same way more than three times in a row
+//   places    seeds re-picked so every drum shot starts away from home and from the hit before, every phrase in
+//             another sector than the one before (after a run: where the run ended)
+// Steps 3 and 4 need the bars (Context::bars); without them only variety and places run.
+//
 // The heights are a3-analysis' EventRules/Heights.h, every number in its RuleConstants.h; none goes below the
 // horizon, and between events nothing moves. speedFor is the one place a rule picks a shot's tempo step.
 // Starts and lengths come from the events' times on the set's own grid (AnalyzeOnGrid.h), never from the

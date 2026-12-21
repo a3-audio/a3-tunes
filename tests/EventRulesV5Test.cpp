@@ -2,11 +2,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "EventRulesV5.h"
 
+#include "A3tAdapter.h"
+#include "EventRules/Directions.h"
+#include "EventRules/RuleConstants.h"
 #include "EventRules/StemRoles.h"
+#include "MotionLite.h"
 
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cmath>
 
 namespace
 {
@@ -373,7 +378,8 @@ TEST(RulesV5, TheTopsNeverOrbitNorRise)
 TEST(RulesV5, NothingLandsWhereItsStemIsSilent)
 {
     // The music is silent where the build-up starts (beat 64), the tops where the first drop lands (beat 96), the
-    // bass where the first breakdown starts (beat 8): none of those three is placed; the rest are.
+    // bass where the first breakdown starts (beat 8): none of those three is placed; the roll and the second
+    // breakdown are (the drops are no deviation: the drums hold still there, step 3).
     const auto bars = loudBars({{2, 64}, {1, 96}, {0, 8}});
     auto c = context();
     c.bars = &bars;
@@ -382,7 +388,6 @@ TEST(RulesV5, NothingLandsWhereItsStemIsSilent)
     EXPECT_EQ(findAt(out, 1, 96), nullptr);
     EXPECT_EQ(findAt(out, 0, 8), nullptr);
     EXPECT_NE(findAt(out, 1, 144), nullptr) << "the roll's tops sound";
-    EXPECT_NE(findAt(out, 1, 160), nullptr) << "the second drop's tops sound";
     EXPECT_NE(findAt(out, 0, 200), nullptr) << "the second breakdown's bass sounds";
     for (const auto& e : out)
         EXPECT_FALSE(eventrules::silentOn(bars, e.stem, e.beat)) << e.stem << " " << e.beat;
@@ -392,11 +397,183 @@ TEST(RulesV5, ASilentEventsShotTakesNothingsPlace)
 {
     // The drop's CROSS would land where the tops are silent: it is not placed, and the prepared tops shot it would
     // have replaced stays.
-    const auto bars = loudBars({{1, 160}});
+    auto bars = loudBars({{1, 160}});
+    bars.flux[39] = 3.0; // a fill on the phrase's last bar: the drums may move there (step 3)
     auto c = context();
     c.bars = &bars;
     const std::vector<a3t::Event> v4{prepared(1, 158, a3t::Shape::ping, 1)};
     const auto out = rulesv5::apply(v4, analysisWith({event(analyze::EventKind::drop, 40, 48)}), c);
     ASSERT_EQ(out.size(), 1u);
     EXPECT_EQ(out[0].beat, 158.0);
+}
+
+// --- steps 3 and 4 (2026-12-21): the drums move only where they deviate, the melodic stems in phrases --------------
+
+namespace
+{
+// 120 bars; the tops play 8ths (a groove), every stem loud on every beat; the music and vocals rest where `rests` says.
+eventrules::Bars grooveBars()
+{
+    auto bars = loudBars();
+    for (int s = 0; s < eventrules::Bars::stems; ++s)
+        bars.onsetsPerBeat[(size_t)s].assign(480, 1.0);
+    bars.onsetsPerBeat[1].assign(480, 2.0);
+    return bars;
+}
+
+void topsAttacksIn(eventrules::Bars& bars, int fromBar, int toBar, double attacks)
+{
+    for (int beat = fromBar * 4; beat < toBar * 4; ++beat)
+        bars.onsetsPerBeat[1][(size_t)beat] = attacks;
+}
+
+void quietIn(eventrules::Bars& bars, int stem, int fromBeat, int toBeat)
+{
+    for (int beat = fromBeat; beat < toBeat; ++beat)
+        bars.beatLevel[(size_t)stem][(size_t)beat] = -90.0;
+}
+
+std::vector<a3t::Event> onStem(const std::vector<a3t::Event>& events, int stem)
+{
+    std::vector<a3t::Event> result;
+    for (const auto& e : events)
+        if (e.stem == stem)
+            result.push_back(e);
+    return result;
+}
+
+double hitAt(const a3t::Event& e, double t)
+{
+    const auto shape = a3tadapter::shapeOf(e.shape);
+    return motionlite::shapePose(shape, spatial::Pose{0.0f, 0.0f, 60.0f}, t, e.bars * 4.0, e.seed, e.reversed, e.speed).azimuth;
+}
+
+double apart(double a, double b)
+{
+    return std::abs(std::remainder(a - b, 360.0));
+}
+} // namespace
+
+TEST(RulesV5, TheDrumsHoldStillInTheGroove)
+{
+    // Kick and backbeat snare share the drums stem: a drop in a steady groove moves nothing there, nor does a prepared
+    // tops CROSS; the vocals' shot stays.
+    const auto bars = grooveBars();
+    auto c = context();
+    c.bars = &bars;
+    const std::vector<a3t::Event> v4{prepared(1, 200, a3t::Shape::ping, 1), prepared(3, 300, a3t::Shape::orbit, 2)};
+    const auto out = rulesv5::apply(v4, analysisWith({event(analyze::EventKind::drop, 40, 48)}), c);
+    EXPECT_TRUE(onStem(out, 1).empty());
+    EXPECT_EQ(onStem(out, 3).size(), 1u);
+}
+
+TEST(RulesV5, AFillMovesTheDrumsAtItsHitsNoteValueForTheFillOnly)
+{
+    auto bars = grooveBars();
+    topsAttacksIn(bars, 30, 31, 4.0); // a bar of 16ths after eight bars of 8ths
+    auto c = context();
+    c.bars = &bars;
+    const auto out = rulesv5::apply({prepared(1, 120, a3t::Shape::scat, 4)}, analysisWith({}), c);
+    const auto tops = onStem(out, 1);
+    ASSERT_EQ(tops.size(), 1u);
+    EXPECT_EQ(tops[0].beat, 120.0);
+    EXPECT_EQ(tops[0].bars, 1.0);
+    EXPECT_EQ(tops[0].speed, a3t::NoteValue::sixteenth);
+}
+
+TEST(RulesV5, AnAnalysedRollIsAChainOfItsHitsNoteValuesEachFromAnotherDirection)
+{
+    auto bars = grooveBars();
+    topsAttacksIn(bars, 38, 39, 4.0);
+    topsAttacksIn(bars, 39, 40, 8.0); // 8ths, 16ths, 32nds into bar 40
+    auto c = context();
+    c.bars = &bars;
+    const auto out = rulesv5::apply({}, analysisWith({event(analyze::EventKind::roll, 37, 40)}), c);
+    const auto tops = onStem(out, 1);
+    ASSERT_EQ(tops.size(), 3u);
+    const a3t::NoteValue speeds[] = {a3t::NoteValue::eighth, a3t::NoteValue::sixteenth, a3t::NoteValue::thirtySecond};
+    for (size_t i = 0; i < tops.size(); ++i)
+    {
+        EXPECT_EQ(tops[i].beat, 148.0 + 4.0 * (double)i);
+        EXPECT_EQ(tops[i].bars, 1.0);
+        EXPECT_EQ(tops[i].speed, speeds[i]);
+        EXPECT_NE(tops[i].shape, a3t::Shape::orbit);
+        EXPECT_GE(apart(hitAt(tops[i], 1e-6), 0.0), eventrules::hitClearanceDegrees) << i << ": not from home";
+        if (i > 0)
+            EXPECT_GE(apart(hitAt(tops[i], 1e-6), hitAt(tops[i - 1], 3.0 - 1e-6)), eventrules::hitClearanceDegrees)
+                << i << ": not from where the hit before was";
+    }
+}
+
+TEST(RulesV5, VocalPhrasesAreHeldPlacesEachInAnotherSector)
+{
+    // The vocals sing 6 beats, rest 2, from bar 10 to bar 20: five phrases.
+    auto bars = grooveBars();
+    quietIn(bars, 3, 0, 40);
+    for (int start = 40; start < 80; start += 8)
+        quietIn(bars, 3, start + 6, start + 8);
+    quietIn(bars, 3, 80, 480);
+    auto c = context();
+    c.bars = &bars;
+    const auto vocals = onStem(rulesv5::apply({}, analysisWith({}), c), 3);
+    ASSERT_EQ(vocals.size(), 5u);
+    for (size_t i = 0; i < vocals.size(); ++i)
+    {
+        EXPECT_EQ(vocals[i].beat, 40.0 + 8.0 * (double)i);
+        EXPECT_EQ(vocals[i].shape, a3t::Shape::ping);
+        EXPECT_EQ(vocals[i].bars, 2.0) << "6 beats and the return beat: 2 bars, home in the pause";
+        EXPECT_DOUBLE_EQ(a3t::lengthInBeats(vocals[i].speed), 8.0) << "one hit held: a place";
+        if (i > 0)
+            EXPECT_NE(eventrules::sectorOf(hitAt(vocals[i], 1e-6)), eventrules::sectorOf(hitAt(vocals[i - 1], 1e-6))) << i;
+    }
+}
+
+TEST(RulesV5, APhraseGivesWayToABuildUpsRiseAndTakesAPreparedShotsPlace)
+{
+    auto bars = grooveBars();
+    quietIn(bars, 2, 0, 128);
+    quietIn(bars, 2, 136, 480); // the music plays bars 32-33 only, as the build-up starts
+    quietIn(bars, 3, 0, 40);
+    quietIn(bars, 3, 48, 480); // the vocals sing bars 10-11
+    auto c = context();
+    c.bars = &bars;
+    const std::vector<a3t::Event> v4{prepared(3, 40, a3t::Shape::orbit, 4)};
+    const auto out = rulesv5::apply(v4, analysisWith({event(analyze::EventKind::buildUp, 32, 40)}), c);
+    const auto music = onStem(out, 2);
+    ASSERT_EQ(music.size(), 1u);
+    EXPECT_EQ(music[0].shape, a3t::Shape::rise);
+    const auto vocals = onStem(out, 3);
+    ASSERT_EQ(vocals.size(), 1u);
+    EXPECT_EQ(vocals[0].shape, a3t::Shape::ping) << "the phrase's place replaces v4's orbit over it";
+}
+
+TEST(RulesV5, NoStemMovesTheSameWayMoreThanThreeTimesInARow)
+{
+    std::vector<a3t::Event> v4;
+    for (int i = 0; i < 8; ++i)
+        v4.push_back(prepared(2, 16.0 * i, a3t::Shape::orbit, 2));
+    const auto out = rulesv5::apply(v4, analysisWith({}), context());
+    int run = 0, longest = 0;
+    const a3t::Event* before = nullptr;
+    for (const auto& e : onStem(out, 2))
+    {
+        run = before && before->shape == e.shape && before->reversed == e.reversed ? run + 1 : 1;
+        longest = std::max(longest, run);
+        before = &e;
+    }
+    EXPECT_LE(longest, 3);
+}
+
+TEST(RulesV5, StepsThreeAndFourAreTheSameEveryRun)
+{
+    auto bars = grooveBars();
+    topsAttacksIn(bars, 30, 31, 4.0);
+    quietIn(bars, 3, 0, 40);
+    for (int start = 40; start < 80; start += 8)
+        quietIn(bars, 3, start + 6, start + 8);
+    quietIn(bars, 3, 80, 480);
+    auto c = context();
+    c.bars = &bars;
+    const std::vector<a3t::Event> v4{prepared(1, 120, a3t::Shape::scat, 4), prepared(2, 0, a3t::Shape::orbit, 4)};
+    EXPECT_EQ(rulesv5::apply(v4, everyKind(), c), rulesv5::apply(v4, everyKind(), c));
 }
