@@ -253,7 +253,7 @@ bool AnalyzeJob::start(juce::Array<juce::File> files, bool force)
                     break;
                 try
                 {
-                    const analyzefinish::Server server{{}, place.environment, place.home, place.makeClient, place.enrich};
+                    const analyzefinish::Server server{{}, place.environment, place.home, place.makeClient, place.enrich, place.key};
                     const auto analysed = analyzefinish::analyzeAndFinish(file, server, force, stop, {}, out, err);
                     exit = std::max(exit, analysed.ok ? 0 : 2);
                     lines.eventsRenewed += analysed.finished.eventsRenewed ? 1 : 0;

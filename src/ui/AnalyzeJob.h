@@ -12,6 +12,7 @@
 // reference: a job destroyed meanwhile hears nothing, and its run is stopped.
 #pragma once
 
+#include <AnalyzeKey.h>
 #include <EnrichSet.h>
 #include <SeparationServer.h>
 
@@ -27,6 +28,7 @@ struct AnalyzePlace
     juce::StringPairArray environment;  // A3SEP_TOKEN
     SeparationClientFactory makeClient; // empty: the real client over libcurl
     enrichset::Place enrich;            // the chain's last step; off unless turned on (the window does)
+    analyzekey::Place key;              // the chain's key step; off unless turned on (the window does)
 };
 
 struct AnalyzeReport

@@ -29,6 +29,8 @@ struct PrepareOptions
     bool analyze = true;
     // The chain's last step (EnrichSet.h): the metadata and the Discogs tags. --no-enrich skips it.
     bool enrich = true;
+    // The key step (AnalyzeKey.h): the musical key from the original, written when the set has none. --no-key skips it.
+    bool key = true;
 };
 
 // Arguments after the "prepare" word. On failure returns nullopt and sets `error`.

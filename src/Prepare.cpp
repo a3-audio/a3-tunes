@@ -503,13 +503,19 @@ private:
         return place;
     }
 
+    // The key step: libKeyFinder where this build has it, unless --no-key.
+    analyzekey::Place keyPlace() const
+    {
+        return options.key ? analyzekey::libKeyFinderPlace() : analyzekey::Place{};
+    }
+
     // The ANALYZE chain on the written set, the library's own (AnalyzeFinish.h). The set stays whatever
     // happens here: its stems are paid for and in it, and `a3tunes analyze` finishes it later.
     int analyzeWritten(const juce::File& output)
     {
         stage = "analyze";
         const analyzefinish::Server server{options.endpoint, environment.variables, environment.home,
-                                           environment.seams.makeClient, enrichPlace()};
+                                           environment.seams.makeClient, enrichPlace(), keyPlace()};
         const auto analysed = analyzefinish::analyzeAndFinish(
             output, server, false, [this] { return stopRequested(); }, environment.seams.onStage, out, err);
         if (analysed.enriched.noToken)
