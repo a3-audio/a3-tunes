@@ -35,6 +35,7 @@ constexpr float outlineShare = 0.12f;       // the selection's outline, of a blo
 constexpr float goodBarShare = 0.1f;        // the thumbs-up's bar along a block's top edge, of its height
 constexpr float chipPadShare = 0.3f;        // left of the chip, of a block's height
 constexpr float flagHeightShare = 0.55f;    // a flag, of the label strip
+constexpr float handleAlpha = 0.6f;         // the selected shot's edge grips (EventDrag.h), over its outline
 
 juce::Rectangle<float> toJuce(const eventmarkers::Rect& r)
 {
@@ -403,6 +404,12 @@ double WaveformStrip::trackSeconds() const
 
 void WaveformStrip::setEvents(std::vector<a3t::Event> newEvents)
 {
+    grab.reset(); // the window's events: a drag of the old ones has nothing left to show
+    showEvents(std::move(newEvents));
+}
+
+void WaveformStrip::showEvents(std::vector<a3t::Event> newEvents)
+{
     events = std::move(newEvents);
     static const a3t::A3tData noTrack;
     markers.build(events, track != nullptr ? track->open.data : noTrack, trackSeconds());
@@ -732,6 +739,7 @@ void WaveformStrip::paint(juce::Graphics& g)
     // Over every row at once: a pos or width marker reaches into the neighbouring lane.
     if (stripMode == StripMode::stems)
         paintMarkers(g);
+    paintHandles(g);
     paintLabels(g);
     paintLabelStrip(g);
 
@@ -994,9 +1002,163 @@ void WaveformStrip::chooseStemAt(float y)
             onSelectStem(rows[(size_t)row] - 1);
 }
 
+namespace
+{
+// One hand's pointer: X gives a touch and its emulated mouse the same index, so the kind tells them apart.
+int pointerOf(const juce::MouseInputSource& source)
+{
+    return (int)source.getType() * 1000 + source.getIndex();
+}
+} // namespace
+
 void WaveformStrip::mouseDown(const juce::MouseEvent& event)
 {
-    clickAt(event.position);
+    pressAt(event.position, event.mods, pointerOf(event.source));
+}
+
+void WaveformStrip::mouseDrag(const juce::MouseEvent& event)
+{
+    dragTo(event.position, event.mods, pointerOf(event.source));
+}
+
+void WaveformStrip::mouseUp(const juce::MouseEvent& event)
+{
+    releaseAt(event.position, event.mods, pointerOf(event.source));
+}
+
+void WaveformStrip::mouseMove(const juce::MouseEvent& event)
+{
+    setMouseCursor(eventdrag::cursorFor(zoneAt(event.position)));
+}
+
+// The block a press at `point` lands on, as clickAt finds it; -1: none.
+int WaveformStrip::hitAt(juce::Point<float> point) const
+{
+    return deckLanes ? blockUnder(point)
+                     : markerAt(markers.markers(), point.x - (float)waveArea().getX(), point.y - (float)labelHeight(),
+                                markerWindow());
+}
+
+bool WaveformStrip::resizable(int index) const
+{
+    return index >= 0 && (size_t)index < events.size() && events[(size_t)index].type == a3t::EventType::shot;
+}
+
+eventdrag::Zone WaveformStrip::zoneAt(juce::Point<float> point) const
+{
+    if (!canDragEvent || track == nullptr || stripMode != StripMode::stems || !waveArea().toFloat().contains(point))
+        return eventdrag::Zone::none;
+    const auto hit = hitAt(point);
+    if (hit < 0 || !canDragEvent(hit))
+        return eventdrag::Zone::none;
+    return eventdrag::zoneAt(blockBounds(hit), point, resizable(hit));
+}
+
+std::optional<double> WaveformStrip::beatAtX(float x) const
+{
+    if (track == nullptr)
+        return std::nullopt;
+    return secondsToBeat(track->open.data, secondsAtX(x));
+}
+
+eventdrag::Limits WaveformStrip::dragLimits() const
+{
+    eventdrag::Limits limits;
+    const auto& data = track->open.data;
+    limits.beatsPerBar = data.analysis.grid ? std::max(1, data.analysis.grid->beatsPerBar) : 4;
+    limits.lastBeat = secondsToBeat(data, trackSeconds()).value_or(0.0);
+    return limits;
+}
+
+// The span the grabbed block takes with the pointer at `point`.
+eventdrag::Span WaveformStrip::draggedTo(juce::Point<float> point, juce::ModifierKeys mods) const
+{
+    const auto beat = beatAtX(point.x);
+    if (!beat)
+        return grab->now;
+    return eventdrag::dragged(grab->from, resizable(grab->index), grab->zone, *beat - grab->anchorBeat, mods.isAltDown(),
+                              dragLimits());
+}
+
+void WaveformStrip::pressAt(juce::Point<float> point, juce::ModifierKeys, int pointer)
+{
+    const auto zone = zoneAt(point);
+    const auto hit = zone != eventdrag::Zone::none ? hitAt(point) : -1;
+    const auto pressed = hit >= 0 ? std::optional<a3t::Event>(events[(size_t)hit]) : std::nullopt;
+    const auto anchor = beatAtX(point.x);
+    clickAt(point);
+    // The click may have changed the events (SHIFT and a tap deletes): only the block as it was pressed is grabbed.
+    if (grab || !pressed || !anchor || (size_t)hit >= events.size() || !(events[(size_t)hit] == *pressed))
+        return;
+    Grab next;
+    next.index = hit;
+    next.zone = zone;
+    next.pointer = pointer;
+    next.anchorBeat = *anchor;
+    next.from = next.now = {pressed->beat, pressed->bars};
+    next.before = events;
+    grab = std::move(next);
+}
+
+void WaveformStrip::previewGrab()
+{
+    auto shown = grab->before;
+    shown[(size_t)grab->index].beat = grab->now.beat;
+    shown[(size_t)grab->index].bars = grab->now.bars;
+    showEvents(std::move(shown));
+}
+
+void WaveformStrip::dragTo(juce::Point<float> point, juce::ModifierKeys mods, int pointer)
+{
+    if (!grab || grab->pointer != pointer)
+        return;
+    const auto now = draggedTo(point, mods);
+    if (now == grab->now)
+        return;
+    grab->now = now;
+    previewGrab();
+}
+
+void WaveformStrip::releaseAt(juce::Point<float> point, juce::ModifierKeys mods, int pointer)
+{
+    if (!grab || grab->pointer != pointer)
+        return;
+    const auto done = *grab;
+    const auto now = draggedTo(point, mods);
+    cancelDrag();
+    if (now != done.from && onEventDragged)
+        onEventDragged(done.index, done.zone, now);
+}
+
+bool WaveformStrip::cancelDrag()
+{
+    if (!grab)
+        return false;
+    auto before = std::move(grab->before);
+    grab.reset();
+    showEvents(std::move(before));
+    return true;
+}
+
+juce::Rectangle<float> WaveformStrip::handleArea(int index, eventdrag::Zone edge) const
+{
+    const auto shownSelected = grab ? grab->index : selected;
+    if (!canDragEvent || index != shownSelected || !canDragEvent(index))
+        return {};
+    return eventdrag::edgeArea(blockBounds(index), edge, resizable(index));
+}
+
+// The selected shot's grips: its two edges in its stem's colour, over its outline, so the hand finds them.
+void WaveformStrip::paintHandles(juce::Graphics& g) const
+{
+    const auto index = grab ? grab->index : selected;
+    if (stripMode != StripMode::stems || index < 0 || (size_t)index >= events.size())
+        return;
+    const juce::Graphics::ScopedSaveState state(g);
+    g.reduceClipRegion(waveArea());
+    g.setColour(palette::stem(events[(size_t)index].stem).withAlpha(handleAlpha));
+    for (const auto edge : {eventdrag::Zone::start, eventdrag::Zone::end})
+        g.fillRect(handleArea(index, edge));
 }
 
 void WaveformStrip::mouseWheelMove(const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel)

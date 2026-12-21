@@ -51,6 +51,7 @@
 #include "DualView.h"
 #include "EditPage.h"
 #include "EditFlow.h"
+#include "EventDrag.h"
 #include "EventTile.h"
 #include "NextTile.h"
 #include "StartTile.h"
@@ -1084,6 +1085,42 @@ public:
         reportEdit(selectedEvent() != nullptr ? "Moved to " + panel.shownText(EventPanel::Field::bar) : juce::String());
     }
 
+    // The handles on the EDIT lanes' blocks (EventDrag.h): wherever the panel could edit the event once it is selected.
+    void wireEventHandles()
+    {
+        strip.canDragEvent = [this](int index) {
+            return document != nullptr && !readOnly() && panel.canAdd() && index >= 0
+                   && index < (int)document->events().size()
+                   && document->events()[(size_t)index].type != a3t::EventType::unknown;
+        };
+        strip.onEventDragged = [this](int index, eventdrag::Zone zone, eventdrag::Span span) {
+            dragEvent(index, zone, span);
+        };
+    }
+
+    // A block's handle let go: the MOVE keys' nudge and LENGTH's bars, as one undo step with the shot's start position
+    // and width pair (withWidthPair). It makes a rules' event a hand one, as those do; a refusal (an event of that
+    // kind already on the beat) leaves everything and says why.
+    void dragEvent(int index, eventdrag::Zone zone, eventdrag::Span span)
+    {
+        if (readOnly())
+            return refuseReadOnly();
+        if (document == nullptr || index < 0 || index >= (int)document->events().size())
+            return;
+        document->select(index);
+        panel.refresh();
+        const auto before = document->events()[(size_t)index];
+        withWidthPair([this, before, span] {
+            if (span.beat != before.beat)
+                panel.nudge(span.beat - before.beat);
+            const auto* now = selectedEvent();
+            const auto moved = now != nullptr && std::abs(now->beat - span.beat) <= EventDocument::slotTolerance;
+            if (moved && span.bars != before.bars)
+                panel.chooseBars(span.bars);
+        });
+        reportEdit(eventdrag::doneText(zone, span, beatsPerBarShown()));
+    }
+
     int beatsPerBarShown() const
     {
         const auto track = session.track();
@@ -1636,6 +1673,8 @@ public:
 
     bool keyPressed(const juce::KeyPress& key) override
     {
+        if (key == juce::KeyPress::escapeKey && strip.cancelDrag())
+            return true; // a block's handle let go of: the drag leaves nothing
         if (key == juce::KeyPress::spaceKey)
         {
             togglePlay();
@@ -2989,6 +3028,7 @@ private:
         };
         wireDualView();
         wireEditBars();
+        wireEventHandles();
         wireTrackPages();
         session.onProgress = [this](const juce::String& text) { showStatus(text); };
         // A mode switch without a device reloads the deck, which takes its own events with the set: the edited ones go

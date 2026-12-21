@@ -3,6 +3,7 @@
 #pragma once
 
 #include "CueFlag.h"
+#include "EventDrag.h"
 #include "LoadedTrack.h"
 #include "LoopBand.h"
 #include "StripModel.h"
@@ -75,6 +76,26 @@ public:
     // A press at a point of the strip: what mouseDown does, callable from a test.
     void clickAt(juce::Point<float>);
 
+    // The handles on a block (EventDrag.h), where the window allows them (EDIT: canDragEvent). A press on a block
+    // selects it as a click does and grabs its start edge, its end edge (a shot's) or its body; the drag shows the
+    // block where it would go, the release hands the new span to onEventDragged and shows the events as they were
+    // until the window gives new ones. Escape (cancelDrag) drops a drag; new events from the window end it too. One
+    // drag at a time, held by the pointer that began it: X gives a touch twice (the touch, then its emulated mouse),
+    // and the second press and its moves are not a second drag. ALT: the body moves freely, not in whole beats.
+    std::function<bool(int eventIndex)> canDragEvent;
+    std::function<void(int eventIndex, eventdrag::Zone, eventdrag::Span)> onEventDragged;
+    // What mouseDown, mouseDrag and mouseUp do, callable from a test; `pointer` tells two hands apart.
+    void pressAt(juce::Point<float>, juce::ModifierKeys = {}, int pointer = 0);
+    void dragTo(juce::Point<float>, juce::ModifierKeys = {}, int pointer = 0);
+    void releaseAt(juce::Point<float>, juce::ModifierKeys = {}, int pointer = 0);
+    // Drops the drag under way, the events as they were; false when none was.
+    bool cancelDrag();
+    bool dragging() const { return grab.has_value(); }
+    // What a press at `point` would grab: none off every block, or where the window allows no drag.
+    eventdrag::Zone zoneAt(juce::Point<float>) const;
+    // Where event `index`'s edge grip is drawn (the selected shot's, while drags are allowed); empty: not drawn.
+    juce::Rectangle<float> handleArea(int index, eventdrag::Zone edge) const;
+
     // Geometry, for drawing and for the tests.
     int rowCount() const { return (int)rows.size(); }
     juce::String rowLabel(int row) const;
@@ -124,6 +145,9 @@ public:
     void paint(juce::Graphics&) override;
     void resized() override;
     void mouseDown(const juce::MouseEvent&) override;
+    void mouseDrag(const juce::MouseEvent&) override;
+    void mouseUp(const juce::MouseEvent&) override;
+    void mouseMove(const juce::MouseEvent&) override;
     void mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
 
 private:
@@ -154,6 +178,27 @@ private:
     bool runsUnderPlayhead(int index) const;
     bool carriesLabel(int index) const;
     std::vector<eventmarkers::ChipVisibility> chipVisibility() const;
+
+    // A drag of a block's handle (pressAt .. releaseAt): the event as it was, the events to go back to, and the span
+    // the block is shown at now.
+    struct Grab
+    {
+        int index = -1;
+        eventdrag::Zone zone = eventdrag::Zone::none;
+        int pointer = 0;
+        double anchorBeat = 0.0;
+        eventdrag::Span from, now;
+        std::vector<a3t::Event> before;
+    };
+    std::optional<Grab> grab;
+    void showEvents(std::vector<a3t::Event>); // setEvents without ending a drag
+    int hitAt(juce::Point<float>) const;
+    bool resizable(int index) const;
+    std::optional<double> beatAtX(float x) const;
+    eventdrag::Limits dragLimits() const;
+    eventdrag::Span draggedTo(juce::Point<float>, juce::ModifierKeys) const;
+    void previewGrab();
+    void paintHandles(juce::Graphics&) const;
 
     std::shared_ptr<const LoadedTrack> track;
     StripMode stripMode = StripMode::stems;
