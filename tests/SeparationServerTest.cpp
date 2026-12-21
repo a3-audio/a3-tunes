@@ -225,7 +225,7 @@ TEST_F(ServerHome, CheckPrintsWhatTheServerServesAndNeverTheToken)
     ASSERT_EQ(endpointsGiven.size(), 1u);
     EXPECT_EQ(endpointsGiven[0].baseUrl, "https://sep.example.org");
     const auto printed = out.str();
-    for (const auto* expected : {"https://sep.example.org", "api 1.0", "image 03.4 (v03.4-0-g0000000)", "NVIDIA A10",
+    for (const auto* expected : {"https://sep.example.org", "api 1.2", "image 03.4 (v03.4-0-g0000000)", "NVIDIA A10",
                                  "space4 (default, weights ready)", "sw4"})
         EXPECT_NE(printed.find(expected), std::string::npos) << expected << " in:\n" << printed;
     EXPECT_EQ(said().find(separationkit::token.toStdString()), std::string::npos) << said();
