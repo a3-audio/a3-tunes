@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "SaveEvents.h"
 
+#include <FileLock.h>
+
 #include <a3t/Json.h>
 #include <a3t/Sidecar.h>
 #include <a3t/Writer.h>
@@ -148,6 +150,15 @@ bool putBack(const juce::File& backup, const juce::File& file)
 
 namespace
 {
+// "<set>.lock", the lock a3t's addStems and a3-analysis take: held from the stamp check to the read-back, so no
+// other writer replaces the file in between. Never waited for: a busy file refuses the save.
+bool lockForWriting(FileLock& lock)
+{
+    return lock.tryAcquire() != FileLock::Result::heldElsewhere;
+}
+
+const juce::String lockedText = "is being written (its stems are being added); save again in a moment";
+
 // The one route of a save into the file: refused before anything is written as saveEvents says; `change` makes
 // a3t.json's new form from the file's own (an error refuses), the revision goes up by one, the file is rewritten
 // (rewriteMetadata) and read back; `holds` says whether the read-back holds what was meant.
@@ -160,6 +171,9 @@ SaveResult rewriteInPlace(const SaveBase& base, const std::function<juce::String
     };
     if (const auto why = sidecarRefusal(base); why.isNotEmpty())
         return refuse(why);
+    FileLock lock(base.file.getSiblingFile(base.file.getFileName() + ".lock"));
+    if (!lockForWriting(lock))
+        return refuse(lockedText);
     if (stampOf(base.file) != base.stamp)
         return refuse("changed on disk since it was opened; open it again to edit that version");
 
@@ -247,6 +261,9 @@ SaveResult foldSidecar(const SaveBase& base, std::vector<a3t::Event> events, con
         return refuse("has a sidecar beside it that Tunes does not touch (" + base.sidecar.note + ")");
     if (base.sidecar.state != RigSidecar::State::applied)
         return refuse("is shown without a rig sidecar: there is nothing to fold");
+    FileLock lock(base.file.getSiblingFile(base.file.getFileName() + ".lock"));
+    if (!lockForWriting(lock))
+        return refuse(lockedText);
     if (stampOf(base.file) != base.stamp)
         return refuse("changed on disk since it was opened; open it again");
     if (bytesOf(sidecarFile) != base.sidecar.bytes)
