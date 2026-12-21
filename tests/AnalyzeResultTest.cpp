@@ -77,6 +77,26 @@ TEST(AnalyzeResult, UnknownFieldsAnywhereAreIgnored)
     EXPECT_EQ(refusalOf(json), "");
 }
 
+TEST(AnalyzeResult, TheServersAnalysisExampleReadsAndItsCurvesAreIgnored)
+{
+    // API 1.2 documents carry "curves" (per-stem level curves); the reader does not use them and must not refuse them.
+    const auto file = juce::File(A3TUNES_FIXTURES_DIR).getChildFile("separation-api-v1/analysis.json");
+    const auto json = juce::JSON::parse(file.loadFileAsString())["response"]["json"];
+    ASSERT_TRUE(json["curves"].isObject());
+    EXPECT_EQ(refusalOf(json), "");
+}
+
+TEST(AnalyzeResult, ACurvesObjectInADocumentIsIgnored)
+{
+    auto json = good();
+    auto* curves = new juce::DynamicObject();
+    curves->setProperty("beat_count", 2);
+    set(json, "curves", juce::var(curves));
+    EXPECT_EQ(refusalOf(json), "");
+    set(json, "curves", juce::var());
+    EXPECT_EQ(refusalOf(json), "") << "curves: null, as in a partial analysis";
+}
+
 TEST(AnalyzeResult, NoEventsAndNoBeatsAreAResultToo)
 {
     auto json = good();

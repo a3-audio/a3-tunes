@@ -15,6 +15,7 @@
     "shape": "status",
     "json": {
       "job": "j_7283f147d60d7eff2ad40e9c7bc915fb",
+      "kind": "separate",
       "state": "cancelled",
       "stage": "cancelled",
       "progress": 0.33,
@@ -22,6 +23,7 @@
       "upload_offset": 75000000,
       "audio_seconds": 664.0,
       "model_set": "space4",
+      "partial_analysis": null,
       "result": null,
       "error": {
         "code": "cancelled",

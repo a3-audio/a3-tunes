@@ -16,7 +16,7 @@
     "json": {
       "api": {
         "major": 1,
-        "minor": 0
+        "minor": 2
       },
       "image": {
         "version": "03.4",
@@ -210,6 +210,30 @@
             {
               "name": "htdemucs_ft",
               "licence": "Demucs repository: MIT; no separate licence stated for the weights"
+            }
+          ]
+        }
+      ],
+      "analyzers": [
+        {
+          "name": "a3-analyze",
+          "version": "1",
+          "beats": "beat-this",
+          "events": "a3-features-1",
+          "cues": "cue-detr@caca89a",
+          "inputs": [
+            "mix",
+            "stems"
+          ],
+          "weights_ready": false,
+          "models": [
+            {
+              "name": "beat-this-final0",
+              "licence": "MIT (beat-this 1.1.0 code and the published final0 weights, CPJKU)"
+            },
+            {
+              "name": "cue-detr",
+              "licence": "MIT (ETH-DISCO/cue-detr code and the disco-eth/cue-detr weights, ETH DISCO; fine-tuned from facebook/detr-resnet-50, Apache-2.0)"
             }
           ]
         }
