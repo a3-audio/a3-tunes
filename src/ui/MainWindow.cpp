@@ -513,7 +513,13 @@ public:
         auto& player = session.decks().deck(deck).player();
         if (session.trackOf(deck) == nullptr)
             return;
-        player.isPlaying() ? player.pause() : player.play();
+        if (player.isPlaying())
+            player.pause();
+        else
+        {
+            recentreViews(deck);
+            player.play();
+        }
         refreshTransport();
     }
 
@@ -1183,6 +1189,7 @@ public:
         if (const auto seconds = beatToSeconds(track->open.data, event->beat))
         {
             session.transport().seekFrames((juce::int64)(*seconds * editorSampleRate));
+            recentreViews(session.transport().selected());
             refreshTransport();
         }
     }
@@ -1384,6 +1391,7 @@ public:
         if (!player.hasLoop())
             return showProblem("The event lies outside the track: nothing to loop");
         DeckTransport::seekPlayerToSeconds(player, *in);
+        recentreViews(session.transport().selected());
         player.play();
         showListening(true);
         showStatus("Listening: " + panel.shownText(EventPanel::Field::header) + " loops");
@@ -2127,6 +2135,7 @@ public:
                                                 std::function<void(enrichment::LookupResult)> done) { lookUp(identity, std::move(done)); };
         trackPages.onSeek = [this](double seconds) {
             session.transport().seekFrames((juce::int64)(seconds * editorSampleRate));
+            recentreViews(session.transport().selected());
             refreshTransport();
         };
         trackPages.onGridEdited = [this](int deck) { giveDeckTheGrid(deck); };
@@ -2932,6 +2941,7 @@ private:
         strip.onSelectStem = [this](int stem) { panel.chooseStem(stem); };
         strip.onSeek = [this](double seconds) {
             session.transport().seekFrames((juce::int64)(seconds * editorSampleRate));
+            recentreViews(session.transport().selected());
             refreshTransport();
         };
         wireDualView();
@@ -3104,6 +3114,7 @@ private:
             const auto seekDeck = [this, d](double seconds) {
                 selectDeck(d);
                 DeckTransport::seekPlayerToSeconds(session.decks().deck(d).player(), seconds);
+                recentreViews(d);
                 refreshTransport();
             };
             dualStrips[(size_t)d].onSeek = seekDeck;
@@ -3145,6 +3156,7 @@ private:
         {
             if (engine.positionFrames() >= engine.lengthFrames())
                 engine.seekFrames(0);
+            recentreViews(engine.selected());
             engine.play();
         }
         refreshTransport();
