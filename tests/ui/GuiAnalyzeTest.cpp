@@ -215,10 +215,12 @@ TEST(AnalyzeJobTest, ANewlyAnalysedSetGetsItsThreeDEventsByRulesVFiveAndKeepsIts
         return e.origin == a3t::Origin::hand && e.stem == 2 && e.beat == 20.0;
     });
     EXPECT_NE(hand, events.end()) << "the hand shot is kept";
-    const auto drop = std::find_if(events.begin(), events.end(), [](const a3t::Event& e) {
-        return e.origin == a3t::Origin::prepared && e.stem == 1 && e.beat == 40.0 && e.shape == a3t::Shape::ping;
+    // Rules v5 answer the drop at bar 10; since step 3 (2026-12-21) a drop in a steady groove holds the drums still --
+    // kick and backbeat snare share their stem -- so the tiny set's steady tones get no tops shot in the drop's bar.
+    const auto drumsInTheDrop = std::find_if(events.begin(), events.end(), [](const a3t::Event& e) {
+        return e.origin == a3t::Origin::prepared && e.stem == 1 && e.beat >= 40.0 && e.beat < 44.0;
     });
-    EXPECT_NE(drop, events.end()) << "rules v5 put a CROSS (ping) on the tops at the drop (bar 10)";
+    EXPECT_EQ(drumsInTheDrop, events.end()) << "rules v5 hold the drums still at a drop in a steady groove";
     EXPECT_TRUE(heard.progress.joinIntoString("\n").contains("1 hand kept")) << heard.progress.joinIntoString("\n");
     EXPECT_TRUE(heard.report->message.contains("3D events")) << heard.report->message;
 }
