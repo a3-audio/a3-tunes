@@ -87,10 +87,10 @@ struct PlayheadCue : ::testing::Test
         ASSERT_GT(window->trackPages().cuePage().view().viewAnchorSeconds(), 5.0 + 1.0);
     }
 
-    void expectEveryViewAtTheCue(const char* where)
+    void expectEveryViewAtTheCue(const char* where, double expected = cueAt)
     {
         const auto at = player().getPosition();
-        EXPECT_NEAR(at, cueAt, 0.01) << where << ": the deck stands at the cue";
+        EXPECT_NEAR(at, expected, 0.01) << where << ": the deck stands where it was sent";
         EXPECT_NEAR(window->dualStrip(0).playheadSeconds(), at, 1e-6) << where;
         EXPECT_NEAR(window->dualStrip(0).viewCentreSeconds(), at, 1e-6) << where << ": dual strip follows";
         EXPECT_NEAR(window->strip().playheadSeconds(), at, 1e-6) << where;
@@ -150,4 +150,39 @@ TEST_F(PlayheadCue, TheWheelStillScrollsWhileTheDeckStands)
     scrollEveryViewAway();
     window->refreshTransport();
     EXPECT_GT(window->dualStrip(0).viewCentreSeconds(), 6.0) << "no cue was pressed: the hand's scroll stays";
+}
+
+TEST_F(PlayheadCue, ASeekFromTheDualViewCentresEveryViewOnThePlayhead)
+{
+    window->tabBar().select(tabs::Tab::play);
+    for (const auto fromOverview : {false, true})
+    {
+        player().pause();
+        scrollEveryViewAway();
+        if (fromOverview)
+            window->deckOverview(0).onSeek(12.0);
+        else
+            window->dualStrip(0).onSeek(12.0);
+        expectEveryViewAtTheCue(fromOverview ? "overview seek" : "strip seek", 12.0);
+    }
+}
+
+TEST_F(PlayheadCue, PlayFromPauseCentresEveryViewOnThePlayhead)
+{
+    window->tabBar().select(tabs::Tab::play);
+    player().pause();
+    scrollEveryViewAway();
+    window->deckHeader(0).onPlay();
+    ASSERT_TRUE(player().isPlaying());
+    expectEveryViewAtTheCue("PLAY from pause", 5.0);
+}
+
+TEST_F(PlayheadCue, APauseKeepsTheHandsScroll)
+{
+    window->tabBar().select(tabs::Tab::play);
+    player().play();
+    window->deckHeader(0).onPlay(); // pause
+    scrollEveryViewAway();
+    window->refreshTransport();
+    EXPECT_GT(window->dualStrip(0).viewCentreSeconds(), 6.0) << "pausing does not undo a scroll made while standing";
 }
