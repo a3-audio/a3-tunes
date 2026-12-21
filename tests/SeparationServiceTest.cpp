@@ -22,9 +22,9 @@ ServiceInfo infoFixture()
 }
 } // namespace
 
-TEST(SeparationFixtures, AllThirtyEightAreHere)
+TEST(SeparationFixtures, AllThirtyNineAreHere)
 {
-    EXPECT_EQ(fixtures().findChildFiles(juce::File::findFiles, false, "*.json").size(), 38);
+    EXPECT_EQ(fixtures().findChildFiles(juce::File::findFiles, false, "*.json").size(), 39);
 }
 
 TEST(SeparationFixtures, InfoParsesWithEverythingTheClientUses)
@@ -188,7 +188,7 @@ TEST(SeparationCompatibility, SameMajorAndAtLeastTheBuiltForMinor)
     ASSERT_TRUE(tooOld.has_value()) << "a server below the minor this Tunes was built for";
     EXPECT_EQ(tooOld->code, serviceerror::incompatible);
     EXPECT_TRUE(tooOld->message.contains("too old"));
-    EXPECT_TRUE(tooOld->message.contains("03.4"));
+    EXPECT_TRUE(tooOld->message.contains("03.7"));
     EXPECT_FALSE(tooOld->transient);
 }
 

@@ -139,12 +139,31 @@ struct Rig
         return uitest::pumpUntil([&] { return !window->separation().busy(); }, timeoutMs);
     }
 
+    // What is in the library folder, without a set's companions: the rig's sidecars of its 3D events and
+    // analysis and the writers' "<set>.lock" (companionsOf names them).
     juce::StringArray musicNames() const
     {
         juce::StringArray names;
         for (const auto& f : music.findChildFiles(juce::File::findFilesAndDirectories, true, "*",
                                                   juce::File::FollowSymlinks::no))
-            names.add(f.getRelativePathFrom(music));
+            if (!isCompanion(f))
+                names.add(f.getRelativePathFrom(music));
+        names.sort(false);
+        return names;
+    }
+
+    static bool isCompanion(const juce::File& f)
+    {
+        const auto name = f.getFileName();
+        return name.endsWith(".a3mkv.lock") || name.endsWith(".a3events.json") || name.endsWith(".a3analysis.json");
+    }
+
+    juce::StringArray companionsOf(const juce::String& base) const
+    {
+        juce::StringArray names;
+        for (const auto& f : music.findChildFiles(juce::File::findFiles, false, base + ".*"))
+            if (isCompanion(f))
+                names.add(f.getFileName());
         names.sort(false);
         return names;
     }
@@ -226,6 +245,8 @@ TEST(GuiSeparation, ASeparationEndsInTheFirstLibraryFolderAndOpens)
     EXPECT_TRUE(uitest::pumpUntil([&] { return rig.window->library().rowCount() == 1; }, 10000))
         << "the library index has it";
     EXPECT_EQ(rig.musicNames(), juce::StringArray({"Song.a3mkv"})) << "nothing else lands in the folder";
+    EXPECT_EQ(rig.companionsOf("Song"), juce::StringArray({"Song.a3analysis.json", "Song.a3events.json", "Song.a3mkv.lock"}))
+        << "beside it: the 3D events of rules v5 for the rig, and the lock a3t's addStems took";
     EXPECT_TRUE(rig.work.findChildFiles(juce::File::findFilesAndDirectories, true, "*").isEmpty());
     EXPECT_EQ(rig.sim->jobsCreated(), 1);
     rig.expectNoToken();

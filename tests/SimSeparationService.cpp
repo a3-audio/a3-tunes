@@ -75,6 +75,12 @@ bool parseContentRange(const std::string& value, std::int64_t& first, std::int64
     return true;
 }
 
+juce::var transcriptPrepareBody(int exchange)
+{
+    const auto file = juce::File(A3TUNES_FIXTURES_DIR).getChildFile("separation-api-v1/transcript-prepare.json");
+    return juce::JSON::parse(file.loadFileAsString())["exchanges"][exchange]["response"]["json"];
+}
+
 juce::var fixtureInfo()
 {
     const auto file = juce::File(A3TUNES_FIXTURES_DIR).getChildFile("separation-api-v1/info.json");
@@ -109,6 +115,8 @@ std::string sha256Hex(const juce::File& file) { return juce::SHA256(file).toHexS
 SimSeparationService::SimSeparationService(std::string t, std::array<SimStem, 4> s, std::int64_t chunk)
     : stems(std::move(s)), token(std::move(t)), chunkBytes(chunk)
 {
+    gridJson = juce::JSON::toString(transcriptPrepareBody(6), true).toStdString();
+    analysisJson = juce::JSON::toString(transcriptPrepareBody(8), true).toStdString();
 }
 
 std::vector<SimRequest> SimSeparationService::requests() const
@@ -212,9 +220,9 @@ SimResponse SimSeparationService::route(const SimRequest& request)
         return empty(204, {{"Upload-Offset", std::to_string(job.data.size())}});
     if (parts.size() == 4 && parts[3] == "start" && request.method == "POST")
         return start(job);
-    if (parts.size() == 5 && parts[3] == "stems" && request.method == "GET" && allDigits(parts[4]) && job.kind == "separate")
+    if (parts.size() == 5 && parts[3] == "stems" && request.method == "GET" && allDigits(parts[4]) && job.kind != "analyze")
         return stem(job, std::stoi(parts[4]), request);
-    if (parts.size() == 4 && parts[3] == "analysis" && request.method == "GET" && job.kind == "analyze")
+    if (parts.size() == 4 && parts[3] == "analysis" && request.method == "GET" && job.kind != "separate")
         return analysis(job);
     return simError(404, "not_found", false);
 }
@@ -249,10 +257,10 @@ SimResponse SimSeparationService::create(const SimRequest& request)
     const auto bytes = (std::int64_t) (juce::int64) body["bytes"];
     const auto format = body["format"].toString().toStdString();
     if (lowerCase(request.header("content-type").value_or("")) != "application/json" || sha.size() != 64 || bytes <= 0
-        || (kind != "separate" && kind != "analyze") || (kind == "analyze" && apiMinor < 1)
-        || (kind == "analyze") == !set.empty() || !stemNamesFit(body["stems"], kind))
+        || (kind != "separate" && kind != "analyze" && kind != "prepare") || (kind == "analyze" && apiMinor < 1)
+        || (kind == "prepare" && apiMinor < 2) || (kind == "analyze") == !set.empty() || !stemNamesFit(body["stems"], kind))
         return simError(400, "bad_request", false);
-    const auto key = sha + ":" + (kind == "analyze" ? std::string("analyze") : set);
+    const auto key = sha + ":" + (kind == "analyze" ? std::string("analyze") : kind == "prepare" ? "prepare:" + set : set);
     if (request.header("idempotency-key").value_or("") != key)
         return simError(400, "bad_request", false);
     if (format != "flac" && format != "wav" && format != "aiff")
@@ -334,7 +342,9 @@ SimResponse SimSeparationService::status(Job& job, bool advance)
     if (advance && (job.state == "queued" || job.state == "running"))
     {
         ++job.polls;
-        if (job.polls > pollsQueued + pollsRunning)
+        if (job.polls > pollsQueued && job.failure && job.failure->first.rfind("grid:", 0) == 0)
+            job.state = "failed";
+        else if (job.polls > pollsQueued + pollsRunning)
             job.state = job.failure ? "failed" : "done";
         else if (job.polls > pollsQueued)
             job.state = "running";
@@ -344,7 +354,9 @@ SimResponse SimSeparationService::status(Job& job, bool advance)
 
 std::string SimSeparationService::statusJson(const Job& job) const
 {
-    juce::var result, error;
+    juce::var result, error, partial;
+    if (gridIn(job))
+        partial = object({{"bytes", (juce::int64) gridJson.size()}, {"sha256", juce::String(sha256Hex(gridJson))}});
     if (job.state == "done" && job.kind == "analyze")
         result = object({{"gpu_seconds", 3.5}, {"gpu", "Simulated GPU"}});
     else if (job.state == "done")
@@ -358,10 +370,20 @@ std::string SimSeparationService::statusJson(const Job& job) const
         }
         result = object({{"stem_names", names}, {"files", files}, {"sample_rate", 44100}, {"gain", 1.0},
                          {"gpu_seconds", 12.5}, {"gpu", "Simulated GPU"}, {"residual_db", juce::var()}});
+        if (job.kind == "prepare")
+            result.getDynamicObject()->setProperty(
+                "analysis", object({{"bytes", (juce::int64) analysisJson.size()},
+                                    {"sha256", juce::String(sha256Hex(analysisJson))},
+                                    {"events", juce::JSON::parse(juce::String(analysisJson))["events"].size()}}));
     }
     if (job.state == "failed")
-        error = object({{"code", juce::String(job.failure->first)}, {"message", "the job failed (simulated)"},
+    {
+        auto code = job.failure->first;
+        if (code.rfind("grid:", 0) == 0)
+            code = code.substr(5);
+        error = object({{"code", juce::String(code)}, {"message", "the job failed (simulated)"},
                         {"transient", job.failure->second}});
+    }
     const bool waiting = job.state == "queued" || job.state == "running";
     return juce::JSON::toString(
                object({{"job", juce::String(job.id)}, {"kind", juce::String(job.kind)}, {"state", juce::String(job.state)},
@@ -369,7 +391,8 @@ std::string SimSeparationService::statusJson(const Job& job) const
                        {"progress", job.state == "done" ? 1.0 : job.state == "running" ? 0.5 : 0.0},
                        {"queue_position", waiting ? juce::var(0) : juce::var()},
                        {"upload_offset", (juce::int64) job.data.size()}, {"audio_seconds", 10.0},
-                       {"model_set", juce::String(job.modelSet)}, {"result", result}, {"error", error},
+                       {"model_set", juce::String(job.modelSet)}, {"partial_analysis", partial}, {"result", result},
+                       {"error", error},
                        {"expires_at", juce::var()}}),
                true)
         .toStdString();
@@ -400,11 +423,18 @@ SimResponse SimSeparationService::stem(Job& job, int n, const SimRequest& reques
     return {206, headers, file.content.substr((std::size_t) first, (std::size_t) (last - first + 1))};
 }
 
+bool SimSeparationService::gridIn(const Job& job) const
+{
+    return job.kind == "prepare" && job.state == "running" && job.polls >= pollsQueued + gridAtRunningPoll;
+}
+
 SimResponse SimSeparationService::analysis(const Job& job) const
 {
+    if (gridIn(job))
+        return {200, {{"Content-Type", jsonType}, {"ETag", "\"" + sha256Hex(gridJson) + "\""}}, gridJson};
     if (job.state != "done")
         return simError(409, "wrong_state", false);
-    return {200, {{"Content-Type", jsonType}}, analysisJson};
+    return {200, {{"Content-Type", jsonType}, {"ETag", "\"" + sha256Hex(analysisJson) + "\""}}, analysisJson};
 }
 
 // ---- transports ---------------------------------------------------------------------------------

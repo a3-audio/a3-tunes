@@ -6,7 +6,8 @@
 
 #include <thread>
 
-const char* const minimumSeparationImage = "03.4";
+// The first release after v03.6, the image the prepare job (API 1.2) ships in.
+const char* const minimumSeparationImage = "03.7";
 
 namespace
 {
@@ -198,6 +199,19 @@ std::optional<juce::String> parseResult(const juce::var& result, JobStatus& stat
     status.gpu = printableLine(stringField(result, "gpu").value_or(juce::String()), 64);
     return std::nullopt;
 }
+
+// partial_analysis or result.analysis where it is an object; nullopt where it is null or absent.
+std::optional<AnalysisDocument> parseAnalysisDocument(const juce::var& value, bool& broken)
+{
+    if (!isObject(value))
+        return std::nullopt;
+    AnalysisDocument document;
+    document.bytes = intField(value, "bytes").value_or(-1);
+    document.sha256 = stringField(value, "sha256").value_or(juce::String());
+    document.events = (int) intField(value, "events").value_or(0);
+    broken = document.bytes <= 0 || !isLowerHexSha256(document.sha256);
+    return document;
+}
 } // namespace
 
 // ---- public pure functions --------------------------------------------------------------------------
@@ -361,6 +375,13 @@ std::variant<JobStatus, ServiceError> parseJobStatus(const juce::String& json, J
     else if (status.state == "done")
         if (const auto problem = parseResult(field(root, "result"), status))
             return badResponse(*problem);
+    bool broken = false;
+    if (status.state == "done")
+        status.finalAnalysis = parseAnalysisDocument(field(field(root, "result"), "analysis"), broken);
+    if (status.state == "running")
+        status.partialAnalysis = parseAnalysisDocument(field(root, "partial_analysis"), broken);
+    if (broken)
+        return badResponse("an analysis in the job status has no valid size or sha256");
     if (status.state == "failed" || status.state == "cancelled")
     {
         status.error = parseErrorObject(field(root, "error"), 0);
@@ -631,6 +652,7 @@ juce::String uploadFormatOf(const juce::File& input)
 
 juce::String sha256Of(const juce::File& file) { return juce::SHA256(file).toHexString(); }
 
+
 struct CreatedJob
 {
     juce::String id, state;
@@ -638,28 +660,24 @@ struct CreatedJob
     int64 uploadOffset = 0;
 };
 
-// One separate() or analyze() call: the same job protocol, two kinds of result.
+const juce::String codeWrongState = "wrong_state";
+
+// One prepareTrack() or analyze() call: the same job protocol, two kinds of result.
 class Run
 {
 public:
-    Run(Session& s, const SeparationJob& j, const ClientTiming& t, const ProgressFn& p, JobKind k = JobKind::separate,
+    Run(Session& s, const PrepareJob& j, const ClientTiming& t, const ProgressFn& p, JobKind k, GridFn grid = {},
         juce::StringArray stems = {})
-        : session(s), job(j), timing(t), progress(p), kind(k), analyzeStems(std::move(stems))
+        : session(s), job(j), timing(t), progress(p), kind(k), onGrid(std::move(grid)), analyzeStems(std::move(stems))
     {
     }
 
-    // analyze() only, after go() succeeded.
-    const analyze::Result& analysis() const { return analysisResult; }
-    std::optional<double> gpuSeconds() const { return doneGpuSeconds; }
-    juce::String serverVersion() const { return info.separatorVersion(); }
-
-    SeparationResult go()
+    PrepareOutcome go()
     {
-        SeparationResult result;
         try
         {
-            separateOnce(result);
-            return result;
+            runToTheEnd();
+            return outcome;
         }
         catch (const Failure& failure)
         {
@@ -671,8 +689,10 @@ public:
         }
     }
 
+    juce::String serverVersion() const { return info.separatorVersion(); }
+
 private:
-    void separateOnce(SeparationResult& result)
+    void runToTheEnd()
     {
         prepareLocally();
         bool freshJobUsed = false;
@@ -683,12 +703,9 @@ private:
                 const auto status = runJob();
                 if (status.state == "done")
                 {
-                    if (kind == JobKind::analyze)
-                        fetchAnalysis(status);
-                    else
-                        download(status, result);
+                    finishDone(status);
                     deleteJob();
-                    finish(result);
+                    finish();
                     return;
                 }
                 const auto error = status.error.value_or(makeError("failed", "the job failed"));
@@ -709,6 +726,27 @@ private:
         }
     }
 
+    void finishDone(const JobStatus& status)
+    {
+        if (kind == JobKind::analyze)
+        {
+            report("download", 0.0, {});
+            outcome.analysis = fetchAnalysis();
+            outcome.gpuSeconds = status.gpuSeconds;
+            report("download", 1.0, {});
+            return;
+        }
+        if (!status.finalAnalysis)
+            throw Failure{badResponse("a finished prepare job names no result.analysis")};
+        // The job finished before a poll saw its grid: the final document is the grid too.
+        if (!outcome.gridTaken)
+            handOverGrid(fetchAnalysis());
+        outcome.analysis = fetchAnalysis();
+        if (!outcome.analysis.complete)
+            throw Failure{badResponse("the final analysis of a finished prepare job says complete false")};
+        download(status);
+    }
+
     void prepareLocally()
     {
         session.checkStop();
@@ -718,7 +756,7 @@ private:
         format = uploadFormatOf(job.input);
         if (size <= 0 || format.isEmpty())
             throw Failure{makeError("unsupported_format", job.input.getFullPathName() + " is no FLAC, WAV or AIFF file")};
-        if (kind == JobKind::separate && !job.workDir.createDirectory())
+        if (kind == JobKind::prepare && !job.workDir.createDirectory())
             throw Failure{makeError(serviceerror::localFile, "cannot create " + job.workDir.getFullPathName())};
 
         const auto health = session.retried([&] { return session.request(HttpRequest::Method::get, "/v1/health"); }, false);
@@ -729,12 +767,7 @@ private:
         if (auto* error = std::get_if<ServiceError>(&fetched))
             throw Failure{*error};
         info = std::get<ServiceInfo>(fetched);
-        if (kind == JobKind::analyze)
-        {
-            if (auto refused = checkCompatible(info, analyzeApiMinor))
-                throw Failure{*refused};
-        }
-        else if (info.findModelSet(job.models) == nullptr)
+        if (kind == JobKind::prepare && info.findModelSet(job.models) == nullptr)
             throw Failure{makeError("unknown_model_set", "the separation server has no model set '" + job.models + "'")};
         if (size > info.limits.maxUploadBytes)
             throw Failure{makeError("too_large", job.input.getFileName() + " is larger than the server takes ("
@@ -775,7 +808,11 @@ private:
             }
         }
         else
+        {
+            body->setProperty("kind", "prepare");
             body->setProperty("model_set", job.models);
+            body->setProperty("stems", juce::var());
+        }
         body->setProperty("bytes", size);
         body->setProperty("sha256", sha256);
         body->setProperty("format", format);
@@ -802,20 +839,56 @@ private:
 
     juce::String jobPath(const juce::String& rest = {}) const { return "/v1/jobs/" + jobId + rest; }
 
-    // The key's second half: the model set of a separation, "analyze" for an analysis, so the two jobs
-    // of one upload are never taken for each other.
-    juce::String idempotencySuffix() const { return kind == JobKind::analyze ? juce::String("analyze") : job.models; }
-
-    void fetchAnalysis(const JobStatus& status)
+    // api-v1.md section 6: "<sha256>:prepare:<model_set>" and "<sha256>:analyze", so the two jobs of one
+    // upload are never taken for each other.
+    juce::String idempotencySuffix() const
     {
-        report("download", 0.0, {});
+        return kind == JobKind::analyze ? juce::String("analyze") : "prepare:" + job.models;
+    }
+
+    // GET .../analysis, read strictly. Its `complete` says whether it is the grid or the final document; the
+    // ETag is not compared, the strict reading is the check.
+    analyze::Result fetchAnalysis()
+    {
         const auto response = session.retried([&] { return session.request(HttpRequest::Method::get, jobPath("/analysis")); });
+        return analysisFrom(response);
+    }
+
+    static analyze::Result analysisFrom(const HttpResponse& response)
+    {
         auto parsed = analyze::parse(juce::String::fromUTF8(response.body.data(), (int) response.body.size()));
         if (const auto* refused = std::get_if<juce::String>(&parsed))
             throw Failure{badResponse("GET .../analysis: " + *refused)};
-        analysisResult = std::get<analyze::Result>(std::move(parsed));
-        doneGpuSeconds = status.gpuSeconds;
-        report("download", 1.0, {});
+        return std::get<analyze::Result>(std::move(parsed));
+    }
+
+    // The grid of a running prepare job, once its status names one. A 409 (the job moved on between the two
+    // requests) waits for the next poll.
+    void takePartialGrid(const JobStatus& status)
+    {
+        if (kind != JobKind::prepare || outcome.gridTaken || !status.partialAnalysis)
+            return;
+        auto r = session.request(HttpRequest::Method::get, jobPath("/analysis"));
+        const auto response = session.once(r);
+        if (outcomeOf(response) != HttpOutcome::ok)
+        {
+            const auto error = session.errorOf(response, r.method);
+            if (error.code == codeWrongState || error.transient)
+                return;
+            throw Failure{error};
+        }
+        // Another ETag than the status named: the job reached done in between, and this is the final document.
+        handOverGrid(analysisFrom(response));
+    }
+
+    void handOverGrid(const analyze::Result& grid)
+    {
+        report("grid", 1.0, {});
+        if (onGrid)
+            if (const auto refused = onGrid(grid); refused.isNotEmpty())
+                throw Failure{makeError(serviceerror::localFile, refused)};
+        outcome.gridTaken = true;
+        session.checkStop();
     }
 
     void upload(int64 from)
@@ -900,8 +973,9 @@ private:
             reportStatus(status);
             if (isTerminal(status.state))
                 return status;
+            takePartialGrid(status);
             if (session.now() >= giveUpAt)
-                throw Failure{makeError(serviceerror::timedOut, juce::String(kind == JobKind::analyze ? "the analysis" : "the separation")
+                throw Failure{makeError(serviceerror::timedOut, juce::String(kind == JobKind::analyze ? "the analysis" : "the job")
                                                                     + " did not finish within "
                                                                     + juce::String(timing.giveUpMs / 60000) + " min")};
             session.pause(status.state == "queued" ? timing.pollQueuedMs : timing.pollRunningMs);
@@ -919,7 +993,7 @@ private:
             report("running", status.progress, status.stage);
     }
 
-    void download(const JobStatus& status, SeparationResult& result)
+    void download(const JobStatus& status)
     {
         int64 total = 0;
         for (const auto& file : status.files)
@@ -938,8 +1012,9 @@ private:
             if (!part.moveFileTo(target))
                 throw Failure{makeError(serviceerror::localFile, "cannot rename " + part.getFullPathName())};
             remember(target);
-            result.stems[(size_t) file.number - 1] = target;
+            outcome.stems[(size_t) file.number - 1] = target;
         }
+        outcome.gpuSeconds = status.gpuSeconds;
         report("download", 1.0, {});
     }
 
@@ -1016,17 +1091,17 @@ private:
             throw Failure{badResponse("a stem piece came back with Content-Range '" + range + "', expected '" + expected + "'")};
     }
 
-    void finish(SeparationResult& result)
+    void finish()
     {
-        result.ok = true;
-        result.source.method = "a3-stem-separator";
-        result.source.modelSet = job.models;
-        result.source.separatorVersion = info.separatorVersion();
-        result.source.createdAt = utcTimestamp(juce::Time::getCurrentTime());
+        outcome.ok = true;
+        outcome.source.method = "a3-stem-separator";
+        outcome.source.modelSet = job.models;
+        outcome.source.separatorVersion = info.separatorVersion();
+        outcome.source.createdAt = utcTimestamp(juce::Time::getCurrentTime());
         written.clear(); // the stems are the caller's now
     }
 
-    SeparationResult failed(const ServiceError& error)
+    PrepareOutcome failed(const ServiceError& error)
     {
         removeWritten();
         // A finished job whose download broke stays on the server until its TTL: a new run finds it
@@ -1035,7 +1110,8 @@ private:
         if (!keepForRetry)
             deleteJob();
 
-        SeparationResult result;
+        PrepareOutcome result;
+        result.gridTaken = outcome.gridTaken;
         result.errorCode = error.code;
         result.error = session.redact(error.message);
         if (keepForRetry && info.limits.resultTtlSeconds > 0)
@@ -1077,9 +1153,12 @@ private:
     }
 
     Session& session;
-    const SeparationJob& job;
+    const PrepareJob& job;
     const ClientTiming& timing;
     const ProgressFn& progress;
+    JobKind kind;
+    GridFn onGrid;
+    juce::StringArray analyzeStems; // analyze only: the upload's channel pairs by name; empty for the mix
 
     ServiceInfo info;
     int64 size = 0;
@@ -1088,10 +1167,7 @@ private:
     int64 chunkBytes = 0;
     int64 downloadTotal = 1, downloaded = 0;
     std::vector<juce::File> written;
-    JobKind kind;
-    juce::StringArray analyzeStems; // analyze only: the upload's channel pairs by name; empty for the mix
-    analyze::Result analysisResult;
-    std::optional<double> doneGpuSeconds;
+    PrepareOutcome outcome;
 };
 } // namespace
 
@@ -1117,10 +1193,11 @@ std::variant<ServiceInfo, ServiceError> HttpSeparationClient::info()
     }
 }
 
-SeparationResult HttpSeparationClient::separate(const SeparationJob& job, const ProgressFn& progress, const StopFn& stop)
+PrepareOutcome HttpSeparationClient::prepareTrack(const PrepareJob& job, const GridFn& onGrid,
+                                                  const ProgressFn& progress, const StopFn& stop)
 {
     Session session(transport, endpoint, timing, log, stop);
-    return Run(session, job, timing, progress).go();
+    return Run(session, job, timing, progress, JobKind::prepare, onGrid).go();
 }
 
 AnalyzeOutcome SeparationClient::analyze(const juce::File&, const juce::StringArray&, const ProgressFn&, const StopFn&)
@@ -1135,19 +1212,19 @@ AnalyzeOutcome HttpSeparationClient::analyze(const juce::File& input, const juce
                                              const ProgressFn& progress, const StopFn& stop)
 {
     Session session(transport, endpoint, timing, log, stop);
-    SeparationJob job;
+    PrepareJob job;
     job.input = input;
-    Run run(session, job, timing, progress, JobKind::analyze, stems);
-    const auto separation = run.go();
+    Run run(session, job, timing, progress, JobKind::analyze, {}, stems);
+    const auto ended = run.go();
 
     AnalyzeOutcome outcome;
-    outcome.ok = separation.ok;
-    outcome.error = separation.error;
-    outcome.errorCode = separation.errorCode;
-    if (separation.ok)
+    outcome.ok = ended.ok;
+    outcome.error = ended.error;
+    outcome.errorCode = ended.errorCode;
+    if (ended.ok)
     {
-        outcome.result = run.analysis();
-        outcome.gpuSeconds = run.gpuSeconds();
+        outcome.result = ended.analysis;
+        outcome.gpuSeconds = ended.gpuSeconds;
         outcome.analyzerVersion = run.serverVersion();
     }
     return outcome;

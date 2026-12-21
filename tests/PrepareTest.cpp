@@ -5,6 +5,7 @@
 #include "PathGuard.h"
 #include "Prepare.h"
 #include "AnalyzeStore.h"
+#include "OneUpload.h"
 #include "SeparationServer.h"
 #include "SeparationTestKit.h"
 #include "SeparationToken.h"
@@ -88,14 +89,47 @@ public:
     {
     }
 
-    SeparationResult separate(const SeparationJob& job, const ProgressFn& progress, const StopFn& stop) override
+    PrepareOutcome prepareTrack(const PrepareJob& job, const GridFn& onGrid, const ProgressFn& progress,
+                                const StopFn& stop) override
     {
         workDir = job.workDir;
-        return SimClient::separate(job, progress, stop);
+        return SimClient::prepareTrack(job, onGrid, progress, stop);
     }
 
 private:
     juce::File& workDir;
+};
+
+// The server's analysis of the 20 s test groove at 120 bpm: a beat every 0.5 s, a downbeat every 2 s, a phrase
+// cue at bar 4 and (final only) a drop from bar 4 to bar 8. `complete` false: the grid, without events.
+std::string grooveAnalysis(bool complete)
+{
+    juce::StringArray beats, downbeats;
+    for (int i = 0; i < 40; ++i)
+        beats.add(juce::String(i * 0.5, 1));
+    for (int i = 0; i < 10; ++i)
+        downbeats.add(juce::String(i * 2.0, 1));
+    const juce::String events = complete ? R"([{"kind": "drop", "start": 8.0, "end": 16.0, "start_bar": 4, "end_bar": 8,
+                                                "confidence": 0.95, "evidence": {}}])"
+                                         : "[]";
+    return (R"({"schema": 1, "analyzer": {"name": "a3-analyze", "version": "1", "beats": "beat-this",
+      "events": "a3-features-1", "cues": "cue-detr@caca89a"}, "tempo": {"bpm": 120.0, "confidence": 0.95},
+      "beats": [)" + beats.joinIntoString(", ") + "], \"downbeats\": [" + downbeats.joinIntoString(", ")
+            + R"(], "events": )" + events + R"(, "cues": [{"time": 8.0, "bar": 4, "kind": "cue", "confidence": 0.8}],
+      "complete": )" + (complete ? "true" : "false") + R"(, "warnings": []})")
+        .toStdString();
+}
+
+// The enrich step's web when no Discogs token is set: nothing may go out.
+struct NoWeb : HttpTransport
+{
+    HttpResponse send(const HttpRequest& request) override
+    {
+        ADD_FAILURE() << "a lookup went out without a token: " << request.url;
+        HttpResponse response;
+        response.error = TransportError::connectFailed;
+        return response;
+    }
 };
 
 // Each stage once, in the order it was first entered.
@@ -129,8 +163,9 @@ struct PrepareFixture : ::testing::Test
     separationkit::FakeClock clock;
     std::vector<ServiceEndpoint> endpointsGiven;
     juce::StringArray stagesSeen;
-    int apiMinor = 0;         // 1: the server takes analyze jobs too
-    std::string analysisJson; // what it answers to one
+    int apiMinor = 2;         // 1.2: the prepare job
+    std::string gridJson = grooveAnalysis(false), analysisJson = grooveAnalysis(true);
+    bool adderFails = false;  // stage 2's addStems refuses: the stems stay missing
 
     void SetUp() override
     {
@@ -155,8 +190,15 @@ struct PrepareFixture : ::testing::Test
 
         options.input = input;
         options.out = out;
-        // The separation's own tests; PrepareWithAnalysis runs the analyze chain after the write.
-        options.analyze = false;
+        // No Discogs token and no lookup over the network: the enrich step of stage 1 says so once.
+        environment.seams.makeLookupTransport = [] { return std::make_unique<NoWeb>(); };
+        environment.seams.addStems = [this](const juce::File& set, const a3t::AddStemsRequest& request) {
+            if (!adderFails)
+                return a3t::addStems(set, request);
+            a3t::AddStemsResult refused;
+            refused.error = "the stems do not fit (simulated)";
+            return refused;
+        };
 
         runner.handler = [this](const FakeToolRunner::Call& call) { return fakeTool(call); };
         environment.seams.makeClient = [this](const ServiceEndpoint& endpoint) -> std::unique_ptr<SeparationClient> {
@@ -177,11 +219,12 @@ struct PrepareFixture : ::testing::Test
             return *sim;
         sim = std::make_unique<SimSeparationService>(serverToken.toStdString(), servedStems(stemKind), 1 << 20);
         sim->apiMinor = apiMinor;
+        sim->gridJson = gridJson;
         sim->analysisJson = analysisJson;
         sim->pollsQueued = 1;
         sim->pollsRunning = 2;
         if (separatorFails)
-            sim->jobFailures = {{"separation_failed", false}};
+            sim->jobFailures = {{"grid:gpu_out_of_memory", false}}; // before the grid: nothing is written
         if (interruptDuringSeparation)
             sim->before = [](const SimRequest& request, int) -> std::optional<SimResponse> {
                 if (request.method == "GET" && request.path.rfind("/v1/jobs/", 0) == 0
@@ -236,6 +279,17 @@ struct PrepareFixture : ::testing::Test
                                   juce::File::FollowSymlinks::no);
     }
 
+    // The names below `dir`, sorted; "<set>.lock" left out: a3t's addStems leaves its lock beside the set.
+    juce::StringArray namesBelowWithoutLocks(const juce::File& dir) const
+    {
+        juce::StringArray names;
+        for (const auto& f : filesBelow(dir))
+            if (f.getFileExtension() != ".lock")
+                names.add(f.getRelativePathFrom(dir));
+        names.sort(false);
+        return names;
+    }
+
     juce::String listing(const juce::File& dir) const
     {
         juce::StringArray names;
@@ -258,11 +312,19 @@ struct PrepareFixture : ::testing::Test
         return keptRoot().findChildFiles(juce::File::findDirectories, false, "*", juce::File::FollowSymlinks::no);
     }
 
+    // Stage 1's set is in --out and alone there, without stems.
+    void expectSetWithoutStems() const
+    {
+        EXPECT_EQ(namesBelowWithoutLocks(out), juce::StringArray({output().getFileName()})) << listing(out);
+        EXPECT_TRUE(oneupload::holdsOriginalOnly(output())) << "the set plays as its original";
+        EXPECT_TRUE(a3t::verifyTrack(output()).ok) << a3t::verifyTrack(output()).error;
+    }
+
     // A failure after the paid separation: the stems survive in one kept folder, owner-only, with a
-    // note naming the stage, and the error names the folder. Nothing else is left.
+    // note naming the stage, and the error names the folder. Nothing else is left but stage 1's set.
     void expectStemsKept(const juce::String& stage) const
     {
-        EXPECT_TRUE(!out.exists() || filesBelow(out).isEmpty()) << listing(out);
+        expectSetWithoutStems();
         EXPECT_TRUE(filesBelow(environment.tempRoot).isEmpty()) << listing(environment.tempRoot);
         const auto kept = keptFolders();
         ASSERT_EQ(kept.size(), 1) << listing(keptRoot());
@@ -303,29 +365,13 @@ struct PrepareWithSeparatorTool : PrepareFixture
         PrepareFixture::SetUp();
         options.separatorTool = true;
         options.toolsDir = toolsDir;
+        options.analyze = false; // the separation's own tests
     }
 };
 
-// 20 s at 120 bpm: a drop from bar 4 to bar 8.
-const char* dropAnalysisJson = R"({"schema": 1, "analyzer": {"name": "a3-analyze", "version": "1"},
-  "tempo": {"bpm": 120.0, "confidence": 0.9}, "beats": [0.0, 0.5, 1.0, 1.5], "downbeats": [0.0, 2.0, 4.0],
-  "events": [{"kind": "drop", "start": 8.0, "end": 16.0, "start_bar": 4, "end_bar": 8, "confidence": 0.95}],
-  "cues": []})";
-
-// prepare as it runs by default: the analyze chain after the write.
-struct PrepareWithAnalysis : PrepareFixture
-{
-    void SetUp() override
-    {
-        PrepareFixture::SetUp();
-        options.analyze = true;
-        apiMinor = 1;
-        analysisJson = dropAnalysisJson;
-    }
-};
 } // namespace
 
-TEST_F(PrepareFixture, WritesAVerifiedTrackWithStemsGridWaveformSectionsAndNoOlderRulesEvents)
+TEST_F(PrepareFixture, OneUploadWritesAVerifiedTrackWithStemsGridWaveformSectionsEventsAndHotCues)
 {
     // A venv record lying around from `a3tunes setup` is not the server's version.
     ASSERT_TRUE(environment.home.getChildFile(".local/share/a3-tunes/separator/a3tunes-separator-version")
@@ -350,10 +396,15 @@ TEST_F(PrepareFixture, WritesAVerifiedTrackWithStemsGridWaveformSectionsAndNoOld
     EXPECT_EQ(data.stems[3].label, "vocals");
 
     ASSERT_TRUE(data.analysis.grid.has_value());
-    EXPECT_NEAR(data.analysis.grid->bpm, 120.0, 0.5);
+    EXPECT_NEAR(data.analysis.grid->bpm, 120.0, 1e-6) << "the server's beats, fitted";
+    EXPECT_NEAR(data.analysis.grid->firstBeat, 0.0, 1e-6);
     EXPECT_EQ(data.analysis.grid->method, juce::String("unknown"));
     ASSERT_TRUE(data.analysis.bpm.has_value());
-    EXPECT_NEAR(*data.analysis.bpm, 120.0, 0.5);
+    EXPECT_NEAR(*data.analysis.bpm, 120.0, 1e-6);
+    const auto stored = analyzestore::read(data);
+    ASSERT_TRUE(stored.has_value());
+    EXPECT_TRUE(stored->complete) << "the final analysis replaced the grid";
+    EXPECT_EQ(stored->events.size(), 1u);
 
     ASSERT_TRUE(data.stemSource.has_value());
     EXPECT_EQ(data.stemSource->method, "a3-stem-separator");
@@ -363,7 +414,15 @@ TEST_F(PrepareFixture, WritesAVerifiedTrackWithStemsGridWaveformSectionsAndNoOld
     EXPECT_TRUE(std::regex_match(data.stemSource->createdAt->toStdString(),
                                  std::regex(R"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)")));
 
-    EXPECT_TRUE(data.events.empty()) << "no older-rules events step: the 3D events come from the analyze chain";
+    EXPECT_TRUE(data.events.empty()) << "no older-rules events step: rules v5 write the sidecar";
+    const auto played = a3t::openTrackWithSidecar(output()).data;
+    EXPECT_GT(std::count_if(played.events.begin(), played.events.end(),
+                            [](const a3t::Event& e) { return e.origin == a3t::Origin::prepared; }),
+              0)
+        << "rules v5 made the 3D events";
+    EXPECT_GT(std::count_if(data.cues.begin(), data.cues.end(), [](const a3t::Cue& c) { return c.kind == a3t::Cue::Kind::hot; }),
+              0)
+        << "hot cues from the server's cues";
 
     auto waveform = a3t::readWaveform(output());
     ASSERT_TRUE(waveform.has_value());
@@ -371,7 +430,10 @@ TEST_F(PrepareFixture, WritesAVerifiedTrackWithStemsGridWaveformSectionsAndNoOld
     EXPECT_EQ(waveform->columnsPerSecond, 150);
     EXPECT_TRUE(a3t::readSectionFeatures(output()).has_value());
 
-    EXPECT_EQ(filesBelow(out).size(), 1) << "only the track: " << listing(out);
+    // The set, the rig's sidecars of its 3D events and analysis (a3-analysis), and the writers' lock beside it.
+    EXPECT_EQ(namesBelowWithoutLocks(out),
+              juce::StringArray({"My Track.a3analysis.json", "My Track.a3events.json", "My Track.a3mkv"}))
+        << listing(out);
     EXPECT_TRUE(stemLibrary.isAChildOf(environment.tempRoot)) << stemLibrary.getFullPathName();
     EXPECT_FALSE(stemLibrary.isAChildOf(out)) << "a library scan of --out would see the work dir";
     EXPECT_TRUE(filesBelow(environment.tempRoot).isEmpty()) << listing(environment.tempRoot);
@@ -380,7 +442,121 @@ TEST_F(PrepareFixture, WritesAVerifiedTrackWithStemsGridWaveformSectionsAndNoOld
     EXPECT_EQ(endpointsGiven[0].token, serverToken) << "the token reaches the server only in its header";
     EXPECT_TRUE(runner.calls.empty()) << "no program runs for the separation";
     EXPECT_EQ(sim->deletedJobs().size(), 1u) << "the finished job is freed on the server";
+    EXPECT_EQ(sim->jobsCreated(), 1) << "one job";
+    EXPECT_EQ(sim->uploads().size(), 1u) << "one upload";
+    EXPECT_EQ(sha256Hex(sim->uploads().begin()->second), sha256Hex(input)) << "the original as it is";
     EXPECT_TRUE(progress.str().find("min of audio") != std::string::npos) << progress.str();
+    EXPECT_NE(progress.str().find("3D events: "), std::string::npos) << progress.str();
+}
+
+// Stage 1: the set is in --out with the original, the grid and the hot cues before any stem is fetched.
+TEST_F(PrepareFixture, TheSetIsWrittenWithTheGridBeforeTheStemsArrive)
+{
+    bool checked = false;
+    service().before = [&](const SimRequest& request, int) -> std::optional<SimResponse> {
+        if (checked || request.path.find("/stems/") == std::string::npos)
+            return std::nullopt;
+        checked = true;
+        const auto opened = a3t::openTrack(output());
+        EXPECT_EQ(opened.status, a3t::Status::ok) << opened.error;
+        EXPECT_EQ(opened.layout.audioTracks, 1) << "the original alone";
+        EXPECT_TRUE(opened.data.analysis.grid.has_value());
+        const auto stored = analyzestore::read(opened.data);
+        EXPECT_TRUE(stored.has_value() && !stored->complete) << "the grid, its events still to come";
+        EXPECT_FALSE(opened.data.cues.empty()) << "hot cues already";
+        const auto waveform = a3t::readWaveform(output());
+        EXPECT_TRUE(waveform.has_value() && waveform->tracks == 1);
+        return std::nullopt;
+    };
+    std::vector<juce::File> placed;
+    environment.seams.placeSet = [&placed](const juce::File& written, juce::String&) -> std::optional<juce::File> {
+        placed.push_back(written);
+        return written;
+    };
+    ASSERT_EQ(run(), 0) << errors.str();
+    EXPECT_TRUE(checked);
+    ASSERT_EQ(placed.size(), 1u);
+    EXPECT_EQ(placed[0], output());
+}
+
+// What the DJ does between the stages stays: the grid moved, a hot cue set by hand, a tag.
+TEST_F(PrepareFixture, ChangesMadeBetweenTheStagesSurviveTheStems)
+{
+    bool edited = false;
+    service().before = [&](const SimRequest& request, int) -> std::optional<SimResponse> {
+        if (edited || request.path.find("/stems/") == std::string::npos)
+            return std::nullopt;
+        edited = true; // the DJ, after stage 1 and before the first stem is in
+        auto opened = a3t::openTrack(output());
+        auto data = opened.data;
+        data.analysis.grid->firstBeat = 0.25;
+        data.analysis.grid->bpm = 119.5;
+        data.analysis.grid->method = juce::String("manual");
+        a3t::Cue mine;
+        mine.kind = a3t::Cue::Kind::hot;
+        mine.slot = 7;
+        mine.time = 12.0;
+        mine.name = "MINE";
+        data.cues.push_back(mine);
+        a3t::canonicalOrder(data);
+        data.track.myTags.add("hand-tagged");
+        data.revision = opened.data.revision + 1;
+        EXPECT_TRUE(a3t::rewriteMetadata(output(), data).ok);
+        return std::nullopt;
+    };
+    ASSERT_EQ(run(), 0) << errors.str();
+    const auto after = a3t::openTrack(output());
+    ASSERT_EQ(after.status, a3t::Status::ok);
+    EXPECT_EQ(after.layout.audioTracks, 5);
+    ASSERT_TRUE(after.data.analysis.grid.has_value());
+    EXPECT_DOUBLE_EQ(after.data.analysis.grid->firstBeat, 0.25);
+    EXPECT_DOUBLE_EQ(after.data.analysis.grid->bpm, 119.5);
+    EXPECT_EQ(after.data.analysis.grid->method, juce::String("manual"));
+    EXPECT_TRUE(std::any_of(after.data.cues.begin(), after.data.cues.end(),
+                            [](const a3t::Cue& c) { return c.slot == 7 && c.name == "MINE"; }));
+    EXPECT_TRUE(after.data.track.myTags.contains("hand-tagged"));
+    EXPECT_TRUE(analyzestore::read(after.data)->complete);
+}
+
+TEST_F(PrepareFixture, AJobThatFailsAfterTheGridLeavesTheSetWithoutStemsAndExitsFour)
+{
+    service().jobFailures = {{"separation_failed", false}};
+    PrepareFailure failure;
+    environment.seams.onFailure = [&failure](const PrepareFailure& f) { failure = f; };
+    EXPECT_EQ(run(), prepareStemsMissing) << errors.str();
+    expectSetWithoutStems();
+    EXPECT_TRUE(keptFolders().isEmpty()) << "no stem was paid for and fetched";
+    EXPECT_NE(errors.str().find("stems missing: "), std::string::npos) << errors.str();
+    EXPECT_NE(errors.str().find("separation_failed"), std::string::npos) << errors.str();
+    EXPECT_NE(errors.str().find("again adds the stems"), std::string::npos) << errors.str();
+    EXPECT_EQ(failure.serviceCode, "separation_failed");
+    EXPECT_EQ(failure.setWithoutStems, output());
+    expectNoToken();
+}
+
+TEST_F(PrepareFixture, RunningAgainOnASetWithoutStemsAddsThemAndKeepsTheSet)
+{
+    service().jobFailures = {{"separation_failed", false}};
+    ASSERT_EQ(run(), prepareStemsMissing) << errors.str();
+    const auto uuid = a3t::openTrack(output()).data.uuid;
+
+    progress.str({});
+    errors.str({});
+    ASSERT_EQ(run(), 0) << errors.str();
+    const auto after = a3t::openTrack(output());
+    EXPECT_EQ(after.layout.audioTracks, 5);
+    EXPECT_EQ(after.data.uuid, uuid) << "the same set, its stems added";
+    EXPECT_NE(progress.str().find("holds the original only"), std::string::npos) << progress.str();
+    EXPECT_EQ(sim->jobsCreated(), 2) << "the failed job kept no key: a new one";
+}
+
+TEST_F(PrepareFixture, AServerBelowApiOneTwoIsRefusedBeforeTheUpload)
+{
+    apiMinor = 1;
+    EXPECT_EQ(run(), 2);
+    EXPECT_TRUE(noJobStarted());
+    EXPECT_NE(errors.str().find("1.2"), std::string::npos) << errors.str();
+    expectNothingLeft();
 }
 
 TEST_F(PrepareFixture, TheCostAndLicenceLinesComeBeforeTheJobStarts)
@@ -405,9 +581,10 @@ TEST_F(PrepareFixture, TheSeparationReportsItsStagesInOrder)
 {
     environment.seams.onStage = [this](const juce::String& stage) { stagesSeen.add(stage); };
     ASSERT_EQ(run(), 0) << errors.str();
-    const juce::StringArray expected{"upload", "queued", "running", "download", "analysis", "waveform", "write"};
+    const juce::StringArray expected{"upload", "queued", "running", "grid",  "write",
+                                     "enrich", "running", "download", "stems", "events"};
     EXPECT_EQ(firstOfEach(stagesSeen), expected) << stagesSeen.joinIntoString(",");
-    for (const auto* line : {"  upload", "  queued", "  running", "  download"})
+    for (const auto* line : {"  upload", "  queued", "  running", "  grid", "  download"})
         EXPECT_NE(progress.str().find(line), std::string::npos) << line << " in:\n" << progress.str();
 }
 
@@ -653,75 +830,45 @@ TEST_F(PrepareFixture, ForceReplacesAnExistingOutput)
     EXPECT_TRUE(a3t::verifyTrack(output()).ok);
 }
 
-TEST_F(PrepareFixture, AFailingSeparatorLeavesNothingAndNoToken)
+TEST_F(PrepareFixture, AFailingBeatTrackerLeavesNothingAndNoToken)
 {
     separatorFails = true;
     EXPECT_EQ(run(), 2);
     expectNothingLeft();
     expectNoToken();
-    EXPECT_TRUE(errors.str().find("separation_failed") != std::string::npos) << errors.str();
+    EXPECT_TRUE(errors.str().find("gpu_out_of_memory") != std::string::npos) << errors.str();
 }
 
-TEST_F(PrepareFixture, AFailingAnalysisKeepsThePaidStems)
+TEST_F(PrepareFixture, AStemAdderThatRefusesKeepsThePaidStems)
 {
-    stemKind = StemKind::silence;
-    EXPECT_EQ(run(), 2);
-    expectStemsKept("analysis");
-    EXPECT_TRUE(errors.str().find("no beat grid") != std::string::npos) << errors.str();
+    adderFails = true;
+    EXPECT_EQ(run(), prepareStemsMissing);
+    expectStemsKept("stems");
+    EXPECT_TRUE(errors.str().find("do not fit") != std::string::npos) << errors.str();
 }
 
-TEST_F(PrepareFixture, AFailingWriterKeepsThePaidStems)
+TEST_F(PrepareFixture, StemsOfTheWrongLengthAreRefusedAndKept)
 {
-    stemKind = StemKind::tooShort; // the writer refuses stems shorter than the original
-    EXPECT_EQ(run(), 2);
-    expectStemsKept("write");
-    EXPECT_TRUE(errors.str().find("length") != std::string::npos) << errors.str();
+    stemKind = StemKind::tooShort; // addStems refuses stems a second shorter than the original
+    EXPECT_EQ(run(), prepareStemsMissing);
+    expectStemsKept("stems");
+    EXPECT_TRUE(errors.str().find("frames long") != std::string::npos) << errors.str();
 }
 
-TEST_F(PrepareFixture, AnInterruptBeforeTheWriteKeepsThePaidStems)
+TEST_F(PrepareFixture, AnInterruptBeforeTheStemsGoInKeepsThePaidStems)
 {
     environment.seams.onStage = [](const juce::String& stage) {
-        if (stage == "waveform")
-            requestInterrupt(); // as SIGINT would, while the waveform is drawn
+        if (stage == "stems")
+            requestInterrupt(); // as SIGINT would, as the stems are about to go in
     };
-    EXPECT_EQ(run(), 2);
-    expectStemsKept("write");
+    EXPECT_EQ(run(), prepareStemsMissing);
+    expectStemsKept("stems");
     EXPECT_TRUE(errors.str().find("interrupted") != std::string::npos) << errors.str();
 }
 
-// ---- the analyze chain after the write: the server's analysis, rules v5 events, hot cues ----------
+// ---- stage 1's enrich step ---------------------------------------------------------------------------
 
-TEST_F(PrepareWithAnalysis, TheStagesRunInOrderAndNoOlderRulesEventsStepIsLeft)
-{
-    environment.seams.onStage = [this](const juce::String& stage) { stagesSeen.add(stage); };
-    ASSERT_EQ(run(), 0) << errors.str() << progress.str();
-    const juce::StringArray expected{"upload", "queued", "running", "download", "analysis", "waveform", "write",
-                                     "analyze", "finish", "enrich"};
-    EXPECT_EQ(firstOfEach(stagesSeen), expected) << stagesSeen.joinIntoString(",");
-    EXPECT_FALSE(stagesSeen.contains("events")) << "the older rules never run as a step of their own";
-    EXPECT_EQ(progress.str().find("preparing events"), std::string::npos) << progress.str();
-}
 
-TEST_F(PrepareWithAnalysis, TheWrittenSetIsAnalysedAndGetsRulesVFiveEventsAndHotCues)
-{
-    ASSERT_EQ(run(), 0) << errors.str() << progress.str();
-    expectNoToken();
-    EXPECT_TRUE(a3t::verifyTrack(output()).ok);
-    const auto own = a3t::openTrack(output());
-    ASSERT_EQ(own.status, a3t::Status::ok) << own.error;
-    EXPECT_TRUE(analyzestore::read(own.data).has_value()) << "the server's answer is stored in the file";
-    EXPECT_EQ(own.layout.audioTracks, 5) << "the original stays on track 0";
-
-    const auto played = a3t::openTrackWithSidecar(output()).data;
-    const auto prepared = std::count_if(played.events.begin(), played.events.end(),
-                                        [](const a3t::Event& e) { return e.origin == a3t::Origin::prepared; });
-    EXPECT_GT(prepared, 0) << "rules v5 made the 3D events";
-    const auto hot = std::count_if(played.cues.begin(), played.cues.end(),
-                                   [](const a3t::Cue& c) { return c.kind == a3t::Cue::Kind::hot; });
-    EXPECT_GT(hot, 0) << "hot cues on the free pads";
-    EXPECT_EQ(sim->jobsCreated(), 2) << "one separation, one analysis";
-    EXPECT_NE(progress.str().find("3D events: "), std::string::npos) << progress.str();
-}
 
 namespace
 {
@@ -749,7 +896,7 @@ struct LookupWeb : HttpTransport
 } // namespace
 
 // The chain's last step: no Discogs token is a note, never a failed prepare.
-TEST_F(PrepareWithAnalysis, WithoutADiscogsTokenTheSetIsFinishedAndOneHintSaysSo)
+TEST_F(PrepareFixture, WithoutADiscogsTokenTheSetIsFinishedAndOneHintSaysSo)
 {
     std::vector<std::string> urls;
     environment.seams.makeLookupTransport = [&urls] { return std::make_unique<LookupWeb>(urls); };
@@ -765,7 +912,7 @@ TEST_F(PrepareWithAnalysis, WithoutADiscogsTokenTheSetIsFinishedAndOneHintSaysSo
     EXPECT_TRUE(analyzestore::read(a3t::openTrack(output()).data).has_value()) << "the analysis stays";
 }
 
-TEST_F(PrepareWithAnalysis, WithADiscogsTokenTheSetGetsItsMetadataAndTags)
+TEST_F(PrepareFixture, WithADiscogsTokenTheSetGetsItsMetadataAndTags)
 {
     const auto named = input.getSiblingFile("Test Artist - Test Title.wav");
     ASSERT_TRUE(input.copyFileTo(named));
@@ -785,7 +932,7 @@ TEST_F(PrepareWithAnalysis, WithADiscogsTokenTheSetGetsItsMetadataAndTags)
     EXPECT_FALSE(urls.empty());
 }
 
-TEST_F(PrepareWithAnalysis, NoEnrichSkipsTheStep)
+TEST_F(PrepareFixture, NoEnrichSkipsTheStep)
 {
     options.enrich = false;
     environment.variables.set("DISCOGS_TOKEN", "dg-PrepareSecret-91c");
@@ -798,24 +945,10 @@ TEST_F(PrepareWithAnalysis, NoEnrichSkipsTheStep)
     EXPECT_EQ(progress.str().find("metadata: "), std::string::npos) << progress.str();
 }
 
-TEST_F(PrepareWithAnalysis, AFailedAnalysisLeavesTheWrittenSetAndExitsThree)
-{
-    apiMinor = 0; // a server that does not take analyze jobs
-    bool failureReported = false;
-    environment.seams.onFailure = [&failureReported](const PrepareFailure&) { failureReported = true; };
-    EXPECT_EQ(run(), prepareNotAnalysed) << errors.str();
-    EXPECT_TRUE(a3t::verifyTrack(output()).ok) << "the paid set stays where it was written";
-    EXPECT_FALSE(analyzestore::read(a3t::openTrack(output()).data).has_value());
-    EXPECT_TRUE(keptFolders().isEmpty()) << "nothing to keep: the stems are in the file";
-    EXPECT_NE(errors.str().find("not analysed"), std::string::npos) << errors.str();
-    EXPECT_NE(errors.str().find("a3tunes analyze"), std::string::npos) << "names the way to finish it: " << errors.str();
-    EXPECT_FALSE(failureReported) << "the set was made: not a failure of prepare";
-    expectNoToken();
-}
 
-TEST_F(PrepareWithAnalysis, TheWholeChainNeedsNoPythonAndNoFfmpeg)
+TEST_F(PrepareFixture, TheWholeChainNeedsNoPythonAndNoFfmpeg)
 {
-    // Nothing on PATH and an empty --tools-dir: analysis, events and cues are made in-process or not at all.
+    // Nothing on PATH and an empty --tools-dir: grid, events and cues are made in-process or not at all.
     const auto emptyBin = root.getChildFile("empty-bin");
     ASSERT_TRUE(emptyBin.createDirectory().wasOk());
     PathGuard path(emptyBin.getFullPathName());
@@ -951,7 +1084,7 @@ TEST_F(PrepareFixture, AMono16BitInputAt44kHzBecomesA24BitTrack)
 TEST_F(PrepareFixture, AnOutputThatAppearsDuringTheRunIsKeptWithoutForce)
 {
     environment.seams.onStage = [this](const juce::String& stage) {
-        if (stage == "waveform")
+        if (stage == "grid")
         {
             out.createDirectory();
             output().replaceWithText("someone else's track");
@@ -961,14 +1094,15 @@ TEST_F(PrepareFixture, AnOutputThatAppearsDuringTheRunIsKeptWithoutForce)
     EXPECT_EQ(output().loadFileAsString(), "someone else's track");
     EXPECT_TRUE(errors.str().find("--force") != std::string::npos) << errors.str();
     EXPECT_TRUE(filesBelow(environment.tempRoot).isEmpty()) << listing(environment.tempRoot);
-    EXPECT_EQ(keptFolders().size(), 1) << "the stems were paid for";
+    EXPECT_TRUE(keptFolders().isEmpty()) << "stopped before any stem was fetched";
+    EXPECT_EQ(sim->deletedJobs().size(), 1u) << "the job is deleted";
 }
 
 TEST_F(PrepareFixture, AnInterruptAfterTheSeparationKeepsThePaidStems)
 {
     interruptAfterSeparation = true;
-    EXPECT_EQ(run(), 2);
-    expectStemsKept("analysis");
+    EXPECT_EQ(run(), prepareStemsMissing);
+    expectStemsKept("stems");
     EXPECT_TRUE(errors.str().find("interrupted") != std::string::npos) << errors.str();
 }
 
@@ -1029,8 +1163,8 @@ TEST_F(PrepareFixture, TheStopSeamAfterTheSeparationKeepsThePaidStems)
         if (request.method == "DELETE")
             stop = true;
     };
-    EXPECT_EQ(run(), 2);
-    expectStemsKept("analysis");
+    EXPECT_EQ(run(), prepareStemsMissing);
+    expectStemsKept("stems");
     EXPECT_TRUE(failure.stopped);
     ASSERT_EQ(keptFolders().size(), 1);
     EXPECT_EQ(failure.keptStems, keptFolders()[0]);
@@ -1061,7 +1195,7 @@ TEST_F(PrepareFixture, AFailedJobOnTheServerReportsItsCode)
     PrepareFailure failure;
     environment.seams.onFailure = [&failure](const PrepareFailure& f) { failure = f; };
     EXPECT_EQ(run(), 2);
-    EXPECT_EQ(failure.serviceCode, "separation_failed");
+    EXPECT_EQ(failure.serviceCode, "gpu_out_of_memory");
 }
 
 TEST_F(PrepareFixture, ALocalRefusalHasNoServiceCode)
@@ -1114,11 +1248,11 @@ juce::Array<juce::File> workDirsIn(const juce::File& tempRoot)
 
 TEST_F(PrepareFixture, AStemThatCannotBeMovedStaysInTheWorkDirAndIsNamed)
 {
-    stemKind = StemKind::silence; // the analysis fails after the separation
+    adderFails = true; // stage 2 fails after the separation
     environment.seams.moveFile = [](const juce::File& from, const juce::File& to) {
         return to.getFileName().contains(" - 3 - ") ? false : moveStem(from, to);
     };
-    EXPECT_EQ(run(), 2);
+    EXPECT_EQ(run(), prepareStemsMissing);
 
     const auto kept = keptFolders();
     ASSERT_EQ(kept.size(), 1) << listing(keptRoot());
@@ -1135,10 +1269,10 @@ TEST_F(PrepareFixture, AStemThatCannotBeMovedStaysInTheWorkDirAndIsNamed)
 
 TEST_F(PrepareFixture, NoKeptFolderLeavesTheWorkDirAndSaysWhere)
 {
-    stemKind = StemKind::silence;
+    adderFails = true;
     ASSERT_TRUE(keptRoot().getParentDirectory().createDirectory().wasOk());
     ASSERT_TRUE(keptRoot().replaceWithText("a file where the kept folder should be"));
-    EXPECT_EQ(run(), 2);
+    EXPECT_EQ(run(), prepareStemsMissing);
 
     const auto work = workDirsIn(environment.tempRoot);
     ASSERT_EQ(work.size(), 1) << listing(environment.tempRoot);
@@ -1149,13 +1283,13 @@ TEST_F(PrepareFixture, NoKeptFolderLeavesTheWorkDirAndSaysWhere)
 
 TEST_F(PrepareFixture, AMoveThatThrowsLeavesTheUnmovedStemsInTheWorkDir)
 {
-    stemKind = StemKind::silence;
+    adderFails = true;
     environment.seams.moveFile = [](const juce::File& from, const juce::File& to) -> bool {
         if (to.getFileName().contains(" - 2 - "))
             throw std::runtime_error("disk gone");
         return moveStem(from, to);
     };
-    EXPECT_EQ(run(), 2);
+    EXPECT_EQ(run(), prepareStemsMissing);
 
     const auto work = workDirsIn(environment.tempRoot);
     ASSERT_EQ(work.size(), 1) << "unmoved paid stems were deleted: " << listing(environment.tempRoot);
@@ -1167,12 +1301,12 @@ TEST_F(PrepareFixture, AMoveThatThrowsLeavesTheUnmovedStemsInTheWorkDir)
 
 TEST_F(PrepareFixture, AThrowWhileMakingTheKeptFolderLeavesTheWorkDir)
 {
-    stemKind = StemKind::silence;
+    adderFails = true;
     environment.seams.onStage = [](const juce::String& stage) {
         if (stage == "keep")
             throw std::bad_alloc();
     };
-    EXPECT_EQ(run(), 2);
+    EXPECT_EQ(run(), prepareStemsMissing);
 
     const auto work = workDirsIn(environment.tempRoot);
     ASSERT_EQ(work.size(), 1) << listing(environment.tempRoot);
@@ -1184,31 +1318,42 @@ TEST_F(PrepareFixture, AThrowWhileMakingTheKeptFolderLeavesTheWorkDir)
 TEST_F(PrepareFixture, AnExceptionInAStageKeepsTheStems)
 {
     environment.seams.onStage = [](const juce::String& stage) {
+        if (stage == "stems")
+            throw std::runtime_error("boom in the stems stage");
+    };
+    EXPECT_EQ(run(), prepareStemsMissing);
+    expectStemsKept("stems");
+    EXPECT_TRUE(errors.str().find("boom in the stems stage") != std::string::npos) << errors.str();
+}
+
+TEST_F(PrepareFixture, AnExceptionInStageOneStopsTheJobAndLeavesNothing)
+{
+    environment.seams.onStage = [](const juce::String& stage) {
         if (stage == "write")
             throw std::runtime_error("boom in the write stage");
     };
     EXPECT_EQ(run(), 2);
-    expectStemsKept("write");
+    expectNothingLeft();
     EXPECT_TRUE(errors.str().find("boom in the write stage") != std::string::npos) << errors.str();
 }
 
 TEST_F(PrepareFixture, AnUnknownExceptionInAStageKeepsTheStems)
 {
     environment.seams.onStage = [](const juce::String& stage) {
-        if (stage == "waveform")
+        if (stage == "stems")
             throw 42;
     };
-    EXPECT_EQ(run(), 2);
-    expectStemsKept("waveform");
+    EXPECT_EQ(run(), prepareStemsMissing);
+    expectStemsKept("stems");
     EXPECT_TRUE(errors.str().find("unexpected error") != std::string::npos) << errors.str();
 }
 
 TEST_F(PrepareFixture, WithoutAUsableHomeTheStemsAreKeptInTheTempDir)
 {
-    stemKind = StemKind::silence;
+    adderFails = true;
     environment.home = juce::File();
     options.endpoint = serverUrl; // no home, no stored server
-    EXPECT_EQ(run(), 2);
+    EXPECT_EQ(run(), prepareStemsMissing);
 
     const auto kept = environment.tempRoot.findChildFiles(juce::File::findDirectories, false, "a3tunes-kept-*");
     ASSERT_EQ(kept.size(), 1) << listing(environment.tempRoot);
@@ -1222,13 +1367,14 @@ TEST_F(PrepareFixture, WithoutAUsableHomeTheStemsAreKeptInTheTempDir)
 
 TEST_F(PrepareFixture, ALongTitleIsCutToEightyBytesInTheKeptFolderName)
 {
-    stemKind = StemKind::silence;
+    adderFails = true;
     juce::String title;
-    for (int i = 0; i < 80; ++i)
+    // 120 bytes: past the kept folder's 80, short enough for the set's own file name and its writer's temporaries.
+    for (int i = 0; i < 40; ++i)
         title += juce::String::charToString((juce::juce_wchar)0x97f3); // 3 bytes each
     options.input = root.getChildFile("music/" + title + ".wav");
     ASSERT_TRUE(input.copyFileTo(options.input));
-    EXPECT_EQ(run(), 2);
+    EXPECT_EQ(run(), prepareStemsMissing) << errors.str();
 
     const auto kept = keptFolders();
     ASSERT_EQ(kept.size(), 1) << listing(keptRoot());
@@ -1242,9 +1388,9 @@ TEST_F(PrepareFixture, ALongTitleIsCutToEightyBytesInTheKeptFolderName)
 
 TEST_F(PrepareFixture, TwoFailedRunsOfOneTrackKeepTwoFolders)
 {
-    stemKind = StemKind::silence;
-    EXPECT_EQ(run(), 2);
-    EXPECT_EQ(run(), 2);
+    adderFails = true;
+    EXPECT_EQ(run(), prepareStemsMissing);
+    EXPECT_EQ(run(), prepareStemsMissing);
     EXPECT_EQ(keptFolders().size(), 2) << listing(keptRoot());
 }
 

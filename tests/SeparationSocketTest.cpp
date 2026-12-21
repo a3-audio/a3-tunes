@@ -28,15 +28,17 @@ protected:
         socketBase = server.url("");
     }
 
-    SeparationResult runOverSocket(const StopFn& stop = {})
+    PrepareOutcome runOverSocket(const StopFn& stop = {})
     {
         HttpSeparationClient client(*transport, ServiceEndpoint{juce::String(socketBase), token}, clock.timing(chunkCap),
                                     [this](const juce::String& line) { logLines.push_back(line); });
-        SeparationJob job;
+        PrepareJob job;
         job.input = input;
         job.workDir = work;
         job.models = modelSet;
-        return client.separate(job, [this](const SeparationProgress& p) { progress.push_back(p); }, stop);
+        return client.prepareTrack(
+            job, [](const analyze::Result&) { return juce::String(); },
+            [this](const SeparationProgress& p) { progress.push_back(p); }, stop);
     }
 
     std::string socketBase;
@@ -120,7 +122,6 @@ TEST_F(SocketRun, AWrongTokenOverTheSocketIsOneRequestAndAClearMessage)
 // the first run against a deployed server showed that one refusing every analyze job.
 TEST_F(SocketRun, TheFactorysClientRunsAnAnalyzeJobEndToEnd)
 {
-    sim.apiMinor = 1;
     sim.pollsQueued = 0;
     sim.pollsRunning = 0;
     sim.analysisJson = R"({"schema": 1, "analyzer": {"name": "a3-analyze", "version": "1"},

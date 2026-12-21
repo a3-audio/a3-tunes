@@ -51,6 +51,21 @@ std::optional<a3t::Waveform> computeWaveform(const std::array<juce::File, 5>& or
     return waveform;
 }
 
+std::optional<a3t::Waveform> computeOriginalWaveform(const juce::File& original, int columnsPerSecond,
+                                                     juce::String& problem)
+{
+    const auto reader = openInputAudio(original, problem);
+    if (reader == nullptr)
+        return std::nullopt;
+    a3t::Waveform waveform;
+    waveform.tracks = 1;
+    waveform.columnsPerSecond = columnsPerSecond;
+    const auto columns = (int)std::ceil((double)reader->lengthInSamples / reader->sampleRate * columnsPerSecond);
+    waveform.peaks.reserve((size_t)(columns * 2));
+    appendTrackPeaks(*reader, columns, columnsPerSecond, waveform.peaks);
+    return waveform;
+}
+
 ColumnPeaks::ColumnPeaks(double sampleRate, int columnsPerSecond, int columns, std::vector<std::int8_t>& peaks)
     : rate(sampleRate), perSecond(columnsPerSecond), totalColumns(columns), out(peaks)
 {

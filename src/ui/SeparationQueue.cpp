@@ -116,13 +116,14 @@ juce::String separationStageText(const juce::String& stage)
         {"upload", "uploading the track"},
         {"queued", "waiting for a GPU"},
         {"running", "separating on the server"},
-        {"download", "downloading the stems"},
-        {"analysis", "analysing tempo and sections"},
-        {"waveform", "drawing the waveform"},
+        {"grid", "grid in: writing the track"},
         {"write", "writing the .a3mkv"},
+        {"enrich", "looking up the metadata"},
+        {"download", "downloading the stems"},
+        {"stems", "adding the stems"},
+        {"events", "making the 3D events"},
         {"analyze", "analysing on the server"},
         {"finish", "making the 3D events and hot cues"},
-        {"enrich", "looking up the metadata"},
         {"keep", "keeping the paid stems"},
     };
     const auto found = words.find(stage);
@@ -137,6 +138,65 @@ juce::String elapsedText(double milliseconds)
         return juce::String(hours) + ":" + twoDigits(minutes) + ":" + twoDigits(rest);
     return juce::String(minutes) + ":" + twoDigits(rest);
 }
+
+namespace
+{
+// Stage 1's set into the library, as soon as it is written: the runner's own placeInLibrary.
+std::function<std::optional<juce::File>(const juce::File&, juce::String&)>
+placeSetInLibrary(const SeparationRequest& request, const SeparationHooks& hooks, SeparationOutcome& outcome)
+{
+    return [&request, &hooks, &outcome](const juce::File& written, juce::String& problem) -> std::optional<juce::File> {
+        request.folder.createDirectory();
+        const auto placed = placeInLibrary(written, request.folder, request.input.getFileNameWithoutExtension(), request.choice);
+        if (!placed.ok)
+        {
+            problem = "not put into the library: " + placed.problem;
+            return std::nullopt;
+        }
+        outcome.placed = placed.file;
+        outcome.tookAnotherName = placed.tookAnotherName;
+        if (hooks.onPlaced)
+            hooks.onPlaced(placed.file);
+        return placed.file;
+    };
+}
+
+// prepare's end, for the queue: a set without stems or without events is in the library and playable.
+void readPrepareResult(int code, const PrepareFailure& failure, const juce::String& lastError, const juce::String& token,
+                       SeparationOutcome& outcome)
+{
+    if (code == 0 || code == prepareNotAnalysed)
+    {
+        outcome.ok = outcome.placed != juce::File();
+        outcome.analysed = true;
+        if (code == prepareNotAnalysed)
+            outcome.notFinished = withoutToken(lastError, token);
+        return;
+    }
+    if (code == prepareStemsMissing && failure.setWithoutStems != juce::File())
+    {
+        outcome.ok = true;
+        outcome.analysed = true;
+        outcome.placed = failure.setWithoutStems;
+        outcome.stopped = failure.stopped;
+        outcome.stemsMissing = failure.stopped ? juce::String("cancelled")
+                                               : withoutToken(failure.message, token);
+        return;
+    }
+    outcome.placed = juce::File();
+    outcome.stopped = failure.stopped;
+    outcome.message = describeSeparationFailure(failure, token);
+}
+
+// The last line prepare wrote to its error stream, without its "a3tunes prepare: " prefix.
+juce::String lastLineOf(const std::ostringstream& err)
+{
+    juce::StringArray lines;
+    lines.addLines(juce::String(err.str()));
+    lines.removeEmptyStrings();
+    return lines.isEmpty() ? juce::String() : lines[lines.size() - 1].fromFirstOccurrenceOf("a3tunes prepare: ", false, false);
+}
+} // namespace
 
 SeparationRunner prepareRunner(SeparationPlace place)
 {
@@ -154,9 +214,9 @@ SeparationRunner prepareRunner(SeparationPlace place)
 
         PrepareOptions options;
         options.input = request.input;
-        options.out = *staging;
+        // Adding stems: prepare finds the set without stems where it is and adds them in place.
+        options.out = request.addStems ? request.folder : *staging;
         options.models = request.models;
-        options.analyze = false; // the queue's analyser runs the chain on the set in the library
         PrepareEnvironment environment;
         environment.variables = place.environment;
         environment.home = place.home;
@@ -164,18 +224,21 @@ SeparationRunner prepareRunner(SeparationPlace place)
         environment.seams.makeClient = place.makeClient;
         environment.seams.onStage = hooks.onStage;
         environment.seams.shouldStop = hooks.shouldStop;
+        environment.seams.enrich = place.enrich;
+        environment.seams.placeSet = placeSetInLibrary(request, hooks, outcome);
+        environment.seams.onEnriched = [&outcome, &place](const enrichset::Enriched& enriched) {
+            outcome.noDiscogsToken = enriched.noToken;
+            if (enriched.ran && !enriched.enriched && !enriched.noToken)
+                outcome.notEnriched = withoutToken(enriched.reason, tokenOf(place));
+        };
+        if (request.addStems)
+            outcome.placed = request.folder.getChildFile(request.input.getFileNameWithoutExtension() + ".a3mkv");
         PrepareFailure failure;
         environment.seams.onFailure = [&failure](const PrepareFailure& f) { failure = f; };
         ProcessToolRunner tools; // the server path runs no tool
         std::ostringstream out, err;
-        if (prepare(options, environment, tools, out, err) == 0)
-        {
-            outcome.ok = true;
-            outcome.staged = staging->getChildFile(request.input.getFileNameWithoutExtension() + ".a3mkv");
-            return outcome;
-        }
-        outcome.stopped = failure.stopped;
-        outcome.message = describeSeparationFailure(failure, tokenOf(place));
+        const auto code = prepare(options, environment, tools, out, err);
+        readPrepareResult(code, failure, lastLineOf(err), tokenOf(place), outcome);
         return outcome;
     };
 }
@@ -208,6 +271,8 @@ juce::String QueueReport::summary() const
     parts.add(juce::String(finished) + " finished");
     if (notAnalysed > 0)
         parts.add(juce::String(notAnalysed) + " not analysed");
+    if (stemsMissing > 0)
+        parts.add(juce::String(stemsMissing) + " stems missing");
     if (failed > 0)
         parts.add(juce::String(failed) + " failed");
     if (cancelled > 0)
@@ -224,7 +289,10 @@ juce::String QueueReport::details() const
     juce::StringArray lines{summary()};
     for (const auto& problem : problems)
         lines.add(problem.input.getFileName()
-                  + (problem.notAnalysed ? ": not analysed: " : problem.notEnriched ? ": not enriched: " : ": ")
+                  + (problem.notAnalysed    ? ": not analysed: "
+                     : problem.stemsMissing ? ": stems missing: "
+                     : problem.notEnriched  ? ": not enriched: "
+                                            : ": ")
                   + problem.reason);
     return lines.joinIntoString("\n");
 }
@@ -272,6 +340,16 @@ namespace
 Placed finishOnWorker(const SeparationRequest& request, const std::atomic<bool>& stop, SeparationOutcome& outcome)
 {
     Placed placed;
+    if (outcome.ok && outcome.placed != juce::File())
+    {
+        // In the library already, since stage 1: a stop since then leaves it there, without its stems.
+        placed.ok = true;
+        placed.file = outcome.placed;
+        placed.tookAnotherName = outcome.tookAnotherName;
+        if (outcome.stagingDir != juce::File())
+            outcome.stagingDir.deleteRecursively();
+        return placed;
+    }
     if (outcome.ok && stop.load())
     {
         outcome.ok = false;
@@ -384,6 +462,12 @@ void SeparationQueue::startNext()
             });
         };
         hooks.shouldStop = [state] { return state->stop.load(); };
+        hooks.onPlaced = [to, job](const juce::File& set) {
+            juce::MessageManager::callAsync([to, job, set] {
+                if (auto in = to.lock())
+                    in->owner->setPlaced(job, set);
+            });
+        };
         Ended ended;
         if (request.analyseOnly)
         {
@@ -396,8 +480,9 @@ void SeparationQueue::startNext()
             ended.outcome = runSafely(runner, request, hooks);
             ended.placed = finishOnWorker(request, state->stop, ended.outcome);
         }
-        // Right after its separation: the set in the library is analysed before the next track starts.
-        if (ended.outcome.ok && analyser)
+        // Right after its separation: the set in the library is analysed before the next track starts,
+        // unless the runner made its events already.
+        if (ended.outcome.ok && analyser && !ended.outcome.analysed)
         {
             ended.analysed = true;
             ended.analysis = analyseSafely(analyser, ended.placed.file, hooks);
@@ -420,6 +505,14 @@ void SeparationQueue::stageReached(int job, const juce::String& stage)
     changed();
 }
 
+void SeparationQueue::setPlaced(int job, const juce::File& set)
+{
+    if (job != jobNumber || !busy())
+        return;
+    if (onPlaced)
+        onPlaced(set);
+}
+
 void SeparationQueue::finished(int job, const Ended& ended)
 {
     if (job != jobNumber)
@@ -427,7 +520,7 @@ void SeparationQueue::finished(int job, const Ended& ended)
     running.reset();
     const auto& outcome = ended.outcome;
     const auto& placed = ended.placed;
-    const auto analysisFailed = ended.analysed && !ended.analysis.ok;
+    const auto analysisFailed = (ended.analysed && !ended.analysis.ok) || outcome.notFinished.isNotEmpty();
     current.state = !outcome.ok                                   ? (outcome.stopped ? SeparationState::cancelled
                                                                                      : SeparationState::failed)
                     : analysisFailed && ended.analysis.stopped ? SeparationState::cancelled
@@ -435,13 +528,23 @@ void SeparationQueue::finished(int job, const Ended& ended)
     current.stage = {};
     current.result = outcome.ok ? placed.file : juce::File();
     current.notAnalysed = outcome.ok && analysisFailed;
-    current.notEnriched = outcome.ok && ended.analysed && ended.analysis.ok ? ended.analysis.notEnriched : juce::String();
-    current.noDiscogsToken = outcome.ok && ended.analysed && ended.analysis.ok && ended.analysis.noDiscogsToken;
+    current.stemsMissing = outcome.ok ? outcome.stemsMissing : juce::String();
+    // The enrich step ran in the runner (the one upload) or in the analyser after it.
+    const auto analyserEnriched = ended.analysed && ended.analysis.ok;
+    current.notEnriched = !outcome.ok        ? juce::String()
+                          : analyserEnriched ? ended.analysis.notEnriched
+                                             : outcome.notEnriched;
+    current.noDiscogsToken = outcome.ok && (analyserEnriched ? ended.analysis.noDiscogsToken : outcome.noDiscogsToken);
     if (!outcome.ok)
         current.message = outcome.message;
+    else if (current.stemsMissing.isNotEmpty())
+        current.message = placed.file.getFileName() + " is in the library, stems missing: " + current.stemsMissing
+                          + ". Drop the track again to add them.";
     else if (current.notAnalysed)
         current.message = placed.file.getFileName() + " is in the library, not analysed: "
-                          + (ended.analysis.stopped ? juce::String("cancelled") : ended.analysis.message);
+                          + (outcome.notFinished.isNotEmpty() ? outcome.notFinished
+                             : ended.analysis.stopped         ? juce::String("cancelled")
+                                                              : ended.analysis.message);
     else
         current.message = placed.tookAnotherName ? placed.file.getFileName() + ": the name was taken meanwhile"
                                                  : juce::String();
@@ -466,10 +569,17 @@ void SeparationQueue::count(const SeparationSnapshot& job)
         ++report.cancelled;
     else if (job.state == SeparationState::failed)
         ++report.failed;
+    else if (job.stemsMissing.isNotEmpty())
+        ++report.stemsMissing;
     else if (job.notAnalysed)
         ++report.notAnalysed;
     else
         ++report.finished;
+    if (job.stemsMissing.isNotEmpty())
+    {
+        report.problems.push_back({job.input, job.stemsMissing, false, false, true});
+        return;
+    }
     if (job.state == SeparationState::failed || job.notAnalysed)
     {
         report.problems.push_back({job.input, job.notAnalysed ? job.message.fromFirstOccurrenceOf("not analysed: ", false, false)

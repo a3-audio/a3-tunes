@@ -192,6 +192,17 @@ juce::StringArray warningsFrom(const juce::var& json)
     return warnings;
 }
 
+bool completeFrom(const juce::var& json)
+{
+    auto* dynamic = json.getDynamicObject();
+    if (!dynamic->hasProperty("complete"))
+        return true;
+    const auto& value = dynamic->getProperty("complete");
+    if (!value.isBool())
+        refuse("complete is no boolean");
+    return (bool) value;
+}
+
 Result resultFrom(const juce::var& json)
 {
     if (!json.isObject())
@@ -221,6 +232,7 @@ Result resultFrom(const juce::var& json)
     result.events = eventsFrom(member(json, "events"));
     result.cues = cuesFrom(json);
     result.warnings = warningsFrom(json);
+    result.complete = completeFrom(json);
     return result;
 }
 
@@ -287,7 +299,8 @@ bool Analyzer::operator==(const Analyzer& o) const
 bool Result::operator==(const Result& o) const
 {
     return schema == o.schema && analyzer == o.analyzer && bpm == o.bpm && tempoConfidence == o.tempoConfidence
-           && beats == o.beats && downbeats == o.downbeats && events == o.events && cues == o.cues && warnings == o.warnings;
+           && beats == o.beats && downbeats == o.downbeats && events == o.events && cues == o.cues && warnings == o.warnings
+           && complete == o.complete;
 }
 
 std::variant<Result, juce::String> parse(const juce::var& json)
@@ -342,6 +355,8 @@ juce::var toVar(const Result& result)
             warnings.add(warning);
         made.getDynamicObject()->setProperty("warnings", warnings);
     }
+    if (!result.complete)
+        made.getDynamicObject()->setProperty("complete", false);
     return made;
 }
 

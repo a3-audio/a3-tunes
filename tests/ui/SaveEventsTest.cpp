@@ -11,6 +11,7 @@
 #include "ui/SaveEvents.h"
 #include "MessagePump.h"
 #include "TinyA3mkv.h"
+#include "FileLock.h"
 
 #include <a3t/Reader.h>
 #include <a3t/Writer.h>
@@ -68,11 +69,13 @@ std::vector<std::vector<std::string>> audioPackets(const juce::File& file)
     return streams;
 }
 
+// The writers' "<set>.lock" stays beside the set, as a3-analysis' and a3t's own do: it is no temporary.
 juce::StringArray namesIn(const juce::File& dir)
 {
     juce::StringArray names;
     for (const auto& f : dir.findChildFiles(juce::File::findFilesAndDirectories, false))
-        names.add(f.getFileName());
+        if (f.getFileExtension() != ".lock")
+            names.add(f.getFileName());
     names.sort(false);
     return names;
 }
@@ -144,6 +147,24 @@ TEST(SaveEvents, SaveRefusesWhenFileChangedOnDisk)
     EXPECT_FALSE(saved.ok());
     EXPECT_TRUE(saved.error.contains("changed")) << saved.error;
     EXPECT_EQ(bytesOf(f.file), bytes);
+}
+
+// While a3t adds the stems of a one upload (it holds "<set>.lock"), a save waits for nothing and writes nothing.
+TEST(SaveEvents, SaveRefusesWhileTheSetIsLockedForWriting)
+{
+    Fixture f;
+    ASSERT_NE(f.track, nullptr);
+    FileLock other(f.file.getSiblingFile(f.file.getFileName() + ".lock"));
+    ASSERT_EQ(other.tryAcquire(), FileLock::Result::acquired);
+    const auto bytes = bytesOf(f.file);
+
+    const auto saved = saveEvents(saveBaseOf(*f.track), {});
+    EXPECT_FALSE(saved.ok());
+    EXPECT_TRUE(saved.error.contains("being written")) << saved.error;
+    EXPECT_EQ(bytesOf(f.file), bytes);
+
+    other.release();
+    EXPECT_TRUE(saveEvents(saveBaseOf(*f.track), {}).ok()) << "once it is free, the save goes through";
 }
 
 TEST(SaveEvents, SaveNeverLeavesAHalfFile)

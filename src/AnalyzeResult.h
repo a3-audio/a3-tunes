@@ -59,6 +59,8 @@ struct Result
     std::vector<Event> events;            // sorted by start
     std::vector<Cue> cues;                // optional in the JSON (absent = none); sorted by time
     juce::StringArray warnings;           // optional (absent = none): e.g. a cue model that failed, the only trace of it
+    // false only for the grid of a prepare job that still runs (API 1.2): no events yet, the rest final. Absent = true.
+    bool complete = true;
 
     bool operator==(const Result& other) const;
 };

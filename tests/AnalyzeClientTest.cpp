@@ -18,7 +18,6 @@ protected:
     void SetUp() override
     {
         ClientRun::SetUp();
-        sim.apiMinor = 1;
         sim.analysisJson = analysisJson;
     }
 
@@ -93,7 +92,7 @@ TEST_F(AnalyzeRun, AServerOfApi10IsRefusedBeforeAnyUpload)
     const auto outcome = analyse();
     EXPECT_FALSE(outcome.ok);
     EXPECT_EQ(outcome.errorCode, serviceerror::incompatible);
-    EXPECT_TRUE(outcome.error.contains("1.1")) << outcome.error;
+    EXPECT_TRUE(outcome.error.contains("1.2")) << outcome.error;
     EXPECT_EQ(sim.jobsCreated(), 0);
 }
 
@@ -143,7 +142,7 @@ TEST(AnalyzeClientDefault, AClientWithoutTheAnalyzeJobRefuses)
     struct Plain : SeparationClient
     {
         std::variant<ServiceInfo, ServiceError> info() override { return ServiceError{}; }
-        SeparationResult separate(const SeparationJob&, const ProgressFn&, const StopFn&) override { return {}; }
+        PrepareOutcome prepareTrack(const PrepareJob&, const GridFn&, const ProgressFn&, const StopFn&) override { return {}; }
     } plain;
     const auto outcome = plain.analyze(juce::File(), {}, {}, {});
     EXPECT_FALSE(outcome.ok);

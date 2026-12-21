@@ -45,6 +45,7 @@ struct FakeLibrary
 {
     std::map<juce::String, juce::File> sets;
     std::map<juce::String, bool> analysedSets; // by full path
+    juce::StringArray withoutStems;              // full paths of sets that hold the original only
     std::map<juce::String, AudioHeader> headers; // by file name; missing: 44.1 kHz stereo, 180 s
     juce::StringArray unreadable;
 
@@ -58,6 +59,7 @@ struct FakeLibrary
             return found->second;
         };
         f.analysed = [this](const juce::File& set) { return analysedSets[set.getFullPathName()]; };
+        f.hasStems = [this](const juce::File& set) { return !withoutStems.contains(set.getFullPathName()); };
         f.header = [this](const juce::File& file) -> std::optional<AudioHeader> {
             if (unreadable.contains(file.getFileName()))
                 return std::nullopt;
@@ -144,6 +146,40 @@ TEST(DropPlan, ASetOfTheSameNameAnywhereInTheLibraryIsNotPaidForTwice)
     EXPECT_DOUBLE_EQ(plan.separateSeconds, 180.0) << "only what is separated costs";
 }
 
+// A one upload whose stems did not come left the set with the original, grid and hot cues: dropping the
+// track again adds its stems, and costs what a separation costs.
+TEST(DropPlan, ASetWithoutStemsGetsThemAddedAndCostsTheSeparation)
+{
+    FakeLibrary library;
+    library.sets["Half.a3mkv"] = juce::File("/music/Techno/Half.a3mkv");
+    library.analysedSets["/music/Techno/Half.a3mkv"] = true; // stage 1 stored the grid
+    library.withoutStems.add("/music/Techno/Half.a3mkv");
+    library.headers["Half.wav"] = {44100.0, 2, 200.0};
+    const auto plan = planDrop({{juce::File("/x/Techno/Half.wav"), "Techno"}}, juce::File("/music"), library.facts());
+    ASSERT_EQ(plan.tracks.size(), 1u);
+    EXPECT_EQ(plan.tracks[0].work, DropWork::addStems);
+    EXPECT_EQ(plan.tracks[0].set, juce::File("/music/Techno/Half.a3mkv"));
+    EXPECT_EQ(plan.toAddStems, 1);
+    EXPECT_EQ(plan.alreadyDone, 0);
+    EXPECT_DOUBLE_EQ(plan.separateSeconds, 200.0);
+    EXPECT_FALSE(plan.nothingToDo());
+    const auto question = plan.question(juce::File("/music"), "Cost estimate: about 180 GPU s, no price set");
+    EXPECT_TRUE(question.contains("Add the stems to 1 set")) << question;
+    EXPECT_TRUE(question.contains("180 GPU s")) << question;
+    EXPECT_TRUE(question.contains("one upload")) << question;
+}
+
+TEST(DropPlan, ASetWithoutStemsWhoseOriginalTheSeparatorRefusesIsSkipped)
+{
+    FakeLibrary library;
+    library.sets["Half.a3mkv"] = juce::File("/music/Half.a3mkv");
+    library.withoutStems.add("/music/Half.a3mkv");
+    library.headers["Half.wav"] = {48000.0, 2, 60.0};
+    const auto plan = planDrop({{juce::File("/x/Half.wav"), ""}}, juce::File("/music"), library.facts());
+    EXPECT_EQ(plan.tracks[0].work, DropWork::skip);
+    EXPECT_EQ(plan.notSeparable, 1);
+}
+
 TEST(DropPlan, TracksTheSeparatorWouldRefuseAreSkippedWithTheirReason)
 {
     FakeLibrary library;
@@ -210,5 +246,6 @@ TEST(DropPlan, TheLibrarysFactsFindSetsBelowEveryRootAndTheirAnalysis)
     EXPECT_EQ(*found, made);
     EXPECT_FALSE(facts.existingSet("Missing.a3mkv").has_value());
     EXPECT_FALSE(facts.analysed(made)) << "a set without the server's analysis";
+    EXPECT_TRUE(facts.hasStems(made)) << "tiny::write makes a set with stems";
     EXPECT_FALSE(facts.header(d.file("not-audio.wav")).has_value());
 }

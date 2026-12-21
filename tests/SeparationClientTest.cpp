@@ -18,7 +18,7 @@ namespace
 {
 const juce::String transcriptToken = "PLACEHOLDER-TOKEN-NOT-A-SECRET";
 const std::string transcriptBase = "https://sep.example.org";
-const std::string uploadPlaceholder = "a0c02a5d8ea63fbfaa84beaf7be73308eee0fd51ae33c97bc90681f599b7b510";
+const std::string uploadPlaceholder = "1f74e65fa3c51b1aeb96cad7247d0295d7b53040ca6ba7a03d28a36a7d6bc8e7";
 
 juce::File fixtureFile(const juce::String& name)
 {
@@ -99,20 +99,33 @@ std::optional<std::string> clientHeader(const HttpRequest& request, const juce::
     return std::nullopt;
 }
 
-// Answers each request with the next exchange of transcript.json after checking the request is
+// Answers each request with the next exchange of transcript-prepare.json after checking the request is
 // the one the transcript shows. Hashes are bound: the upload placeholder stands for the real
 // track's hash, the stem placeholders for the hashes of pattern stems served in their place.
+// The transcript starts at POST /v1/jobs: health and info, which the client asks first, come from
+// transcript.json (info at this transcript's API version). Its 409 for an analysis asked before the
+// grid is in shows the contract, not a request this client makes: it only asks once the status names a
+// grid, so that exchange is left out.
 class TranscriptTransport : public HttpTransport
 {
 public:
     TranscriptTransport(const juce::File& track, const juce::File& stemDir) : input(track)
     {
-        auto text = fixtureFile("transcript.json").loadFileAsString();
+        auto text = fixtureFile("transcript-prepare.json").loadFileAsString();
         text = text.replace(uploadPlaceholder, juce::String(sha256Hex(track)));
 
         const auto original = juce::JSON::parse(text);
-        exchanges = *original["exchanges"].getArray();
-        const auto done = exchanges[13]["response"]["json"]["result"]["files"];
+        exchanges = withoutTheEarly409(*original["exchanges"].getArray());
+        const auto older = *juce::JSON::parse(fixtureFile("transcript.json").loadFileAsString())["exchanges"].getArray();
+        auto info = older[1];
+        info["response"]["json"]["api"].getDynamicObject()->setProperty("minor", original["api"]["minor"]);
+        exchanges.insert(0, info);
+        exchanges.insert(0, older[0]);
+        text = juce::JSON::toString(juce::var(exchanges), true);
+        juce::var done;
+        for (const auto& exchange : exchanges)
+            if (exchange["response"]["json"]["result"]["files"].isArray())
+                done = exchange["response"]["json"]["result"]["files"];
         for (int i = 0; i < 4; ++i)
         {
             auto stem = stemDir.getChildFile("stem" + juce::String(i + 1));
@@ -120,7 +133,18 @@ public:
             stemFiles.push_back(stem);
             text = text.replace(done[i]["sha256"].toString(), juce::String(sha256Hex(stem)));
         }
-        exchanges = *juce::JSON::parse(text)["exchanges"].getArray();
+        exchanges = *juce::JSON::parse(text).getArray();
+    }
+
+    static juce::Array<juce::var> withoutTheEarly409(juce::Array<juce::var> all)
+    {
+        for (int i = 0; i < all.size(); ++i)
+            if ((int) all[i]["response"]["status"] == 409)
+            {
+                all.remove(i);
+                break;
+            }
+        return all;
     }
 
     HttpResponse send(const HttpRequest& request) override
@@ -208,7 +232,19 @@ private:
             }
             const auto path = juce::String(request.url).fromLastOccurrenceOf("/", false, false);
             const auto& stem = stemFiles[(size_t) path.getIntValue() - 1];
-            const auto count = (juce::int64) expected["binary"]["bytes"];
+            auto count = (juce::int64) expected["binary"]["bytes"];
+            // transcript-prepare.json fetches each stem whole; this client fetches in ranged pieces, which the
+            // contract serves as 206 with a Content-Range (§3.8): the transcript's bytes, answered as that piece.
+            if (!expected["headers"].getDynamicObject()->hasProperty("Content-Range"))
+            {
+                const auto total = stem.getSize();
+                const auto last = std::min<juce::int64>(request.range->last, total - 1);
+                count = last - request.range->first + 1;
+                response.status = 206;
+                response.headers.emplace_back("content-range", "bytes " + std::to_string(request.range->first) + "-"
+                                                                   + std::to_string(last) + "/" + std::to_string(total));
+                response.headers.emplace_back("content-length", std::to_string(count));
+            }
             const auto data = readRange(stem, request.range->first, count);
             std::fstream out(request.responseTo->path, std::ios::binary | std::ios::in | std::ios::out);
             if (!out.is_open())
@@ -238,13 +274,13 @@ void makeSparseTrack(const juce::File& file, juce::int64 size)
 }
 } // namespace
 
-TEST(SeparationTranscript, TheClientPlaysTranscriptJsonExchangeByExchange)
+TEST(SeparationTranscript, TheClientPlaysTranscriptPrepareJsonExchangeByExchange)
 {
     juce::TemporaryFile temp;
     const auto dir = temp.getFile();
     ASSERT_TRUE(dir.createDirectory().wasOk());
     const auto track = dir.getChildFile("track.flac");
-    makeSparseTrack(track, 75000000);
+    makeSparseTrack(track, 1306);
     const auto served = dir.getChildFile("served");
     ASSERT_TRUE(served.createDirectory().wasOk());
     const auto work = dir.getChildFile("work");
@@ -253,16 +289,38 @@ TEST(SeparationTranscript, TheClientPlaysTranscriptJsonExchangeByExchange)
     FakeClock clock;
     std::vector<SeparationProgress> progress;
     std::vector<juce::String> log;
+    std::vector<analyze::Result> grids;
+    int requestsAtTheGrid = -1;
     HttpSeparationClient client(transport, {juce::String(transcriptBase), transcriptToken}, clock.timing(0),
                                 [&](const juce::String& line) { log.push_back(line); });
-    SeparationJob job;
+    PrepareJob job;
     job.input = track;
     job.workDir = work;
     job.models = "space4";
-    const auto result = client.separate(job, [&](const SeparationProgress& p) { progress.push_back(p); }, {});
+    const auto result = client.prepareTrack(
+        job,
+        [&](const analyze::Result& grid) {
+            grids.push_back(grid);
+            requestsAtTheGrid = transport.used();
+            return juce::String();
+        },
+        [&](const SeparationProgress& p) { progress.push_back(p); }, {});
 
     ASSERT_TRUE(result.ok) << result.error;
     EXPECT_EQ(transport.used(), transport.total());
+    EXPECT_TRUE(result.gridTaken);
+    ASSERT_EQ(grids.size(), 1u) << "the grid is handed over once";
+    EXPECT_FALSE(grids[0].complete);
+    EXPECT_TRUE(grids[0].events.empty());
+    EXPECT_DOUBLE_EQ(grids[0].bpm, 128.0);
+    EXPECT_EQ(grids[0].downbeats.size(), 4u);
+    EXPECT_EQ(requestsAtTheGrid, 8) << "while the job runs: health, info, create, chunk, start, two polls, the grid";
+    EXPECT_TRUE(result.analysis.complete);
+    EXPECT_EQ(result.analysis.events.size(), 3u);
+    EXPECT_EQ(result.analysis.cues, grids[0].cues);
+    ASSERT_TRUE(result.gpuSeconds.has_value());
+    EXPECT_DOUBLE_EQ(*result.gpuSeconds, 540.0);
+
     const juce::StringArray names{"1 - low.flac", "2 - tops.flac", "3 - music.flac", "4 - vocals.flac"};
     EXPECT_EQ(filesBelow(work), names);
     for (int i = 0; i < 4; ++i)
@@ -270,8 +328,8 @@ TEST(SeparationTranscript, TheClientPlaysTranscriptJsonExchangeByExchange)
         EXPECT_EQ(result.stems[(size_t) i], work.getChildFile(names[i]));
         EXPECT_EQ(sha256Hex(result.stems[(size_t) i]), sha256Hex(transport.servedStems()[(size_t) i]));
     }
-    // The lost 201 and the lost chunk wait 1 s each; queued polls at 5 s, running at 2 s.
-    EXPECT_EQ(clock.waits, (std::vector<int>{1000, 1000, 5000, 2000, 2000, 2000}));
+    // Queued polls at 5 s, running at 2 s.
+    EXPECT_EQ(clock.waits, (std::vector<int>{5000, 2000, 2000}));
 
     EXPECT_EQ(result.source.method, "a3-stem-separator");
     EXPECT_EQ(result.source.modelSet, "space4");
@@ -282,13 +340,61 @@ TEST(SeparationTranscript, TheClientPlaysTranscriptJsonExchangeByExchange)
     for (const auto& p : progress)
         if (stages.isEmpty() || stages[stages.size() - 1] != p.stage)
             stages.add(p.stage);
-    EXPECT_EQ(stages, juce::StringArray({"upload", "queued", "running", "download"}));
+    EXPECT_EQ(stages, juce::StringArray({"upload", "queued", "running", "grid", "running", "download"}));
     for (const auto& line : log)
         EXPECT_FALSE(line.contains(transcriptToken)) << line;
     dir.deleteRecursively();
 }
 
 // ---- against the simulated service ------------------------------------------------------------------
+
+// ---- the prepare job's grid -------------------------------------------------------------------------
+
+TEST_F(ClientRun, TheGridIsHandedOverOnceWhileTheJobRunsThenTheWholeAnalysisComes)
+{
+    const auto result = run();
+    expectStemsAsTheServerHasThem(result);
+    EXPECT_TRUE(result.gridTaken);
+    ASSERT_EQ(grids.size(), 1u) << "once, though later polls name it too";
+    EXPECT_FALSE(grids[0].complete);
+    EXPECT_TRUE(result.analysis.complete);
+    EXPECT_FALSE(result.analysis.events.empty());
+    EXPECT_EQ(sim.jobsCreated(), 1);
+    EXPECT_EQ(sim.uploads().size(), 1u);
+    const auto create = requestsTo("POST", "/v1/jobs").front();
+    EXPECT_EQ(juce::JSON::parse(juce::String(create.body))["kind"].toString(), "prepare");
+    EXPECT_TRUE(juce::JSON::parse(juce::String(create.body))["stems"].isVoid()) << create.body;
+}
+
+TEST_F(ClientRun, AJobThatEndsBeforeItsGridWasSeenHandsOverTheFinalAnalysis)
+{
+    sim.gridAtRunningPoll = 1000; // never seen while it runs
+    const auto result = run();
+    expectStemsAsTheServerHasThem(result);
+    ASSERT_EQ(grids.size(), 1u);
+    EXPECT_TRUE(grids[0].complete) << "the final document serves as the grid";
+    EXPECT_TRUE(result.gridTaken);
+}
+
+TEST_F(ClientRun, AGridTheCallerRefusesEndsTheRunAndDeletesTheJob)
+{
+    gridAnswer = "the disk is full";
+    const auto result = run();
+    EXPECT_FALSE(result.ok);
+    EXPECT_FALSE(result.gridTaken);
+    EXPECT_TRUE(result.error.contains("the disk is full")) << result.error;
+    EXPECT_EQ(sim.deletedJobs().size(), 1u) << "nothing is left running on the server";
+    EXPECT_TRUE(requestsTo("GET", "/stems/").empty());
+}
+
+TEST_F(ClientRun, ABeatTrackerFailureFailsTheJobBeforeAnyGrid)
+{
+    sim.jobFailures = {{"grid:separation_failed", false}};
+    const auto result = run();
+    EXPECT_FALSE(result.ok);
+    EXPECT_FALSE(result.gridTaken);
+    EXPECT_TRUE(grids.empty());
+}
 
 TEST_F(ClientRun, AFullRunUploadsInChunksAndLeavesFourVerifiedStems)
 {
@@ -552,7 +658,7 @@ TEST_F(ClientRun, CreateCarriesTheIdempotencyKeyAndALostAnswerFindsTheSameJob)
     const auto sha = sha256Hex(input);
     for (const auto& create : creates)
     {
-        EXPECT_EQ(create.header("idempotency-key").value_or(""), sha + ":space4");
+        EXPECT_EQ(create.header("idempotency-key").value_or(""), sha + ":prepare:space4");
         EXPECT_EQ(create.body, creates[0].body);
     }
     EXPECT_EQ(sim.jobsCreated(), 1) << "the second create found the first job";

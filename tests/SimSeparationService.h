@@ -58,18 +58,24 @@ public:
     // Called after the rules: may change the answer (break the connection, corrupt a body).
     std::function<void(const SimRequest&, int index, SimResponse&)> after;
 
-    int apiMajor = 1, apiMinor = 0;
+    int apiMajor = 1, apiMinor = 2;
     int pollsQueued = 1;  // status polls a started job stays queued
     int pollsRunning = 2; // then running, then done
-    // Job errors for the next jobs that run, in order: {code, transient}.
+    // Job errors for the next jobs that run, in order: {code, transient}. A code "grid:<code>" fails a prepare job
+    // at its first running poll, before its grid (a failing beat tracker).
     std::vector<std::pair<std::string, bool>> jobFailures;
     // The first chunk of this many new jobs is stored with a flipped bit: start then answers
     // checksum_mismatch and deletes the job, as the contract says.
     int corruptUploads = 0;
     // The stems as the next finished job lists them; tests may change names or hashes.
     std::array<SimStem, 4> stems;
-    // What GET .../analysis answers for a finished analyze job (API 1.1; the tests set apiMinor = 1).
+    // What GET .../analysis answers for a finished analyze job (API 1.1), and for a finished prepare job (1.2);
+    // the prepare default is transcript-prepare.json's final document.
     std::string analysisJson;
+    // A prepare job's grid (complete false), served while it runs from its gridAtRunningPoll-th running poll on;
+    // the default is transcript-prepare.json's.
+    std::string gridJson;
+    int gridAtRunningPoll = 2;
 
     // A server restart: every job is gone.
     void forgetAllJobs();
@@ -96,6 +102,7 @@ private:
     SimResponse status(Job& job, bool advance);
     SimResponse stem(Job& job, int n, const SimRequest& request);
     SimResponse analysis(const Job& job) const;
+    bool gridIn(const Job& job) const;
     std::string statusJson(const Job& job) const;
 
     std::string token;

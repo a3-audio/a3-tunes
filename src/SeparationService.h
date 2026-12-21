@@ -2,12 +2,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The client of the A3 stem separation service, HTTP API v1 (a3-stem-separator's
 // service/api-v1.md is the contract; Plan 13.6 D). prepare and the GUI job see only
-// SeparationClient; HttpSeparationClient speaks the protocol over an HttpTransport.
+// SeparationClient; HttpSeparationClient speaks the protocol over an HttpTransport. It speaks two jobs:
+// prepare (1.2: one upload of the original; the grid while the separation runs, then the stems and the
+// events) and analyze (1.1: a set that is separated already).
 #pragma once
 
 #include "AnalyzeResult.h"
 #include "HttpTransport.h"
-#include "Separator.h" // SeparationJob, SeparationResult, StemSourceInfo: what prepare consumes today
+#include "Separator.h" // StemSourceInfo
 
 #include <juce_core/juce_core.h>
 
@@ -17,17 +19,12 @@
 #include <vector>
 
 // The API version this Tunes was built against (api-v1.md section 9): a server must speak the same
-// major and at least this minor.
+// major and at least this minor. 1.2 is the prepare job; an older server is refused before any upload
+// (no client of 1.1 is kept beside it).
 constexpr int separationApiMajor = 1;
-constexpr int separationApiMinor = 0;
-// The first image that serves API 1.0, named when a server is refused.
+constexpr int separationApiMinor = 2;
+// The first image that serves API 1.2, named when a server is refused.
 extern const char* const minimumSeparationImage;
-
-// The analyze job (its JSON: AnalyzeResult.h) is additive: API 1.1. A 1.0 server still
-// separates; only `analyze` asks for the minor. The contract is api-v1.md section 3.10: job kind
-// "analyze" on POST /v1/jobs (with `stems` for an upload of four stems), the same upload, the JSON at
-// GET /v1/jobs/{job}/analysis.
-constexpr int analyzeApiMinor = 1;
 
 struct ServiceEndpoint
 {
@@ -132,6 +129,14 @@ struct StemFile
     juce::String sha256;
 };
 
+// An analysis document the server holds for a job: GET .../analysis serves it, its ETag is sha256.
+struct AnalysisDocument
+{
+    juce::int64 bytes = 0;
+    juce::String sha256;
+    int events = 0; // the final document's count (result.analysis.events); 0 for a partial one
+};
+
 struct JobStatus
 {
     juce::String job, state, stage;
@@ -144,16 +149,19 @@ struct JobStatus
     std::optional<double> gpuSeconds;       // done only
     juce::String gpu;                       // done only
     std::optional<ServiceError> error;      // failed and cancelled only
+    std::optional<AnalysisDocument> partialAnalysis; // a running prepare job whose grid is in (1.2)
+    std::optional<AnalysisDocument> finalAnalysis;   // done: result.analysis (an analysis or a prepare job)
 };
 
-enum class JobKind { separate, analyze };
+enum class JobKind { prepare, analyze };
 
-// An analyze job's done status carries no stems: its result is fetched as JSON from .../analysis.
-std::variant<JobStatus, ServiceError> parseJobStatus(const juce::String& json, JobKind kind = JobKind::separate);
+// An analyze job's done status carries no stems: its result is fetched as JSON from .../analysis. A prepare job's
+// (and a 1.0 separation's) carries four. result.analysis and partial_analysis are read where they are objects.
+std::variant<JobStatus, ServiceError> parseJobStatus(const juce::String& json, JobKind kind = JobKind::prepare);
 
 struct SeparationProgress
 {
-    juce::String stage;  // upload | queued | running | download
+    juce::String stage;  // upload | queued | running | grid | download
     double fraction = 0; // 0..1 within the stage; coarse while running (per checkpoint run)
     juce::String detail; // for display: the server's stage text, the queue position; never the token
 };
@@ -172,16 +180,43 @@ struct AnalyzeOutcome
     juce::String analyzerVersion; // the server image's version, for the record
 };
 
+// One track on the server: the original uploaded once, separated with `models` into workDir.
+struct PrepareJob
+{
+    juce::File input;
+    juce::File workDir; // "<n> - <name>.flac" land here
+    juce::String models = "space4";
+};
+
+// The grid of a prepare job, as soon as the server has it (complete false, no events), or the final document
+// when the job finished before the grid was seen. Called once a track, on the client's thread, while the job
+// goes on on the server. Empty: taken. Otherwise why not: the job is stopped and deleted.
+using GridFn = std::function<juce::String(const analyze::Result& grid)>;
+
+struct PrepareOutcome
+{
+    bool ok = false;
+    juce::String error;     // never contains the token
+    juce::String errorCode; // the service's code or the client's own (serviceerror)
+    bool gridTaken = false; // onGrid took a grid: whatever failed after it, the caller's stage 1 is done
+    std::array<juce::File, 4> stems; // ok: stem 1..4, FLAC, directly in the work dir
+    StemSourceInfo source;           // ok
+    analyze::Result analysis;        // ok: the final document (complete), read strictly
+    std::optional<double> gpuSeconds; // ok: the whole job's
+};
+
 class SeparationClient
 {
 public:
     virtual ~SeparationClient() = default;
     virtual std::variant<ServiceInfo, ServiceError> info() = 0;
-    // Separates job.input with the model set job.models into job.workDir/"<n> - <name>.flac".
-    // On failure (and on stop) the work dir holds nothing this call wrote; result.error is the
-    // message and result.errorCode the code ("cancelled" after a stop). job.separator is unused.
-    virtual SeparationResult separate(const SeparationJob& job, const ProgressFn& progress, const StopFn& stop) = 0;
-    // Analyses `input` (FLAC, WAV or AIFF) on a server of API 1.1 or later. `stems` empty: the input is
+    // The prepare job (api-v1.md 3.11): uploads job.input once; hands the grid to onGrid as soon as it is
+    // there; at done downloads the four stems into job.workDir/"<n> - <name>.flac" and reads the final analysis.
+    // On failure (and on stop) the work dir holds nothing this call wrote; error is the message and errorCode the
+    // code ("cancelled" after a stop); gridTaken says whether onGrid took a grid before.
+    virtual PrepareOutcome prepareTrack(const PrepareJob& job, const GridFn& onGrid, const ProgressFn& progress,
+                                        const StopFn& stop) = 0;
+    // Analyses `input` (FLAC, WAV or AIFF) on the server. `stems` empty: the input is
     // the mix (1 or 2 channels). Otherwise the input holds the four stems as 8 channels, one stereo pair
     // each, and `stems` names them in that pair order (api-v1.md 3.10). Writes nothing locally. The
     // default refuses: a client that does not speak the analyze job.
@@ -214,7 +249,8 @@ public:
                          ClientTiming timing = ClientTiming::realTime(), LogFn log = {});
 
     std::variant<ServiceInfo, ServiceError> info() override;
-    SeparationResult separate(const SeparationJob& job, const ProgressFn& progress, const StopFn& stop) override;
+    PrepareOutcome prepareTrack(const PrepareJob& job, const GridFn& onGrid, const ProgressFn& progress,
+                                const StopFn& stop) override;
     AnalyzeOutcome analyze(const juce::File& input, const juce::StringArray& stems, const ProgressFn& progress,
                            const StopFn& stop) override;
 

@@ -11,6 +11,7 @@
 #include "TokenCommand.h"
 #include "InputAudio.h"
 #include "InputTags.h"
+#include "OneUpload.h"
 #include "WaveformPeaks.h"
 #include "a3t/Writer.h"
 
@@ -200,6 +201,20 @@ struct Stages
     a3t::Waveform waveform;
 };
 
+// The track's fields from the input's name and tags; what every set prepare writes starts from.
+a3t::A3tData trackDataOf(const juce::File& input, std::ostream& err)
+{
+    a3t::A3tData data;
+    data.track.title = input.getFileNameWithoutExtension();
+    const auto tags = readInputTags(input);
+    applyInputTags(tags, data.track);
+    auto kept = sourceTagsOf(tags);
+    data.track.tags = std::move(kept.tags);
+    if (kept.skipped > 0)
+        err << kept.skipped << " tags skipped\n";
+    return data;
+}
+
 a3t::WriteRequest writeRequestOf(const PrepareOptions& options, const juce::File& output, const Stages& stages,
                                  std::ostream& err)
 {
@@ -211,14 +226,8 @@ a3t::WriteRequest writeRequestOf(const PrepareOptions& options, const juce::File
     request.attachments.waveform = stages.waveform;
     request.attachments.sections = stages.analysis.sections;
 
+    request.data = trackDataOf(options.input, err);
     auto& data = request.data;
-    data.track.title = options.input.getFileNameWithoutExtension();
-    const auto tags = readInputTags(options.input);
-    applyInputTags(tags, data.track);
-    auto kept = sourceTagsOf(tags);
-    data.track.tags = std::move(kept.tags);
-    if (kept.skipped > 0)
-        err << kept.skipped << " tags skipped\n";
     for (size_t s = 0; s < stages.labels.size(); ++s)
         data.stems[s].label = stages.labels[s];
     data.analysis.bpm = stages.analysis.grid.bpm;
@@ -269,7 +278,8 @@ public:
         const auto result = run();
         // Written but not analysed is no failure of prepare: the set is there, its stems in it.
         if (result != exitOk && result != prepareNotAnalysed && environment.seams.onFailure)
-            environment.seams.onFailure({lastError, serviceCode, stopRequested(), keptFolder});
+            environment.seams.onFailure({lastError, serviceCode, stopRequested(), keptFolder,
+                                         result == prepareStemsMissing ? setFile : juce::File()});
         return result;
     }
 
@@ -277,7 +287,10 @@ private:
     int run()
     {
         const auto output = outputFile();
-        if (output.exists() && !options.force && !options.dryRun)
+        // A set of the one upload whose stems are missing is taken up again: its stems are added.
+        stemsOnly = output.exists() && !options.force && !options.dryRun && !options.separatorTool
+                    && oneupload::holdsOriginalOnly(output);
+        if (output.exists() && !options.force && !options.dryRun && !stemsOnly)
             return fail(existsMessage(output));
 
         if (auto problem = checkOutDir(options.out); problem.isNotEmpty())
@@ -367,18 +380,170 @@ private:
             << serviceCostLine(*seconds, *set, info) << "\n"
             << std::flush;
 
-        return inWorkDir(output, [&](SeparationJob& job) {
-            out << "separating the stems on " << endpoint->baseUrl << " (set " << options.models << ")\n" << std::flush;
-            auto separation = client->separate(
-                job, [this](const SeparationProgress& progress) { showProgress(progress); },
-                [this] { return stopRequested(); });
-            if (!separation.ok)
-            {
-                serviceCode = separation.errorCode;
-                separation.error = serverMessage({separation.errorCode, separation.error});
-            }
-            return separation;
-        });
+        if (stemsOnly)
+        {
+            setFile = output;
+            out << output.getFullPathName() << " holds the original only: its stems are added\n";
+        }
+        out << "preparing on " << endpoint->baseUrl << " (set " << options.models
+            << "): one upload; the grid and hot cues first, then the stems and 3D events\n" << std::flush;
+        return oneUpload(output, *client);
+    }
+
+    // The one upload (OneUpload.h): the server's prepare job; stage 1 when its grid is in, stage 2 when it is done.
+    int oneUpload(const juce::File& output, SeparationClient& client)
+    {
+        const auto workDir = makeWorkDir(environment.tempRoot);
+        if (!workDir)
+            return fail("cannot create a work dir in " + environment.tempRoot.getFullPathName());
+        WorkDirGuard work(*workDir);
+        guard = &work;
+        const auto result = oneUploadIn(output, client, work.path());
+        guard = nullptr;
+        return result;
+    }
+
+    int oneUploadIn(const juce::File& output, SeparationClient& client, const juce::File& work)
+    {
+        PrepareJob job;
+        job.input = options.input;
+        job.workDir = work.getChildFile("stems");
+        job.models = options.models;
+        const auto outcome = client.prepareTrack(
+            job, [this, &output](const analyze::Result& grid) { return stemsOnly ? juce::String() : stageOneGuarded(grid, output); },
+            [this](const SeparationProgress& progress) { showProgress(progress); }, [this] { return stopRequested(); });
+        if (!outcome.ok)
+        {
+            serviceCode = outcome.errorCode;
+            const auto why = serverMessage({outcome.errorCode, outcome.error});
+            return setFile != juce::File() ? stemsMissing(why) : fail(why);
+        }
+
+        Stages stages;
+        stages.separation.ok = true;
+        stages.separation.stems = outcome.stems;
+        stages.separation.source = outcome.source;
+        stages.labels = labelsOf(outcome.stems);
+        // The stems are paid for: a failure from here on keeps them.
+        leaveWorkDir();
+        const auto result = stageTwoGuarded(stages, outcome.analysis);
+        if (result == exitOk || result == prepareNotAnalysed || keepStemsSafely(stages, work))
+            removeWorkDirAgain();
+        return result;
+    }
+
+    juce::String stageOneGuarded(const analyze::Result& grid, const juce::File& output)
+    {
+        try
+        {
+            return stageOne(grid, output);
+        }
+        catch (const std::exception& e)
+        {
+            return "unexpected error while writing the set: " + juce::String(e.what());
+        }
+        catch (...)
+        {
+            return "unexpected error while writing the set";
+        }
+    }
+
+    // Stage 1: the set with the original alone, the server's grid, its analysis and hot cues, placed where it goes
+    // (placeSet), then enriched. A local key step belongs beside this one: it reads the original, not the stems.
+    juce::String stageOne(const analyze::Result& grid, const juce::File& output)
+    {
+        enterStage("write");
+        if (stopRequested())
+            return "interrupted";
+        // Checked again: the upload takes minutes, and someone may have written the file meanwhile.
+        if (output.exists() && !options.force)
+            return existsMessage(output);
+        if (!options.out.createDirectory())
+            return "cannot create " + options.out.getFullPathName();
+        out << "grid: " << juce::String(grid.bpm, 2) << " BPM from the server; writing " << output.getFullPathName()
+            << " (the original; the stems follow)\n" << std::flush;
+        if (const auto problem = oneupload::writeOriginalOnlySet(options.input, output, trackDataOf(options.input, err), grid);
+            problem.isNotEmpty())
+            return problem;
+        for (const auto& warning : grid.warnings)
+            out << "  warning: " << warning << "\n";
+
+        auto placed = output;
+        if (environment.seams.placeSet)
+        {
+            juce::String why;
+            const auto moved = environment.seams.placeSet(output, why);
+            if (!moved)
+                return "written, but not put into the library: " + why;
+            placed = *moved;
+        }
+        setFile = placed;
+        out << "wrote " << setFile.getFullPathName() << " (original, grid, hot cues)\n" << std::flush;
+        enrichStageOne();
+        return {};
+    }
+
+    void enrichStageOne()
+    {
+        const auto place = enrichPlace();
+        if (!place.enabled || stopRequested())
+            return;
+        enterStage("enrich");
+        const auto enriched = enrichset::enrichSet(setFile, place, [this] { return stopRequested(); });
+        if (const auto line = enriched.line(); line.isNotEmpty())
+            out << setFile.getFileName() << ": " << line << "\n";
+        if (enriched.noToken)
+            out << enrichset::noTokenHint << "\n";
+        out << std::flush;
+        if (environment.seams.onEnriched)
+            environment.seams.onEnriched(enriched);
+    }
+
+    int stageTwoGuarded(const Stages& stages, const analyze::Result& analysis)
+    {
+        try
+        {
+            return stageTwo(stages, analysis);
+        }
+        catch (const std::exception& e)
+        {
+            return stemsMissing("unexpected error while adding the stems: " + juce::String(e.what()));
+        }
+        catch (...)
+        {
+            return stemsMissing("unexpected error while adding the stems");
+        }
+    }
+
+    // Stage 2: the stems into the set, then its waveform, sections, final analysis and 3D events.
+    int stageTwo(const Stages& stages, const analyze::Result& analysis)
+    {
+        stage = "stems";
+        oneupload::StemsToAdd add{stages.separation.stems, stages.labels, stages.separation.source, analysis};
+        const auto two = oneupload::addStemsAndFinish(setFile, add, environment.seams.addStems,
+                                                      [this] { return stopRequested(); }, environment.seams.onStage);
+        if (!two.stemsAdded)
+            return stemsMissing(two.problem);
+        out << "added the 4 stems to " << setFile.getFullPathName() << "\n";
+        if (two.eventsLine.isNotEmpty())
+            out << "3D events: " << two.eventsLine << "\n";
+        out << std::flush;
+        if (two.finished)
+            return exitOk;
+        err << "a3tunes prepare: " << setFile.getFullPathName() << " has its stems but is not finished: "
+            << redactValues(two.problem, tokenValues) << "\n";
+        return prepareNotAnalysed;
+    }
+
+    // Stage 1's set is there, its stems are not: the track plays as its original, with grid and cues.
+    int stemsMissing(const juce::String& why)
+    {
+        lastError = redactValues(stopRequested() ? juce::String("interrupted") : why, tokenValues);
+        err << "a3tunes prepare: " << setFile.getFullPathName() << ": stems missing: " << lastError << "\n"
+            << "  the set plays as its original (grid and hot cues are in it); a3tunes prepare "
+            << options.input.getFullPathName().quoted() << " --out " << setFile.getParentDirectory().getFullPathName().quoted()
+            << " again adds the stems (your changes stay)\n";
+        return prepareStemsMissing;
     }
 
     // One line per stage of the separation and per new word from the server; onStage hears the
@@ -492,6 +657,8 @@ private:
     // The chain's last step, as the GUI runs it: the token as `a3tunes enrich` reads it, the vocabulary the GUI keeps.
     enrichset::Place enrichPlace() const
     {
+        if (environment.seams.enrich)
+            return *environment.seams.enrich;
         enrichset::Place place;
         place.enabled = options.enrich;
         place.environment = environment.variables;
@@ -656,6 +823,8 @@ private:
     const PrepareOptions& options;
     const PrepareEnvironment& environment;
     ToolRunner& runner;
+    bool stemsOnly = false; // the output holds stage 1's set already: only its stems are added
+    juce::File setFile;     // stage 1's set, where it is (placed), once written
     std::ostream& out;
     std::ostream& err;
     juce::StringPairArray tokenValues;

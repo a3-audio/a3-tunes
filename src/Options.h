@@ -24,8 +24,8 @@ struct PrepareOptions
     // server, as prepare separated before the server existed (13.6i removes it).
     bool separatorTool = false;
     juce::File toolsDir; // where --separator-tool looks first
-    // After the write, the ANALYZE chain on the written set (analyzefinish::analyzeAndFinish): the
-    // server's analysis, 3D events by rules v5, hot cues. --no-analyze stops at the written set.
+    // --separator-tool only: after the write, the ANALYZE chain on the written set (analyzefinish::analyzeAndFinish).
+    // --no-analyze stops at the written set. The server path's one upload brings its analysis in the same job.
     bool analyze = true;
     // The chain's last step (EnrichSet.h): the metadata and the Discogs tags. --no-enrich skips it.
     bool enrich = true;

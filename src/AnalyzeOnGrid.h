@@ -22,4 +22,11 @@ std::optional<int> barLineOnGrid(double seconds, const BeatGrid& grid, int beats
 // bar line; an end past the track ends on the track's last bar line), and the server's numbers dropped.
 // Events and cues whose start lies outside the track go; without a grid none is left.
 Result onSetGrid(const Result& result, const BeatGrid& grid, int beatsPerBar, double lengthBeats);
+
+// The set's own grid made from the server's beats (the one upload's stage 1, where no stems are there to find
+// one): a constant tempo from the least-squares line through every beat (the server's bpm is the median of
+// intervals on its frame grid, too coarse over minutes), its one on the first downbeat (the first beat without
+// downbeats), moved by whole bars to the track's start as every grid edit leaves it (GridEdit::normalised).
+// nullopt with fewer than two beats.
+std::optional<BeatGrid> setGridFrom(const Result& result);
 } // namespace analyze

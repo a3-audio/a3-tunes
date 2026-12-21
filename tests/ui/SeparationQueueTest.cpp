@@ -8,6 +8,8 @@
 #include "SeparationTestKit.h"
 #include "TinyA3mkv.h"
 
+#include <OneUpload.h>
+#include <a3t/Reader.h>
 #include <SeparationServer.h>
 #include <SeparationToken.h>
 
@@ -505,16 +507,55 @@ TEST_F(QueueFixture, AnAnalyseOnlyJobRunsNoSeparation)
     EXPECT_EQ(set.loadFileAsString(), "a set without analysis") << "placement leaves it where it is";
 }
 
+// A runner that put the set into the library itself (the one upload) and made its events: the analyser leaves it.
+TEST_F(QueueFixture, ASetTheRunnerPlacedWithoutStemsEndsDoneStemsMissingAndIsNotAnalysedAgain)
+{
+    FakeAnalyser analyser;
+    SeparationQueue queue(
+        [this](const SeparationRequest& request, const SeparationHooks& hooks) {
+            SeparationOutcome outcome;
+            outcome.placed = library.getChildFile(request.input.getFileNameWithoutExtension() + ".a3mkv");
+            outcome.placed.replaceWithText("stage 1");
+            hooks.onPlaced(outcome.placed);
+            outcome.ok = true;
+            outcome.analysed = true;
+            outcome.stemsMissing = "the separation failed";
+            return outcome;
+        },
+        [this] { return clock; }, analyser.analyser());
+    std::vector<juce::File> placed;
+    std::vector<QueueReport> drained;
+    queue.onPlaced = [&placed](const juce::File& set) { placed.push_back(set); };
+    queue.onFinished = [this](const SeparationSnapshot& s) { finished.push_back(s); };
+    queue.onDrained = [&drained](const QueueReport& r) { drained.push_back(r); };
+    ASSERT_TRUE(queue.add({drops.getChildFile("A.flac"), library, "space4"}));
+    ASSERT_TRUE(uitest::pumpUntil([&] { return !drained.empty(); }, 10000));
+    ASSERT_EQ(placed.size(), 1u);
+    EXPECT_EQ(placed[0], library.getChildFile("A.a3mkv"));
+    ASSERT_EQ(finished.size(), 1u);
+    EXPECT_EQ(finished[0].state, SeparationState::done);
+    EXPECT_EQ(finished[0].result, library.getChildFile("A.a3mkv"));
+    EXPECT_EQ(finished[0].stemsMissing, "the separation failed");
+    EXPECT_TRUE(finished[0].message.contains("Drop the track again")) << finished[0].message;
+    EXPECT_TRUE(analyser.order.isEmpty()) << "the runner made the events: no second analysis";
+    EXPECT_EQ(drained[0].stemsMissing, 1);
+    EXPECT_EQ(drained[0].summary(), "1 track: 0 finished, 1 stems missing");
+    EXPECT_EQ(drained[0].details(), "1 track: 0 finished, 1 stems missing\nA.flac: stems missing: the separation failed");
+    EXPECT_EQ(library.getChildFile("A.a3mkv").loadFileAsString(), "stage 1") << "left where the runner put it";
+}
+
 TEST(SeparationTexts, StagesInPlainWords)
 {
     EXPECT_EQ(separationStageText({}), "checking the server");
     EXPECT_EQ(separationStageText("upload"), "uploading the track");
     EXPECT_EQ(separationStageText("queued"), "waiting for a GPU");
     EXPECT_EQ(separationStageText("running"), "separating on the server");
-    EXPECT_EQ(separationStageText("download"), "downloading the stems");
-    EXPECT_EQ(separationStageText("analysis"), "analysing tempo and sections");
-    EXPECT_EQ(separationStageText("waveform"), "drawing the waveform");
+    EXPECT_EQ(separationStageText("grid"), "grid in: writing the track");
     EXPECT_EQ(separationStageText("write"), "writing the .a3mkv");
+    EXPECT_EQ(separationStageText("enrich"), "looking up the metadata");
+    EXPECT_EQ(separationStageText("download"), "downloading the stems");
+    EXPECT_EQ(separationStageText("stems"), "adding the stems");
+    EXPECT_EQ(separationStageText("events"), "making the 3D events");
     EXPECT_EQ(separationStageText("analyze"), "analysing on the server");
     EXPECT_EQ(separationStageText("finish"), "making the 3D events and hot cues");
     EXPECT_EQ(separationStageText("keep"), "keeping the paid stems");
@@ -607,28 +648,71 @@ struct RunnerFixture : ::testing::Test
 };
 } // namespace
 
-TEST_F(RunnerFixture, PrepareRunsOnTheServerPathIntoAStagingFolder)
+TEST_F(RunnerFixture, OneUploadPutsTheSetIntoTheLibraryAtTheGridThenAddsItsStems)
 {
     juce::StringArray stages;
+    std::vector<juce::File> placed;
+    juce::StringArray stagesAtPlacing;
     std::atomic<bool> stop{false};
-    const auto outcome = prepareRunner(place())({input, library, "space4", PlaceChoice::newName},
-                                                {[&](const juce::String& s) { stages.add(s); }, [&] { return stop.load(); }});
+    SeparationHooks hooks{[&](const juce::String& s) { stages.add(s); }, [&] { return stop.load(); },
+                          [&](const juce::File& set) {
+                              placed.push_back(set);
+                              stagesAtPlacing = stages;
+                          }};
+    const auto outcome = prepareRunner(place())({input, library, "space4", PlaceChoice::newName}, hooks);
     ASSERT_TRUE(outcome.ok) << outcome.message;
-    EXPECT_TRUE(outcome.staged.existsAsFile());
-    EXPECT_TRUE(outcome.staged.isAChildOf(work)) << "staged outside the library";
-    EXPECT_EQ(outcome.staged.getFileName(), "Groove.a3mkv");
-    EXPECT_TRUE(library.findChildFiles(juce::File::findFilesAndDirectories, true, "*").isEmpty());
-    for (const auto& stage : {"upload", "running", "download", "analysis", "write"})
+    EXPECT_EQ(outcome.placed, library.getChildFile("Groove.a3mkv"));
+    EXPECT_TRUE(outcome.analysed) << "prepare made its events: the queue's analyser leaves it";
+    EXPECT_TRUE(outcome.stemsMissing.isEmpty()) << outcome.stemsMissing;
+    ASSERT_EQ(placed.size(), 1u);
+    EXPECT_EQ(placed[0], outcome.placed);
+    EXPECT_FALSE(stagesAtPlacing.contains("download")) << "in the library before any stem arrived";
+    EXPECT_EQ(a3t::openTrack(outcome.placed).layout.audioTracks, 5);
+    for (const auto& stage : {"upload", "running", "grid", "write", "download", "stems", "events"})
         EXPECT_TRUE(stages.contains(stage)) << stage << " in " << stages.joinIntoString(",").toStdString();
-    EXPECT_FALSE(stages.contains("events")) << "no older-rules events step";
-    EXPECT_FALSE(stages.contains("analyze")) << "the chain runs on the set in the library, not in the staging folder";
+    EXPECT_FALSE(stages.contains("analyze")) << "no analyze job: one upload";
     EXPECT_EQ(sim->jobsCreated(), 1);
+    EXPECT_EQ(sim->uploads().size(), 1u);
+}
+
+TEST_F(RunnerFixture, AJobThatFailsAfterTheGridLeavesThePlayableSetStemsMissing)
+{
+    sim->jobFailures = {{"separation_failed", false}};
+    const auto outcome = prepareRunner(place())({input, library, "space4", PlaceChoice::newName},
+                                                {[](const juce::String&) {}, [] { return false; }});
+    ASSERT_TRUE(outcome.ok) << outcome.message;
+    EXPECT_EQ(outcome.placed, library.getChildFile("Groove.a3mkv"));
+    EXPECT_TRUE(oneupload::holdsOriginalOnly(outcome.placed));
+    EXPECT_FALSE(outcome.stemsMissing.isEmpty());
+    EXPECT_FALSE(outcome.stemsMissing.contains(simToken));
+}
+
+TEST_F(RunnerFixture, AnAddStemsJobAddsThemToTheSetInTheLibrary)
+{
+    sim->jobFailures = {{"separation_failed", false}};
+    const auto first = prepareRunner(place())({input, library, "space4", PlaceChoice::newName},
+                                              {[](const juce::String&) {}, [] { return false; }});
+    ASSERT_TRUE(first.ok && first.stemsMissing.isNotEmpty()) << first.message;
+    const auto uuid = a3t::openTrack(first.placed).data.uuid;
+
+    SeparationRequest again{input, library, "space4", PlaceChoice::newName};
+    again.addStems = true;
+    std::vector<juce::File> placed;
+    const auto outcome = prepareRunner(place())(
+        again, {[](const juce::String&) {}, [] { return false; }, [&placed](const juce::File& f) { placed.push_back(f); }});
+    ASSERT_TRUE(outcome.ok) << outcome.message;
+    EXPECT_TRUE(outcome.stemsMissing.isEmpty()) << outcome.stemsMissing;
+    EXPECT_EQ(outcome.placed, first.placed);
+    EXPECT_TRUE(placed.empty()) << "the set is where it was";
+    const auto opened = a3t::openTrack(first.placed);
+    EXPECT_EQ(opened.layout.audioTracks, 5);
+    EXPECT_EQ(opened.data.uuid, uuid);
+    EXPECT_EQ(library.findChildFiles(juce::File::findFiles, true, "*.a3mkv").size(), 1);
 }
 
 // The analyser is the library's ANALYZE chain, its enrich step included: no Discogs token is a note, not a failure.
 TEST_F(RunnerFixture, TheAnalyserRunsTheChainAndSaysWhenNoDiscogsTokenIsSet)
 {
-    sim->apiMinor = 1;
     sim->analysisJson = R"({"schema": 1, "analyzer": {"name": "a3-analyze", "version": "1"},
       "tempo": {"bpm": 120.0, "confidence": 0.9}, "beats": [0.5, 1.0], "downbeats": [0.5], "events": [], "cues": []})";
     tiny::Spec spec;
@@ -655,8 +739,9 @@ TEST_F(RunnerFixture, TheStopDeletesTheServersJob)
     };
     const auto outcome = prepareRunner(place())({input, library, "space4", PlaceChoice::newName},
                                                 {[](const juce::String&) {}, [&] { return stop.load(); }});
-    EXPECT_FALSE(outcome.ok);
+    EXPECT_FALSE(outcome.ok) << "stopped before the grid: nothing in the library";
     EXPECT_TRUE(outcome.stopped);
+    EXPECT_TRUE(library.findChildFiles(juce::File::findFilesAndDirectories, true, "*").isEmpty());
     EXPECT_TRUE(outcome.message.startsWith("Cancelled")) << outcome.message;
     EXPECT_EQ(sim->deletedJobs().size(), 1u);
     EXPECT_EQ(sim->requests().back().method, "DELETE");
@@ -699,18 +784,22 @@ TEST_F(RunnerFixture, NoTokenStopsBeforeAnyRequest)
     EXPECT_TRUE(sim->requests().empty());
 }
 
-// The whole job through the queue: the server's file lands in the library, nothing else does.
+// The whole job through the queue: the set lands in the library at the grid, nothing else does but its sidecar.
 TEST_F(RunnerFixture, TheQueueWithTheRealRunnerPutsTheTrackIntoTheLibrary)
 {
     SeparationQueue queue(prepareRunner(place()));
     std::vector<SeparationSnapshot> finished;
+    std::vector<juce::File> placed;
+    queue.onPlaced = [&placed](const juce::File& set) { placed.push_back(set); };
     queue.onFinished = [&finished](const SeparationSnapshot& s) { finished.push_back(s); };
     ASSERT_TRUE(queue.add({input, library, "space4", PlaceChoice::newName}));
     ASSERT_TRUE(uitest::pumpUntil([&] { return !finished.empty(); }, 60000));
     ASSERT_EQ(finished[0].state, SeparationState::done) << finished[0].message;
     EXPECT_EQ(finished[0].result, library.getChildFile("Groove.a3mkv"));
     EXPECT_TRUE(finished[0].result.existsAsFile());
+    EXPECT_TRUE(finished[0].stemsMissing.isEmpty()) << finished[0].stemsMissing;
+    EXPECT_EQ(placed, std::vector<juce::File>{finished[0].result}) << "heard once, while the job ran";
     EXPECT_TRUE(workIsEmpty());
-    const auto all = library.findChildFiles(juce::File::findFilesAndDirectories, true, "*");
-    EXPECT_EQ(all.size(), 1);
+    EXPECT_EQ(library.findChildFiles(juce::File::findFiles, true, "*.a3mkv").size(), 1);
+    EXPECT_EQ(library.findChildFiles(juce::File::findDirectories, true, "*").size(), 0);
 }

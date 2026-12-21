@@ -4,6 +4,8 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
+
 namespace
 {
 // 120 bpm, first beat at 0.5 s: bar n starts at 0.5 + 2 n seconds. 200 bars long.
@@ -155,4 +157,58 @@ TEST(AnalyzeOnGrid, WithoutAGridNothingIsLeft)
     const auto on = onGrid(r, BeatGrid{});
     EXPECT_TRUE(on.events.empty());
     EXPECT_TRUE(on.cues.empty());
+}
+
+// ---- the set's grid from the server's beats (the one upload's stage 1) ----------------------------------
+
+namespace
+{
+analyze::Result beatsAt(double bpm, double first, int count, double downbeatOffsetBeats, double jitter = 0.0)
+{
+    analyze::Result r;
+    r.bpm = bpm;
+    const auto period = 60.0 / bpm;
+    for (int i = 0; i < count; ++i)
+        r.beats.push_back(first + i * period + (i % 2 == 0 ? jitter : -jitter));
+    for (int i = (int) downbeatOffsetBeats; i < count; i += 4)
+        r.downbeats.push_back(r.beats[(size_t) i]);
+    return r;
+}
+} // namespace
+
+TEST(SetGridFromAnalysis, ExactBeatsGiveTheirTempoAndTheFirstDownbeatMovedToTheStartByWholeBars)
+{
+    const auto grid = analyze::setGridFrom(beatsAt(128.0, 0.12, 64, 4));
+    ASSERT_TRUE(grid.has_value());
+    EXPECT_NEAR(grid->bpm, 128.0, 1e-9);
+    EXPECT_NEAR(grid->firstBeat, 0.12, 1e-9) << "the downbeat at 1.995 s is a bar after 0.12 s";
+}
+
+TEST(SetGridFromAnalysis, TheTempoIsFittedThroughAllBeatsNotTakenFromTheRoundedMedian)
+{
+    // The server's bpm is the median interval of beats on a frame grid; the line through every beat is finer.
+    auto r = beatsAt(127.93, 0.3, 960, 1, 0.01);
+    r.bpm = 128.0;
+    const auto grid = analyze::setGridFrom(r);
+    ASSERT_TRUE(grid.has_value());
+    EXPECT_NEAR(grid->bpm, 127.93, 0.001);
+    const auto downbeat = r.downbeats.front();
+    const auto bar = 4 * 60.0 / grid->bpm;
+    const auto phase = std::fmod(downbeat - grid->firstBeat + bar * 100, bar);
+    EXPECT_LT(std::min(phase, bar - phase), 0.011) << "a bar line lies on the first downbeat, within the beats' own 10 ms jitter";
+}
+
+TEST(SetGridFromAnalysis, WithoutDownbeatsTheFirstBeatIsTheOne)
+{
+    auto r = beatsAt(120.0, 0.25, 16, 0);
+    r.downbeats.clear();
+    const auto grid = analyze::setGridFrom(r);
+    ASSERT_TRUE(grid.has_value());
+    EXPECT_NEAR(grid->firstBeat, 0.25, 1e-9);
+}
+
+TEST(SetGridFromAnalysis, FewerThanTwoBeatsGiveNoGrid)
+{
+    EXPECT_FALSE(analyze::setGridFrom(beatsAt(120.0, 0.25, 1, 0)).has_value());
+    EXPECT_FALSE(analyze::setGridFrom(analyze::Result{}).has_value());
 }

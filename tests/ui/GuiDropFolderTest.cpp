@@ -29,10 +29,14 @@ namespace
 const juce::String serverToken = "sep-GuiDropFolderToken-4e7a1";
 constexpr double grooveSeconds = 2.0; // as long as the simulated server's stems
 
+// The prepare job's two documents for the 2 s groove: the grid while it runs, then the whole analysis.
+const char* gridJson = R"({"schema": 1, "analyzer": {"name": "a3-analyze", "version": "1"},
+  "tempo": {"bpm": 120.0, "confidence": 0.9}, "beats": [0.0, 0.5, 1.0, 1.5], "downbeats": [0.0],
+  "events": [], "cues": [], "complete": false})";
 const char* analysisJson = R"({"schema": 1, "analyzer": {"name": "a3-analyze", "version": "1"},
   "tempo": {"bpm": 120.0, "confidence": 0.9}, "beats": [0.0, 0.5, 1.0, 1.5], "downbeats": [0.0],
   "events": [{"kind": "drop", "start": 0.0, "end": 2.0, "start_bar": 0, "end_bar": 1, "confidence": 0.95}],
-  "cues": []})";
+  "cues": [], "complete": true})";
 
 juce::FileDragAndDropTarget* dropTargetAbove(juce::Component& component)
 {
@@ -67,7 +71,7 @@ struct Rig
         juce::String stored, problem;
         EXPECT_TRUE(saveSeparationEndpoint(home, "https://sep.example.org", stored, problem)) << problem;
         EXPECT_TRUE(saveSeparationToken(home, {serverToken}, problem)) << problem;
-        sim->apiMinor = 1;
+        sim->gridJson = gridJson;
         sim->analysisJson = analysisJson;
     }
 
@@ -142,7 +146,7 @@ struct Rig
 
     static bool analysed(const juce::File& set) { return analyzestore::read(a3t::openTrack(set).data).has_value(); }
 
-    // Separation and analyze jobs the server was asked to make, by kind.
+    // Prepare and analyze jobs the server was asked to make, by kind.
     int jobsOfKind(const juce::String& kind) const
     {
         int count = 0;
@@ -212,12 +216,13 @@ TEST(GuiDropFolder, AFolderIsAskedOnceAndEndsAsAnalysedSetsInItsSubfolders)
     for (const auto& name : rig.musicSets())
     {
         const auto set = rig.music.getChildFile(name);
-        EXPECT_TRUE(Rig::analysed(set)) << name << ": the ANALYZE chain ran on it";
+        EXPECT_TRUE(Rig::analysed(set)) << name << ": the server's analysis is in it";
         const auto opened = a3t::openTrack(set);
         EXPECT_EQ(opened.layout.audioTracks, 5) << name << ": the original is in the set";
     }
-    EXPECT_EQ(rig.jobsOfKind("separate"), 2);
-    EXPECT_EQ(rig.jobsOfKind("analyze"), 2);
+    EXPECT_EQ(rig.jobsOfKind("prepare"), 2) << "one job a track";
+    EXPECT_EQ(rig.jobsOfKind("analyze"), 0) << "no second upload";
+    EXPECT_EQ(rig.sim->uploads().size(), 2u);
     EXPECT_EQ(rig.collisionAsked, 0) << "no further questions during the run";
     EXPECT_TRUE(rig.reports.isEmpty()) << "no Discogs token opens no report: " << rig.reports.joinIntoString("\n");
     EXPECT_TRUE(rig.window->status().contains("no Discogs token: metadata not looked up")) << rig.window->status();
@@ -246,30 +251,31 @@ TEST(GuiDropFolder, ASecondDropOfTheSameFolderPaysNothingTwice)
     EXPECT_TRUE(rig.window->status().contains("1 already in the library")) << rig.window->status();
 }
 
-TEST(GuiDropFolder, AFailedAnalysisKeepsTheSetAndTheNextDropOnlyAnalysesIt)
+TEST(GuiDropFolder, StemsThatDidNotComeLeaveThePlayableSetAndTheNextDropAddsThem)
 {
     Rig rig;
-    rig.sim->apiMinor = 0; // a server that cannot analyse yet
+    rig.sim->jobFailures = {{"separation_failed", false}, {"separation_failed", false}};
     rig.open();
     rig.groove("Techno/A.wav");
     rig.groove("Techno/B.wav");
     rig.drop(rig.drops.getChildFile("Techno"));
     ASSERT_TRUE(rig.runEnded());
-    EXPECT_EQ(rig.musicSets(), juce::StringArray({"Techno/A.a3mkv", "Techno/B.a3mkv"})) << "the paid sets stay";
-    ASSERT_EQ(rig.reports.size(), 1) << "the failures, once, at the end";
-    EXPECT_TRUE(rig.reports[0].contains("A.wav: not analysed: ")) << rig.reports[0];
-    EXPECT_TRUE(rig.reports[0].contains("2 not analysed")) << rig.reports[0];
+    EXPECT_EQ(rig.musicSets(), juce::StringArray({"Techno/A.a3mkv", "Techno/B.a3mkv"})) << "the sets of stage 1 stay";
+    for (const auto& name : rig.musicSets())
+        EXPECT_EQ(a3t::openTrack(rig.music.getChildFile(name)).layout.audioTracks, 1) << name << ": the original, playable";
+    ASSERT_EQ(rig.reports.size(), 1) << "the problems, once, at the end";
+    EXPECT_TRUE(rig.reports[0].contains("A.wav: stems missing: ")) << rig.reports[0];
+    EXPECT_TRUE(rig.reports[0].contains("2 stems missing")) << rig.reports[0];
 
-    rig.sim->apiMinor = 1;
     rig.drop(rig.drops.getChildFile("Techno"));
     ASSERT_EQ(rig.questions.size(), 2);
-    EXPECT_TRUE(rig.questions[1].contains("Analyse 2 sets")) << rig.questions[1];
-    EXPECT_FALSE(rig.questions[1].contains("Separate")) << "nothing is separated again: " << rig.questions[1];
+    EXPECT_TRUE(rig.questions[1].contains("Add the stems to 2 sets")) << rig.questions[1];
+    EXPECT_FALSE(rig.questions[1].contains("Separate")) << rig.questions[1];
     ASSERT_TRUE(rig.runEnded());
-    EXPECT_EQ(rig.jobsOfKind("separate"), 2) << "paid once";
-    EXPECT_EQ(rig.jobsOfKind("analyze"), 2);
-    EXPECT_TRUE(Rig::analysed(rig.music.getChildFile("Techno/A.a3mkv")));
-    EXPECT_TRUE(Rig::analysed(rig.music.getChildFile("Techno/B.a3mkv")));
+    EXPECT_EQ(rig.musicSets(), juce::StringArray({"Techno/A.a3mkv", "Techno/B.a3mkv"})) << "no second set";
+    for (const auto& name : rig.musicSets())
+        EXPECT_EQ(a3t::openTrack(rig.music.getChildFile(name)).layout.audioTracks, 5) << name;
+    EXPECT_EQ(rig.jobsOfKind("analyze"), 0);
     rig.expectNoToken();
 }
 
@@ -278,14 +284,15 @@ TEST(GuiDropFolder, AFailingTrackNeverStopsTheRunAndIsListedAtTheEnd)
     Rig rig;
     rig.open();
     rig.groove("Set/A.wav");
-    rig.groove("Set/B.wav", 3.0); // the server's stems are 2 s: the writer refuses them
+    rig.groove("Set/B.wav", 3.0); // the server's stems are 2 s: addStems refuses them
     rig.groove("Set/C.wav");
     rig.drop(rig.drops.getChildFile("Set"));
     ASSERT_TRUE(rig.runEnded());
-    EXPECT_EQ(rig.musicSets(), juce::StringArray({"Set/A.a3mkv", "Set/C.a3mkv"})) << "C ran after B failed";
+    EXPECT_EQ(rig.musicSets(), juce::StringArray({"Set/A.a3mkv", "Set/B.a3mkv", "Set/C.a3mkv"}))
+        << "C ran after B's stems failed; B plays as its original";
     ASSERT_EQ(rig.reports.size(), 1);
-    EXPECT_TRUE(rig.reports[0].contains("3 tracks: 2 finished, 1 failed")) << rig.reports[0];
-    EXPECT_TRUE(rig.reports[0].contains("B.wav: ")) << rig.reports[0];
+    EXPECT_TRUE(rig.reports[0].contains("3 tracks: 2 finished, 1 stems missing")) << rig.reports[0];
+    EXPECT_TRUE(rig.reports[0].contains("B.wav: stems missing: ")) << rig.reports[0];
     rig.expectNoToken();
 }
 

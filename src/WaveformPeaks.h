@@ -19,6 +19,11 @@ constexpr int defaultColumnsPerSecond = 150;
 std::optional<a3t::Waveform> computeWaveform(const std::array<juce::File, 5>& originalPlusStems,
                                              int columnsPerSecond, juce::String& problem);
 
+// The waveform.bin of a file that holds `original` alone (one track, its own length): the one upload's first
+// file, before its stems are there.
+std::optional<a3t::Waveform> computeOriginalWaveform(const juce::File& original, int columnsPerSecond,
+                                                     juce::String& problem);
+
 // Min/max of all channels per column, as sample x 127, fed frame by frame in pieces of any size, so a
 // caller can hold one piece at a time. Column c ends at frame ceil((c + 1) x rate / columnsPerSecond);
 // the pairs are appended to `peaks`. Frames past the last column are ignored; finish() completes

@@ -55,9 +55,10 @@ class CurlClient : public SeparationClient
 public:
     explicit CurlClient(const ServiceEndpoint& endpoint) : client(transport, endpoint) {}
     std::variant<ServiceInfo, ServiceError> info() override { return client.info(); }
-    SeparationResult separate(const SeparationJob& job, const ProgressFn& progress, const StopFn& stop) override
+    PrepareOutcome prepareTrack(const PrepareJob& job, const GridFn& onGrid, const ProgressFn& progress,
+                                const StopFn& stop) override
     {
-        return client.separate(job, progress, stop);
+        return client.prepareTrack(job, onGrid, progress, stop);
     }
     AnalyzeOutcome analyze(const juce::File& input, const juce::StringArray& stems, const ProgressFn& progress,
                            const StopFn& stop) override
@@ -104,8 +105,10 @@ TEST_F(EndToEnd, PreparedTrackVerifiesAndStemDecksReaderAcceptsIt)
 
     // The separation server on a socket; prepare reaches it through libcurl.
     SimSeparationService sim(e2eToken, servedStems(stem), 1 << 20);
-    // prepare's ANALYZE chain after the write: the server's analysis, then rules v5 and hot cues.
-    sim.apiMinor = 1;
+    // The one upload: the grid while the job runs, the final analysis (with events) at done.
+    sim.gridJson = R"({"schema": 1, "analyzer": {"name": "a3-analyze", "version": "1"},
+      "tempo": {"bpm": 120.0, "confidence": 0.9}, "beats": [0.0, 0.5, 1.0, 1.5], "downbeats": [0.0, 2.0, 4.0],
+      "events": [], "cues": [], "complete": false})";
     sim.analysisJson = R"({"schema": 1, "analyzer": {"name": "a3-analyze", "version": "1"},
       "tempo": {"bpm": 120.0, "confidence": 0.9}, "beats": [0.0, 0.5, 1.0, 1.5], "downbeats": [0.0, 2.0, 4.0],
       "events": [{"kind": "drop", "start": 4.0, "end": 8.0, "start_bar": 2, "end_bar": 4, "confidence": 0.95}],
@@ -138,7 +141,8 @@ TEST_F(EndToEnd, PreparedTrackVerifiesAndStemDecksReaderAcceptsIt)
         exitCode = prepare(options, environment, runner, progress, errors);
     }
     ASSERT_EQ(exitCode, 0) << progress.str() << errors.str();
-    EXPECT_EQ(sim.jobsCreated(), 2) << "the separation, then the analysis";
+    EXPECT_EQ(sim.jobsCreated(), 1) << "one upload, one job";
+    EXPECT_EQ(sim.uploads().size(), 1u);
 
     const auto output = options.out.getChildFile("E2E Track.a3mkv");
     EXPECT_TRUE(a3t::verifyTrack(output).ok) << a3t::verifyTrack(output).error;

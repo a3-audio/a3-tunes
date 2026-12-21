@@ -40,6 +40,10 @@ struct Finished
 
 Finished finishSet(const juce::File& a3mkv, const std::function<bool()>& cancelled);
 
+// Step 1 alone: the set's 3D events made again by rules v5 (the one upload's stage 2, whose hot cues were set in
+// stage 1). Whether it ran (eventsbatch's group "done") and the events command's line for the set.
+std::pair<bool, juce::String> renewEvents(const juce::File& a3mkv, const std::function<bool()>& cancelled);
+
 // Where the analyze job finds its server: as `a3tunes analyze` reads it.
 struct Server
 {

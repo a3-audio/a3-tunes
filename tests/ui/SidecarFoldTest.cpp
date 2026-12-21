@@ -67,11 +67,13 @@ juce::MemoryBlock bytesOf(const juce::File& file)
     return block;
 }
 
+// The writers' "<set>.lock" (the fold takes it, as a3t's addStems does) stays beside the set: no temporary.
 juce::StringArray namesIn(const juce::File& dir)
 {
     juce::StringArray names;
     for (const auto& f : dir.findChildFiles(juce::File::findFilesAndDirectories, false))
-        names.add(f.getFileName());
+        if (f.getFileExtension() != ".lock")
+            names.add(f.getFileName());
     names.sort(false);
     return names;
 }
