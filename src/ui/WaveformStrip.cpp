@@ -458,6 +458,12 @@ void WaveformStrip::scrollBy(double seconds)
     repaint();
 }
 
+void WaveformStrip::recentre()
+{
+    view.recentre();
+    repaint();
+}
+
 float WaveformStrip::playheadX() const
 {
     return xForSeconds(playhead);

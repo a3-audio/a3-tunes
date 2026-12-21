@@ -56,6 +56,8 @@ public:
     double viewCentreSeconds() const;
     // Moves the view by `seconds` (positive: later), not the playhead; nothing without a track.
     void scrollBy(double seconds);
+    // The view centres on the playhead again (after a jump the hand did not make: a cue).
+    void recentre();
 
     int selectedEvent() const { return selected; }
     void setSelectedEvent(int index); // -1: none

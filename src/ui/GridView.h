@@ -41,6 +41,8 @@ public:
     std::vector<float> barLinesShown() const;
     std::vector<float> beatLinesShown() const;
 
+    // The view centres on the playhead again (after a jump the hand did not make: a cue).
+    void recentre();
     void clickAt(juce::Point<float>);
     std::function<void(double seconds)> onSeek;
 

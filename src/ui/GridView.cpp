@@ -99,6 +99,12 @@ std::vector<float> GridView::beatLinesShown() const
     return xs;
 }
 
+void GridView::recentre()
+{
+    view.recentre();
+    repaint();
+}
+
 void GridView::clickAt(juce::Point<float> point)
 {
     if (track == nullptr || !onSeek)

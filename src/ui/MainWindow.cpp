@@ -528,10 +528,24 @@ public:
         {
             player.pause();
             player.setPosition(player.getCuePoint());
+            recentreViews(deck);
         }
         else
             player.setCuePoint(player.getPosition());
         refreshTransport();
+    }
+
+    // A jump the hand did not make in a view (a cue): every view that shows the deck's playhead follows it again, at
+    // its fixed place, instead of keeping the distance a wheel scroll had left. The edit strip and the track pages
+    // show the selected deck.
+    void recentreViews(int deck)
+    {
+        dualStrips[(size_t)deck].recentre();
+        if (deck != session.transport().selected())
+            return;
+        strip.recentre();
+        trackPages.gridPage().view().recentre();
+        trackPages.cuePage().view().recentre();
     }
 
     // A hot cue pad of `deck`, shown or not: an empty pad sets a cue at the playhead (on the grid's
@@ -562,6 +576,7 @@ public:
                     player.clearLoop();
                 DeckTransport::seekPlayerToSeconds(player, press.seconds);
             }
+            recentreViews(deck);
             player.play();
         }
         if (press.action == HotCues::Action::set)
