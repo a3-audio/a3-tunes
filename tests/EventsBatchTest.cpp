@@ -465,6 +465,25 @@ TEST_F(Library, ReplaceOnAnA3mkvKeepsAPreparedShotWithAThumbsUp)
     EXPECT_EQ(std::find(played.begin(), played.end(), unrated), played.end()) << "the unrated one was redone";
 }
 
+// Rules v5 round 2 places voices and drums with positions: a replace redoes the prepared ones and keeps the hand ones.
+TEST_F(Library, ReplaceOnAnA3mkvRedoesThePreparedPositionsAndKeepsTheHandOnes)
+{
+    const auto hand = positionAt(1, 4.0);
+    auto stalePosition = positionAt(3, 20.0);
+    stalePosition.origin = a3t::Origin::prepared;
+    a3t::Event staleReset;
+    staleReset.type = a3t::EventType::resetpos;
+    staleReset.stem = 3;
+    staleReset.beat = 28.0;
+    staleReset.origin = a3t::Origin::prepared;
+    const auto track = a3mkv("Track", {hand, stalePosition, staleReset});
+
+    EXPECT_EQ(run({"--replace"}), 0) << out << err;
+    auto want = expected(track, eventrules::RuleSet::v3);
+    want.push_back(hand);
+    EXPECT_EQ(playedEvents(track), sorted(want));
+}
+
 TEST_F(Library, ReplaceOnAnA3mkvReadsTheSidecarsEventsAndKeepsItsOtherSections)
 {
     const auto track = a3mkv("Track");

@@ -71,10 +71,13 @@ juce::String counted(int kept, int prepared, const char* keptWord)
     return "(" + juce::String(kept) + " hand" + keptWord + ", " + juce::String(prepared) + " prepared)";
 }
 
-// What a rules re-run redoes: the rules' own shots that nobody has rated. A thumbs-up keeps one like a hand shot.
-bool isPreparedShot(const a3t::Event& event)
+// What a replace redoes: the rules' own shots and, since rules v5 places stems (round 2), their positions, as long as
+// nobody has rated them. A thumbs-up keeps one like a hand event.
+bool isPrepared(const a3t::Event& event)
 {
-    return event.type == a3t::EventType::shot && event.origin == a3t::Origin::prepared && !event.good;
+    const bool rulesKind = event.type == a3t::EventType::shot || event.type == a3t::EventType::setpos
+                           || event.type == a3t::EventType::resetpos;
+    return rulesKind && event.origin == a3t::Origin::prepared && !event.good;
 }
 
 std::vector<a3t::Event> sortedEvents(std::vector<a3t::Event> events)
@@ -211,7 +214,7 @@ SetResult prepareA3mkvSet(const StemSet& set, const std::optional<BeatGrid>& gri
     std::vector<eventrules::KeptSlot> handSlots;
     for (const auto& e : current)
     {
-        if (isPreparedShot(e))
+        if (isPrepared(e))
             continue;
         events.push_back(e);
         if (e.type == a3t::EventType::shot)
@@ -235,6 +238,7 @@ SetResult prepareA3mkvSet(const StemSet& set, const std::optional<BeatGrid>& gri
             context.lengthBeats = grid->beatsAt(prepareevents::trackSeconds(set, formats));
             context.seedName = seedName;
             context.handSlots = handSlots;
+            context.hand = events;
             context.bars = prepared.bars ? &*prepared.bars : nullptr;
             preparedShots = rulesv5::apply(std::move(preparedShots), *analysis, context);
         }
