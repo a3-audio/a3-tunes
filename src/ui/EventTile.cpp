@@ -6,7 +6,7 @@
 
 namespace
 {
-// The body's five key rows: + NEW DELETE; DUPLICATE INVERTED; MOVE by a bar; MOVE by a beat; UNDO REDO.
+// The body's five key rows: + NEW GOOD DELETE; DUPLICATE INVERTED; MOVE by a bar; MOVE by a beat; UNDO REDO.
 constexpr int keyRows = 5;
 constexpr float stemMarkShare = 0.16f;  // of the head's height
 constexpr float stemMarkHeight = 0.8f;  // of the head's height
@@ -17,6 +17,16 @@ void layPair(juce::Rectangle<int> row, int gap, juce::Component& left, juce::Com
 {
     const auto width = (row.getWidth() - gap) / 2;
     left.setBounds(row.removeFromLeft(width));
+    right.setBounds(row.withTrimmedLeft(gap));
+}
+
+// Three keys side by side in `row`, a key gap between them.
+void layTriple(juce::Rectangle<int> row, int gap, juce::Component& left, juce::Component& middle, juce::Component& right)
+{
+    const auto width = (row.getWidth() - 2 * gap) / 3;
+    left.setBounds(row.removeFromLeft(width));
+    row.removeFromLeft(gap);
+    middle.setBounds(row.removeFromLeft(width));
     right.setBounds(row.withTrimmedLeft(gap));
 }
 } // namespace
@@ -55,6 +65,7 @@ EventTile::EventTile()
     newButton.setTooltip("Add a shot at the playhead, on the selected stem");
     duplicateButton.setTooltip("A copy of the selected event, starting where it ends");
     invertedButton.setTooltip("A copy of the selected shot where it ends that runs it back to where it began");
+    goodButton.setTooltip("Thumbs-up: mark the selected event as good, or take the mark off (T). Unrated is not bad");
     deleteButton.setTooltip("Delete the selected event (SHIFT and a tap on an event block does too)");
     undoButton.setTooltip("Undo the last edit (Ctrl+Z)");
     redoButton.setTooltip("Redo the edit undone last (Ctrl+Shift+Z)");
@@ -68,6 +79,7 @@ EventTile::EventTile()
     duplicateButton.onClick = call(onDuplicate);
     invertedButton.onClick = call(onDuplicateInverted);
     deleteButton.onClick = call(onDelete);
+    goodButton.onClick = call(onGood);
     undoButton.onClick = call(onUndo);
     redoButton.onClick = call(onRedo);
     for (auto* key : allKeys())
@@ -92,7 +104,7 @@ EventTile::~EventTile()
 
 std::vector<juce::TextButton*> EventTile::allKeys()
 {
-    std::vector<juce::TextButton*> out{&newButton, &duplicateButton, &invertedButton, &deleteButton};
+    std::vector<juce::TextButton*> out{&newButton, &duplicateButton, &invertedButton, &deleteButton, &goodButton};
     for (auto& key : moveButtons)
         out.push_back(&key);
     out.insert(out.end(), {&undoButton, &redoButton});
@@ -124,6 +136,9 @@ void EventTile::show(const Shown& shown)
     duplicateButton.setEnabled(shown.canEdit);
     invertedButton.setEnabled(shown.canEdit && shown.canInvert);
     deleteButton.setEnabled(shown.canEdit);
+    goodButton.setEnabled(shown.canEdit);
+    goodButton.setToggleState(shown.good, juce::dontSendNotification);
+    goodButton.setColour(juce::TextButton::buttonOnColourId, palette::good);
     for (auto& key : moveButtons)
         key.setEnabled(shown.canEdit);
     undoButton.setEnabled(shown.canUndo);
@@ -143,7 +158,7 @@ void EventTile::paint(juce::Graphics& g)
     g.drawFittedText(statusText(), title, juce::Justification::centredLeft, 1, 0.6f);
 }
 
-// Top to bottom in the body: + NEW DELETE; DUPLICATE INVERTED; ◀ BAR BAR ▶; ◀ BEAT BEAT ▶; UNDO REDO. The foot line
+// Top to bottom in the body: + NEW GOOD DELETE; DUPLICATE INVERTED; ◀ BAR BAR ▶; ◀ BEAT BEAT ▶; UNDO REDO. The foot line
 // stays free.
 void EventTile::resized()
 {
@@ -162,7 +177,7 @@ void EventTile::resized()
         body.removeFromTop(keys.gap);
         return out;
     };
-    layPair(row(), keys.gap, newButton, deleteButton);
+    layTriple(row(), keys.gap, newButton, goodButton, deleteButton);
     layPair(row(), keys.gap, duplicateButton, invertedButton);
     layPair(row(), keys.gap, moveButtons[(size_t)Move::barBack], moveButtons[(size_t)Move::barForward]);
     layPair(row(), keys.gap, moveButtons[(size_t)Move::beatBack], moveButtons[(size_t)Move::beatForward]);

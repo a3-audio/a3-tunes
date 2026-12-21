@@ -867,6 +867,7 @@ public:
         tile.canAdd = canAdd;
         tile.canEdit = writable && panel.canEdit();
         tile.canInvert = event != nullptr && event->type == a3t::EventType::shot;
+        tile.good = event != nullptr && event->good;
         tile.canUndo = canAdd && document->canUndo();
         tile.canRedo = canAdd && document->canRedo();
         if (event != nullptr)
@@ -1162,6 +1163,26 @@ public:
         reportEdit(panel.shownText(EventPanel::Field::header) + (inverted ? " duplicated inverted" : " duplicated"));
     }
 
+    // GOOD (and T): the selected event's thumbs-up on or off, one undo step. It changes nothing else of the event
+    // (its origin stays: the rules' own count is what the thumbs-ups measure) and keeps it from a rules re-run.
+    void toggleGood()
+    {
+        if (readOnly())
+            return refuseReadOnly();
+        const auto* event = selectedEvent();
+        if (event == nullptr || !panel.canEdit())
+            return;
+        auto marked = *event;
+        marked.good = !marked.good;
+        const auto result = document->replaceEvent(document->selected(), marked);
+        if (!result.ok())
+            return showProblem(juce::String(result.error));
+        panel.refresh();
+        if (panel.onEdited)
+            panel.onEdited();
+        reportEdit(marked.good ? "Marked good" : "Thumbs-up taken off");
+    }
+
     // NEXT and PREV: the next or the last event in the document's order, selected as a tap on its block selects it.
     void stepEvent(bool forward)
     {
@@ -1423,6 +1444,7 @@ public:
         eventTile.onDuplicate = [this] { duplicateSelectedEvent(); };
         eventTile.onDuplicateInverted = [this] { duplicateSelectedEvent(true); };
         eventTile.onDelete = [this] { deleteSelectedEvent(); };
+        eventTile.onGood = [this] { toggleGood(); };
         startTile.onStart = [this](double azimuth, double elevation) { setStart(azimuth, elevation); };
         startTile.onGesture = [this](StartTile::Gesture gesture) { potGesture(gesture == StartTile::Gesture::begin); };
         widthTile.onWidth = [this](double degrees) { setShotWidth(degrees); };
@@ -1631,11 +1653,30 @@ public:
                 refuseReadOnly();
             return taken;
         }
+        if (goodKey(key))
+            return true;
         return selectedShots().takeKey(key);
+    }
+
+    // T: the thumbs-up of the selected event, on the 3D page and not while a text field has the keyboard. A key held
+    // down presses once (the keyboard's repeat is not a press), as the shot keys do.
+    bool goodKey(const juce::KeyPress& key)
+    {
+        constexpr int thumbsKey = 'T';
+        const auto isT = juce::CharacterFunctions::toUpperCase(key.getTextCharacter()) == thumbsKey && !key.getModifiers().isShiftDown();
+        const auto typing = dynamic_cast<juce::TextEditor*>(juce::Component::getCurrentlyFocusedComponent()) != nullptr;
+        if (!isT || !threeDPage() || typing)
+            return false;
+        if (!goodHeld || !juce::KeyPress::isKeyCurrentlyDown(thumbsKey))
+            toggleGood();
+        goodHeld = true;
+        return true;
     }
 
     bool keyStateChanged(bool) override
     {
+        if (goodHeld && !juce::KeyPress::isKeyCurrentlyDown('T'))
+            goodHeld = false;
         for (auto* row : deckShots)
             row->keysReleased();
         return false;
@@ -2761,6 +2802,7 @@ public:
     editpage::KeyLook listenLook;   // before the key that uses it: it goes last
     juce::TextButton listenKey;     // LISTEN EVENT, under the hot cue pads
     bool listening = false;         // LISTEN EVENT loops the selected event
+    bool goodHeld = false;          // the T key is down: the keyboard's repeat does not toggle again
     ShotDefaults shotDefaults;      // what the next new shot gets, while no shot is selected
     editpage::Layout editLayout;    // EDIT's rects as last laid out
     SphereView sphereA{editorStyle}, sphereB{editorStyle};

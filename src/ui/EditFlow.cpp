@@ -64,6 +64,7 @@ a3t::Event duplicateOf(const a3t::Event& event, int beatsPerBar)
     auto copy = event;
     copy.beat = endBeat(event, beatsPerBar);
     copy.origin = a3t::Origin::hand;
+    copy.good = false; // a copy nobody has rated
     return copy;
 }
 } // namespace editflow

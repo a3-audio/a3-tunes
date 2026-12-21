@@ -71,9 +71,10 @@ juce::String counted(int kept, int prepared, const char* keptWord)
     return "(" + juce::String(kept) + " hand" + keptWord + ", " + juce::String(prepared) + " prepared)";
 }
 
+// What a rules re-run redoes: the rules' own shots that nobody has rated. A thumbs-up keeps one like a hand shot.
 bool isPreparedShot(const a3t::Event& event)
 {
-    return event.type == a3t::EventType::shot && event.origin == a3t::Origin::prepared;
+    return event.type == a3t::EventType::shot && event.origin == a3t::Origin::prepared && !event.good;
 }
 
 std::vector<a3t::Event> sortedEvents(std::vector<a3t::Event> events)

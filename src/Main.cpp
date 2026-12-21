@@ -7,6 +7,7 @@
 #include "DiscogsToken.h"
 #include "EnrichLibrary.h"
 #include "EventsBatch.h"
+#include "EventsStats.h"
 #include "Options.h"
 #include "Prepare.h"
 #include "Rephase.h"
@@ -56,6 +57,9 @@ const char* usage =
     "                  kept; an .a3mkv's go into its sidecar, never into the file; v4 (v3 plus the roll\n"
     "                  finder) places roll shots too; v5 is v4 plus the build-ups, rolls and drops of\n"
     "                  'a3tunes analyze' (v4 where a file has none); v3 is the default\n"
+    "  events-stats <file-or-dir>...\n"
+    "                  count the shots of .a3mkv files by origin, shape and stem: how many carry a thumbs-up\n"
+    "                  (marked good in the editor); no thumbs-up means not rated, not bad; writes nothing\n"
     "  server set <url>  store the separation server's address (https://...)\n"
     "  server check    ask the separation server what it serves\n"
     "  token set       store the separation server's token (typed, never echoed)\n"
@@ -221,6 +225,11 @@ int runEvents(const juce::StringArray& args)
     return prepareLibraryEvents(*options, interruptRequested, std::cout, std::cerr);
 }
 
+int runEventsStats(const juce::StringArray& args)
+{
+    return eventsstats::run(args, std::cout, std::cerr);
+}
+
 int runToken(const juce::StringArray& args)
 {
     const auto home = juce::File::getSpecialLocation(juce::File::userHomeDirectory);
@@ -294,6 +303,8 @@ int main(int argc, char** argv)
         return runAnalyze(args);
     if (command == "events")
         return runEvents(args);
+    if (command == "events-stats")
+        return runEventsStats(args);
     if (command == "setup")
         return runSetup(args);
 

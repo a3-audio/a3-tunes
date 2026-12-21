@@ -64,6 +64,16 @@ TEST(EditFlow, ADuplicateLandsWhereTheOriginalEnds)
     EXPECT_EQ(copy.origin, a3t::Origin::hand);
 }
 
+// A copy is nobody's favourite yet: the thumbs-up stays with the original.
+TEST(EditFlow, ADuplicateOfAThumbedEventIsNotRated)
+{
+    a3t::Event shot;
+    shot.type = a3t::EventType::shot;
+    shot.bars = 2.0;
+    shot.good = true;
+    EXPECT_FALSE(editflow::duplicateOf(shot, 4).good);
+}
+
 // LISTEN EVENT's loop (maintainer, 2026-12-18): from the bar line at or before the event, whole bars (4 beats in 4/4),
 // at least one, as many as hold the whole event; at the track's end the whole bars that still fit.
 namespace

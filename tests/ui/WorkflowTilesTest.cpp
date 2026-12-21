@@ -68,7 +68,7 @@ TEST(EventTile, HoldsMoveUndoAndRedo)
         EXPECT_EQ(tile.moveKey(move).getParentComponent(), &tile);
     EXPECT_EQ(tile.undoKey().getParentComponent(), &tile);
     EXPECT_EQ(tile.redoKey().getParentComponent(), &tile);
-    EXPECT_EQ(keysOf(tile).size(), 10u) << "+ NEW, DELETE, DUPLICATE, INVERTED, four MOVE keys, UNDO, REDO";
+    EXPECT_EQ(keysOf(tile).size(), 11u) << "+ NEW, GOOD, DELETE, DUPLICATE, INVERTED, four MOVE keys, UNDO, REDO";
 
     std::vector<Move> moved;
     int undone = 0, redone = 0;
@@ -191,6 +191,39 @@ TEST(EventTile, InvertedSitsBesideDuplicate)
     ASSERT_TRUE(tile.invertedKey().isEnabled());
     tile.invertedKey().onClick();
     EXPECT_EQ(inverted, 1);
+}
+
+// The thumbs-up (2026-12-21): GOOD sits in the first row between + NEW and DELETE, on the selected event, lit while the
+// event carries the mark.
+TEST(EventTile, GoodSitsInTheFirstRowAndStaysLitWhileTheEventIsMarked)
+{
+    for (const auto size : {juce::Point<int>{1366, 768}, juce::Point<int>{1920, 1080}})
+    {
+        const auto l = layoutAt(size.x, size.y);
+        EventTile tile;
+        tile.setBounds(l.tile(editpage::Tile::event).withZeroOrigin());
+        tile.setKeys(l.keys);
+        EXPECT_EQ(tile.goodKey().getButtonText(), "GOOD");
+        EXPECT_EQ(tile.goodKey().getY(), tile.newKey().getY()) << "in the first row";
+        EXPECT_EQ(tile.goodKey().getY(), tile.deleteKey().getY());
+        EXPECT_LT(tile.newKey().getRight(), tile.goodKey().getX()) << "+ NEW | GOOD | DELETE";
+        EXPECT_LT(tile.goodKey().getRight(), tile.deleteKey().getX());
+        EXPECT_NEAR(tile.goodKey().getWidth(), tile.newKey().getWidth(), 1) << "three keys of one width";
+    }
+    EventTile tile;
+    int pressed = 0;
+    tile.onGood = [&pressed] { ++pressed; };
+    tile.show(shownWith(true, false, false, false));
+    EXPECT_FALSE(tile.goodKey().isEnabled()) << "nothing to mark";
+    auto shown = shownWith(true, true, false, false);
+    tile.show(shown);
+    ASSERT_TRUE(tile.goodKey().isEnabled());
+    EXPECT_FALSE(tile.goodKey().getToggleState());
+    tile.goodKey().onClick();
+    EXPECT_EQ(pressed, 1);
+    shown.good = true;
+    tile.show(shown);
+    EXPECT_TRUE(tile.goodKey().getToggleState()) << "lit while marked";
 }
 
 TEST(EventTile, NamesEveryKindOfEvent)

@@ -447,6 +447,24 @@ TEST_F(Library, ReplaceOnAnA3mkvKeepsHandShotsAndPositionsAndRedoesThePreparedSh
             EXPECT_GE(std::abs(e.beat - 9.0), eventrules::minGapBeats) << "no prepared shot beside the hand one";
 }
 
+// A thumbs-up says "this one is good": the rules' own shot that carries it is kept like a hand shot, and its slot
+// keeps the new prepared shots away, as a hand shot's does. An unrated prepared shot is still redone.
+TEST_F(Library, ReplaceOnAnA3mkvKeepsAPreparedShotWithAThumbsUp)
+{
+    auto liked = shotAt(3, 30.0, a3t::Origin::prepared);
+    liked.good = true;
+    const auto unrated = shotAt(1, 8.0, a3t::Origin::prepared);
+    const auto track = a3mkv("Track", {liked, unrated});
+
+    EXPECT_EQ(run({"--replace"}), 0) << out << err;
+    auto want = expected(track, eventrules::RuleSet::v3, {{3, 30.0}});
+    want.push_back(liked);
+    EXPECT_EQ(playedEvents(track), sorted(want));
+    const auto played = playedEvents(track);
+    EXPECT_NE(std::find(played.begin(), played.end(), liked), played.end()) << "the liked shot, with its mark";
+    EXPECT_EQ(std::find(played.begin(), played.end(), unrated), played.end()) << "the unrated one was redone";
+}
+
 TEST_F(Library, ReplaceOnAnA3mkvReadsTheSidecarsEventsAndKeepsItsOtherSections)
 {
     const auto track = a3mkv("Track");

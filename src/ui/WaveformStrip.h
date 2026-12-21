@@ -60,6 +60,8 @@ public:
     void recentre();
 
     int selectedEvent() const { return selected; }
+    // Event `index` carries a thumbs-up: its block is drawn with the green bar along its top edge.
+    bool markedGood(int index) const { return index >= 0 && (size_t)index < events.size() && events[(size_t)index].good; }
     void setSelectedEvent(int index); // -1: none
     // The editor's stem (plan 11, Task 5.5): its markers are outlined; -1: none.
     int selectedStem() const { return highlightedStem; }
