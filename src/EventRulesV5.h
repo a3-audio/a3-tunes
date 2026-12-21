@@ -32,7 +32,13 @@
 //             too (a position and a STEADY, now and then an ORBIT); where a voice enters on a dropped hit the tops
 //             circle once in the bar before it and end at its place. A place ends with a resetpos unless the stem's
 //             next place starts there. No place overlaps a hand event of its stem; a stem with a hand position gets none
-// Steps 3 and 4 and round 2's places need the bars (Context::bars); without them only variety and the seeds run.
+//   round 3   (a3-analysis EventRules/Sweeps.h, Places.h) the music's sustained, spherical passages (fewer than 8ths,
+//             audible) are panned in one piece: slow ORBITs with their height waving, from the first audible beat to
+//             the last, each from a position where the one before ended, so nothing jumps inside held audio; an
+//             analysed event's shot (a drop's entry, a build-up's RISE) and a hand shot stay, and the sweep goes on
+//             after them from where it was. Hops stay where the music plays 8ths or denser. Every vocal chop gets a
+//             place of its own, far from the one before, and every voice place starts a beat ahead of the voice
+// Steps 3 and 4 and rounds 2 and 3 need the bars (Context::bars); without them only variety and the seeds run.
 //
 // The heights are a3-analysis' EventRules/Heights.h, every number in its RuleConstants.h; none goes below the
 // horizon, and between events nothing moves. speedFor is the one place a rule picks a shot's tempo step.
