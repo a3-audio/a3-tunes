@@ -22,16 +22,17 @@ ServiceInfo infoFixture()
 }
 } // namespace
 
-TEST(SeparationFixtures, AllThirtyNineAreHere)
+TEST(SeparationFixtures, AllFortyOneAreHere)
 {
-    EXPECT_EQ(fixtures().findChildFiles(juce::File::findFiles, false, "*.json").size(), 39);
+    // 39 at API 1.0; 1.1/1.2 added analysis.json and transcript-analyze.json (the server's examples, copied byte for byte).
+    EXPECT_EQ(fixtures().findChildFiles(juce::File::findFiles, false, "*.json").size(), 41);
 }
 
 TEST(SeparationFixtures, InfoParsesWithEverythingTheClientUses)
 {
     const auto info = infoFixture();
     EXPECT_EQ(info.apiMajor, 1);
-    EXPECT_EQ(info.apiMinor, 0);
+    EXPECT_EQ(info.apiMinor, 2); // the examples describe API 1.2 (analysis jobs and the analyzers list); the client reads what it knows
     EXPECT_EQ(info.imageVersion, "03.4");
     EXPECT_EQ(info.imageRevision, "v03.4-0-g0000000");
     EXPECT_EQ(info.msstCommit, "6fdad13686bb7e84d029ec66f9dbe76e65c93ebf");
