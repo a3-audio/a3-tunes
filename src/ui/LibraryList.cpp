@@ -832,6 +832,17 @@ void LibraryList::selectRow(int row)
     table.selectRow(row);
 }
 
+bool LibraryList::selectFile(const juce::File& file)
+{
+    for (size_t row = 0; row < rows.size(); ++row)
+        if (rows[row].track >= 0 && tracks[(size_t)rows[row].track].file == file)
+        {
+            table.selectRow((int)row);
+            return true;
+        }
+    return false;
+}
+
 int LibraryList::selectedRow() const
 {
     return table.getSelectedRow();

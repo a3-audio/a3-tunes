@@ -275,6 +275,21 @@ which track of how many and its stage. A failed track never stops the run. A set
 stays in the library and is listed as not analysed; the failures are listed once at the end, and
 dropping the same folder again does only what is missing.
 
+**NEW a3mkv.** Loose stem files are not a set; the STEM page's NEW a3mkv key (in its SET section, there with
+no track loaded too) makes one from four finished stems. The dialog has a row a stem with a file chooser
+and a label field (the stem file's name until you type another: what the four stems are is yours to say;
+RENAME changes it later), FOLDER to fill the rows from a folder holding exactly four audio files (path
+order), the mix as an optional ORIGINAL (without one the set gets a silent original; the mix's tags fill
+the fields still empty and are kept as the set's original tags), the STEM page's TRACK fields, and the library
+folder (the first one, or another). The file is `<Artist> - <Title>.a3mkv` (characters a USB stick's
+file system refuses become `_`). CREATE, live once the four stems are chosen, checks every file first:
+WAV, AIFF or FLAC, 44.1 kHz, all exactly as long (frames), and a name not taken; a refusal names the file
+and the numbers, and nothing is resampled, cut or padded. Then a3t's writer (`writeTrack`, the one `a3t
+build` uses) writes FLAC 44.1 kHz / 24 bit to a hidden temporary name in the library folder, which takes
+the set's name only when it is complete, never over an existing file; a refusal, a failure or CANCEL
+leaves nothing in the folder. The write runs off the window's thread, its steps on the status line. The
+new set is selected in the library, not loaded; it has no grid, key, cues or 3D events until ANALYZE.
+
 **Pages.** A row of tabs over the window, the deck's keys: SOURCE, BROWSE, TAGS, PLAYLIST, SEARCH, MENU,
 then PLAY and EDIT (with STEM, 3D, GRID beside it on the PLAY page). SOURCE and BROWSE show the library
 (above); PLAY and EDIT > 3D are one page: the transport, the shot keys, the sphere left of the strip and the

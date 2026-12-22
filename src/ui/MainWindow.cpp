@@ -2228,6 +2228,29 @@ public:
         trackPages.onTagsChanged = [this](juce::StringArray myTags) { writeTags(myTags); };
         trackPages.tagsPage().onVocabularyChanged = [this](const tags::Vocabulary& changed) { vocabularyChanged(changed); };
         wireTagEditor();
+        auto& newSet = trackPages.stemPage().newSetDialog();
+        newSet.onStatus = [this](const juce::String& text) { showStatus(text); };
+        newSet.onCreated = [this](const juce::File& file, const juce::String& message) { newSetCreated(file, message); };
+    }
+
+    // ---- NEW a3mkv (the STEM page's dialog) -------------------------------------------------------------------
+
+    // The set is only shown and selected in the library, never loaded: the scan that takes it in selects it.
+    void newSetCreated(const juce::File& file, const juce::String& message)
+    {
+        newSetToSelect = file;
+        newSetMessage = message;
+        showStatus(message);
+        startScan();
+    }
+
+    void selectNewSet()
+    {
+        if (newSetToSelect == juce::File())
+            return;
+        const auto selected = library.selectFile(newSetToSelect);
+        showStatus(newSetMessage + (selected ? " It is selected in the library." : ""));
+        newSetToSelect = juce::File();
     }
 
     // ---- EDIT TAGS (mockup tunes-tag-editor-2026-12-17) ----------------------------------------------------------
@@ -3272,6 +3295,7 @@ private:
 
     void showLibrary()
     {
+        trackPages.stemPage().newSetDialog().setLibraryFolders(index.roots());
         library.setRoots(index.roots());
         library.setPlaylists(index.playlists);
         library.setTracks(index.tracks());
@@ -3403,6 +3427,7 @@ private:
         if (!index.playlistProblems().isEmpty())
             text << "; playlists not read: " << index.playlistProblems().joinIntoString("; ");
         showStatus(text);
+        selectNewSet();
     }
 
     void newPlaylist()
@@ -3456,6 +3481,8 @@ private:
     std::thread scanThread;
     bool isScanning = false;
     bool scanAgain = false;
+    juce::File newSetToSelect;  // NEW a3mkv's set, selected once a scan has taken it in
+    juce::String newSetMessage;
 };
 
 MainWindow::MainWindow(const juce::File& libraryRoot, const juce::File& indexFile, SettingsPlace place)

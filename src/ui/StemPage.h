@@ -4,6 +4,7 @@
 
 #include "Enrichment.h"
 #include "LoadedTrack.h"
+#include "NewA3mkvDialog.h"
 #include "TrackEdit.h"
 #include "TrackPageBar.h"
 
@@ -22,9 +23,10 @@
 //   why on the status line;
 // - ORIGINAL TAGS: track.tags as the file holds them, in order, nothing hidden, read-only.
 // Toolbar: the selected stem's name; STEM: RENAME (the label, typed in its row), COLOUR (a menu of the palette's
-// colours, or the default); TRACK: SAVE (lit while there is something to save), REVERT. REPLACE and
-// RE-SEPARATE are not on it: they need the separator service. Without an edit (an original-only or damaged
-// file) everything is shown and nothing can be changed.
+// colours, or the default); TRACK: SAVE (lit while there is something to save), REVERT; SET: NEW a3mkv, a new set
+// from four finished stems (NewA3mkvDialog, over the page), live with no track loaded too: it makes a file, it edits
+// none. REPLACE and RE-SEPARATE are not on it: they need the separator service. Without an edit (an original-only or
+// damaged file) everything is shown and nothing can be changed.
 class StemPage : public juce::Component, private juce::ListBoxModel
 {
 public:
@@ -62,6 +64,8 @@ public:
     juce::TextButton& saveKey() { return *save; }
     juce::TextButton& revertKey() { return *revert; }
     juce::TextButton& lookUpKey() { return *lookUp; }
+    juce::TextButton& newSetKey() { return *newSet; }
+    NewA3mkvDialog& newSetDialog() { return newSetPanel; }
 
     // LOOK UP: asks `onLookup` with what the page shows; the host answers through `done` (any thread is its
     // business, the call must come back on the message thread). The answer is offered as a menu; taking one
@@ -116,7 +120,9 @@ private:
     std::vector<Cell> cells;
     juce::ListBox tags;
     TrackPageBar toolbar;
-    juce::TextButton *rename = nullptr, *colour = nullptr, *save = nullptr, *revert = nullptr, *lookUp = nullptr;
+    juce::TextButton *rename = nullptr, *colour = nullptr, *save = nullptr, *revert = nullptr, *lookUp = nullptr,
+                     *newSet = nullptr;
+    NewA3mkvDialog newSetPanel; // last: over everything else of the page
     std::vector<enrichment::Candidate> candidates;
     bool lookingUp = false;
 

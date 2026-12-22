@@ -72,6 +72,8 @@ public:
     juce::String textAt(int row, int column) const;
     juce::Rectangle<int> rowBounds(int row) const;
     void selectRow(int row);
+    // The row of `file`, selected and scrolled to; false when the shown rows (source, search, filter) hold none.
+    bool selectFile(const juce::File&);
     int selectedRow() const;
     void openSelected();
     void openRow(int row);
