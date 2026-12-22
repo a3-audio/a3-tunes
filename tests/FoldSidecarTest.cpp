@@ -261,3 +261,115 @@ TEST(FoldSidecar, TheCommandFailsWhenASetFailsOrAPathIsNoSet)
     EXPECT_EQ(runFold({}, out, err), 2);
     EXPECT_EQ(runFold(juce::StringArray(temp.dir.getFullPathName(), "--force"), out, err), 2) << "an unknown option";
 }
+
+// ---- writeInto: the fold's route for a set without a rig sidecar ----
+
+namespace
+{
+const std::vector<a3t::Event> newEvents{tiny::shot(0, 4.0), tiny::shot(3, 12.0)};
+
+fold::Change putNewEvents()
+{
+    return [](a3t::A3tData& data, int revision) { return setwrite::putEvents(data, newEvents, revision); };
+}
+
+juce::Array<juce::File> leftBehindIn(const juce::File& dir)
+{
+    return dir.findChildFiles(juce::File::findFiles, true, "*backup*");
+}
+} // namespace
+
+TEST(WriteInto, ASetWithoutASidecarGetsTheChangeInsideTheFileAndNoSidecar)
+{
+    tiny::TempDir temp;
+    const auto file = setIn(temp.dir, "set", false);
+    const auto revision = a3t::openTrack(file).data.revision;
+    const auto base = fold::baseOf(file);
+    ASSERT_TRUE(base.has_value());
+
+    const auto result = fold::writeInto(*base, putNewEvents());
+    ASSERT_EQ(result.kind, fold::Kind::written) << result.text;
+    const auto after = a3t::openTrack(file);
+    EXPECT_EQ(after.data.events, sorted(newEvents));
+    EXPECT_EQ(after.data.revision, revision + 1);
+    EXPECT_TRUE(a3t::verifyTrack(file).ok);
+    EXPECT_EQ(result.stamp, stampOf(file));
+    EXPECT_FALSE(a3t::sidecarFileFor(file).exists());
+    EXPECT_TRUE(leftBehindIn(temp.dir).isEmpty());
+}
+
+TEST(WriteInto, ASetWithARigSidecarIsRefusedAndNothingIsWritten)
+{
+    tiny::TempDir temp;
+    const auto file = setIn(temp.dir, "set", true);
+    const auto before = snapshotOf(temp.dir);
+
+    const auto result = fold::writeInto(*fold::baseOf(file), putNewEvents());
+    EXPECT_EQ(result.kind, fold::Kind::refused) << result.text;
+    EXPECT_TRUE(result.text.contains("rig sidecar")) << result.text;
+    EXPECT_EQ(snapshotOf(temp.dir), before);
+}
+
+TEST(WriteInto, ASidecarThatAppearedSinceTheSetWasReadRefusesTheWrite)
+{
+    tiny::TempDir temp;
+    const auto file = setIn(temp.dir, "set", false);
+    const auto base = fold::baseOf(file);
+    ASSERT_TRUE(a3t::saveSidecar(a3t::sidecarFileFor(file), rigSidecarFor(file)));
+    const auto before = snapshotOf(temp.dir);
+
+    const auto result = fold::writeInto(*base, putNewEvents());
+    EXPECT_EQ(result.kind, fold::Kind::refused) << result.text;
+    EXPECT_EQ(snapshotOf(temp.dir), before);
+}
+
+TEST(WriteInto, AFileChangedSinceItWasReadIsRefused)
+{
+    tiny::TempDir temp;
+    const auto file = setIn(temp.dir, "set", false);
+    const auto base = fold::baseOf(file);
+    auto other = a3t::openTrack(file).data;
+    other.track.title = "changed by another";
+    ASSERT_TRUE(a3t::rewriteMetadataWhole(file, other).ok);
+    const auto before = snapshotOf(temp.dir);
+
+    const auto result = fold::writeInto(*base, putNewEvents());
+    EXPECT_EQ(result.kind, fold::Kind::refused) << result.text;
+    EXPECT_TRUE(result.text.contains("changed on disk")) << result.text;
+    EXPECT_EQ(snapshotOf(temp.dir), before);
+}
+
+TEST(WriteInto, AFailedRewriteOrReadBackPutsTheFileBack)
+{
+    tiny::TempDir temp;
+    const auto file = setIn(temp.dir, "set", false);
+    const auto before = snapshotOf(temp.dir);
+
+    FoldSteps failing;
+    failing.rewrite = [](const juce::File&, const a3t::A3tData&) { return a3t::WriteResult{false, "injected"}; };
+    const auto rewriteFailed = fold::writeInto(*fold::baseOf(file), putNewEvents(), failing);
+    EXPECT_EQ(rewriteFailed.kind, fold::Kind::failed) << rewriteFailed.text;
+    EXPECT_TRUE(rewriteFailed.text.contains("as it was")) << rewriteFailed.text;
+    EXPECT_EQ(snapshotOf(temp.dir), before);
+
+    FoldSteps wrongReadBack;
+    wrongReadBack.readBack = [](const juce::File&) { return a3t::OpenResult{}; };
+    const auto readBackFailed = fold::writeInto(*fold::baseOf(file), putNewEvents(), wrongReadBack);
+    EXPECT_EQ(readBackFailed.kind, fold::Kind::failed) << readBackFailed.text;
+    EXPECT_TRUE(readBackFailed.text.contains("did not read back")) << readBackFailed.text;
+    EXPECT_EQ(snapshotOf(temp.dir), before) << "the file is put back, no backup left";
+}
+
+TEST(WriteInto, ALockedSetIsRefused)
+{
+    tiny::TempDir temp;
+    const auto file = setIn(temp.dir, "set", false);
+    FileLock other(file.getSiblingFile(file.getFileName() + ".lock"));
+    ASSERT_EQ(other.tryAcquire(), FileLock::Result::acquired);
+    const auto before = snapshotOf(temp.dir);
+
+    const auto result = fold::writeInto(*fold::baseOf(file), putNewEvents());
+    EXPECT_EQ(result.kind, fold::Kind::refused) << result.text;
+    EXPECT_TRUE(result.text.contains("being written")) << result.text;
+    EXPECT_EQ(snapshotOf(temp.dir), before);
+}

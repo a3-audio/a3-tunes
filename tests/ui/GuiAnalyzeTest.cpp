@@ -240,6 +240,8 @@ TEST(AnalyzeJobTest, ANewlyAnalysedSetGetsItsThreeDEventsByRulesVFiveAndKeepsIts
     EXPECT_EQ(drumsInTheDrop, events.end()) << "rules v5 hold the drums still at a drop in a steady groove";
     EXPECT_TRUE(heard.progress.joinIntoString("\n").contains("1 hand kept")) << heard.progress.joinIntoString("\n");
     EXPECT_TRUE(heard.report->message.contains("3D events")) << heard.report->message;
+    EXPECT_EQ(a3t::openTrack(file).data.events, events) << "into the file itself: a copied set carries them";
+    EXPECT_FALSE(a3t::sidecarFileFor(file).exists()) << "no sidecar for a set the rig never wrote one for";
 }
 
 TEST(AnalyzeJobTest, ANewlyAnalysedSetGetsHotCuesOnItsFreePadsAndItsOwnCueStays)
@@ -269,6 +271,32 @@ TEST(AnalyzeJobTest, ANewlyAnalysedSetGetsHotCuesOnItsFreePadsAndItsOwnCueStays)
     EXPECT_DOUBLE_EQ(drop->time, barSeconds(10));
     EXPECT_EQ(hotCueOn(cues, 3), nullptr);
     EXPECT_TRUE(heard.report->message.contains("2 hot cues")) << heard.report->message;
+    EXPECT_EQ(a3t::openTrack(file).data.cues.size(), cues.size()) << "the cues are in the file itself";
+    EXPECT_FALSE(a3t::sidecarFileFor(file).exists());
+}
+
+// A set on a deck is in use: the window shows it and may save it, so ANALYZE leaves the file to the window and puts the
+// events and cues into the sidecar, whose arrival the window's save refuses instead of writing over them.
+TEST(AnalyzeJobTest, ASetInUseGetsItsEventsAndCuesInItsSidecarNotInTheFile)
+{
+    Rig rig;
+    const auto file = rig.handMadeSet("a");
+    const auto ownBefore = a3t::openTrack(file).data;
+    AnalyzeJob job(rig.place());
+    Heard heard;
+    heard.listen(job);
+    ASSERT_TRUE(job.start({file}, false, {file}));
+    ASSERT_TRUE(heard.ended());
+    ASSERT_TRUE(heard.report->ok) << heard.report->message;
+    EXPECT_EQ(heard.report->eventsRenewed, 1);
+    EXPECT_EQ(heard.report->cuesSet, 2);
+
+    const auto own = a3t::openTrack(file).data;
+    EXPECT_EQ(own.events, ownBefore.events) << "the file's own events are as the window read them";
+    EXPECT_EQ(own.cues.size(), ownBefore.cues.size());
+    ASSERT_TRUE(a3t::sidecarFileFor(file).existsAsFile());
+    EXPECT_GT(Rig::played(file).events.size(), own.events.size());
+    EXPECT_EQ(Rig::played(file).cues.size(), own.cues.size() + 2);
 }
 
 // A cue model that failed on the server says so only in the answer's warnings: the status line shows them.

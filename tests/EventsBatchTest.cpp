@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "AnalyzeStore.h"
 #include "EventsBatch.h"
+#include "FileLock.h"
 #include "Options.h"
 #include "TestAudio.h"
 #include "ui/TinyA3mkv.h"
@@ -398,27 +399,102 @@ TEST_F(Library, AnOriginalsFolderIsNotASet)
     EXPECT_EQ(out.find("Song"), std::string::npos) << out;
 }
 
-// ---- .a3mkv: the sidecar beside it, never the file ----
+// ---- .a3mkv: into the file itself, unless the rig keeps a sidecar beside it ----
 
-TEST_F(Library, AnA3mkvWithoutEventsGetsThemInItsSidecarAndTheFileOnlyItsLevels)
+TEST_F(Library, AnA3mkvWithoutASidecarGetsItsEventsInsideTheFileAndNoSidecarAppears)
 {
     const auto track = a3mkv("Track");
+    const auto revision = a3t::openTrack(track).data.revision;
+
+    EXPECT_EQ(run(), 0) << out << err;
+    EXPECT_FALSE(a3t::sidecarFileFor(track).exists()) << "a copied .a3mkv alone carries its events";
+    const auto own = ownEvents(track);
+    ASSERT_FALSE(own.empty());
+    EXPECT_EQ(own, expected(track));
+    EXPECT_EQ(a3t::openTrack(track).data.revision, revision + 1);
+    EXPECT_TRUE(a3t::verifyTrack(track).ok);
+    EXPECT_NE(out.find("Track: wrote Track.a3mkv (0 hand kept, "), std::string::npos) << out;
+    EXPECT_TRUE(a3t::readLevels(track).has_value()) << "the measured levels are in the file too";
+    EXPECT_TRUE(track.getParentDirectory().findChildFiles(juce::File::findFiles, true, "*.a3analysis.json").isEmpty())
+        << "no levels file beside an .a3mkv";
+    for (const auto& [path, data] : snapshot())
+        EXPECT_FALSE(path.contains("backup") || path.containsIgnoreCase("temp")) << "left behind: " << path;
+}
+
+TEST_F(Library, AnA3mkvWithARigSidecarGetsItsEventsInTheSidecarAndTheFileOnlyItsLevels)
+{
+    const auto track = a3mkv("Track");
+    a3t::Sidecar rig;
+    rig.basedOnUuid = a3t::openTrack(track).data.uuid;
+    rig.basedOnRevision = a3t::openTrack(track).data.revision;
+    rig.trackFields.set("rating", 4);
+    ASSERT_TRUE(a3t::saveSidecar(a3t::sidecarFileFor(track), rig));
     auto before = a3t::openTrack(track).data;
 
     EXPECT_EQ(run(), 0) << out << err;
     before.analysis.levels = a3t::AttachmentRef{a3t::levelsAttachment, a3t::levelsVersion, {}};
-    EXPECT_EQ(a3t::openTrack(track).data, before) << "the .a3mkv gains its measured levels, its a3t.json nothing else";
+    EXPECT_EQ(a3t::openTrack(track).data, before)
+        << "the rig keeps its changes in the sidecar: the file gains its measured levels, its a3t.json nothing else";
     EXPECT_TRUE(a3t::readLevels(track).has_value());
-    EXPECT_TRUE(track.getParentDirectory().findChildFiles(juce::File::findFiles, true, "*.a3analysis.json").isEmpty()) << "no levels file beside an .a3mkv";
-
+    EXPECT_TRUE(track.getParentDirectory().findChildFiles(juce::File::findFiles, true, "*.a3analysis.json").isEmpty())
+        << "no levels file beside an .a3mkv";
     const auto sidecar = a3t::loadSidecar(a3t::sidecarFileFor(track));
     ASSERT_EQ(sidecar.status, a3t::Status::ok);
-    EXPECT_EQ(sidecar.sidecar.basedOnUuid, a3t::openTrack(track).data.uuid) << "it names its track";
+    EXPECT_EQ((int)sidecar.sidecar.trackFields["rating"], 4) << "the rig's other changes stay";
     ASSERT_TRUE(sidecar.sidecar.events.has_value());
-    const auto played = playedEvents(track);
-    ASSERT_FALSE(played.empty());
-    EXPECT_EQ(played, expected(track));
+    EXPECT_EQ(playedEvents(track), expected(track));
     EXPECT_NE(out.find("Track: wrote Track.a3events.json (0 hand kept, "), std::string::npos) << out;
+}
+
+// Open in Tunes or on a deck: the window's own save refuses a file with a sidecar that appeared, so nothing it shows is
+// written over; the file stays as it is.
+TEST_F(Library, AnA3mkvInUseGetsItsEventsInItsSidecarAndTheFileStaysAsItWas)
+{
+    const auto track = a3mkv("Track");
+    juce::MemoryBlock before;
+    track.loadFileAsData(before);
+
+    const auto result = eventsbatch::prepareA3mkvFile(track, {}, formats, {}, false, true);
+    EXPECT_EQ(result.outcome, eventsbatch::Outcome::wrote) << result.line;
+    juce::MemoryBlock after;
+    track.loadFileAsData(after);
+    EXPECT_EQ(after, before);
+    EXPECT_TRUE(a3t::sidecarFileFor(track).existsAsFile());
+    EXPECT_EQ(playedEvents(track), expected(track));
+}
+
+TEST_F(Library, ALockedA3mkvIsAWriteFailureAndNothingIsWritten)
+{
+    const auto track = a3mkv("Track");
+    FileLock other(track.getSiblingFile(track.getFileName() + ".lock"));
+    ASSERT_EQ(other.tryAcquire(), FileLock::Result::acquired);
+    juce::MemoryBlock before;
+    track.loadFileAsData(before);
+
+    EXPECT_EQ(run(), 2) << out << err;
+    juce::MemoryBlock after;
+    track.loadFileAsData(after);
+    EXPECT_EQ(after, before) << "the file as it was";
+    EXPECT_FALSE(a3t::sidecarFileFor(track).exists()) << "and no sidecar instead";
+    for (const auto& [path, data] : snapshot())
+        EXPECT_FALSE(path.contains("backup") || path.containsIgnoreCase("temp")) << "left behind: " << path;
+    EXPECT_NE(out.find("skipped Track: "), std::string::npos) << out;
+    EXPECT_NE(out.find("being written"), std::string::npos) << out;
+    EXPECT_NE(out.find("failed 1 (1 write failed)"), std::string::npos) << out;
+}
+
+TEST_F(Library, ASecondRunOnAWrittenA3mkvKeepsOrFindsItUnchangedAndWritesNothing)
+{
+    a3mkv("Track");
+    EXPECT_EQ(run(), 0) << out << err;
+    const auto once = snapshot();
+
+    EXPECT_EQ(run(), 0) << out << err;
+    EXPECT_NE(out.find("kept: Track already has events"), std::string::npos) << out;
+    EXPECT_EQ(snapshot(), once);
+    EXPECT_EQ(run({"--replace"}), 0) << out << err;
+    EXPECT_NE(out.find("Track: unchanged ("), std::string::npos) << out;
+    EXPECT_EQ(snapshot(), once) << "no new file, no rewrite (the levels are in the file, keyed by its audio)";
 }
 
 TEST_F(Library, AnA3mkvWithEventsIsKeptWithoutReplaceAndGetsNoSidecar)
@@ -504,13 +580,13 @@ TEST_F(Library, ReplaceOnAnA3mkvReadsTheSidecarsEventsAndKeepsItsOtherSections)
     EXPECT_EQ(playedEvents(track), sorted(want));
 }
 
-TEST_F(Library, AReplaceThatLeavesNothingHidesTheA3mkvsOwnPreparedShotsInItsSidecar)
+TEST_F(Library, AReplaceThatLeavesNothingClearsTheA3mkvsOwnPreparedShotsInTheFile)
 {
     const auto track = a3mkv("Track", {shotAt(1, 8.0, a3t::Origin::prepared)}, true, grooveSeconds, silence());
 
     EXPECT_EQ(run({"--replace"}), 0) << out << err;
-    EXPECT_TRUE(playedEvents(track).empty()) << "the file's stale prepared shot no longer plays";
-    EXPECT_EQ(ownEvents(track).size(), 1u) << "the file itself is never written";
+    EXPECT_TRUE(ownEvents(track).empty()) << "the file's stale prepared shot is gone from the file";
+    EXPECT_FALSE(a3t::sidecarFileFor(track).exists());
 }
 
 TEST_F(Library, AReplaceThatLeavesNothingDeletesASidecarThatHeldOnlyThat)
@@ -651,8 +727,8 @@ TEST_F(Library, ADryRunWritesNothingAtAllAndSaysWhatItWouldWrite)
     EXPECT_EQ(run({"--dry-run", "--replace"}), 0) << out << err;
     EXPECT_EQ(snapshot(), before) << "no events, no sidecar, no levels file";
     EXPECT_NE(out.find("Song: would write Song - 1 - drums.a3events.json"), std::string::npos) << out;
-    EXPECT_NE(out.find("Track: would write Track.a3events.json"), std::string::npos) << out;
-    EXPECT_NE(out.find("Replaced: would write Replaced.a3events.json"), std::string::npos) << out;
+    EXPECT_NE(out.find("Track: would write Track.a3mkv"), std::string::npos) << out;
+    EXPECT_NE(out.find("Replaced: would write Replaced.a3mkv"), std::string::npos) << out;
 }
 
 TEST_F(Library, OneLineASetThenTheSummaryByGroupAndReason)
@@ -754,7 +830,7 @@ TEST_F(Library, TwoRunsOnTheSameLibraryWriteTheSameBytes)
 {
     const auto first = loose("Song");
     giveGrid(first);
-    const auto track = a3mkv("Track", {shotAt(2, 9.0, a3t::Origin::hand)});
+    a3mkv("Track", {shotAt(2, 9.0, a3t::Origin::hand)});
 
     EXPECT_EQ(run({"--replace"}), 0) << out << err;
     const auto once = snapshot();
@@ -765,8 +841,6 @@ TEST_F(Library, TwoRunsOnTheSameLibraryWriteTheSameBytes)
     // and a fresh run from scratch gives the same bytes
     stemevents::fileFor(first).deleteFile();
     stemlevels::fileFor(first).deleteFile();
-    a3t::sidecarFileFor(track).deleteFile();
-    stemlevels::fileFor(track).deleteFile();
     EXPECT_EQ(run({"--replace"}), 0) << out << err;
     EXPECT_EQ(snapshot(), once);
 }

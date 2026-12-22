@@ -5,7 +5,8 @@
 // token, the same upload (the four stems as one job a set), the answer stored under "analyze" in the
 // file. Sets that hold an analysis already are skipped, as the CLI skips them without --force (start's
 // `force` analyses them again). A set this run analysed is then finished (AnalyzeFinish.h): its 3D events
-// made again by rules v5, hand events kept, and hot cues from the analysis on its free pads; then, when
+// made again by rules v5, hand events kept, and hot cues from the analysis on its free pads, into the file unless
+// the rig keeps a sidecar beside it or the set is in use; then, when
 // place.enrich is on, its metadata and Discogs tags (EnrichSet.h), whose failure is a note, never a failed run.
 // What the CLI prints becomes progress lines; its summary and its failure the report, in plain words.
 // Reports reach the owner on the message thread through MessageManager::callAsync, to a weak
@@ -55,8 +56,10 @@ public:
     ~AnalyzeJob();
 
     // False, and nothing starts, while a run is on or when `files` is empty. `force`: sets that hold an
-    // analysis are analysed again (the CLI's --force).
-    bool start(juce::Array<juce::File> files, bool force = false);
+    // analysis are analysed again (the CLI's --force). `inUse`: the sets open in Tunes or on a deck as the run starts;
+    // their events and cues go into their sidecar, never into the file the window shows (its save then refuses
+    // rather than write over them).
+    bool start(juce::Array<juce::File> files, bool force = false, juce::Array<juce::File> inUse = {});
     void cancel();
     bool busy() const;
 

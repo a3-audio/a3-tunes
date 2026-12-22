@@ -75,6 +75,42 @@ bool putBack(const juce::File& backup, const juce::File& file)
     return !error;
 }
 
+// Why a rewrite with its way back stopped. `stranded`: the file could not be put back; its old version is there.
+struct Stop
+{
+    fold::Kind kind = fold::Kind::failed;
+    juce::String why;
+    juce::File stranded;
+};
+
+// `data` into the file by `steps`, read back and compared, then `last` (empty: none), the caller's own last step; a link
+// (or copy) made before is the way back, and every stop puts the file back before it says so. nullopt: done, and the
+// way back is gone.
+std::optional<Stop> rewriteKeepingAWayBack(const juce::File& file, const a3t::A3tData& data, const FoldSteps& steps,
+                                           const std::function<std::optional<Stop>()>& last)
+{
+    const auto backup = keepAWayBack(file);
+    if (!backup)
+        return Stop{fold::Kind::failed, "cannot be kept for a way back (no link or copy could be made beside it)", {}};
+    const auto putBackAnd = [&](fold::Kind kind, const juce::String& why) {
+        if (!putBack(*backup, file))
+            return Stop{fold::Kind::failed, why, *backup};
+        return Stop{kind, why, {}};
+    };
+
+    const auto written = steps.rewrite(file, data);
+    if (!written.ok)
+        return putBackAnd(fold::Kind::failed, "could not be rewritten: " + written.error);
+    if (!holdsWhatWasMeant(steps.readBack(file), data))
+        return putBackAnd(fold::Kind::failed, "did not read back as written");
+    if (last)
+        if (const auto stop = last())
+            return putBackAnd(stop->kind, stop->why);
+    // It holds: the backup is the replaced version only now (the link or copy made above).
+    backup->deleteFile();
+    return std::nullopt;
+}
+
 // Every check of a fold before its first write, all of them reads: the stamps and bytes as `base` read them, the file
 // and the sidecar still this track's, a sidecar this a3t can carry whole; `data` gets the file with the sidecar over it
 // and `change` applied. A refusal's Kind and why; nullopt when the fold may go on.
@@ -143,57 +179,68 @@ Result foldWith(const SaveBase& base, const Change& change, const FoldSteps& ste
     if (const auto refusal = checkBeforeWriting(base, change, data))
         return notFolded(refusal->kind, refusal->text);
 
-    const auto backup = keepAWayBack(base.file);
-    if (!backup)
-        return notFolded(Kind::failed, "cannot be kept for a way back (no link or copy could be made beside it)");
-    // Every failure from here on puts the file back before it says so.
-    const auto putBackAnd = [&](Kind kind, const juce::String& why) {
-        if (!putBack(*backup, base.file))
-            return Result{Kind::failed,
-                          "Fold failed: " + base.file.getFileName() + " " + why
-                              + "; the file could not be put back, its old version is " + backup->getFullPathName()
-                              + "; the sidecar is untouched",
-                          {}, {}};
-        return notFolded(kind, why);
+    juce::File aside;
+    const auto setSidecarAside = [&]() -> std::optional<Stop> {
+        if (setwrite::bytesOf(sidecarFile) != base.sidecar.bytes)
+            return Stop{Kind::refused, "has a sidecar the rig wrote during the fold", {}};
+        aside = setAsideNameFor(sidecarFile);
+        if (!steps.setAside(sidecarFile, aside))
+            return Stop{Kind::failed, "has a sidecar that could not be renamed to " + aside.getFileName(), {}};
+        return std::nullopt;
     };
-
-    const auto written = steps.rewrite(base.file, data);
-    if (!written.ok)
-        return putBackAnd(Kind::failed, "could not be rewritten: " + written.error);
-    if (!holdsWhatWasMeant(steps.readBack(base.file), data))
-        return putBackAnd(Kind::failed, "did not read back as written");
-    if (setwrite::bytesOf(sidecarFile) != base.sidecar.bytes)
-        return putBackAnd(Kind::refused, "has a sidecar the rig wrote during the fold");
-    const auto aside = setAsideNameFor(sidecarFile);
-    if (!steps.setAside(sidecarFile, aside))
-        return putBackAnd(Kind::failed, "has a sidecar that could not be renamed to " + aside.getFileName());
-
-    // The fold holds: the backup is the replaced version only now (the link or copy made above).
-    backup->deleteFile();
+    if (const auto stop = rewriteKeepingAWayBack(base.file, data, steps, setSidecarAside))
+    {
+        if (stop->stranded != juce::File())
+            return {Kind::failed,
+                    "Fold failed: " + base.file.getFileName() + " " + stop->why
+                        + "; the file could not be put back, its old version is " + stop->stranded.getFullPathName()
+                        + "; the sidecar is untouched",
+                    {}, {}};
+        return notFolded(stop->kind, stop->why);
+    }
     return {Kind::folded, base.file.getFileName() + " holds the sidecar now; it is set aside as " + aside.getFileName(),
             stampOf(base.file), aside};
+}
+
+Result writeInto(const SaveBase& base, const Change& change, const FoldSteps& steps)
+{
+    const auto name = base.file.getFileName();
+    const auto notWritten = [&name](Kind kind, const juce::String& why) {
+        return Result{kind, "Not written: " + name + " " + why + "; the file is as it was", {}, {}};
+    };
+    const auto sidecarText = "has a rig sidecar beside it: the rig keeps its changes there";
+    if (base.sidecar.state != RigSidecar::State::none)
+        return notWritten(Kind::refused, sidecarText);
+
+    FileLock lock(setwrite::lockFileOf(base.file));
+    if (!setwrite::lockForWriting(lock))
+        return notWritten(Kind::refused, setwrite::lockedText);
+    if (stampOf(base.file) != base.stamp)
+        return notWritten(Kind::refused, "changed on disk since it was read");
+    if (setwrite::rigSidecarIsBeside(base.file, base.uuid))
+        return notWritten(Kind::refused, sidecarText);
+    const auto opened = a3t::openTrack(base.file);
+    if (const auto why = setwrite::refusalFor(base, opened); why.isNotEmpty())
+        return notWritten(Kind::failed, why);
+    auto data = opened.data;
+    if (const auto problem = change(data, opened.data.revision); problem.isNotEmpty())
+        return notWritten(Kind::failed, problem);
+
+    if (const auto stop = rewriteKeepingAWayBack(base.file, data, steps, {}))
+    {
+        if (stop->stranded != juce::File())
+            return {Kind::failed,
+                    "Write failed: " + name + " " + stop->why + "; the file could not be put back, its old version is "
+                        + stop->stranded.getFullPathName(),
+                    {}, {}};
+        return notWritten(stop->kind, stop->why);
+    }
+    return {Kind::written, name + " holds the change", stampOf(base.file), {}};
 }
 
 namespace
 {
 constexpr int exitOk = 0, exitFailure = 2;
-
-// What Tunes' loader would make of `set` (LoadedTrack's stamp and sidecar), from the files alone: the stamp is taken
-// and the sidecar's bytes read before the reader opens the file, so a write meanwhile shows up as a change.
-std::optional<SaveBase> baseOf(const juce::File& set)
-{
-    SaveBase base;
-    base.file = set;
-    base.stamp = stampOf(set);
-    const auto beside = a3t::sidecarFileFor(set);
-    auto besideBytes = setwrite::bytesOf(beside);
-    const auto opened = a3t::openTrackWithSidecar(set);
-    if (opened.status != a3t::Status::ok)
-        return std::nullopt;
-    base.uuid = opened.data.uuid;
-    base.sidecar = rigSidecarOf(opened, beside, std::move(besideBytes));
-    return base;
-}
 
 const char* wordFor(Kind kind)
 {
@@ -204,6 +251,7 @@ const char* wordFor(Kind kind)
         case Kind::nothing: return "nothing";
         case Kind::refused: return "refused";
         case Kind::failed: return "failed";
+        case Kind::written: return "written";
     }
     return "failed";
 }
@@ -228,6 +276,23 @@ bool collectSets(const juce::StringArray& paths, std::vector<juce::File>& sets, 
     return true;
 }
 } // namespace
+
+// The stamp is taken and the sidecar's bytes read before the reader opens the file, so a write meanwhile shows up as a
+// change.
+std::optional<SaveBase> baseOf(const juce::File& set)
+{
+    SaveBase base;
+    base.file = set;
+    base.stamp = stampOf(set);
+    const auto beside = a3t::sidecarFileFor(set);
+    auto besideBytes = setwrite::bytesOf(beside);
+    const auto opened = a3t::openTrackWithSidecar(set);
+    if (opened.status != a3t::Status::ok)
+        return std::nullopt;
+    base.uuid = opened.data.uuid;
+    base.sidecar = rigSidecarOf(opened, beside, std::move(besideBytes));
+    return base;
+}
 
 Result foldSet(const juce::File& set, bool dryRun, const FoldSteps& steps)
 {

@@ -227,7 +227,7 @@ AnalyzeJob::~AnalyzeJob()
     running->waitAtMost(stopWaitMs);
 }
 
-bool AnalyzeJob::start(juce::Array<juce::File> files, bool force)
+bool AnalyzeJob::start(juce::Array<juce::File> files, bool force, juce::Array<juce::File> inUse)
 {
     if (busy() || files.isEmpty())
         return false;
@@ -235,7 +235,7 @@ bool AnalyzeJob::start(juce::Array<juce::File> files, bool force)
     running = std::make_shared<Running>();
     std::weak_ptr<Inbox> to = inbox;
     // The thread owns copies of all it uses: the job may be gone before it ends.
-    std::thread([place = place, files, force, state = running, to, run] {
+    std::thread([place = place, files, force, inUse, state = running, to, run] {
         const auto post = [to](std::function<void(AnalyzeJob&)> call) {
             juce::MessageManager::callAsync([to, call = std::move(call)] {
                 if (auto in = to.lock())
@@ -276,7 +276,8 @@ bool AnalyzeJob::start(juce::Array<juce::File> files, bool force)
                     break;
                 try
                 {
-                    const analyzefinish::Server server{{}, place.environment, place.home, place.makeClient, place.enrich, place.key};
+                    analyzefinish::Server server{{}, place.environment, place.home, place.makeClient, place.enrich, place.key};
+                    server.inUse = [&inUse](const juce::File& set) { return inUse.contains(set); };
                     const auto analysed = analyzefinish::analyzeAndFinish(file, server, force, stop, {}, out, err);
                     exit = std::max(exit, analysed.ok ? 0 : 2);
                     lines.eventsRenewed += analysed.finished.eventsRenewed ? 1 : 0;

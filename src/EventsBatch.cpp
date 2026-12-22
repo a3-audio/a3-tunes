@@ -6,6 +6,7 @@
 #include "AnalyzeStore.h"
 #include "EventRulesV5.h"
 #include "EventSaveTarget.h"
+#include "FoldSidecar.h"
 #include "LevelsInFile.h"
 
 #include <a3t/Reader.h>
@@ -99,7 +100,24 @@ a3t::Sidecar nextSidecar(const a3t::LoadedSidecar& found, const a3t::A3tData& tr
         next.events = events;
     return next;
 }
+
+// The events into the .a3mkv itself, by the fold's route (fold::writeInto: lock, stamp, way back, read back).
+SetResult writtenIntoFile(const StemSet& set, const SaveBase& base, const std::vector<a3t::Event>& events,
+                          const juce::String& counts)
+{
+    const auto written = fold::writeInto(base, [&events](a3t::A3tData& data, int revision) {
+        return setwrite::putEvents(data, events, revision);
+    });
+    if (written.kind != fold::Kind::written)
+        return skippedSet(Outcome::writeFailed, set, written.text);
+    return {Outcome::wrote, set.name + ": wrote " + base.file.getFileName() + " " + counts};
+}
 } // namespace
+
+bool writesIntoFile(const std::optional<SaveBase>& base, bool inUse)
+{
+    return !inUse && base && base->sidecar.state == RigSidecar::State::none;
+}
 
 juce::String whySidecarIsLeftAlone(const a3t::LoadedSidecar& sidecar, const a3t::A3tData& track)
 {
@@ -178,11 +196,14 @@ const char* reasonOf(Outcome outcome)
 }
 
 SetResult prepareA3mkvSet(const StemSet& set, const std::optional<BeatGrid>& grid, const prepareevents::Options& options,
-                          juce::AudioFormatManager& formats, const prepareevents::Progress& progress, bool analysisRules)
+                          juce::AudioFormatManager& formats, const prepareevents::Progress& progress, bool analysisRules,
+                          bool inUse)
 {
     if (aborted(progress))
         return abortedSet(set);
     const auto file = set.firstFile();
+    // Taken before the file is read, so a write by another meanwhile refuses the write into it.
+    const auto base = fold::baseOf(file);
     const auto own = a3t::openTrack(file);
     if (own.status == a3t::Status::newer)
         return skippedSet(Outcome::newer, set, "newer .a3mkv, left alone");
@@ -204,6 +225,10 @@ SetResult prepareA3mkvSet(const StemSet& set, const std::optional<BeatGrid>& gri
                                                                     : Outcome::notItsSidecar;
         return skippedSet(outcome, set, why + ", left alone (" + fileName + ")");
     }
+
+    // No rig sidecar: the file itself, so a copied set carries its events. With one, the rig keeps its changes there.
+    const bool intoFile = sidecar.status == a3t::Status::none && writesIntoFile(base, inUse);
+    const auto target = intoFile ? file.getFileName() : fileName;
 
     const auto ownEvents = sortedEvents(own.data.events);
     const auto current = sidecar.status == a3t::Status::ok && sidecar.sidecar.events ? sortedEvents(*sidecar.sidecar.events)
@@ -257,14 +282,16 @@ SetResult prepareA3mkvSet(const StemSet& set, const std::optional<BeatGrid>& gri
     if (events == current)
         return {Outcome::unchanged, set.name + ": unchanged " + counted(kept, shots, "")};
     if (const auto checked = eventsave::prepare(events); !checked.problem.empty())
-        return skippedSet(Outcome::writeFailed, set, "cannot write " + fileName + ": " + juce::String(checked.problem));
+        return skippedSet(Outcome::writeFailed, set, "cannot write " + target + ": " + juce::String(checked.problem));
     if (options.dryRun)
-        return {Outcome::wouldWrite, set.name + ": would write " + fileName + " " + counted(kept, shots, " kept")};
+        return {Outcome::wouldWrite, set.name + ": would write " + target + " " + counted(kept, shots, " kept")};
     if (aborted(progress))
         return abortedSet(set);
 
     if (progress.onStage)
         progress.onStage(prepareevents::Stage::write);
+    if (intoFile)
+        return writtenIntoFile(set, *base, events, counted(kept, shots, " kept"));
     if (!a3t::saveSidecar(sidecarFile, nextSidecar(sidecar, own.data, events, ownEvents)))
         return skippedSet(Outcome::writeFailed, set, "cannot write " + fileName);
     const bool removed = !sidecarFile.existsAsFile();
@@ -278,12 +305,12 @@ namespace
 // write, which checks that the file is as it read it, never in between; not after an interrupt.
 SetResult preparedWithItsLevels(const StemSet& set, const std::optional<BeatGrid>& grid,
                                 const prepareevents::Options& options, juce::AudioFormatManager& formats,
-                                const prepareevents::Progress& progress, bool analysisRules)
+                                const prepareevents::Progress& progress, bool analysisRules, bool inUse)
 {
     levelsinfile::Deferred levels(set);
     auto measuring = options;
     measuring.storeA3mkvLevels = levels.writer();
-    auto result = prepareA3mkvSet(set, grid, measuring, formats, progress, analysisRules);
+    auto result = prepareA3mkvSet(set, grid, measuring, formats, progress, analysisRules, inUse);
     if (!levels.holdsLevels() || aborted(progress))
         return result;
     if (const auto why = levels.store(); why.isNotEmpty())
@@ -293,7 +320,8 @@ SetResult preparedWithItsLevels(const StemSet& set, const std::optional<BeatGrid
 } // namespace
 
 SetResult prepareA3mkvFile(const juce::File& file, const prepareevents::Options& options,
-                           juce::AudioFormatManager& formats, const prepareevents::Progress& progress, bool analysisRules)
+                           juce::AudioFormatManager& formats, const prepareevents::Progress& progress, bool analysisRules,
+                           bool inUse)
 {
     const auto info = readA3mkvInfo(file);
     const auto set = a3mkvStemSet(file, info);
@@ -302,7 +330,7 @@ SetResult prepareA3mkvFile(const juce::File& file, const prepareevents::Options&
     const AnalysisCache noCache{juce::File()};
     LibraryGrids grids;
     return preparedWithItsLevels(set, prepareevents::gridFor(set, noCache, grids), options, formats, progress,
-                                 analysisRules);
+                                 analysisRules, inUse);
 }
 
 SetResult prepareLibrarySet(const StemSet& set, const AnalysisCache& cache, LibraryGrids& grids,
@@ -311,7 +339,7 @@ SetResult prepareLibrarySet(const StemSet& set, const AnalysisCache& cache, Libr
 {
     const auto grid = prepareevents::gridFor(set, cache, grids);
     if (set.a3mkv)
-        return preparedWithItsLevels(set, grid, options, formats, progress, analysisRules);
+        return preparedWithItsLevels(set, grid, options, formats, progress, analysisRules, false);
     const auto result = prepareevents::prepareSet(set, grid, options, formats, progress);
     return {outcomeOf(result.verdict), result.message};
 }

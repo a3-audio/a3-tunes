@@ -419,8 +419,9 @@ TEST_F(PrepareFixture, OneUploadWritesAVerifiedTrackWithStemsGridWaveformSection
     EXPECT_TRUE(std::regex_match(data.stemSource->createdAt->toStdString(),
                                  std::regex(R"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)")));
 
-    EXPECT_TRUE(data.events.empty()) << "no older-rules events step: rules v5 write the sidecar";
     const auto played = a3t::openTrackWithSidecar(output()).data;
+    EXPECT_EQ(data.events, played.events) << "rules v5 write into the file itself, no sidecar";
+    EXPECT_EQ(data.cues.size(), played.cues.size()) << "so do the hot cues";
     EXPECT_GT(std::count_if(played.events.begin(), played.events.end(),
                             [](const a3t::Event& e) { return e.origin == a3t::Origin::prepared; }),
               0)
@@ -436,8 +437,8 @@ TEST_F(PrepareFixture, OneUploadWritesAVerifiedTrackWithStemsGridWaveformSection
     EXPECT_TRUE(a3t::readSectionFeatures(output()).has_value());
     EXPECT_TRUE(a3t::readLevels(output()).has_value()) << "the levels rules v5 measured, in the file";
 
-    // The set (the stems' measured levels inside it) and the rig's sidecar of its 3D events beside it.
-    EXPECT_EQ(namesBelowWithoutLocks(out), juce::StringArray({"My Track.a3events.json", "My Track.a3mkv"}))
+    // The set alone: its 3D events, hot cues and the stems' measured levels are all inside it.
+    EXPECT_EQ(namesBelowWithoutLocks(out), juce::StringArray({"My Track.a3mkv"}))
         << listing(out);
     EXPECT_TRUE(stemLibrary.isAChildOf(environment.tempRoot)) << stemLibrary.getFullPathName();
     EXPECT_FALSE(stemLibrary.isAChildOf(out)) << "a library scan of --out would see the work dir";

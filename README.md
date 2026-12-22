@@ -52,8 +52,8 @@ anything else is refused before the upload, so convert other rates first) into
 separated on your Modal account, the beat grid and section features (a3-analysis, in process),
 the waveform. The file is verified before it takes its name. Then, unless `--no-analyze`, the
 written set goes through ANALYZE, the same code as `a3tunes analyze` and the GUI's ANALYZE: the
-server's analysis stored in the file, 3D events by rules v5 and hot cues on the free pads (in its
-sidecar), then its metadata (see below; `--no-enrich` skips that last step). There is no separate
+server's analysis stored in the file, 3D events by rules v5 and hot cues on the free pads (in the
+file), then its metadata (see below; `--no-enrich` skips that last step). There is no separate
 events step with the older rules any more. When that chain fails the
 set stays as written and prepare exits 3; `a3tunes analyze <set>` finishes it later. An existing file is only replaced with `--force`. A failure exits 2; Ctrl-C (or SIGTERM)
 does the same at any point before the final write, and once that write has started it is
@@ -113,14 +113,17 @@ measure them and store them there: a loose set keeps `<name>.a3analysis.json` be
 a rewrite of its metadata does not make them stale and no file lies beside it. They go into the file
 after the set's events are written (the set's lock, a check that it still holds the audio measured, a
 hard link as the way back, a whole rewrite, a read-back), its `a3t.json` otherwise unchanged.
-- A loose set's events go to `<first stem>.a3events.json`; an `.a3mkv`'s go into its
-  sidecar `<name>.a3events.json` beside it, **never into the `.a3mkv`** (only the sidecar's events
-  section changes; its other sections stay).
+- A loose set's events go to `<first stem>.a3events.json`; an `.a3mkv`'s go **into the `.a3mkv`
+  itself**, so a copied set carries them, and no sidecar is made. The write takes the set's lock,
+  refuses a file that changed since it was read, keeps a link to the old version, rewrites, reads the
+  file back and compares it, and puts the old version back on any failure. Only when the rig keeps a
+  sidecar `<name>.a3events.json` beside it do they go into that sidecar (only its events section
+  changes; its other sections stay; `a3tunes fold` carries it into the file later).
 - A set that has events is kept as it is; `--replace` redoes the prepared events and keeps every
   hand event (and an `.a3mkv`'s positions and widths); no prepared event lands within two beats of
   a hand event on its stem, and a set holds at most 512 events. A replace that leaves no event
-  removes the events file (an `.a3mkv`'s sidecar then hides the file's own prepared events, or goes
-  when it has nothing else to say).
+  removes the events file (an `.a3mkv` without a sidecar then holds no events; its sidecar hides the
+  file's own prepared events, or goes when it has nothing else to say).
 - A damaged or newer events file, `.a3mkv` or sidecar, a sidecar of another track, and a v1 events
   file under an `.a3mkv`'s sidecar name are left alone and reported.
 - `--dry-run` writes nothing at all, not even the levels.
@@ -144,7 +147,8 @@ alone (`a3t build --no-original`, its track 0 silent) is an ordinary five-track 
 go up like any other's. In the GUI, ANALYZE at the right of the library's strip runs the same for
 the selected tracks (already analysed ones are skipped; SHIFT and ANALYZE analyses them again, as
 `--force`); the status line follows it, a failure shows as the window's problem. The GUI then
-finishes each set it analysed, in its sidecar: its 3D events are made again by rules v5 (what
+finishes each set it analysed, in the file (in its sidecar when the rig keeps one beside it, or when the
+set is loaded on a deck, so the window's own save never writes over them): its 3D events are made again by rules v5 (what
 `a3tunes events --rules v5 --replace --only <set>` does: hand events stay, prepared shots are
 redone), and the analysis' cue points go onto the hot cue pads the set leaves free. Those are the
 server's `cues` when it sends any, else the first downbeat (INTRO) and the start of each drop

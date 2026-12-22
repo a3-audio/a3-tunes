@@ -8,6 +8,7 @@
 
 #include <functional>
 #include <iosfwd>
+#include <optional>
 
 // The steps of a fold that touch the disk, replaceable so a test can make each one fail.
 struct FoldSteps
@@ -33,8 +34,9 @@ enum class Kind
     nothing,   // no rig sidecar: nothing to fold
     refused,   // left as it was for a reason that is no fault: a sidecar Tunes does not touch, one with keys it cannot
                // carry, a set being written, or a file or sidecar that changed since it was read (or during the fold)
-    failed     // left as it was (or, said so, not even that) because something went wrong: unreadable, a write or
+    failed,    // left as it was (or, said so, not even that) because something went wrong: unreadable, a write or
                // read-back that failed, events that break the format
+    written    // writeInto: the file holds the change; no sidecar was there and none is made
 };
 
 struct Result
@@ -44,7 +46,7 @@ struct Result
     FileStamp stamp;     // folded: the written file's, for the next save
     juce::File setAside; // folded: where the sidecar went
 
-    bool ok() const { return kind == Kind::folded || kind == Kind::wouldFold; }
+    bool ok() const { return kind == Kind::folded || kind == Kind::wouldFold || kind == Kind::written; }
 };
 
 // What goes into the file besides the sidecar: `data` is the file with the sidecar over it (a3t::overlay), `fileRevision`
@@ -62,6 +64,16 @@ using Change = std::function<juce::String(a3t::A3tData& data, int fileRevision)>
 // `dryRun`: every check before the first write, without the lock (taking it would create the lock file); nothing is
 // written.
 Result foldWith(const SaveBase&, const Change&, const FoldSteps& = {}, bool dryRun = false);
+
+// The fold's route for a set without a rig sidecar: `change` goes into the file itself, with the same lock, stamp check,
+// way back, rewrite and read back, and no sidecar is made. Refused, with nothing written, when a rig sidecar is beside
+// it (or appeared since `base` was read: the rig keeps its changes there, and its sidecar would hide the file's), and as
+// foldWith refuses (another writer, a file changed since it was read, another track, more than the reader keeps).
+Result writeInto(const SaveBase&, const Change&, const FoldSteps& = {});
+
+// What Tunes' loader would make of `set` (LoadedTrack's stamp and sidecar), from the files alone; nullopt when it does
+// not read as a track.
+std::optional<SaveBase> baseOf(const juce::File& set);
 
 // One set from the files alone, as Tunes would load it (the file, the sidecar beside it or naming its uuid): the
 // sidecar's overlay events go into the file, no edits of Tunes' own. A set without a sidecar has nothing to fold.

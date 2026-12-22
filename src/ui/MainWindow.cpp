@@ -2739,12 +2739,22 @@ public:
     void analyse(juce::Array<juce::File> files)
     {
         const auto force = shiftKey.state().take(juce::ModifierKeys::currentModifiers.isShiftDown());
-        if (!analyzeJob.start(files, force))
+        if (!analyzeJob.start(files, force, setsOnTheDecks()))
             return showStatus("ANALYZE: one run at a time; the running one goes on");
         analysing = std::move(files);
         showProblem({});
         showStatus("ANALYZE: " + juce::String(analysing.size()) + (analysing.size() == 1 ? " track" : " tracks")
                    + (force ? " to the separation server, analysed again" : " to the separation server"));
+    }
+
+    // The sets the decks hold (the pages edit the selected deck's): ANALYZE writes theirs into a sidecar, not the file.
+    juce::Array<juce::File> setsOnTheDecks() const
+    {
+        juce::Array<juce::File> sets;
+        for (int deck = 0; deck < DeckEngine::decks; ++deck)
+            if (const auto loaded = session.trackOf(deck); loaded != nullptr)
+                sets.addIfNotAlreadyThere(loaded->file);
+        return sets;
     }
 
     void analysisFinished(const AnalyzeReport& report)

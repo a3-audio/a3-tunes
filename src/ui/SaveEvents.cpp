@@ -29,9 +29,9 @@ juce::String sidecarRefusal(const SaveBase& base)
         case RigSidecar::State::none:
             break;
     }
-    const auto appeared = a3t::sidecarFileFor(base.file).existsAsFile()
-                          || a3t::findSidecarByUuid(base.file.getParentDirectory(), base.uuid).has_value();
-    return appeared ? juce::String("has a rig sidecar beside it since it was opened; open it again") : juce::String();
+    if (setwrite::rigSidecarIsBeside(base.file, base.uuid))
+        return "has a rig sidecar beside it since it was opened; open it again";
+    return {};
 }
 
 // setwrite::putEvents with the pads' cues and loops, when given, merged into the file's first.
