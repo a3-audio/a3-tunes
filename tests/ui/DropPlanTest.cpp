@@ -5,6 +5,9 @@
 #include "ui/DropPlan.h"
 #include "TinyA3mkv.h"
 
+#include <AnalyzeResult.h>
+#include <AnalyzeStore.h>
+
 #include <gtest/gtest.h>
 
 #include <map>
@@ -46,6 +49,7 @@ struct FakeLibrary
     std::map<juce::String, juce::File> sets;
     std::map<juce::String, bool> analysedSets; // by full path
     juce::StringArray withoutStems;              // full paths of sets that hold the original only
+    juce::StringArray unfinished;                // full paths of analysed sets with stems whose 3D events are missing
     std::map<juce::String, AudioHeader> headers; // by file name; missing: 44.1 kHz stereo, 180 s
     juce::StringArray unreadable;
 
@@ -60,6 +64,7 @@ struct FakeLibrary
         };
         f.analysed = [this](const juce::File& set) { return analysedSets[set.getFullPathName()]; };
         f.hasStems = [this](const juce::File& set) { return !withoutStems.contains(set.getFullPathName()); };
+        f.unfinished = [this](const juce::File& set) { return unfinished.contains(set.getFullPathName()); };
         f.header = [this](const juce::File& file) -> std::optional<AudioHeader> {
             if (unreadable.contains(file.getFileName()))
                 return std::nullopt;
@@ -169,6 +174,28 @@ TEST(DropPlan, ASetWithoutStemsGetsThemAddedAndCostsTheSeparation)
     EXPECT_TRUE(question.contains("one upload")) << question;
 }
 
+// A one upload whose stage 2 stopped after the stems went in left an analysed set without its 3D events: dropping the
+// track again finishes it (the ANALYZE chain, no separation), it is not skipped as done.
+TEST(DropPlan, AnAnalysedSetWithoutItsThreeDEventsIsFinishedNotSkipped)
+{
+    FakeLibrary library;
+    library.sets["Half.a3mkv"] = juce::File("/music/Techno/Half.a3mkv");
+    library.analysedSets["/music/Techno/Half.a3mkv"] = true;
+    library.unfinished.add("/music/Techno/Half.a3mkv");
+    const auto plan = planDrop({{juce::File("/x/Techno/Half.wav"), "Techno"}}, juce::File("/music"), library.facts());
+    ASSERT_EQ(plan.tracks.size(), 1u);
+    EXPECT_EQ(plan.tracks[0].work, DropWork::analyseOnly);
+    EXPECT_EQ(plan.tracks[0].set, juce::File("/music/Techno/Half.a3mkv"));
+    EXPECT_EQ(plan.toFinish, 1);
+    EXPECT_EQ(plan.toAnalyse, 0);
+    EXPECT_EQ(plan.alreadyDone, 0);
+    EXPECT_EQ(plan.queued(), 1);
+    EXPECT_DOUBLE_EQ(plan.separateSeconds, 0.0) << "nothing is separated";
+    EXPECT_FALSE(plan.nothingToDo());
+    const auto question = plan.question(juce::File("/music"), "Cost estimate: none");
+    EXPECT_TRUE(question.contains("Finish 1 set already in the library without its 3D events")) << question;
+}
+
 TEST(DropPlan, ASetWithoutStemsWhoseOriginalTheSeparatorRefusesIsSkipped)
 {
     FakeLibrary library;
@@ -247,5 +274,37 @@ TEST(DropPlan, TheLibrarysFactsFindSetsBelowEveryRootAndTheirAnalysis)
     EXPECT_FALSE(facts.existingSet("Missing.a3mkv").has_value());
     EXPECT_FALSE(facts.analysed(made)) << "a set without the server's analysis";
     EXPECT_TRUE(facts.hasStems(made)) << "tiny::write makes a set with stems";
+    EXPECT_FALSE(facts.unfinished(made)) << "a set without an analysis is ANALYZE's, not unfinished";
     EXPECT_FALSE(facts.header(d.file("not-audio.wav")).has_value());
+}
+
+TEST(DropPlan, TheLibrarysFactsCallAnAnalysedSetWithStemsButWithoutEventsUnfinished)
+{
+    Drops d;
+    const auto store = [](const juce::File& set, bool complete) {
+        auto parsed = analyze::parse(juce::String(R"({"schema": 1, "analyzer": {"name": "a3-analyze", "version": "1"},
+          "tempo": {"bpm": 120.0, "confidence": 0.9}, "beats": [0.5, 1.0], "downbeats": [0.5], "events": []})"));
+        ASSERT_TRUE(std::holds_alternative<analyze::Result>(parsed));
+        auto result = std::get<analyze::Result>(parsed);
+        result.complete = complete;
+        ASSERT_EQ(analyzestore::store(set, result), juce::String());
+    };
+    const auto noEvents = tiny::write(d.root, "NoEvents", tiny::Spec{});
+    store(noEvents, true);
+    tiny::Spec withEvent;
+    withEvent.events = {tiny::shot(1, 2.0)};
+    const auto finished = tiny::write(d.root, "Finished", withEvent);
+    store(finished, true);
+    const auto gridOnly = tiny::write(d.root, "GridOnly", withEvent);
+    store(gridOnly, false);
+    tiny::Spec original;
+    original.stems = 0;
+    const auto originalOnly = tiny::write(d.root, "OriginalOnly", original);
+    store(originalOnly, false);
+
+    const auto facts = libraryFacts({d.root});
+    EXPECT_TRUE(facts.unfinished(noEvents)) << "stems and an analysis, no 3D event";
+    EXPECT_FALSE(facts.unfinished(finished));
+    EXPECT_TRUE(facts.unfinished(gridOnly)) << "stems, and only the prepare job's grid: the final analysis is missing";
+    EXPECT_FALSE(facts.unfinished(originalOnly)) << "its stems are missing: that is the drop's addStems";
 }
