@@ -108,19 +108,22 @@ ffmpeg). The library is scanned as StemDeck scans it (loose stems and `.a3mkv`; 
 no set). Each set needs a grid: an `.a3mkv` carries its own, a loose set takes it
 from StemDeck's analysis cache (`--cache`, default `~/.config/StemDeck/analysis.xml`); without one
 it is skipped. The rules (`--rules`, default `v3`) read the stems' levels from the set's cache, or
-measure them and store them there: a loose set keeps `<name>.a3analysis.json` beside its stems; an
+measure them and store them there: a loose set's lie in the cache folder (see *Nothing beside a set*); an
 `.a3mkv` keeps them **inside the file** (its `levels.json` attachment), keyed by the file's own audio, so
 a rewrite of its metadata does not make them stale and no file lies beside it. When the events go
 into the file, the levels go in the same rewrite; otherwise they go in after the events' write (the
 set's lock, a check that it still holds the audio measured, a hard link as the way back, a whole
 rewrite, a read-back), its `a3t.json` otherwise unchanged. A set open in Tunes or on a deck gets none
 (no whole-file rewrite under an open set).
-- A loose set's events go to `<first stem>.a3events.json`; an `.a3mkv`'s go **into the `.a3mkv`
-  itself**, so a copied set carries them, and no sidecar is made. The write takes the set's lock,
+- A loose set's events go into the `<first stem>.a3events.json` the rig keeps beside it; a loose set
+  without one is skipped (`no events file`): Tunes makes no file in the library. An `.a3mkv`'s go
+  **into the `.a3mkv` itself**, so a copied set carries them, and no sidecar is made. The write takes the set's lock,
   refuses a file that changed since it was read, keeps a link to the old version, rewrites, reads the
   file back and compares it, and puts the old version back on any failure. Only when the rig keeps a
   sidecar `<name>.a3events.json` beside it do they go into that sidecar (only its events section
-  changes; its other sections stay; `a3tunes fold` carries it into the file later).
+  changes; its other sections stay; `a3tunes fold` carries it into the file later). A set open in
+  Tunes or on a deck without a rig sidecar is skipped (`in use`, "open on a deck, left for later"):
+  no sidecar is made in the library for it.
 - A set that has events is kept as it is; `--replace` redoes the prepared events and keeps every
   hand event (and an `.a3mkv`'s positions and widths); no prepared event lands within two beats of
   a hand event on its stem, and a set holds at most 512 events. A replace that leaves no event
@@ -149,8 +152,9 @@ alone (`a3t build --no-original`, its track 0 silent) is an ordinary five-track 
 go up like any other's. In the GUI, ANALYZE at the right of the library's strip runs the same for
 the selected tracks (already analysed ones are skipped; SHIFT and ANALYZE analyses them again, as
 `--force`); the status line follows it, a failure shows as the window's problem. The GUI then
-finishes each set it analysed, in the file (in its sidecar when the rig keeps one beside it, or when the
-set is loaded on a deck, so the window's own save never writes over them): its 3D events are made again by rules v5 (what
+finishes each set it analysed, in the file (in its sidecar when the rig keeps one beside it; a set loaded
+on a deck without one is left for later, so the window's own save never writes over them and no sidecar is
+made in the library): its 3D events are made again by rules v5 (what
 `a3tunes events --rules v5 --replace --only <set>` does: hand events stay, prepared shots are
 redone), and the analysis' cue points go onto the hot cue pads the set leaves free. Those are the
 server's `cues` when it sends any, else the first downbeat (INTRO) and the start of each drop
@@ -218,6 +222,18 @@ runs `modal deploy modal_app.py` from the checkout into your Modal account.
 The Modal token is read from `MODAL_TOKEN_ID`/`MODAL_TOKEN_SECRET`, then
 `~/.config/a3-tunes/modal.token` (mode 0600; refused if others can read it), then `~/.modal.toml`
 (the profile named by `MODAL_PROFILE`, else the one marked `active = true`, else `[default]`). It never appears on a command line, in output or in an error message.
+
+### Nothing beside a set
+
+The library holds the music files and nothing else: no lock, no cache, no set-aside file. What Tunes keeps
+about a set lies in the cache folder defined by a3-mkv-format (`a3t/Cache.h`): `$A3_CACHE_DIR`, else
+`$XDG_CACHE_HOME/a3`, else `~/.cache/a3`. Every write into a set flocks `locks/<key>.lock` there (key: the
+SHA-256 of the set's canonical path), the lock a3t's addStems takes too; when that folder cannot be made
+the write is refused. A loose set's levels lie in `levels/`. `a3tunes fold` and the FOLD button move the
+sidecar or levels file they took into a set to `folded/<key>-<name>.folded-<date>-<time>` (a rename, or a
+copy read back byte for byte before the original goes); the hard link a write keeps as its way back beside
+the set is gone again once the file reads back, or renamed over the file when it is put back. A lock,
+`.a3analysis.json` or `.folded-` file an older version left in a library is not touched: remove it by hand.
 
 ## GUI
 
@@ -414,6 +430,9 @@ git -C third_party/a3-analysis submodule update --init third_party/a3-library   
 git -C third_party/a3-analysis/third_party/a3-library submodule update --init third_party/IEMPluginSuite   # the GUI
 JOBS=2 ./test.sh   # builds the tests in build/, then runs them
 ```
+
+Both runners point `A3_CACHE_DIR` at a folder of their own run before the first test (a3t's
+`tests/TestCacheDir.cpp`), so no test takes a lock or leaves a file in `~/.cache/a3`.
 
 `A3TUNES_DECK_DIR` names another checkout of a3-deck than the submodule (for work on the engine);
 `test.sh` passes it to CMake when it is set, and a configured build keeps it. Some GUI tests
