@@ -553,10 +553,12 @@ Song tagged(Song s, std::initializer_list<const char*> words)
 
 TEST(DocPictures, EditorAndTagPages)
 {
+    // Not a check: only with A3TUNES_TEST_PICTURES naming a folder, so the normal suite writes no files.
+    const auto folder = juce::SystemStats::getEnvironmentVariable("A3TUNES_TEST_PICTURES", {});
+    if (folder.isEmpty())
+        GTEST_SKIP() << "A3TUNES_TEST_PICTURES is not set";
     Sandbox box;
-    // Without A3TUNES_TEST_PICTURES the pictures go to ./homepage-pics (nuc-test.sh passes no env), as the homepage's.
-    box.folder = juce::SystemStats::getEnvironmentVariable(
-        "A3TUNES_TEST_PICTURES", juce::File::getCurrentWorkingDirectory().getChildFile("homepage-pics").getFullPathName());
+    box.folder = folder;
     ASSERT_TRUE(juce::File(box.folder).createDirectory());
 
     const auto a = tagged(song("glasshouse-echo", "Ilka Morrow", "Glasshouse Echo", "Tech House", 126.0, 55.0, "8A", "Am", 11, layoutA),
