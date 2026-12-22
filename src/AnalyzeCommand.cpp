@@ -3,6 +3,7 @@
 #include "AnalyzeCommand.h"
 
 #include "AddWaveform.h"
+#include "AnalyzeFinish.h"
 #include "AnalyzeStore.h"
 
 #include <a3t/Audio.h>
@@ -117,7 +118,27 @@ struct FileTally
 {
     int analysed = 0, skipped = 0, refused = 0, failed = 0;
     bool interrupted = false;
+    // the 3D-events check (analyzefinish::checkEvents) on every analysed or skipped file
+    int eventsAdded = 0, eventsPresent = 0, eventsNoneToMake = 0, eventsCannot = 0, eventsNotMade = 0;
 };
+
+// The 3D-events check on one file, its status on a line of its own ("  x.a3mkv: events added"), counted.
+void checkFileEvents(const juce::File& file, bool skipped, const std::function<bool()>& cancelled, FileTally& tally,
+                     std::ostream& out)
+{
+    using State = analyzefinish::EventsCheck::State;
+    const auto check = analyzefinish::checkEvents(file, cancelled);
+    switch (check.state)
+    {
+        case State::added: ++tally.eventsAdded; break;
+        case State::present: ++tally.eventsPresent; break;
+        case State::noneToMake: ++tally.eventsNoneToMake; break;
+        case State::noStems:
+        case State::noGrid: ++tally.eventsCannot; break;
+        case State::notMade: ++tally.eventsNotMade; break;
+    }
+    out << "  " << file.getFileName() << ": " << check.status(skipped) << "\n" << std::flush;
+}
 
 void printLine(std::ostream& out, const char* word, const juce::File& file, const juce::String& detail)
 {
@@ -156,7 +177,10 @@ Plan planFor(const juce::File& file, bool force, juce::String& why)
         why = "neither a five-track file (original and four stems) nor an original alone";
         return Plan::refuse;
     }
-    if (!force && analyzestore::read(opened.data))
+    // Four stems under only the prepare job's grid ("complete": false): the final analysis never came, so it is asked.
+    const auto stored = analyzestore::read(opened.data);
+    const auto onlyTheGrid = stored && !stored->complete && *uploadFor(opened.layout) == Upload::stems;
+    if (!force && stored && !onlyTheGrid)
     {
         why = "already analysed; --force analyses it again";
         return Plan::skip;
@@ -253,15 +277,20 @@ private:
     juce::String stage;
 };
 
-void printSummary(std::ostream& out, const FileTally& tally)
+void printSummary(std::ostream& out, const FileTally& tally, bool checkedEvents)
 {
     out << tally.analysed << " analysed, " << tally.skipped << " skipped, " << tally.refused << " refused, " << tally.failed
         << " failed" << (tally.interrupted ? ", interrupted" : "") << "\n";
+    if (checkedEvents)
+        out << "3D events: " << tally.eventsAdded << " added, " << tally.eventsPresent << " present, "
+            << tally.eventsNoneToMake << " none to make, " << tally.eventsCannot << " without stems or grid, "
+            << tally.eventsNotMade << " not made\n";
 }
 
 int exitFor(const FileTally& tally)
 {
-    return tally.refused == 0 && tally.failed == 0 && !tally.interrupted ? exitOk : exitFailure;
+    return tally.refused == 0 && tally.failed == 0 && tally.eventsNotMade == 0 && !tally.interrupted ? exitOk
+                                                                                                     : exitFailure;
 }
 } // namespace
 
@@ -337,13 +366,18 @@ int analyzeLibrary(const AnalyzeOptions& options, const juce::StringPairArray& e
         switch (planFor(file, options.force, why))
         {
             case Plan::analyse: toAnalyse.add(file); break;
-            case Plan::skip: ++early.skipped; printLine(out, "skipped", file, why); break;
+            case Plan::skip:
+                ++early.skipped;
+                printLine(out, "skipped", file, why);
+                if (options.checkEvents && !cancelled())
+                    checkFileEvents(file, true, cancelled, early, out);
+                break;
             case Plan::refuse: ++early.refused; printLine(out, "refused", file, why); break;
         }
     }
     if (toAnalyse.isEmpty())
     {
-        printSummary(out, early);
+        printSummary(out, early, options.checkEvents);
         return exitFor(early);
     }
 
@@ -373,8 +407,7 @@ int analyzeLibrary(const AnalyzeOptions& options, const juce::StringPairArray& e
         << std::flush;
 
     LibraryRun run(*client, info, cancelled, out);
-    run.tally.skipped = early.skipped;
-    run.tally.refused = early.refused;
+    run.tally = early;
     for (const auto& file : toAnalyse)
     {
         if (cancelled())
@@ -382,10 +415,13 @@ int analyzeLibrary(const AnalyzeOptions& options, const juce::StringPairArray& e
             run.tally.interrupted = true;
             break;
         }
+        const auto analysedBefore = run.tally.analysed;
         run.analyse(file);
         if (run.tally.interrupted)
             break;
+        if (options.checkEvents && run.tally.analysed > analysedBefore && !cancelled())
+            checkFileEvents(file, false, cancelled, run.tally, out);
     }
-    printSummary(out, run.tally);
+    printSummary(out, run.tally, options.checkEvents);
     return exitFor(run.tally);
 }

@@ -244,19 +244,6 @@ SeparationRunner prepareRunner(SeparationPlace place)
     };
 }
 
-namespace
-{
-// A skipped set that had no 3D event: whether they were made now.
-juce::String skippedEventsNote(const analyzefinish::Analysed& analysed)
-{
-    if (analysed.eventsAdded)
-        return "; 3D events added";
-    if (analysed.eventsMissing.isNotEmpty())
-        return "; 3D events still missing: " + analysed.eventsMissing;
-    return {};
-}
-} // namespace
-
 SetAnalyser analyzeRunner(SeparationPlace place)
 {
     return [place](const juce::File& set, const SeparationHooks& hooks) {
@@ -272,7 +259,7 @@ SetAnalyser analyzeRunner(SeparationPlace place)
         if (!analysed.ok)
             outcome.message = withoutToken(analysed.problem, tokenOf(place));
         else if (analysed.skipped)
-            outcome.message = "already analysed" + skippedEventsNote(analysed);
+            outcome.message = analysed.status();
         else
             outcome.message = "analysed; " + analysed.finished.cuesLine;
         return outcome;

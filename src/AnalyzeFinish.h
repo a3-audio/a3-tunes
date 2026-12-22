@@ -27,6 +27,7 @@
 
 #include <functional>
 #include <iosfwd>
+#include <optional>
 
 namespace analyzefinish
 {
@@ -51,6 +52,21 @@ std::pair<bool, juce::String> renewEvents(const juce::File& a3mkv, const std::fu
 enum class Missing { nothing, finalAnalysis, events };
 Missing missingOf(const juce::File& a3mkv);
 
+// The 3D-events check every set ANALYZE (and `a3tunes analyze`) visits gets, whatever else it skips: a set that plays
+// any 3D event (its sidecar's, else its own) is not touched; one with its four stems and a grid but no event gets them
+// by rules v5 (renewEvents; with no event there is no hand event to lose); its hot cues are not touched.
+struct EventsCheck
+{
+    enum class State { present, added, noneToMake, notMade, noStems, noGrid };
+    State state = State::present;
+    juce::String line; // the events command's line for the set, when rules v5 ran
+
+    // "events added"; else "skipped, " (when `skipped`) and "events present", "no stems, no 3D events",
+    // "no grid, no 3D events", "no 3D events to make (<line>)" or "events not made: <line>".
+    juce::String status(bool skipped) const;
+};
+EventsCheck checkEvents(const juce::File& a3mkv, const std::function<bool()>& cancelled);
+
 // Where the analyze job finds its server: as `a3tunes analyze` reads it.
 struct Server
 {
@@ -65,19 +81,21 @@ struct Server
 struct Analysed
 {
     bool ok = false;      // analysed now and finished, or skipped
-    bool skipped = false; // held an analysis already (and not forced): nothing asked, nothing changed
+    bool skipped = false; // held an analysis already (and not forced): nothing asked; only missing 3D events made
     bool stopped = false; // `cancelled` said so
     bool serverUnusable = false; // the server could not be used at all: the next set would hear the same
-    bool eventsAdded = false; // skipped, but the set had no 3D event: rules v5 made them now
-    juce::String eventsMissing; // skipped, the set had no 3D event, and none were made: the events command's line
+    std::optional<EventsCheck> events; // skipped: the 3D-events check's outcome
+    // The set's status in a word or two: "events added", "skipped, events present", "skipped, no stems, no 3D events",
+    // "analysed", "not analysed: <problem>".
+    juce::String status() const;
     Finished finished;    // when analysed now
     enrichset::Enriched enriched; // when analysed now: the last step's outcome (ran = false when it was off)
     analyzekey::Keyed keyed;      // when analysed now: the key step's outcome (ran = false when it was off or the set had one)
     juce::String problem; // !ok: why, in the analyze command's words without its prefix
 };
 
-// A set missingOf calls finalAnalysis is analysed again as if forced; one it calls events is skipped by the server,
-// and only its events are made (renewEvents; its hot cues stay as they are), "x.a3mkv: had no 3D events: <line>" to `out`.
+// A set missingOf calls finalAnalysis is analysed again as if forced. A set the command skips gets checkEvents, and its
+// status ("x.a3mkv: events added", "x.a3mkv: skipped, events present", ...) goes to `out`.
 // The analyze command on one set (its lines to `out`, its errors to `err`), then, if it analysed the set,
 // finishSet ("3D events: ..." and the cues line to `out`), then the enrich step when server.enrich is on (its line,
 // "x.a3mkv: metadata: ..." or "x.a3mkv: not enriched: ...", to `out`). onStage hears "analyze", "finish", then

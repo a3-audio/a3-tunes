@@ -30,8 +30,12 @@ juce::String renderAnalyzeUpload(const juce::File& a3mkv, const std::vector<int>
 juce::StringArray analyzeStemNames(const std::array<juce::String, 4>& labels, const juce::StringArray& modelSetStems);
 
 // One line a file and a summary. Files that already hold a schema-1 analysis are skipped unless
-// options.force; when nothing is left to analyse, the server is never asked. 0 when every file was
-// analysed or skipped; 2 otherwise, or when the server cannot be used.
+// options.force (four stems under only a prepare job's grid, "complete": false, are analysed); when nothing is left
+// to analyse, the server is never asked. With options.checkEvents every analysed or skipped file then gets
+// analyzefinish::checkEvents, its status on a line of its own ("  x.a3mkv: events added", "  x.a3mkv: skipped,
+// events present", "  x.a3mkv: skipped, no stems, no 3D events"), and a "3D events: ..." line follows the summary.
+// 0 when every file was analysed or skipped and no missing event failed to be made; 2 otherwise, or when the server
+// cannot be used.
 int analyzeLibrary(const AnalyzeOptions& options, const juce::StringPairArray& environment, const juce::File& home,
                    const SeparationClientFactory& makeClient, const std::function<bool()>& cancelled, std::ostream& out,
                    std::ostream& err);

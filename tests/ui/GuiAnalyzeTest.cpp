@@ -520,6 +520,33 @@ TEST(AnalyzeJobTest, AnOriginalOnlySetWithTheJobsGridStaysSkipped)
     EXPECT_EQ(heard.report->eventsAdded, 0);
 }
 
+// The library's ANALYZE checks every selected set's 3D events, whatever else it skips, and says per set what it found.
+TEST(AnalyzeJobTest, EverySelectedSetSaysWhetherItsEventsWereAddedOrPresent)
+{
+    Rig rig;
+    const auto bare = rig.storedAnalysisNoEvents("bare", dropAtBarTenJson);
+    const auto done = rig.storedAnalysisNoEvents("done", dropAtBarTenJson);
+    a3t::Sidecar handMade;
+    handMade.basedOnUuid = a3t::openTrack(done).data.uuid;
+    handMade.basedOnRevision = a3t::openTrack(done).data.revision;
+    handMade.events = std::vector<a3t::Event>{handShot(2, 20.0)};
+    ASSERT_TRUE(a3t::saveSidecar(a3t::sidecarFileFor(done), handMade));
+    const auto original = rig.storedAnalysisNoEvents("original", dropAtBarTenJson, 0);
+    AnalyzeJob job(rig.place());
+    Heard heard;
+    heard.listen(job);
+    ASSERT_TRUE(job.start({bare, done, original}));
+    ASSERT_TRUE(heard.ended());
+    EXPECT_TRUE(heard.report->ok) << heard.report->message;
+    EXPECT_EQ(rig.sim->jobsCreated(), 0);
+    EXPECT_EQ(heard.report->sets, juce::StringArray({"bare.a3mkv: events added", "done.a3mkv: skipped, events present",
+                                                     "original.a3mkv: skipped, no stems, no 3D events"}))
+        << heard.report->sets.joinIntoString("\n");
+    const auto events = Rig::played(done).events;
+    ASSERT_EQ(events.size(), 1u) << "a set with events (here only in its sidecar) is not touched";
+    EXPECT_EQ(events[0].origin, a3t::Origin::hand);
+}
+
 TEST(AnalyzeJobTest, ASetBuiltWithoutAnOriginalIsAnalysedLikeAnyOtherWithoutAWordOfAFault)
 {
     Rig rig;

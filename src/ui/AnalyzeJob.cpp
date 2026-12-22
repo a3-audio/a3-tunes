@@ -84,6 +84,7 @@ struct RunLines
     int eventsRenewed = 0, cuesSet = 0;
     int eventsAdded = 0;           // skipped sets that had no 3D event and got them
     juce::StringArray eventsMissing; // "x.a3mkv: why" for a skipped set whose missing events were not made
+    juce::StringArray sets;          // "x.a3mkv: <status>" a set, in order
     int enriched = 0, tagsSet = 0;
     bool noDiscogsToken = false;
     juce::StringArray notEnriched;        // "x.a3mkv: why"
@@ -124,6 +125,19 @@ juce::String doneMessage(const RunLines& lines)
     return message;
 }
 
+// One set's status, and a skipped set's 3D-events check, into the run's lines.
+void countEvents(RunLines& lines, const juce::File& file, const analyzefinish::Analysed& analysed)
+{
+    lines.sets.add(file.getFileName() + ": " + analysed.status());
+    if (!analysed.events)
+        return;
+    using State = analyzefinish::EventsCheck::State;
+    if (analysed.events->state == State::added)
+        ++lines.eventsAdded;
+    if (analysed.events->state == State::notMade)
+        lines.eventsMissing.add(file.getFileName() + ": " + analysed.events->line);
+}
+
 // The enrich step's outcome on one analysed set into the run's lines.
 void countEnriched(RunLines& lines, const juce::File& file, const enrichset::Enriched& enriched)
 {
@@ -153,6 +167,7 @@ AnalyzeReport reportOf(int exit, bool stopped, const RunLines& lines)
     report.skipped = lines.skipped;
     report.eventsRenewed = lines.eventsRenewed;
     report.eventsAdded = lines.eventsAdded;
+    report.sets = lines.sets;
     report.cuesSet = lines.cuesSet;
     report.enriched = lines.enriched;
     report.tagsSet = lines.tagsSet;
@@ -265,9 +280,7 @@ bool AnalyzeJob::start(juce::Array<juce::File> files, bool force)
                     const auto analysed = analyzefinish::analyzeAndFinish(file, server, force, stop, {}, out, err);
                     exit = std::max(exit, analysed.ok ? 0 : 2);
                     lines.eventsRenewed += analysed.finished.eventsRenewed ? 1 : 0;
-                    lines.eventsAdded += analysed.eventsAdded ? 1 : 0;
-                    if (analysed.eventsMissing.isNotEmpty())
-                        lines.eventsMissing.add(file.getFileName() + ": " + analysed.eventsMissing);
+                    countEvents(lines, file, analysed);
                     lines.cuesSet += analysed.finished.cuesSet;
                     countEnriched(lines, file, analysed.enriched);
                 }

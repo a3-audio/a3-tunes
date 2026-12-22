@@ -745,8 +745,12 @@ TEST_F(RunnerFixture, TheAnalyserMakesTheEventsOfAnAnalysedSetThatHasNoneAndSays
     ASSERT_EQ(analyzestore::store(set, std::get<analyze::Result>(parsed)), juce::String());
     const auto outcome = analyzeRunner(place())(set, {[](const juce::String&) {}, [] { return false; }});
     ASSERT_TRUE(outcome.ok) << outcome.message;
-    EXPECT_TRUE(outcome.message.contains("3D events added")) << outcome.message;
+    EXPECT_EQ(outcome.message, "events added");
     EXPECT_FALSE(a3t::openTrackWithSidecar(set).data.events.empty());
+
+    const auto again = analyzeRunner(place())(set, {[](const juce::String&) {}, [] { return false; }});
+    ASSERT_TRUE(again.ok) << again.message;
+    EXPECT_EQ(again.message, "skipped, events present");
 }
 
 TEST_F(RunnerFixture, TheStopDeletesTheServersJob)

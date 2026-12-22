@@ -4,6 +4,7 @@
 // 8-channel FLAC (an original-only file as its stereo original), the answer
 // lands in a3t.json's analysis under "analyze", and nothing else of the file changes.
 #include "AnalyzeCommand.h"
+#include "AnalyzeResult.h"
 #include "AnalyzeStore.h"
 #include "SeparationTestKit.h"
 #include "SeparationToken.h"
@@ -11,6 +12,7 @@
 
 #include <a3t/Audio.h>
 #include <a3t/Reader.h>
+#include <a3t/Sidecar.h>
 #include <a3t/Writer.h>
 
 #include <algorithm>
@@ -259,6 +261,89 @@ TEST_F(AnalyzeCommand, ASecondRunSkipsTheFileAndAsksNoServer)
     EXPECT_EQ(clientsMade, 0);
     EXPECT_EQ(bytesOf(file), bytes);
     EXPECT_NE(out.str().find("0 analysed, 1 skipped"), std::string::npos) << out.str();
+}
+
+// Every set the command visits gets the 3D-events check, whatever else it skips: an analysed set with its stems and
+// no event (neither in the file nor in its sidecar) gets them by rules v5, without a server; a set with events is not
+// touched; a set without stems or grid says so on its line.
+namespace
+{
+const char* dropAtBarTenJson = R"({"schema": 1, "analyzer": {"name": "a3-analyze", "version": "1"},
+  "tempo": {"bpm": 240.0, "confidence": 0.9}, "beats": [0.5, 0.75, 1.0, 1.25], "downbeats": [0.5, 1.5, 2.5],
+  "events": [{"kind": "drop", "start": 10.5, "end": 14.5, "start_bar": 10, "end_bar": 14, "confidence": 0.95}]})";
+
+juce::File analysedSet(const juce::File& library, const juce::String& name, tiny::Spec spec)
+{
+    spec.seconds = 20.0;
+    spec.bpm = 240.0;
+    spec.firstBeat = 0.5;
+    const auto file = tiny::write(library, name, spec);
+    const auto parsed = analyze::parse(juce::String(dropAtBarTenJson));
+    EXPECT_TRUE(std::holds_alternative<analyze::Result>(parsed));
+    EXPECT_EQ(analyzestore::store(file, std::get<analyze::Result>(parsed)), juce::String());
+    return file;
+}
+
+bool saysOn(const std::string& out, const juce::String& name, const juce::String& words)
+{
+    juce::StringArray lines;
+    lines.addLines(juce::String(out));
+    for (const auto& line : lines)
+        if (line.contains(name) && line.contains(words))
+            return true;
+    return false;
+}
+} // namespace
+
+TEST_F(AnalyzeCommand, AnAnalysedSetWithStemsAndNoEventsGetsThemWithoutAServer)
+{
+    const auto file = analysedSet(library, "bare", {});
+    ASSERT_TRUE(a3t::openTrackWithSidecar(file).data.events.empty());
+    EXPECT_EQ(run(library), 0) << out.str() << err.str();
+    EXPECT_EQ(clientsMade, 0) << "nothing to analyse: the server is not asked";
+    EXPECT_FALSE(a3t::openTrackWithSidecar(file).data.events.empty()) << out.str();
+    EXPECT_TRUE(saysOn(out.str(), "bare.a3mkv", "events added")) << out.str();
+    EXPECT_NE(out.str().find("3D events: 1 added"), std::string::npos) << out.str();
+}
+
+TEST_F(AnalyzeCommand, ASetWithEventsIsNotTouchedAndSaysEventsPresent)
+{
+    tiny::Spec spec;
+    spec.events = {tiny::shot(1, 8.0)};
+    const auto file = analysedSet(library, "done", spec);
+    const auto bytes = bytesOf(file);
+    EXPECT_EQ(run(library), 0) << out.str() << err.str();
+    EXPECT_EQ(bytesOf(file), bytes);
+    EXPECT_FALSE(a3t::sidecarFileFor(file).exists()) << "no sidecar is written for it";
+    EXPECT_TRUE(saysOn(out.str(), "done.a3mkv", "skipped, events present")) << out.str();
+}
+
+TEST_F(AnalyzeCommand, ASetWithoutStemsOrGridSaysSoOnItsLine)
+{
+    tiny::Spec original;
+    original.stems = 0;
+    analysedSet(library, "original", original);
+    tiny::Spec noGrid;
+    noGrid.grid = false;
+    analysedSet(library, "nogrid", noGrid);
+    EXPECT_EQ(run(library), 0) << out.str() << err.str();
+    EXPECT_TRUE(saysOn(out.str(), "original.a3mkv", "no stems")) << out.str();
+    EXPECT_TRUE(saysOn(out.str(), "nogrid.a3mkv", "no grid")) << out.str();
+}
+
+// Four stems under only the prepare job's grid: the one upload stopped before its final analysis, which is asked now.
+TEST_F(AnalyzeCommand, FourStemsUnderOnlyThePrepareJobsGridAreAnalysed)
+{
+    const auto file = tiny::write(library, "gridonly", tiny::Spec{});
+    auto grid = std::get<analyze::Result>(analyze::parse(juce::String(analysisJson)));
+    grid.complete = false;
+    grid.events.clear();
+    ASSERT_EQ(analyzestore::store(file, grid), juce::String());
+    EXPECT_EQ(run(file), 0) << out.str() << err.str();
+    EXPECT_EQ(sim.jobsCreated(), 1);
+    const auto stored = analyzestore::read(a3t::openTrack(file).data);
+    ASSERT_TRUE(stored.has_value());
+    EXPECT_TRUE(stored->complete);
 }
 
 TEST_F(AnalyzeCommand, ForceAnalysesAgainAndReplacesTheStoredResult)
