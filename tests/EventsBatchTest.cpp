@@ -1,8 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Raphael Eismann
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "A3mkvStemSet.h"
 #include "AnalyzeStore.h"
 #include "EventsBatch.h"
 #include "FileLock.h"
+#include "LevelsInFile.h"
 #include "Options.h"
 #include "TestAudio.h"
 #include "ui/TinyA3mkv.h"
@@ -474,6 +476,23 @@ TEST_F(Library, AnA3mkvInUseGetsNoLevelsInTheFile)
     EXPECT_FALSE(result.line.contains("levels")) << result.line;
     EXPECT_TRUE(track.getParentDirectory().findChildFiles(juce::File::findFiles, true, "*.a3analysis.json").isEmpty())
         << "nor beside it";
+}
+
+// Events into the file: the levels measured for them went in the same rewrite, so nothing is left for a second one.
+TEST_F(Library, AnA3mkvWhoseEventsGoIntoTheFileGetsItsLevelsInTheSameRewrite)
+{
+    const auto track = a3mkv("Track");
+    const auto set = a3mkvStemSet(track, readA3mkvInfo(track));
+    levelsinfile::Deferred levels(set);
+    prepareevents::Options options;
+    options.storeA3mkvLevels = levels.writer();
+
+    const auto result = eventsbatch::prepareA3mkvSet(set, BeatGrid{grooveBpm, grooveFirstBeat}, options, formats, {},
+                                                     false, false, &levels);
+    ASSERT_EQ(result.outcome, eventsbatch::Outcome::wrote) << result.line;
+    EXPECT_FALSE(levels.holdsLevels()) << "stored with the events: nothing left for a second rewrite";
+    EXPECT_TRUE(a3t::readLevels(track).has_value());
+    EXPECT_EQ(ownEvents(track), expected(track));
 }
 
 TEST_F(Library, ALockedA3mkvIsAWriteFailureAndNothingIsWritten)

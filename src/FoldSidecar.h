@@ -15,6 +15,9 @@ struct FoldSteps
 {
     // Always a new file: the way back (keepAWayBack) is a second name of the old one, which an in-place save would change too.
     std::function<a3t::WriteResult(const juce::File&, const a3t::A3tData&)> rewrite = a3t::rewriteMetadataWhole;
+    // The same with analysis attachments put in (writeInto with levels: they ride along in the one rewrite).
+    std::function<a3t::WriteResult(const juce::File&, const a3t::A3tData&, const a3t::AnalysisAttachments&)> rewriteWith =
+        a3t::rewriteMetadataWholeWith;
     // The capped reader, as everything else reads the file.
     std::function<a3t::OpenResult(const juce::File&)> readBack = a3t::openTrack;
     // A rename that never replaces an existing file.
@@ -69,7 +72,11 @@ Result foldWith(const SaveBase&, const Change&, const FoldSteps& = {}, bool dryR
 // way back, rewrite and read back, and no sidecar is made. Refused, with nothing written, when a rig sidecar is beside
 // it (or appeared since `base` was read: the rig keeps its changes there, and its sidecar would hide the file's), and as
 // foldWith refuses (another writer, a file changed since it was read, another track, more than the reader keeps).
-Result writeInto(const SaveBase&, const Change&, const FoldSteps& = {});
+// `levels`: a levels document (a3-analysis' StemLevelsFile.h) measured from the file as `base` read it; it goes in as
+// the file's levels.json in the same rewrite and is read back with the change. The stamp check under the lock is what
+// makes it the audio measured.
+Result writeInto(const SaveBase&, const Change&, const FoldSteps& = {},
+                 const std::optional<juce::String>& levels = std::nullopt);
 
 // What Tunes' loader would make of `set` (LoadedTrack's stamp and sidecar), from the files alone; nullopt when it does
 // not read as a track.

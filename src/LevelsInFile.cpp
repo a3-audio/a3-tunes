@@ -70,17 +70,26 @@ stemlevels::A3mkvWriter Deferred::writer()
     };
 }
 
+// The audio as before the measuring and as now: a file whose stems were replaced meanwhile is not written.
+juce::String Deferred::whyOtherAudio() const
+{
+    const auto now = stemlevels::keyFor(set);
+    if (!document || keyBefore.isEmpty() || now != keyBefore || document->find(now.toStdString()) == std::string::npos)
+        return "holds other audio than the levels were measured from";
+    return {};
+}
+
 juce::String Deferred::store(const Steps& steps)
 {
     if (!document)
         return {};
-    // The audio as before the measuring and as now: a file whose stems were replaced meanwhile is not written.
-    const auto stillTheSame = [this]() -> juce::String {
-        const auto now = stemlevels::keyFor(set);
-        if (keyBefore.isEmpty() || now != keyBefore || document->find(now.toStdString()) == std::string::npos)
-            return "holds other audio than the levels were measured from";
-        return {};
-    };
-    return levelsinfile::store(set.firstFile(), *document, stillTheSame, steps);
+    return levelsinfile::store(set.firstFile(), *document, [this] { return whyOtherAudio(); }, steps);
+}
+
+std::optional<juce::String> Deferred::forTheEventsWrite() const
+{
+    if (!document || whyOtherAudio().isNotEmpty())
+        return std::nullopt;
+    return juce::String::fromUTF8(document->data(), (int)document->size());
 }
 } // namespace levelsinfile

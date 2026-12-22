@@ -101,15 +101,21 @@ a3t::Sidecar nextSidecar(const a3t::LoadedSidecar& found, const a3t::A3tData& tr
     return next;
 }
 
-// The events into the .a3mkv itself, by the fold's route (fold::writeInto: lock, stamp, way back, read back).
+// The events into the .a3mkv itself, by the fold's route (fold::writeInto: lock, stamp, way back, read back), and the
+// levels measured for them in the same rewrite.
 SetResult writtenIntoFile(const StemSet& set, const SaveBase& base, const std::vector<a3t::Event>& events,
-                          const juce::String& counts)
+                          const juce::String& counts, levelsinfile::Deferred* levels)
 {
-    const auto written = fold::writeInto(base, [&events](a3t::A3tData& data, int revision) {
-        return setwrite::putEvents(data, events, revision);
-    });
+    std::optional<juce::String> document;
+    if (levels)
+        document = levels->forTheEventsWrite();
+    const auto written = fold::writeInto(
+        base, [&events](a3t::A3tData& data, int revision) { return setwrite::putEvents(data, events, revision); }, {},
+        document);
     if (written.kind != fold::Kind::written)
         return skippedSet(Outcome::writeFailed, set, written.text);
+    if (document)
+        levels->storedWithTheWrite();
     return {Outcome::wrote, set.name + ": wrote " + base.file.getFileName() + " " + counts};
 }
 } // namespace
@@ -197,7 +203,7 @@ const char* reasonOf(Outcome outcome)
 
 SetResult prepareA3mkvSet(const StemSet& set, const std::optional<BeatGrid>& grid, const prepareevents::Options& options,
                           juce::AudioFormatManager& formats, const prepareevents::Progress& progress, bool analysisRules,
-                          bool inUse)
+                          bool inUse, levelsinfile::Deferred* levels)
 {
     if (aborted(progress))
         return abortedSet(set);
@@ -291,7 +297,7 @@ SetResult prepareA3mkvSet(const StemSet& set, const std::optional<BeatGrid>& gri
     if (progress.onStage)
         progress.onStage(prepareevents::Stage::write);
     if (intoFile)
-        return writtenIntoFile(set, *base, events, counted(kept, shots, " kept"));
+        return writtenIntoFile(set, *base, events, counted(kept, shots, " kept"), levels);
     if (!a3t::saveSidecar(sidecarFile, nextSidecar(sidecar, own.data, events, ownEvents)))
         return skippedSet(Outcome::writeFailed, set, "cannot write " + fileName);
     const bool removed = !sidecarFile.existsAsFile();
@@ -301,10 +307,10 @@ SetResult prepareA3mkvSet(const StemSet& set, const std::optional<BeatGrid>& gri
 
 namespace
 {
-// An .a3mkv's events, then the levels its rules measured into the file (levelsinfile::Deferred): after the events' own
-// write, which checks that the file is as it read it, never in between; not after an interrupt. A set in use gets
-// none: its sidecar is the target, and no whole-file rewrite happens under an open set (the rules measure what they
-// need and store nothing).
+// An .a3mkv's events, then the levels its rules measured into the file (levelsinfile::Deferred): in the events' own
+// rewrite of the file, else after the events' write (which checks that the file is as it read it), never in between;
+// not after an interrupt. A set in use gets none: its sidecar is the target, and no whole-file rewrite happens under
+// an open set (the rules measure what they need and store nothing).
 SetResult preparedWithItsLevels(const StemSet& set, const std::optional<BeatGrid>& grid,
                                 const prepareevents::Options& options, juce::AudioFormatManager& formats,
                                 const prepareevents::Progress& progress, bool analysisRules, bool inUse)
@@ -314,7 +320,7 @@ SetResult preparedWithItsLevels(const StemSet& set, const std::optional<BeatGrid
     levelsinfile::Deferred levels(set);
     auto measuring = options;
     measuring.storeA3mkvLevels = levels.writer();
-    auto result = prepareA3mkvSet(set, grid, measuring, formats, progress, analysisRules, inUse);
+    auto result = prepareA3mkvSet(set, grid, measuring, formats, progress, analysisRules, inUse, &levels);
     if (!levels.holdsLevels() || aborted(progress))
         return result;
     if (const auto why = levels.store(); why.isNotEmpty())

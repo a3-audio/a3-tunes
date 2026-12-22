@@ -7,6 +7,7 @@
 
 #include <FileLock.h>
 
+#include <a3t/Attachments.h>
 #include <a3t/Sidecar.h>
 
 #include <filesystem>
@@ -38,6 +39,21 @@ bool holdsWhatWasMeant(const a3t::OpenResult& readBack, const a3t::A3tData& mean
     return readBack.data == expected;
 }
 
+a3t::AnalysisAttachments levelsOnly(const juce::String& levels)
+{
+    a3t::AnalysisAttachments attachments;
+    attachments.levels = levels;
+    return attachments;
+}
+
+// `data` as the file reads back once `levels` (if any) went in with it: a3t.json gains the pointer to them, nothing else.
+a3t::A3tData withLevelsPointer(a3t::A3tData data, const std::optional<juce::String>& levels)
+{
+    if (levels)
+        data.analysis.levels = a3t::AttachmentRef{a3t::levelsAttachment, a3t::levelsVersion, {}};
+    return data;
+}
+
 // Why a rewrite with its way back stopped. `stranded`: the file could not be put back; its old version is there.
 struct Stop
 {
@@ -50,7 +66,8 @@ struct Stop
 // (or copy) made before is the way back, and every stop puts the file back before it says so. nullopt: done, and the
 // way back is gone.
 std::optional<Stop> rewriteKeepingAWayBack(const juce::File& file, const a3t::A3tData& data, const FoldSteps& steps,
-                                           const std::function<std::optional<Stop>()>& last)
+                                           const std::function<std::optional<Stop>()>& last,
+                                           const std::optional<juce::String>& levels = std::nullopt)
 {
     const auto backup = setwrite::keepAWayBack(file, "fold-backup");
     if (!backup)
@@ -61,10 +78,11 @@ std::optional<Stop> rewriteKeepingAWayBack(const juce::File& file, const a3t::A3
         return Stop{kind, why, {}};
     };
 
-    const auto written = steps.rewrite(file, data);
+    const auto written = levels ? steps.rewriteWith(file, data, levelsOnly(*levels)) : steps.rewrite(file, data);
     if (!written.ok)
         return putBackAnd(fold::Kind::failed, "could not be rewritten: " + written.error);
-    if (!holdsWhatWasMeant(steps.readBack(file), data))
+    if (!holdsWhatWasMeant(steps.readBack(file), withLevelsPointer(data, levels))
+        || (levels && a3t::readLevels(file) != levels))
         return putBackAnd(fold::Kind::failed, "did not read back as written");
     if (last)
         if (const auto stop = last())
@@ -165,7 +183,7 @@ Result foldWith(const SaveBase& base, const Change& change, const FoldSteps& ste
             stampOf(base.file), aside};
 }
 
-Result writeInto(const SaveBase& base, const Change& change, const FoldSteps& steps)
+Result writeInto(const SaveBase& base, const Change& change, const FoldSteps& steps, const std::optional<juce::String>& levels)
 {
     const auto name = base.file.getFileName();
     const auto notWritten = [&name](Kind kind, const juce::String& why) {
@@ -189,7 +207,7 @@ Result writeInto(const SaveBase& base, const Change& change, const FoldSteps& st
     if (const auto problem = change(data, opened.data.revision); problem.isNotEmpty())
         return notWritten(Kind::failed, problem);
 
-    if (const auto stop = rewriteKeepingAWayBack(base.file, data, steps, {}))
+    if (const auto stop = rewriteKeepingAWayBack(base.file, data, steps, {}, levels))
     {
         if (stop->stranded != juce::File())
             return {Kind::failed,

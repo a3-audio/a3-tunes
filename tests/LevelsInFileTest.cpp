@@ -194,6 +194,61 @@ TEST(LevelsInFile, AFailedRewriteOrReadBackPutsTheFileBack)
     EXPECT_EQ(snapshotOf(temp.dir), before) << "the rewritten file is put back, the way back gone";
 }
 
+// ---- with the events' own write into the file ----
+
+fold::Change oneShot()
+{
+    return [](a3t::A3tData& data, int revision) { return setwrite::putEvents(data, {tiny::shot(1, 4.0)}, revision); };
+}
+
+// The events go into the file by a whole rewrite anyway: the levels measured for them ride along, one rewrite, not two.
+TEST(LevelsInFile, TheEventsWriteIntoTheFileCarriesTheLevelsInTheSameRewrite)
+{
+    tiny::TempDir temp;
+    const auto file = tiny::write(temp.dir, "set");
+    const auto revision = a3t::openTrack(file).data.revision;
+    const auto document = juce::String(documentFor(file));
+    int rewrites = 0;
+    FoldSteps counting;
+    counting.rewrite = [&rewrites](const juce::File& f, const a3t::A3tData& d) {
+        ++rewrites;
+        return a3t::rewriteMetadataWhole(f, d);
+    };
+    counting.rewriteWith = [&rewrites](const juce::File& f, const a3t::A3tData& d, const a3t::AnalysisAttachments& a) {
+        ++rewrites;
+        return a3t::rewriteMetadataWholeWith(f, d, a);
+    };
+
+    const auto result = fold::writeInto(*fold::baseOf(file), oneShot(), counting, document);
+    ASSERT_EQ(result.kind, fold::Kind::written) << result.text;
+    EXPECT_EQ(rewrites, 1);
+    EXPECT_EQ(a3t::readLevels(file), document);
+    const auto after = a3t::openTrack(file).data;
+    EXPECT_EQ(after.events.size(), 1u);
+    EXPECT_EQ(after.revision, revision + 1);
+    EXPECT_TRUE(after.analysis.levels.has_value());
+    EXPECT_EQ(result.stamp, stampOf(file));
+    EXPECT_EQ(namesIn(temp.dir), juce::StringArray("set.a3mkv")) << "no way back left, nothing beside it";
+    EXPECT_TRUE(a3t::verifyTrack(file).ok);
+}
+
+TEST(LevelsInFile, AFailedRewriteWithTheLevelsPutsTheFileBackWithoutEither)
+{
+    tiny::TempDir temp;
+    const auto file = tiny::write(temp.dir, "set");
+    const auto before = snapshotOf(temp.dir);
+    FoldSteps failing;
+    failing.rewriteWith = [](const juce::File&, const a3t::A3tData&, const a3t::AnalysisAttachments&) {
+        return a3t::WriteResult{false, "injected"};
+    };
+
+    const auto result = fold::writeInto(*fold::baseOf(file), oneShot(), failing, juce::String(documentFor(file)));
+    EXPECT_EQ(result.kind, fold::Kind::failed) << result.text;
+    EXPECT_TRUE(result.text.contains("as it was")) << result.text;
+    EXPECT_EQ(snapshotOf(temp.dir), before);
+    EXPECT_FALSE(a3t::readLevels(file).has_value());
+}
+
 // ---- what a preparation measures ----
 
 TEST(LevelsInFile, ThePreparationMeasuresAndTheLevelsAreStoredOnlyAfterwards)

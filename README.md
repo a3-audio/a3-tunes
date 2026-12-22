@@ -110,9 +110,11 @@ from StemDeck's analysis cache (`--cache`, default `~/.config/StemDeck/analysis.
 it is skipped. The rules (`--rules`, default `v3`) read the stems' levels from the set's cache, or
 measure them and store them there: a loose set keeps `<name>.a3analysis.json` beside its stems; an
 `.a3mkv` keeps them **inside the file** (its `levels.json` attachment), keyed by the file's own audio, so
-a rewrite of its metadata does not make them stale and no file lies beside it. They go into the file
-after the set's events are written (the set's lock, a check that it still holds the audio measured, a
-hard link as the way back, a whole rewrite, a read-back), its `a3t.json` otherwise unchanged.
+a rewrite of its metadata does not make them stale and no file lies beside it. When the events go
+into the file, the levels go in the same rewrite; otherwise they go in after the events' write (the
+set's lock, a check that it still holds the audio measured, a hard link as the way back, a whole
+rewrite, a read-back), its `a3t.json` otherwise unchanged. A set open in Tunes or on a deck gets none
+(no whole-file rewrite under an open set).
 - A loose set's events go to `<first stem>.a3events.json`; an `.a3mkv`'s go **into the `.a3mkv`
   itself**, so a copied set carries them, and no sidecar is made. The write takes the set's lock,
   refuses a file that changed since it was read, keeps a link to the old version, rewrites, reads the

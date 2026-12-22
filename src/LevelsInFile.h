@@ -51,7 +51,16 @@ public:
     // Empty when there was nothing to store or the file holds them now; else why not (the file is as it was).
     juce::String store(const Steps& = {});
 
+    // The measured document for the events' own rewrite of the file (fold::writeInto's `levels`), when the file still
+    // holds the audio measured; nullopt when there is none or it does not. Once that write holds, storedWithTheWrite():
+    // store() then has nothing left to do, and the set gets one rewrite, not two.
+    std::optional<juce::String> forTheEventsWrite() const;
+    void storedWithTheWrite() { document.reset(); }
+
 private:
+    // Why the file no longer holds the audio the levels were measured from; empty when it does.
+    juce::String whyOtherAudio() const;
+
     StemSet set;
     juce::String keyBefore;
     std::optional<std::string> document;

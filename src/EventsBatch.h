@@ -29,6 +29,11 @@
 //     reads them there; not while the set is in use (its sidecar is then the only target).
 // Writes are atomic (a temporary, then a rename, or the file put back), and an interrupt is asked between the
 // sets, between the steps and while measuring: a set is written whole or not at all.
+namespace levelsinfile
+{
+class Deferred;
+}
+
 namespace eventsbatch
 {
 enum class Outcome
@@ -56,8 +61,11 @@ struct SetResult
 // analysisRules: rules v5 (EventRulesV5.h) over options.rules where the file stores an analysis.
 // inUse: the set is open in Tunes or on a deck: its sidecar, never the file (the window's own save then refuses
 // instead of writing over what it shows).
+// levels: the levels this preparation measures (its writer in options.storeA3mkvLevels); when the events go into the
+// file, the levels go in the same rewrite and `levels` is left with nothing to store.
 SetResult prepareA3mkvSet(const StemSet&, const std::optional<BeatGrid>&, const prepareevents::Options&,
-                          juce::AudioFormatManager&, const prepareevents::Progress&, bool analysisRules = false, bool inUse = false);
+                          juce::AudioFormatManager&, const prepareevents::Progress&, bool analysisRules = false, bool inUse = false,
+                          levelsinfile::Deferred* levels = nullptr);
 
 // One .a3mkv file by itself, as `a3tunes events --only <it>` visits it in its folder: its grid its own
 // (or its sidecar's). A file that is no five-track .a3mkv is a damaged set.
