@@ -152,6 +152,23 @@ bool holdsAnalysis(const juce::File& a3mkv)
     return opened.status == a3t::Status::ok && analyzestore::read(opened.data).has_value();
 }
 
+// Any 3D event the set plays: its sidecar's, else its own.
+bool holdsEvents(const juce::File& a3mkv)
+{
+    return !a3t::openTrackWithSidecar(a3mkv).data.events.empty();
+}
+
+// The events of a skipped set that had none. Its hot cues are not touched: stage 1 set them, the DJ may have changed them.
+void addMissingEvents(const juce::File& a3mkv, const std::function<bool()>& cancelled, Analysed& result, std::ostream& out)
+{
+    const auto [ran, line] = renewEvents(a3mkv, cancelled);
+    result.finished.eventsLine = line;
+    result.eventsAdded = ran && holdsEvents(a3mkv);
+    if (!ran)
+        result.eventsMissing = line;
+    out << a3mkv.getFileName() << ": had no 3D events: " << line << "\n" << std::flush;
+}
+
 const juce::String commandPrefix = "a3tunes analyze: ";
 
 // The first thing the command said was wrong: its error, else a file it failed or refused.
@@ -184,13 +201,15 @@ Analysed analyzeAndFinish(const juce::File& a3mkv, const Server& server, bool fo
                           std::ostream& err)
 {
     Analysed result;
-    const auto had = holdsAnalysis(a3mkv);
+    const auto missing = missingOf(a3mkv);
+    const auto analyseAgain = force || missing == Missing::finalAnalysis;
+    const auto had = holdsAnalysis(a3mkv) && missing != Missing::finalAnalysis;
     auto keyJob = (had && !force) ? analyzekey::Background{} : startKey(a3mkv, server.key, cancelled);
     if (onStage)
         onStage("analyze");
     AnalyzeOptions options;
     options.target = a3mkv;
-    options.force = force;
+    options.force = analyseAgain;
     options.endpoint = server.endpoint;
     LineTee outTee(out), errTee(err);
     std::ostream outLines(&outTee), errLines(&errTee);
@@ -202,6 +221,8 @@ Analysed analyzeAndFinish(const juce::File& a3mkv, const Server& server, bool fo
     if (exit == 0 && had && !force)
     {
         result.ok = result.skipped = true;
+        if (missing == Missing::events && !result.stopped)
+            addMissingEvents(a3mkv, cancelled, result, out);
         return result;
     }
     if (exit != 0 || result.stopped || !holdsAnalysis(a3mkv))
@@ -232,6 +253,19 @@ Analysed analyzeAndFinish(const juce::File& a3mkv, const Server& server, bool fo
     if (const auto line = result.enriched.line(); line.isNotEmpty())
         out << a3mkv.getFileName() << ": " << line << "\n" << std::flush;
     return result;
+}
+
+Missing missingOf(const juce::File& a3mkv)
+{
+    const auto own = a3t::openTrack(a3mkv);
+    if (own.status != a3t::Status::ok || own.layout.stemCount() != a3t::numStems)
+        return Missing::nothing;
+    const auto analysis = analyzestore::read(own.data);
+    if (!analysis)
+        return Missing::nothing;
+    if (!analysis->complete)
+        return Missing::finalAnalysis;
+    return holdsEvents(a3mkv) ? Missing::nothing : Missing::events;
 }
 
 Finished finishSet(const juce::File& a3mkv, const std::function<bool()>& cancelled)

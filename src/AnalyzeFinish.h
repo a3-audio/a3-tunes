@@ -44,6 +44,13 @@ Finished finishSet(const juce::File& a3mkv, const std::function<bool()>& cancell
 // stage 1). Whether it ran (eventsbatch's group "done") and the events command's line for the set.
 std::pair<bool, juce::String> renewEvents(const juce::File& a3mkv, const std::function<bool()>& cancelled);
 
+// What a set with its four stems and a stored analysis still lacks: its final analysis (only the prepare job's grid,
+// "complete": false, is stored: a one upload stopped after the stems went in), else any 3D event (neither in the file
+// nor in its sidecar: stopped before rules v5 ran). nothing for every other set: one without an analysis is ANALYZE's
+// to analyse anyway, one without stems the drop's to add them to.
+enum class Missing { nothing, finalAnalysis, events };
+Missing missingOf(const juce::File& a3mkv);
+
 // Where the analyze job finds its server: as `a3tunes analyze` reads it.
 struct Server
 {
@@ -61,12 +68,16 @@ struct Analysed
     bool skipped = false; // held an analysis already (and not forced): nothing asked, nothing changed
     bool stopped = false; // `cancelled` said so
     bool serverUnusable = false; // the server could not be used at all: the next set would hear the same
+    bool eventsAdded = false; // skipped, but the set had no 3D event: rules v5 made them now
+    juce::String eventsMissing; // skipped, the set had no 3D event, and none were made: the events command's line
     Finished finished;    // when analysed now
     enrichset::Enriched enriched; // when analysed now: the last step's outcome (ran = false when it was off)
     analyzekey::Keyed keyed;      // when analysed now: the key step's outcome (ran = false when it was off or the set had one)
     juce::String problem; // !ok: why, in the analyze command's words without its prefix
 };
 
+// A set missingOf calls finalAnalysis is analysed again as if forced; one it calls events is skipped by the server,
+// and only its events are made (renewEvents; its hot cues stay as they are), "x.a3mkv: had no 3D events: <line>" to `out`.
 // The analyze command on one set (its lines to `out`, its errors to `err`), then, if it analysed the set,
 // finishSet ("3D events: ..." and the cues line to `out`), then the enrich step when server.enrich is on (its line,
 // "x.a3mkv: metadata: ..." or "x.a3mkv: not enriched: ...", to `out`). onStage hears "analyze", "finish", then

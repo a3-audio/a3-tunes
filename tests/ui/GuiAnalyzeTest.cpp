@@ -16,6 +16,7 @@
 #include "SeparationTestKit.h"
 #include "TinyA3mkv.h"
 
+#include <AnalyzeResult.h>
 #include <AnalyzeStore.h>
 #include <EnrichSet.h>
 #include <SeparationServer.h>
@@ -143,6 +144,23 @@ struct Rig
         spec.events = {handShot(2, 20.0)};
         spec.cues = {handCue(0, barSeconds(16), "MINE")};
         return tiny::write(music, name, spec);
+    }
+
+    // A 20 second set at 240 bpm (with `stems` stems) whose analysis `json` is stored already and that holds no
+    // 3D event: a one upload stopped before its events (or, with "complete": false, before its final analysis).
+    juce::File storedAnalysisNoEvents(const juce::String& name, const char* json, int stems = 4)
+    {
+        tiny::Spec spec;
+        spec.seconds = 20.0;
+        spec.bpm = 240.0;
+        spec.firstBeat = 0.5;
+        spec.stems = stems;
+        const auto file = tiny::write(music, name, spec);
+        const auto parsed = analyze::parse(juce::String(json));
+        EXPECT_TRUE(std::holds_alternative<analyze::Result>(parsed));
+        EXPECT_EQ(analyzestore::store(file, std::get<analyze::Result>(parsed)), juce::String());
+        EXPECT_TRUE(played(file).events.empty());
+        return file;
     }
 
     // The set as a deck plays it: the file with its sidecar laid over it.
@@ -439,6 +457,67 @@ TEST(AnalyzeJobTest, AnAlreadyAnalysedSetIsSkippedAndKeepsItsEventsUnlessForced)
     EXPECT_EQ(forced.report->cuesSet, 0) << "every place the analysis offers holds a cue already";
     const auto cues = Rig::played(file).cues;
     EXPECT_EQ(hotCueOn(cues, 3), nullptr) << "no cue twice";
+}
+
+// A one upload whose stage 2 stopped after the stems and the final analysis, before the 3D events: ANALYZE asks the
+// server nothing (the set is analysed) and makes the events the set lacks.
+TEST(AnalyzeJobTest, AnAnalysedSetWithoutThreeDEventsGetsThemWithoutAskingTheServer)
+{
+    Rig rig;
+    const auto file = rig.storedAnalysisNoEvents("a", dropAtBarTenJson);
+    AnalyzeJob job(rig.place());
+    Heard heard;
+    heard.listen(job);
+    ASSERT_TRUE(job.start({file}));
+    ASSERT_TRUE(heard.ended());
+    EXPECT_TRUE(heard.report->ok) << heard.report->message;
+    EXPECT_EQ(rig.sim->jobsCreated(), 0) << "an analysed set is not analysed again";
+    EXPECT_EQ(heard.report->skipped, 1);
+    EXPECT_EQ(heard.report->eventsAdded, 1);
+    EXPECT_FALSE(Rig::played(file).events.empty()) << "rules v5 made its events";
+    EXPECT_TRUE(heard.report->message.contains("3D events added to 1 set that had none")) << heard.report->message;
+}
+
+// Stage 2 stopped after the stems went in, before the final analysis: the set holds the job's grid only
+// ("complete": false). ANALYZE analyses its stems and finishes it.
+TEST(AnalyzeJobTest, ASetWithStemsAndOnlyThePrepareJobsGridIsAnalysedAndFinished)
+{
+    Rig rig;
+    const auto file = rig.storedAnalysisNoEvents("a", R"({"schema": 1, "analyzer": {"name": "a3-analyze", "version": "1"},
+      "tempo": {"bpm": 240.0, "confidence": 0.9}, "beats": [0.5, 0.75, 1.0, 1.25], "downbeats": [0.5, 1.5, 2.5],
+      "events": [], "complete": false})");
+    rig.sim->analysisJson = dropAtBarTenJson;
+    AnalyzeJob job(rig.place());
+    Heard heard;
+    heard.listen(job);
+    ASSERT_TRUE(job.start({file}));
+    ASSERT_TRUE(heard.ended());
+    EXPECT_TRUE(heard.report->ok) << heard.report->message;
+    EXPECT_EQ(rig.sim->jobsCreated(), 1);
+    EXPECT_EQ(heard.report->analysed, 1);
+    EXPECT_EQ(heard.report->eventsRenewed, 1);
+    const auto stored = analyzestore::read(a3t::openTrack(file).data);
+    ASSERT_TRUE(stored.has_value());
+    EXPECT_TRUE(stored->complete) << "the final analysis is stored";
+}
+
+// The original alone with the job's grid is a set whose stems are missing: adding them is the drop's work, not
+// ANALYZE's, and nothing is asked of the server.
+TEST(AnalyzeJobTest, AnOriginalOnlySetWithTheJobsGridStaysSkipped)
+{
+    Rig rig;
+    const auto file = rig.storedAnalysisNoEvents("a", R"({"schema": 1, "analyzer": {"name": "a3-analyze", "version": "1"},
+      "tempo": {"bpm": 240.0, "confidence": 0.9}, "beats": [0.5, 0.75, 1.0, 1.25], "downbeats": [0.5, 1.5, 2.5],
+      "events": [], "complete": false})", 0);
+    AnalyzeJob job(rig.place());
+    Heard heard;
+    heard.listen(job);
+    ASSERT_TRUE(job.start({file}));
+    ASSERT_TRUE(heard.ended());
+    EXPECT_TRUE(heard.report->ok) << heard.report->message;
+    EXPECT_EQ(rig.sim->jobsCreated(), 0);
+    EXPECT_EQ(heard.report->skipped, 1);
+    EXPECT_EQ(heard.report->eventsAdded, 0);
 }
 
 TEST(AnalyzeJobTest, ASetBuiltWithoutAnOriginalIsAnalysedLikeAnyOtherWithoutAWordOfAFault)
