@@ -37,6 +37,8 @@ struct AnalyzeReport
     bool stopped = false; // cancelled, or the job was destroyed
     int analysed = 0, skipped = 0;
     int eventsRenewed = 0; // analysed sets whose 3D events rules v5 made again
+    int eventsAdded = 0;   // skipped sets that had no 3D event and got them now
+    juce::StringArray sets; // "x.a3mkv: events added", "x.a3mkv: skipped, events present", ...: one a set, in order
     int cuesSet = 0;       // hot cues put on free pads, over all sets
     int enriched = 0;      // analysed sets whose metadata was looked up
     int tagsSet = 0;       // tags the enrich step set, over all sets

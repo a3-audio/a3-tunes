@@ -2648,7 +2648,7 @@ public:
             separation.add({analyseOnly ? track.set : track.source.file, track.set.getParentDirectory(),
                             store.get().models, PlaceChoice::newName, analyseOnly, track.work == DropWork::addStems});
         }
-        showStatus("Queued " + juce::String(plan.toSeparate + plan.toAddStems + plan.toAnalyse) + " of "
+        showStatus("Queued " + juce::String(plan.queued()) + " of "
                    + juce::String((int)plan.tracks.size()) + " dropped tracks; " + juce::String(plan.skipped())
                    + " skipped");
     }

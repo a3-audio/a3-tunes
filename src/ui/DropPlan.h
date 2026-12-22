@@ -46,6 +46,9 @@ struct DropFacts
     std::function<bool(const juce::File& set)> analysed;
     // The set holds its stems; false: only the original (a one upload whose stems did not come). Empty: all do.
     std::function<bool(const juce::File& set)> hasStems;
+    // The set holds its stems and an analysis but is not finished: no 3D event, or only the prepare job's grid
+    // (analyzefinish::missingOf). Empty: every set is finished.
+    std::function<bool(const juce::File& set)> unfinished;
     // nullopt: the file does not read as audio.
     std::function<std::optional<AudioHeader>(const juce::File&)> header;
 };
@@ -57,7 +60,7 @@ enum class DropWork
 {
     separate,    // no set yet: one upload, the set with grid and hot cues, then its stems and 3D events
     addStems,    // the set is there with the original only: the same job, its stems added to it
-    analyseOnly, // the set is there with stems, without an analysis: the ANALYZE chain on it
+    analyseOnly, // the set is there with stems, without an analysis or unfinished: the ANALYZE chain on it
     skip         // done already, or not separable
 };
 
@@ -73,11 +76,13 @@ struct DropPlan
 {
     std::vector<PlannedTrack> tracks;
     int toSeparate = 0, toAddStems = 0, toAnalyse = 0;
+    int toFinish = 0; // analysed sets with stems whose 3D events (or final analysis) are missing: the ANALYZE chain
     int alreadyDone = 0;     // a set of that name is in the library and analysed
     int notSeparable = 0;    // the header refuses it (rate, channels, length, unreadable)
     double separateSeconds = 0; // the audio of the tracks to separate or add stems to, for the cost estimate
 
-    bool nothingToDo() const { return toSeparate == 0 && toAddStems == 0 && toAnalyse == 0; }
+    int queued() const { return toSeparate + toAddStems + toAnalyse + toFinish; }
+    bool nothingToDo() const { return queued() == 0; }
     int skipped() const { return alreadyDone + notSeparable; }
     // The one confirmation: what runs, what is skipped and the cost estimate `costHint` (for separateSeconds).
     juce::String question(const juce::File& root, const juce::String& costHint) const;

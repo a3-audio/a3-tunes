@@ -259,7 +259,7 @@ SetAnalyser analyzeRunner(SeparationPlace place)
         if (!analysed.ok)
             outcome.message = withoutToken(analysed.problem, tokenOf(place));
         else if (analysed.skipped)
-            outcome.message = "already analysed";
+            outcome.message = analysed.status();
         else
             outcome.message = "analysed; " + analysed.finished.cuesLine;
         return outcome;

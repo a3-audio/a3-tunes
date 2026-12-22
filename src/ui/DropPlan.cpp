@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "DropPlan.h"
 
+#include <AnalyzeFinish.h>
 #include <AnalyzeStore.h>
 #include <OneUpload.h>
 #include <Prepare.h>
@@ -104,6 +105,9 @@ DropFacts libraryFacts(const juce::Array<juce::File>& roots)
         return opened.status == a3t::Status::ok && analyzestore::read(opened.data).has_value();
     };
     facts.hasStems = [](const juce::File& set) { return !oneupload::holdsOriginalOnly(set); };
+    facts.unfinished = [](const juce::File& set) {
+        return analyzefinish::missingOf(set) != analyzefinish::Missing::nothing;
+    };
     facts.header = [](const juce::File& file) -> std::optional<AudioHeader> {
         juce::AudioFormatManager formats;
         formats.registerBasicFormats();
@@ -148,6 +152,11 @@ DropPlan planDrop(const std::vector<DroppedAudio>& dropped, const juce::File& ro
                     plan.separateSeconds += header->seconds;
                 }
             }
+            else if (facts.analysed(*existing) && facts.unfinished && facts.unfinished(*existing))
+            {
+                track.work = DropWork::analyseOnly;
+                ++plan.toFinish;
+            }
             else if (facts.analysed(*existing))
             {
                 track.why = name + " is in the library and analysed";
@@ -185,6 +194,9 @@ juce::String DropPlan::question(const juce::File& root, const juce::String& cost
         parts.add("Add the stems to " + plural(toAddStems, "set", "sets") + " already in the library without them.");
     if (toAnalyse > 0)
         parts.add("Analyse " + plural(toAnalyse, "set", "sets") + " already in the library without an analysis.");
+    if (toFinish > 0)
+        parts.add("Finish " + plural(toFinish, "set", "sets") + " already in the library without "
+                  + (toFinish == 1 ? "its" : "their") + " 3D events (analysed again where only the grid came).");
     if (skipped() > 0)
         parts.add(juce::String(skipped()) + " skipped (" + juce::String(alreadyDone) + " already in the library and analysed, "
                   + juce::String(notSeparable) + " not separable).");

@@ -8,6 +8,8 @@
 #include "SeparationTestKit.h"
 #include "TinyA3mkv.h"
 
+#include <AnalyzeResult.h>
+#include <AnalyzeStore.h>
 #include <OneUpload.h>
 #include <a3t/Reader.h>
 #include <SeparationServer.h>
@@ -726,6 +728,29 @@ TEST_F(RunnerFixture, TheAnalyserRunsTheChainAndSaysWhenNoDiscogsTokenIsSet)
     ASSERT_TRUE(outcome.ok) << outcome.message;
     EXPECT_TRUE(outcome.notEnriched.isEmpty()) << "no token is no fault of the set: " << outcome.notEnriched;
     EXPECT_TRUE(outcome.noDiscogsToken);
+}
+
+// A redropped set that holds its stems and analysis but no 3D event: the analyser makes them and says so.
+TEST_F(RunnerFixture, TheAnalyserMakesTheEventsOfAnAnalysedSetThatHasNoneAndSaysSo)
+{
+    tiny::Spec spec;
+    spec.seconds = 20.0;
+    spec.bpm = 240.0;
+    spec.firstBeat = 0.5;
+    const auto set = tiny::write(library, "Set", spec);
+    const auto parsed = analyze::parse(juce::String(R"({"schema": 1, "analyzer": {"name": "a3-analyze", "version": "1"},
+      "tempo": {"bpm": 240.0, "confidence": 0.9}, "beats": [0.5, 0.75, 1.0, 1.25], "downbeats": [0.5, 1.5, 2.5],
+      "events": [{"kind": "drop", "start": 10.5, "end": 14.5, "start_bar": 10, "end_bar": 14, "confidence": 0.95}]})"));
+    ASSERT_TRUE(std::holds_alternative<analyze::Result>(parsed));
+    ASSERT_EQ(analyzestore::store(set, std::get<analyze::Result>(parsed)), juce::String());
+    const auto outcome = analyzeRunner(place())(set, {[](const juce::String&) {}, [] { return false; }});
+    ASSERT_TRUE(outcome.ok) << outcome.message;
+    EXPECT_EQ(outcome.message, "events added");
+    EXPECT_FALSE(a3t::openTrackWithSidecar(set).data.events.empty());
+
+    const auto again = analyzeRunner(place())(set, {[](const juce::String&) {}, [] { return false; }});
+    ASSERT_TRUE(again.ok) << again.message;
+    EXPECT_EQ(again.message, "skipped, events present");
 }
 
 TEST_F(RunnerFixture, TheStopDeletesTheServersJob)
