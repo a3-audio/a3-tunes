@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "../FoldSidecar.h"
+
 #include "HotCues.h"
 #include "LoopModel.h"
 #include "LoadedTrack.h"
@@ -12,15 +14,6 @@
 
 #include <functional>
 #include <vector>
-
-// What a save needs to know of the file the events were read from.
-struct SaveBase
-{
-    juce::File file;
-    FileStamp stamp;            // as read; the file must still be that
-    juce::String uuid;
-    RigSidecar sidecar;          // as loaded; applied: the shown events include it
-};
 
 SaveBase saveBaseOf(const LoadedTrack&);
 
@@ -68,31 +61,13 @@ SaveResult saveMyTags(const SaveBase&, const juce::StringArray& myTags);
 SaveResult rewriteMyTags(const juce::File&, const std::function<juce::StringArray(juce::StringArray)>& rewrite,
                          juce::StringArray& before);
 
-// The steps of a fold that touch the disk, replaceable so a test can make each one fail.
-struct FoldSteps
-{
-    // Always a new file: the way back (keepAWayBack) is a second name of the old one, which an in-place save would change too.
-    std::function<a3t::WriteResult(const juce::File&, const a3t::A3tData&)> rewrite = a3t::rewriteMetadataWhole;
-    // The capped reader, as everything else reads the file.
-    std::function<a3t::OpenResult(const juce::File&)> readBack = a3t::openTrack;
-    // A rename that never replaces an existing file.
-    std::function<bool(const juce::File& from, const juce::File& to)> setAside = renameWithoutReplacing;
-
-    static bool renameWithoutReplacing(const juce::File& from, const juce::File& to);
-};
-
 // What the confirmation of a fold says will happen.
 juce::String foldQuestion(const SaveBase&);
 
-// "Fold sidecar into file": the rig's sidecar (its grid and cue corrections and the other sections
-// it carries) and `events` (what Tunes shows: the effective events with Tunes' own edits) go into
-// the file as one rewrite (rewriteMetadata, as saveEvents), then the file is read back with the
-// capped reader and compared; only when it holds what was meant is the sidecar renamed to
-// "<name>.folded-<timestamp>" beside it. Nothing is deleted. On any failure the file is put back
-// as it was (from a hard link to it, or a copy where the file system has none, made before the
-// rewrite) and the sidecar stays where it was. Refused, with nothing written, unless the sidecar
-// was applied at load and is still those bytes, and for every reason saveEvents refuses; also when
-// the sidecar holds keys this a3t cannot carry into the file.
+// "Fold sidecar into file" (fold::foldWith, with its checks and refusals): the rig's sidecar (its grid and cue
+// corrections and the other sections it carries) and `events` (what Tunes shows: the effective events with Tunes' own
+// edits) go into the file as one rewrite; the sidecar is renamed to "<name>.folded-<timestamp>" beside it only after the
+// file read back as meant. Nothing is deleted; on any failure the file and the sidecar stay as they were.
 // `hotCues` and `loops` as saveEvents takes them, over the cues and loops the sidecar's overlay gives.
 SaveResult foldSidecar(const SaveBase&, std::vector<a3t::Event> events, const FoldSteps& = {},
                        const HotCues* hotCues = nullptr, const LoopModel* loops = nullptr);

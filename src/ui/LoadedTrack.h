@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "../SetWrite.h"
+
 #include <a3t/Attachments.h>
 #include <a3t/Events.h>
 #include <a3t/Reader.h>
@@ -21,41 +23,6 @@ constexpr int previewMaxChannels = 2;
 // Bytes of float samples for `tracks` tracks of `frames` frames and `channels` channels; the
 // largest int64 when that does not fit or `frames` is negative, so the result never wraps.
 juce::int64 previewBytes(juce::int64 frames, int channels, int tracks);
-
-// What a file was when it was read: a save refuses when it is no longer that (someone else wrote it).
-struct FileStamp
-{
-    juce::int64 size = -1;
-    juce::int64 modifiedMs = 0;
-    // Of the first bytes of the file (where the head with a3t.json lies): a save writes the head in place, so the length
-    // stays and the time can fall in the same clock tick as another writer's.
-    juce::uint64 headHash = 0;
-
-    bool operator==(const FileStamp& other) const
-    {
-        return size == other.size && modifiedMs == other.modifiedMs && headHash == other.headHash;
-    }
-    bool operator!=(const FileStamp& other) const { return !(*this == other); }
-};
-
-FileStamp stampOf(const juce::File&);
-
-// The rig's sidecar beside an .a3mkv (a3t::sidecarFileFor, or the one in the folder naming the
-// file's uuid), as the loader found it. StemDeck writes its edits there and never into the file;
-// Tunes shows them with the file's own and leaves the file alone while one is there.
-struct RigSidecar
-{
-    enum class State
-    {
-        none,     // no sidecar: Tunes saves into the file
-        applied,  // the shown data is the file with this sidecar over it; it can be folded into the file
-        untouched // damaged, newer, another track's, or StemDeck's old v1 file: not read, never touched
-    };
-    State state = State::none;
-    juce::File file;
-    juce::MemoryBlock bytes; // applied: as read, so a sidecar the rig rewrote since is never set aside
-    juce::String note;       // what the window shows about it; empty without one
-};
 
 // Where a track came from: an .a3mkv, or a plain WAV, AIFF or FLAC that has only its original (no
 // stems, grid or events) and opens read-only.
