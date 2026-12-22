@@ -11,6 +11,9 @@
 // FLAC. Rate, depth and channels are free; the writer converts track 0 to 44.1 kHz / 24 bit.
 // Anything else is refused with its extension named, never guessed at. nullptr on failure,
 // with `problem` naming the file.
+// Their extensions, ';'-separated (juce::File::hasFileExtension's form): a chooser's pattern is made from it.
+extern const char* const inputAudioExtensions;
+
 std::unique_ptr<juce::AudioFormatReader> openInputAudio(const juce::File& file, juce::String& problem);
 
 // The input's length from its header; nullopt (with `problem` naming the file) for a file

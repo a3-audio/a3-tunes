@@ -113,6 +113,9 @@ StemPage::StemPage()
     save = &toolbar.addKey("SAVE", "Writes the edits into the file (Ctrl+S); the audio is copied unchanged");
     revert = &toolbar.addKey("REVERT", "Back to the values the file holds");
     lookUp = &toolbar.addKey("LOOK UP", "Asks MusicBrainz and Discogs for genre, label, album and year; only empty fields are filled");
+    toolbar.addSection("SET");
+    newSet = &toolbar.addKey("NEW a3mkv", "A new set from four finished stem files (and the mix, if you have it)", 1.4f);
+    newSet->onClick = [this] { newSetPanel.open(); };
     rename->onClick = [this] { startRename(); };
     colour->onClick = [this] { chooseColour(); };
     lookUp->onClick = [this] { startLookup(); };
@@ -125,6 +128,7 @@ StemPage::StemPage()
             onRevert();
     };
     addAndMakeVisible(toolbar);
+    addChildComponent(newSetPanel);
     showValues();
 }
 
@@ -139,6 +143,7 @@ void StemPage::setLineHeight(int lineHeight)
         return;
     line = lineHeight;
     tags.setRowHeight(lines(line, tagRowLines));
+    newSetPanel.setLineHeight(line);
     resized();
 }
 
@@ -429,6 +434,7 @@ void StemPage::resized()
     layoutStems(stemBox);
     layoutFields(trackBox);
     tags.setBounds(tagBox.reduced(lines(line, padLines)).withTrimmedTop(lines(line, captionLines + padLines * 0.5f)));
+    newSetPanel.setBounds(getLocalBounds());
 }
 
 void StemPage::layoutStems(juce::Rectangle<int> column)

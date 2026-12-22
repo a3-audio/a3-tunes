@@ -2,11 +2,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "InputAudio.h"
 
+const char* const inputAudioExtensions = "wav;wave;aif;aiff;aifc;flac";
+
 namespace
 {
 bool hasInputExtension(const juce::File& file)
 {
-    return file.hasFileExtension("wav;wave;aif;aiff;aifc;flac");
+    return file.hasFileExtension(inputAudioExtensions);
 }
 } // namespace
 
