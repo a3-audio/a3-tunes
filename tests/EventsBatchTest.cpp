@@ -478,6 +478,27 @@ TEST_F(Library, AnA3mkvInUseGetsNoLevelsInTheFile)
         << "nor beside it";
 }
 
+// `a3tunes events` on a library as it comes: one .a3mkv, no sidecar, no json beside it. Afterwards the set alone holds
+// its events and levels; beside it is nothing but the writers' lock (FileLock leaves "<set>.lock").
+TEST_F(Library, AnA3mkvAloneEndsAloneWithItsEventsAndLevelsInside)
+{
+    const auto track = a3mkv("Track");
+    const auto folder = track.getParentDirectory();
+    ASSERT_EQ(folder.findChildFiles(juce::File::findFiles, true).size(), 1);
+
+    EXPECT_EQ(run(), 0) << out << err;
+    EXPECT_EQ(ownEvents(track), expected(track));
+    EXPECT_TRUE(a3t::readLevels(track).has_value());
+    EXPECT_TRUE(a3t::verifyTrack(track).ok);
+    juce::StringArray names;
+    for (const auto& f : folder.findChildFiles(juce::File::findFiles, true))
+        names.add(f.getRelativePathFrom(folder));
+    names.sort(false);
+    EXPECT_EQ(names, juce::StringArray({"Track.a3mkv", "Track.a3mkv.lock"}))
+        << "no .a3events.json, no .a3analysis.json, no way back left: " << names.joinIntoString(", ");
+    EXPECT_EQ(track.getSiblingFile("Track.a3mkv.lock").getSize(), 0);
+}
+
 // Events into the file: the levels measured for them went in the same rewrite, so nothing is left for a second one.
 TEST_F(Library, AnA3mkvWhoseEventsGoIntoTheFileGetsItsLevelsInTheSameRewrite)
 {

@@ -22,8 +22,10 @@
 #include <SeparationServer.h>
 #include <SeparationToken.h>
 
+#include <a3t/Attachments.h>
 #include <a3t/Reader.h>
 #include <a3t/Sidecar.h>
+#include <a3t/Writer.h>
 
 #include <gtest/gtest.h>
 
@@ -273,6 +275,36 @@ TEST(AnalyzeJobTest, ANewlyAnalysedSetGetsHotCuesOnItsFreePadsAndItsOwnCueStays)
     EXPECT_TRUE(heard.report->message.contains("2 hot cues")) << heard.report->message;
     EXPECT_EQ(a3t::openTrack(file).data.cues.size(), cues.size()) << "the cues are in the file itself";
     EXPECT_FALSE(a3t::sidecarFileFor(file).exists());
+}
+
+// The whole ANALYZE of a set as it comes (no sidecar, no json beside it): afterwards the .a3mkv alone holds its 3D
+// events, hot cues and measured levels; beside it is nothing but the writers' lock (FileLock leaves "<set>.lock").
+TEST(AnalyzeJobTest, ASetAloneEndsAloneWithItsEventsCuesAndLevelsInside)
+{
+    Rig rig;
+    const auto file = rig.handMadeSet("a");
+    const auto cuesBefore = a3t::openTrack(file).data.cues.size();
+    ASSERT_EQ(rig.music.findChildFiles(juce::File::findFiles, true).size(), 1);
+    AnalyzeJob job(rig.place());
+    Heard heard;
+    heard.listen(job);
+    ASSERT_TRUE(job.start({file}));
+    ASSERT_TRUE(heard.ended());
+    ASSERT_TRUE(heard.report->ok) << heard.report->message;
+
+    const auto own = a3t::openTrack(file);
+    ASSERT_EQ(own.status, a3t::Status::ok);
+    EXPECT_GT(own.data.events.size(), 1u) << "the prepared events beside the hand shot";
+    EXPECT_EQ(own.data.cues.size(), cuesBefore + 2) << "the suggested hot cues";
+    EXPECT_TRUE(a3t::readLevels(file).has_value()) << "the levels rules v5 measured";
+    EXPECT_TRUE(analyzestore::read(own.data).has_value());
+    EXPECT_TRUE(a3t::verifyTrack(file).ok);
+    juce::StringArray names;
+    for (const auto& f : rig.music.findChildFiles(juce::File::findFiles, true))
+        names.add(f.getRelativePathFrom(rig.music));
+    names.sort(false);
+    EXPECT_EQ(names, juce::StringArray({"a.a3mkv", "a.a3mkv.lock"}))
+        << "no .a3events.json, no .a3analysis.json, no way back left: " << names.joinIntoString(", ");
 }
 
 // A set on a deck is in use: the window shows it and may save it, so ANALYZE leaves the file to the window and puts the
