@@ -302,11 +302,15 @@ SetResult prepareA3mkvSet(const StemSet& set, const std::optional<BeatGrid>& gri
 namespace
 {
 // An .a3mkv's events, then the levels its rules measured into the file (levelsinfile::Deferred): after the events' own
-// write, which checks that the file is as it read it, never in between; not after an interrupt.
+// write, which checks that the file is as it read it, never in between; not after an interrupt. A set in use gets
+// none: its sidecar is the target, and no whole-file rewrite happens under an open set (the rules measure what they
+// need and store nothing).
 SetResult preparedWithItsLevels(const StemSet& set, const std::optional<BeatGrid>& grid,
                                 const prepareevents::Options& options, juce::AudioFormatManager& formats,
                                 const prepareevents::Progress& progress, bool analysisRules, bool inUse)
 {
+    if (inUse)
+        return prepareA3mkvSet(set, grid, options, formats, progress, analysisRules, inUse);
     levelsinfile::Deferred levels(set);
     auto measuring = options;
     measuring.storeA3mkvLevels = levels.writer();

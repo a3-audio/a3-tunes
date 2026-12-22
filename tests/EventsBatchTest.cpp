@@ -463,6 +463,19 @@ TEST_F(Library, AnA3mkvInUseGetsItsEventsInItsSidecarAndTheFileStaysAsItWas)
     EXPECT_EQ(playedEvents(track), expected(track));
 }
 
+// Open on a deck, its sidecar is the only target: no whole-file rewrite under an open set, not even for the levels.
+TEST_F(Library, AnA3mkvInUseGetsNoLevelsInTheFile)
+{
+    const auto track = a3mkv("Track");
+
+    const auto result = eventsbatch::prepareA3mkvFile(track, {}, formats, {}, false, true);
+    EXPECT_EQ(result.outcome, eventsbatch::Outcome::wrote) << result.line;
+    EXPECT_FALSE(a3t::readLevels(track).has_value());
+    EXPECT_FALSE(result.line.contains("levels")) << result.line;
+    EXPECT_TRUE(track.getParentDirectory().findChildFiles(juce::File::findFiles, true, "*.a3analysis.json").isEmpty())
+        << "nor beside it";
+}
+
 TEST_F(Library, ALockedA3mkvIsAWriteFailureAndNothingIsWritten)
 {
     const auto track = a3mkv("Track");
