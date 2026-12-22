@@ -5,24 +5,28 @@
 #include "Options.h"
 
 #include "PrepareEvents.h"
+#include "SetWrite.h"
 
 #include <a3t/Sidecar.h>
 
 #include <functional>
 #include <iosfwd>
+#include <optional>
 
 // `a3tunes events <library>`: StemDeck's `stemdeck-prepare-events <library>` in C++. Every set of a
 // library gets its prepared events, one set at a time, by a3-analysis' rules:
 //   - loose stems: their .a3events.json beside the first stem (prepareevents::prepareSet,
 //     the Python's rules: damaged or newer files left alone, a file with events kept unless --replace,
 //     hand events always kept, a replace that leaves no event deletes the file);
-//   - an .a3mkv: the same rules on the events it plays (its sidecar's, else its own), written into its
-//     sidecar beside it (a3t::sidecarFileFor), never into the file itself, as StemDeck keeps the rig's
-//     changes. Every event that is not a prepared shot (hand shots, positions, widths) is kept, and so
-//     is every other section of the sidecar. A damaged or newer .a3mkv or sidecar, a sidecar of another
-//     track, or a v1 events file under the sidecar's name is left alone.
-// Writes are atomic (a temporary, then a rename), and an interrupt is asked between the sets, between
-// the steps and while measuring: a set is written whole or not at all.
+//   - an .a3mkv: the same rules on the events it plays (its sidecar's, else its own). Without a rig sidecar
+//     they go into the file itself (fold::writeInto: lock, stamp, way back, rewrite, read back), so a copied
+//     set carries them, and no sidecar is made. With one (the rig keeps its changes there), or while the set
+//     is in use in Tunes, they go into the sidecar beside it (a3t::sidecarFileFor) and the file stays as it
+//     is. Every event that is not a prepared shot (hand shots, positions, widths) is kept, and so is every
+//     other section of the sidecar. A damaged or newer .a3mkv or sidecar, a sidecar of another track, or a
+//     v1 events file under the sidecar's name is left alone.
+// Writes are atomic (a temporary, then a rename, or the file put back), and an interrupt is asked between the
+// sets, between the steps and while measuring: a set is written whole or not at all.
 namespace eventsbatch
 {
 enum class Outcome
@@ -46,15 +50,21 @@ struct SetResult
     juce::String line; // what is printed for the set, one line
 };
 
-// One .a3mkv set, through its sidecar.
+// One .a3mkv set: into the file, or into its sidecar when the rig has one beside it.
 // analysisRules: rules v5 (EventRulesV5.h) over options.rules where the file stores an analysis.
+// inUse: the set is open in Tunes or on a deck: its sidecar, never the file (the window's own save then refuses
+// instead of writing over what it shows).
 SetResult prepareA3mkvSet(const StemSet&, const std::optional<BeatGrid>&, const prepareevents::Options&,
-                          juce::AudioFormatManager&, const prepareevents::Progress&, bool analysisRules = false);
+                          juce::AudioFormatManager&, const prepareevents::Progress&, bool analysisRules = false, bool inUse = false);
 
 // One .a3mkv file by itself, as `a3tunes events --only <it>` visits it in its folder: its grid its own
 // (or its sidecar's). A file that is no five-track .a3mkv is a damaged set.
 SetResult prepareA3mkvFile(const juce::File&, const prepareevents::Options&, juce::AudioFormatManager&,
-                           const prepareevents::Progress&, bool analysisRules = false);
+                           const prepareevents::Progress&, bool analysisRules = false, bool inUse = false);
+
+// Whether a run writes into the .a3mkv `base` read (fold::baseOf) rather than into its sidecar: it read as a track, no
+// rig sidecar is beside it (the rig keeps its changes there), and it is not in use in Tunes.
+bool writesIntoFile(const std::optional<SaveBase>& base, bool inUse);
 
 // Why the sidecar `found` beside `track` is not a run's to write; empty when it is (or there is none yet).
 juce::String whySidecarIsLeftAlone(const a3t::LoadedSidecar& found, const a3t::A3tData& track);

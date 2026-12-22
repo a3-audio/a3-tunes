@@ -8,9 +8,11 @@
 #include "AnalyzeCues.h"
 #include "AnalyzeStore.h"
 #include "EventsBatch.h"
+#include "FoldSidecar.h"
 #include "WaveformPeaks.h"
 
 #include <a3t/Attachments.h>
+#include <a3t/Json.h>
 #include <a3t/Reader.h>
 #include <a3t/Sidecar.h>
 
@@ -22,7 +24,7 @@
 
 namespace analyzefinish
 {
-std::pair<bool, juce::String> renewEvents(const juce::File& a3mkv, const std::function<bool()>& cancelled)
+std::pair<bool, juce::String> renewEvents(const juce::File& a3mkv, const std::function<bool()>& cancelled, bool inUse)
 {
     // `--rules v5 --replace`, as Options.cpp reads them.
     prepareevents::Options options;
@@ -32,7 +34,7 @@ std::pair<bool, juce::String> renewEvents(const juce::File& a3mkv, const std::fu
     progress.shouldAbort = cancelled;
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();
-    const auto result = eventsbatch::prepareA3mkvFile(a3mkv, options, formats, progress, true);
+    const auto result = eventsbatch::prepareA3mkvFile(a3mkv, options, formats, progress, true, inUse);
     return {eventsbatch::groupOf(result.outcome) == eventsbatch::Group::done, result.line};
 }
 
@@ -57,9 +59,24 @@ std::optional<double> firstSoundOf(const juce::File& a3mkv, const a3t::TrackLayo
     return computed.waveform ? analyzecues::firstSoundSeconds(*computed.waveform) : std::nullopt;
 }
 
-// The suggested cues into the sidecar, beside the cues the set plays now (its sidecar's, else its own).
-std::pair<int, juce::String> setCues(const juce::File& a3mkv, const std::function<bool()>& cancelled)
+// `cues` in place of the file's own by the fold's route (fold::writeInto), as the file will hold them, its revision one up.
+fold::Result cuesIntoFile(const SaveBase& base, const std::vector<a3t::Cue>& cues)
 {
+    return fold::writeInto(base, [&cues](a3t::A3tData& data, int revision) -> juce::String {
+        data.cues = a3t::cuesFromVar(a3t::cuesToVar(cues));
+        data.revision = revision + 1;
+        if (const auto problem = a3t::checkValues(data); problem.isNotEmpty())
+            return "because the cues break the format: " + problem;
+        return {};
+    });
+}
+
+// The suggested cues beside the cues the set plays now (its sidecar's, else its own): into the file when the rig keeps
+// no sidecar beside it and the set is not in use, else into the sidecar.
+std::pair<int, juce::String> setCues(const juce::File& a3mkv, const std::function<bool()>& cancelled, bool inUse)
+{
+    // Taken before the file is read, so a write by another meanwhile refuses the write into it.
+    const auto base = fold::baseOf(a3mkv);
     const auto own = a3t::openTrack(a3mkv);
     if (own.status != a3t::Status::ok)
         return {0, "hot cues: the file does not read"};
@@ -90,10 +107,18 @@ std::pair<int, juce::String> setCues(const juce::File& a3mkv, const std::functio
     cues.cues = played.data.cues;
     cues.cues.insert(cues.cues.end(), added.begin(), added.end());
     a3t::canonicalOrder(cues);
-    auto next = eventsbatch::sidecarToWrite(found, own.data);
-    next.cues = cues.cues;
-    if (!a3t::saveSidecar(sidecarFile, next))
-        return {0, "hot cues: cannot write " + sidecarFile.getFileName()};
+    if (found.status == a3t::Status::none && eventsbatch::writesIntoFile(base, inUse))
+    {
+        if (const auto written = cuesIntoFile(*base, cues.cues); written.kind != fold::Kind::written)
+            return {0, "hot cues: " + written.text};
+    }
+    else
+    {
+        auto next = eventsbatch::sidecarToWrite(found, own.data);
+        next.cues = cues.cues;
+        if (!a3t::saveSidecar(sidecarFile, next))
+            return {0, "hot cues: cannot write " + sidecarFile.getFileName()};
+    }
     const auto count = (int)added.size();
     return {count, "hot cues: " + juce::String(count) + " set (" + namesOf(added) + ")"};
 }
@@ -191,6 +216,7 @@ Analysed analyzeAndFinish(const juce::File& a3mkv, const Server& server, bool fo
                           std::ostream& err)
 {
     Analysed result;
+    const bool inUse = server.inUse && server.inUse(a3mkv);
     const auto missing = missingOf(a3mkv);
     const auto analyseAgain = force || missing == Missing::finalAnalysis;
     const auto had = holdsAnalysis(a3mkv) && missing != Missing::finalAnalysis;
@@ -214,7 +240,7 @@ Analysed analyzeAndFinish(const juce::File& a3mkv, const Server& server, bool fo
         result.ok = result.skipped = true;
         if (!result.stopped)
         {
-            result.events = checkEvents(a3mkv, cancelled);
+            result.events = checkEvents(a3mkv, cancelled, inUse);
             out << a3mkv.getFileName() << ": " << result.status() << "\n" << std::flush;
         }
         return result;
@@ -227,7 +253,7 @@ Analysed analyzeAndFinish(const juce::File& a3mkv, const Server& server, bool fo
     }
     if (onStage)
         onStage("finish");
-    result.finished = finishSet(a3mkv, cancelled);
+    result.finished = finishSet(a3mkv, cancelled, inUse);
     out << "3D events: " << result.finished.eventsLine << "\n";
     if (result.finished.cuesLine.isNotEmpty())
         out << a3mkv.getFileName() << ": " << result.finished.cuesLine << "\n";
@@ -249,7 +275,7 @@ Analysed analyzeAndFinish(const juce::File& a3mkv, const Server& server, bool fo
     return result;
 }
 
-EventsCheck checkEvents(const juce::File& a3mkv, const std::function<bool()>& cancelled)
+EventsCheck checkEvents(const juce::File& a3mkv, const std::function<bool()>& cancelled, bool inUse)
 {
     using State = EventsCheck::State;
     const auto played = a3t::openTrackWithSidecar(a3mkv);
@@ -262,7 +288,7 @@ EventsCheck checkEvents(const juce::File& a3mkv, const std::function<bool()>& ca
     const auto& grid = played.data.analysis.grid;
     if (!grid || grid->bpm <= 0)
         return {State::noGrid, {}};
-    const auto [ran, line] = renewEvents(a3mkv, cancelled);
+    const auto [ran, line] = renewEvents(a3mkv, cancelled, inUse);
     if (!ran)
         return {State::notMade, line};
     return {holdsEvents(a3mkv) ? State::added : State::noneToMake, line};
@@ -307,15 +333,15 @@ Missing missingOf(const juce::File& a3mkv)
     return holdsEvents(a3mkv) ? Missing::nothing : Missing::events;
 }
 
-Finished finishSet(const juce::File& a3mkv, const std::function<bool()>& cancelled)
+Finished finishSet(const juce::File& a3mkv, const std::function<bool()>& cancelled, bool inUse)
 {
     Finished finished;
-    const auto [renewed, eventsLine] = renewEvents(a3mkv, cancelled);
+    const auto [renewed, eventsLine] = renewEvents(a3mkv, cancelled, inUse);
     finished.eventsRenewed = renewed;
     finished.eventsLine = eventsLine;
     if (cancelled())
         return finished;
-    const auto [count, cuesLine] = setCues(a3mkv, cancelled);
+    const auto [count, cuesLine] = setCues(a3mkv, cancelled, inUse);
     finished.cuesSet = count;
     finished.cuesLine = cuesLine;
     return finished;

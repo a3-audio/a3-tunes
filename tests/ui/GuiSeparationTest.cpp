@@ -245,8 +245,8 @@ TEST(GuiSeparation, ASeparationEndsInTheFirstLibraryFolderAndOpens)
     EXPECT_TRUE(uitest::pumpUntil([&] { return rig.window->library().rowCount() == 1; }, 10000))
         << "the library index has it";
     EXPECT_EQ(rig.musicNames(), juce::StringArray({"Song.a3mkv"})) << "nothing else lands in the folder";
-    EXPECT_EQ(rig.companionsOf("Song"), juce::StringArray({"Song.a3analysis.json", "Song.a3events.json", "Song.a3mkv.lock"}))
-        << "beside it: the 3D events of rules v5 for the rig, and the lock a3t's addStems took";
+    EXPECT_EQ(rig.companionsOf("Song"), juce::StringArray({"Song.a3analysis.json", "Song.a3mkv.lock"}))
+        << "beside it: the stems' measured levels and the writers' lock; the 3D events are in the file itself";
     EXPECT_TRUE(rig.work.findChildFiles(juce::File::findFilesAndDirectories, true, "*").isEmpty());
     EXPECT_EQ(rig.sim->jobsCreated(), 1);
     rig.expectNoToken();

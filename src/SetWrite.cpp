@@ -107,6 +107,11 @@ bool lockForWriting(FileLock& lock)
     return lock.tryAcquire() != FileLock::Result::heldElsewhere;
 }
 
+bool rigSidecarIsBeside(const juce::File& file, const juce::String& uuid)
+{
+    return a3t::sidecarFileFor(file).existsAsFile() || a3t::findSidecarByUuid(file.getParentDirectory(), uuid).has_value();
+}
+
 juce::String refusalFor(const SaveBase& base, const a3t::OpenResult& opened)
 {
     if (opened.status != a3t::Status::ok)

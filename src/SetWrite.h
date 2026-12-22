@@ -78,6 +78,9 @@ bool lockForWriting(FileLock&);
 // Why a write refuses a file that is being written by another (lockForWriting false).
 extern const char* const lockedText;
 
+// Whether a rig sidecar is beside `file` now: the one named for it, or one in its folder naming `uuid`.
+bool rigSidecarIsBeside(const juce::File& file, const juce::String& uuid);
+
 // Why the file as `opened` now cannot be written as `base` read it; empty when it can.
 juce::String refusalFor(const SaveBase& base, const a3t::OpenResult& opened);
 

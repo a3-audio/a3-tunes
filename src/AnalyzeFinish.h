@@ -11,8 +11,10 @@
 //      the step is skipped without a line, and the caller says enrichset::noTokenHint once a run.
 //   4. its musical key, found locally from the original (AnalyzeKey.h; libKeyFinder) while the server analyses, written
 //      into the file after the analysis is stored. A key the set holds stays; a failure is a note, never a failed chain.
-// Both go into the set's sidecar beside it, as the rig's changes do; the file itself is not touched. A
-// damaged, newer or foreign sidecar is left alone and the set gets neither.
+// Both go into the file itself when the rig keeps no sidecar beside it (fold::writeInto: lock, stamp, way back,
+// rewrite, read back), so a copied set carries them, and no sidecar is made. With a rig sidecar, or while the set is
+// in use in Tunes (Server::inUse), they go into the sidecar and the file is not touched. A damaged, newer or foreign
+// sidecar is left alone and the set gets neither.
 //
 // analyzeAndFinish is the whole ANALYZE of one set, the one implementation the library's ANALYZE (AnalyzeJob),
 // `a3tunes prepare` after its write and the GUI's drop queue all run: `a3tunes analyze`'s own path
@@ -39,11 +41,13 @@ struct Finished
     juce::String cuesLine;   // "hot cues: 2 set (INTRO, DROP)", or why none
 };
 
-Finished finishSet(const juce::File& a3mkv, const std::function<bool()>& cancelled);
+// inUse: the set is open in Tunes or on a deck: its sidecar, never the file.
+Finished finishSet(const juce::File& a3mkv, const std::function<bool()>& cancelled, bool inUse = false);
 
 // Step 1 alone: the set's 3D events made again by rules v5 (the one upload's stage 2, whose hot cues were set in
 // stage 1). Whether it ran (eventsbatch's group "done") and the events command's line for the set.
-std::pair<bool, juce::String> renewEvents(const juce::File& a3mkv, const std::function<bool()>& cancelled);
+std::pair<bool, juce::String> renewEvents(const juce::File& a3mkv, const std::function<bool()>& cancelled,
+                                          bool inUse = false);
 
 // What a set with its four stems and a stored analysis still lacks: its final analysis (only the prepare job's grid,
 // "complete": false, is stored: a one upload stopped after the stems went in), else any 3D event (neither in the file
@@ -65,7 +69,7 @@ struct EventsCheck
     // "no grid, no 3D events", "no 3D events to make (<line>)" or "events not made: <line>".
     juce::String status(bool skipped) const;
 };
-EventsCheck checkEvents(const juce::File& a3mkv, const std::function<bool()>& cancelled);
+EventsCheck checkEvents(const juce::File& a3mkv, const std::function<bool()>& cancelled, bool inUse = false);
 
 // Where the analyze job finds its server: as `a3tunes analyze` reads it.
 struct Server
@@ -76,6 +80,8 @@ struct Server
     SeparationClientFactory makeClient; // empty: the real client over libcurl
     enrichset::Place enrich;            // the last step; off unless the caller turns it on
     analyzekey::Place key;              // the key step, beside the server's job; off unless the caller turns it on
+    // A set open in Tunes or on a deck: its events and cues go into its sidecar, never into the file. Empty: none is.
+    std::function<bool(const juce::File&)> inUse;
 };
 
 struct Analysed
