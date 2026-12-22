@@ -7,7 +7,7 @@
 //      waveform of all five tracks, the final analysis (with its events) is stored, and the 3D events are made by
 //      rules v5.
 // Stage 2 keeps whatever the DJ changed in between: it never writes the grid, the cues or the tags, and every
-// write reads the file as it is then. Its writes hold the file's lock ("<file>.lock", as addStems takes it).
+// write reads the file as it is then. Its writes hold the file's lock (in the cache, a3t::lockPathFor, as addStems takes it).
 #pragma once
 
 #include "AnalyzeResult.h"

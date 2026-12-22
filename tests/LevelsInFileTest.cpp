@@ -6,6 +6,7 @@
 #include "A3mkvStemSet.h"
 #include "EventsBatch.h"
 #include "FileLock.h"
+#include "FoldedInCache.h"
 #include "FoldLevels.h"
 #include "FoldSidecar.h"
 #include "LevelsInFile.h"
@@ -34,13 +35,12 @@ juce::MemoryBlock bytesOf(const juce::File& file)
     return block;
 }
 
-// Every file below `dir` with its bytes, the writers' "<set>.lock" left out (it stays beside a set once taken).
+// Every file below `dir` with its bytes: a lock or a set-aside file would show here (they lie in the cache).
 std::map<juce::String, juce::MemoryBlock> snapshotOf(const juce::File& dir)
 {
     std::map<juce::String, juce::MemoryBlock> files;
     for (const auto& f : dir.findChildFiles(juce::File::findFiles, true))
-        if (f.getFileExtension() != ".lock")
-            files[f.getRelativePathFrom(dir)] = bytesOf(f);
+        files[f.getRelativePathFrom(dir)] = bytesOf(f);
     return files;
 }
 
@@ -52,9 +52,13 @@ juce::StringArray namesIn(const juce::File& dir)
     return names;
 }
 
+// The levels files an earlier run left beside the sets below `dir` that a fold moved into the cache.
 juce::Array<juce::File> setAsideIn(const juce::File& dir)
 {
-    return dir.findChildFiles(juce::File::findFiles, true, "*.a3analysis.json.folded-*");
+    juce::Array<juce::File> found;
+    for (const auto& set : dir.findChildFiles(juce::File::findFiles, true, "*.a3mkv"))
+        found.addArray(foldedincache::foldedFrom(stemlevels::besideFileFor(set)));
+    return found;
 }
 
 StemSet setOf(const juce::File& file)
@@ -87,7 +91,7 @@ juce::String unchanged()
 juce::File leaveLevelsBeside(const juce::File& file, const juce::String& key = {})
 {
     const auto set = setOf(file);
-    const auto beside = stemlevels::fileFor(set);
+    const auto beside = stemlevels::besideFileFor(set.firstFile());
     EXPECT_TRUE(stemlevels::write(beside, key.isNotEmpty() ? key : AnalysisCache::keyFor(set), someWindows()));
     return beside;
 }
@@ -163,7 +167,7 @@ TEST(LevelsInFile, ALockedSetIsRefusedAndNothingIsWritten)
 {
     tiny::TempDir temp;
     const auto file = tiny::write(temp.dir, "set");
-    FileLock other(setwrite::lockFileOf(file));
+    FileLock other(a3t::lockPathFor(file));
     ASSERT_EQ(other.tryAcquire(), FileLock::Result::acquired);
     const auto before = snapshotOf(temp.dir);
 
@@ -304,7 +308,7 @@ TEST(LevelsInFile, AnEventsRunStoresTheLevelsInTheFileAndAReRunReadsThem)
     EXPECT_EQ(eventsbatch::groupOf(first.outcome), eventsbatch::Group::done) << first.line;
     EXPECT_FALSE(first.line.contains("levels not stored")) << first.line;
     EXPECT_TRUE(stemlevels::read(setOf(file)).has_value()) << "in the file";
-    EXPECT_FALSE(stemlevels::fileFor(setOf(file)).exists()) << "never beside it";
+    EXPECT_FALSE(stemlevels::besideFileFor(file).exists()) << "never beside it";
 
     const auto stored = bytesOf(file);
     const auto again = eventsbatch::prepareA3mkvFile(file, rulesV3(), formats, {});
@@ -329,7 +333,7 @@ TEST(LevelsInFile, AnEventsDryRunOrRulesThatNeedNoLevelsStoreNothing)
     v1.rules = eventrules::RuleSet::v1;
     eventsbatch::prepareA3mkvFile(file, v1, formats, {});
     EXPECT_FALSE(a3t::readLevels(file).has_value());
-    EXPECT_FALSE(stemlevels::fileFor(setOf(file)).exists());
+    EXPECT_FALSE(stemlevels::besideFileFor(file).exists());
 }
 
 // ---- a3tunes fold: the levels file beside a set ----
@@ -348,8 +352,10 @@ TEST(FoldLevels, AMatchingLevelsFileGoesIntoTheFileAndIsSetAside)
     EXPECT_FALSE(beside.exists());
     ASSERT_EQ(setAsideIn(temp.dir).size(), 1);
     EXPECT_EQ(result.setAside, setAsideIn(temp.dir)[0]);
-    EXPECT_TRUE(result.setAside.getFileName().startsWith("set.a3analysis.json.folded-")) << result.setAside.getFileName();
-    EXPECT_EQ(bytesOf(result.setAside), besideBytes) << "renamed, not rewritten";
+    EXPECT_TRUE(result.setAside.getFileName().contains("-set.a3analysis.json.folded-")) << result.setAside.getFileName();
+    EXPECT_EQ(result.setAside.getParentDirectory(), a3t::cacheDir().getChildFile("folded"));
+    EXPECT_EQ(bytesOf(result.setAside), besideBytes) << "moved, not rewritten";
+    EXPECT_EQ(namesIn(temp.dir), juce::StringArray("set.a3mkv")) << "the library holds the set alone";
     EXPECT_TRUE(a3t::verifyTrack(file).ok);
 }
 
@@ -451,7 +457,7 @@ TEST(FoldLevels, TheCommandFoldsTheLevelsBeforeTheSidecarAndCountsThem)
     EXPECT_NE(out.find("levels files: 2, folded: 1, mismatch (left): 1, failed: 0"), std::string::npos) << out;
     EXPECT_TRUE(stemlevels::read(setOf(withBoth)).has_value());
     EXPECT_EQ(a3t::openTrack(withBoth).data.events, rigSidecarFor(withBoth).events.value()) << "the sidecar folded too";
-    EXPECT_TRUE(stemlevels::fileFor(setOf(stale)).existsAsFile());
+    EXPECT_TRUE(stemlevels::besideFileFor(stale).existsAsFile()) << "a mismatch is left where it is";
 }
 
 TEST(FoldLevels, TheCommandsDryRunWritesNothing)

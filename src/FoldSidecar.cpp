@@ -8,20 +8,15 @@
 #include <FileLock.h>
 
 #include <a3t/Attachments.h>
+#include <a3t/Cache.h>
 #include <a3t/Sidecar.h>
 
-#include <filesystem>
 #include <map>
 #include <optional>
 #include <ostream>
 
 namespace
 {
-std::filesystem::path pathOf(const juce::File& file)
-{
-    return file.getFullPathName().toStdString();
-}
-
 // What a fold promises the file holds: the events and every section a sidecar carries over whole.
 bool holdsWhatWasMeant(const a3t::OpenResult& readBack, const a3t::A3tData& meant)
 {
@@ -121,13 +116,9 @@ std::optional<fold::Result> checkBeforeWriting(const SaveBase& base, const fold:
 }
 } // namespace
 
-bool FoldSteps::renameWithoutReplacing(const juce::File& from, const juce::File& to)
+bool FoldSteps::moveIntoCache(const juce::File& from, const juce::File& to)
 {
-    if (to.exists() || !from.existsAsFile())
-        return false;
-    std::error_code error;
-    std::filesystem::rename(pathOf(from), pathOf(to), error);
-    return !error;
+    return a3t::moveIntoCache(from, to).isEmpty();
 }
 
 namespace fold
@@ -155,8 +146,8 @@ Result foldWith(const SaveBase& base, const Change& change, const FoldSteps& ste
     }
 
     FileLock lock(setwrite::lockFileOf(base.file));
-    if (!setwrite::lockForWriting(lock))
-        return notFolded(Kind::refused, setwrite::lockedText);
+    if (const auto why = setwrite::whyNotLocked(lock); why.isNotEmpty())
+        return notFolded(Kind::refused, why);
     if (const auto refusal = checkBeforeWriting(base, change, data))
         return notFolded(refusal->kind, refusal->text);
 
@@ -166,7 +157,7 @@ Result foldWith(const SaveBase& base, const Change& change, const FoldSteps& ste
             return Stop{Kind::refused, "has a sidecar the rig wrote during the fold", {}};
         aside = setwrite::setAsideNameFor(sidecarFile);
         if (!steps.setAside(sidecarFile, aside))
-            return Stop{Kind::failed, "has a sidecar that could not be renamed to " + aside.getFileName(), {}};
+            return Stop{Kind::failed, "has a sidecar that could not be moved to " + aside.getFullPathName(), {}};
         return std::nullopt;
     };
     if (const auto stop = rewriteKeepingAWayBack(base.file, data, steps, setSidecarAside))
@@ -179,7 +170,7 @@ Result foldWith(const SaveBase& base, const Change& change, const FoldSteps& ste
                     {}, {}};
         return notFolded(stop->kind, stop->why);
     }
-    return {Kind::folded, base.file.getFileName() + " holds the sidecar now; it is set aside as " + aside.getFileName(),
+    return {Kind::folded, base.file.getFileName() + " holds the sidecar now; it is set aside as " + aside.getFullPathName(),
             stampOf(base.file), aside};
 }
 
@@ -194,8 +185,8 @@ Result writeInto(const SaveBase& base, const Change& change, const FoldSteps& st
         return notWritten(Kind::refused, sidecarText);
 
     FileLock lock(setwrite::lockFileOf(base.file));
-    if (!setwrite::lockForWriting(lock))
-        return notWritten(Kind::refused, setwrite::lockedText);
+    if (const auto why = setwrite::whyNotLocked(lock); why.isNotEmpty())
+        return notWritten(Kind::refused, why);
     if (stampOf(base.file) != base.stamp)
         return notWritten(Kind::refused, "changed on disk since it was read");
     if (setwrite::rigSidecarIsBeside(base.file, base.uuid))

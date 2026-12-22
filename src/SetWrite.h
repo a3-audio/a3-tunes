@@ -69,14 +69,16 @@ namespace setwrite
 // The file's bytes; empty when there is none.
 juce::MemoryBlock bytesOf(const juce::File&);
 
-// "<set>.lock", the lock a3t's addStems and a3-analysis take: held from the stamp check to the read-back, so no other
-// writer replaces the file in between.
+// The set's lock in the cache (a3t::lockPathFor), the one a3t's addStems takes too: held from the stamp check to the
+// read-back, so no other writer replaces the file in between. Never a file beside the set; juce::File() when the cache
+// folder cannot be made (the lock is then unavailable and the write refused).
 juce::File lockFileOf(const juce::File& set);
 
-// Never waits: a busy file refuses the write.
-bool lockForWriting(FileLock&);
+// Takes `lock` without waiting: empty when it is held, else why the write is refused (lockedText for a set another
+// writer holds; no write lock outside the library when the lock file cannot be opened).
+juce::String whyNotLocked(FileLock&);
 
-// Why a write refuses a file that is being written by another (lockForWriting false).
+// Why a write refuses a file that is being written by another.
 extern const char* const lockedText;
 
 // Whether a rig sidecar is beside `file` now: the one named for it, or one in its folder naming `uuid`.
@@ -98,7 +100,7 @@ std::optional<juce::File> keepAWayBack(const juce::File& file, const juce::Strin
 // removed. False when that failed (the way back is still there).
 bool putBack(const juce::File& wayBack, const juce::File& file);
 
-// "<name>.folded-<date>-<time>" beside `file`, never a name that is taken: where a folded file is set aside. Not a
-// sidecar or levels-file name, so neither a reader nor StemDeck takes it up again.
+// Where a folded file is set aside: <cacheDir>/folded/<key>-<name>.folded-<date>-<time> (a3t::foldedPathFor), outside
+// the library, never a name that is taken.
 juce::File setAsideNameFor(const juce::File& file);
 } // namespace setwrite

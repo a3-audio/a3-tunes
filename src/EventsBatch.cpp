@@ -9,6 +9,8 @@
 #include "FoldSidecar.h"
 #include "LevelsInFile.h"
 
+#include <StemEventsFile.h>
+
 #include <a3t/Reader.h>
 #include <a3t/Sidecar.h>
 
@@ -24,7 +26,8 @@ using prepareevents::Verdict;
 
 constexpr Outcome allOutcomes[] = {Outcome::wrote,    Outcome::removed,    Outcome::wouldWrite, Outcome::unchanged,
                                    Outcome::nothingToPrepare, Outcome::kept, Outcome::noStems, Outcome::noGrid,
-                                   Outcome::damaged,  Outcome::newer,      Outcome::notItsSidecar,
+                                   Outcome::damaged,  Outcome::newer,      Outcome::notItsSidecar, Outcome::inUse,
+                                   Outcome::noEventsFile,
                                    Outcome::noAnalysis, Outcome::noLength, Outcome::writeFailed, Outcome::interrupted};
 
 Outcome outcomeOf(Verdict verdict)
@@ -169,7 +172,9 @@ Group groupOf(Outcome outcome)
         case Outcome::noGrid:
         case Outcome::damaged:
         case Outcome::newer:
-        case Outcome::notItsSidecar: return Group::skipped;
+        case Outcome::notItsSidecar:
+        case Outcome::inUse:
+        case Outcome::noEventsFile: return Group::skipped;
         case Outcome::noAnalysis:
         case Outcome::noLength:
         case Outcome::writeFailed:
@@ -193,6 +198,8 @@ const char* reasonOf(Outcome outcome)
         case Outcome::damaged: return "damaged";
         case Outcome::newer: return "newer";
         case Outcome::notItsSidecar: return "not its sidecar";
+        case Outcome::inUse: return "in use";
+        case Outcome::noEventsFile: return "no events file";
         case Outcome::noAnalysis: return "no analysis";
         case Outcome::noLength: return "no length";
         case Outcome::writeFailed: return "write failed";
@@ -233,7 +240,11 @@ SetResult prepareA3mkvSet(const StemSet& set, const std::optional<BeatGrid>& gri
     }
 
     // No rig sidecar: the file itself, so a copied set carries its events. With one, the rig keeps its changes there.
+    // In use without one: no file is made beside the set in the library, the set waits for a later run.
     const bool intoFile = sidecar.status == a3t::Status::none && writesIntoFile(base, inUse);
+    if (sidecar.status == a3t::Status::none && !intoFile)
+        return skippedSet(Outcome::inUse, set, inUse ? juce::String("open on a deck, left for later")
+                                                     : juce::String("does not read as it did, left for later"));
     const auto target = intoFile ? file.getFileName() : fileName;
 
     const auto ownEvents = sortedEvents(own.data.events);
@@ -350,6 +361,9 @@ SetResult prepareLibrarySet(const StemSet& set, const AnalysisCache& cache, Libr
     const auto grid = prepareevents::gridFor(set, cache, grids);
     if (set.a3mkv)
         return preparedWithItsLevels(set, grid, options, formats, progress, analysisRules, false);
+    if (set.numLoaded() > 0 && !stemevents::fileFor(set.firstFile()).exists())
+        return skippedSet(Outcome::noEventsFile, set,
+                          "loose stems without an events file beside them; none is made in the library");
     const auto result = prepareevents::prepareSet(set, grid, options, formats, progress);
     return {outcomeOf(result.verdict), result.message};
 }

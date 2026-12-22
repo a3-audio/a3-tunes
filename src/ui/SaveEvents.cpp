@@ -4,6 +4,7 @@
 
 #include <FileLock.h>
 
+#include <a3t/Cache.h>
 #include <a3t/Json.h>
 #include <a3t/Sidecar.h>
 #include <a3t/Writer.h>
@@ -58,8 +59,8 @@ SaveResult rewriteInPlace(const SaveBase& base, const std::function<juce::String
     if (const auto why = sidecarRefusal(base); why.isNotEmpty())
         return refuse(why);
     FileLock lock(setwrite::lockFileOf(base.file));
-    if (!setwrite::lockForWriting(lock))
-        return refuse(setwrite::lockedText);
+    if (const auto why = setwrite::whyNotLocked(lock); why.isNotEmpty())
+        return refuse(why);
     if (stampOf(base.file) != base.stamp)
         return refuse("changed on disk since it was opened; open it again to edit that version");
 
@@ -119,9 +120,9 @@ juce::String foldQuestion(const SaveBase& base)
     return "Fold the rig's sidecar into " + base.file.getFileName() + "?\n\n"
            + "The events as shown here (the rig's edits and yours) and the sidecar's grid and cue corrections "
              "are written into the file. The file is then read back and checked; only after that is the "
-             "sidecar set aside: renamed to "
-           + base.sidecar.file.getFileName()
-           + ".folded-<date>-<time> beside it, so nothing is deleted. If any step fails, the file and the "
+             "sidecar set aside: moved out of the library to "
+           + a3t::cacheDir().getChildFile("folded").getFullPathName() + " as " + base.sidecar.file.getFileName()
+           + ".folded-<date>-<time>, so nothing is deleted. If any step fails, the file and the "
              "sidecar stay as they were.\n\nDo this only while no deck has this track loaded.";
 }
 

@@ -284,13 +284,12 @@ struct PrepareFixture : ::testing::Test
                                   juce::File::FollowSymlinks::no);
     }
 
-    // The names below `dir`, sorted; "<set>.lock" left out: a3t's addStems leaves its lock beside the set.
-    juce::StringArray namesBelowWithoutLocks(const juce::File& dir) const
+    // The names below `dir`, sorted: a lock would show here too (the writers lock in the cache, never beside a set).
+    juce::StringArray namesBelow(const juce::File& dir) const
     {
         juce::StringArray names;
         for (const auto& f : filesBelow(dir))
-            if (f.getFileExtension() != ".lock")
-                names.add(f.getRelativePathFrom(dir));
+            names.add(f.getRelativePathFrom(dir));
         names.sort(false);
         return names;
     }
@@ -320,7 +319,7 @@ struct PrepareFixture : ::testing::Test
     // Stage 1's set is in --out and alone there, without stems.
     void expectSetWithoutStems() const
     {
-        EXPECT_EQ(namesBelowWithoutLocks(out), juce::StringArray({output().getFileName()})) << listing(out);
+        EXPECT_EQ(namesBelow(out), juce::StringArray({output().getFileName()})) << listing(out);
         EXPECT_TRUE(oneupload::holdsOriginalOnly(output())) << "the set plays as its original";
         EXPECT_TRUE(a3t::verifyTrack(output()).ok) << a3t::verifyTrack(output()).error;
     }
@@ -438,7 +437,7 @@ TEST_F(PrepareFixture, OneUploadWritesAVerifiedTrackWithStemsGridWaveformSection
     EXPECT_TRUE(a3t::readLevels(output()).has_value()) << "the levels rules v5 measured, in the file";
 
     // The set alone: its 3D events, hot cues and the stems' measured levels are all inside it.
-    EXPECT_EQ(namesBelowWithoutLocks(out), juce::StringArray({"My Track.a3mkv"}))
+    EXPECT_EQ(namesBelow(out), juce::StringArray({"My Track.a3mkv"}))
         << listing(out);
     EXPECT_TRUE(stemLibrary.isAChildOf(environment.tempRoot)) << stemLibrary.getFullPathName();
     EXPECT_FALSE(stemLibrary.isAChildOf(out)) << "a library scan of --out would see the work dir";

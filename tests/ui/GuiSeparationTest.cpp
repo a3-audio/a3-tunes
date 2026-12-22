@@ -140,7 +140,7 @@ struct Rig
     }
 
     // What is in the library folder, without a set's companions: the rig's sidecars of its 3D events and
-    // analysis and the writers' "<set>.lock" (companionsOf names them).
+    // analysis, and a "<set>.lock" an older writer left (companionsOf names them).
     juce::StringArray musicNames() const
     {
         juce::StringArray names;
@@ -245,8 +245,9 @@ TEST(GuiSeparation, ASeparationEndsInTheFirstLibraryFolderAndOpens)
     EXPECT_TRUE(uitest::pumpUntil([&] { return rig.window->library().rowCount() == 1; }, 10000))
         << "the library index has it";
     EXPECT_EQ(rig.musicNames(), juce::StringArray({"Song.a3mkv"})) << "nothing else lands in the folder";
-    EXPECT_EQ(rig.companionsOf("Song"), juce::StringArray({"Song.a3mkv.lock"}))
-        << "beside it only the lock a3t's addStems took: the 3D events and the levels are in the file itself";
+    EXPECT_TRUE(rig.companionsOf("Song").isEmpty())
+        << "nothing beside it, not even a lock: the 3D events and the levels are in the file itself, the lock in the "
+           "cache: " << rig.companionsOf("Song").joinIntoString(", ");
     EXPECT_TRUE(rig.work.findChildFiles(juce::File::findFilesAndDirectories, true, "*").isEmpty());
     EXPECT_EQ(rig.sim->jobsCreated(), 1);
     rig.expectNoToken();

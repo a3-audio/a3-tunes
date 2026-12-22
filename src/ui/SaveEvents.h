@@ -66,8 +66,8 @@ juce::String foldQuestion(const SaveBase&);
 
 // "Fold sidecar into file" (fold::foldWith, with its checks and refusals): the rig's sidecar (its grid and cue
 // corrections and the other sections it carries) and `events` (what Tunes shows: the effective events with Tunes' own
-// edits) go into the file as one rewrite; the sidecar is renamed to "<name>.folded-<timestamp>" beside it only after the
-// file read back as meant. Nothing is deleted; on any failure the file and the sidecar stay as they were.
+// edits) go into the file as one rewrite; the sidecar is moved out of the library (fold::foldWith: to the cache's
+// folded/) only after the file read back as meant. Nothing is deleted; on any failure the file and the sidecar stay as they were.
 // `hotCues` and `loops` as saveEvents takes them, over the cues and loops the sidecar's overlay gives.
 SaveResult foldSidecar(const SaveBase&, std::vector<a3t::Event> events, const FoldSteps& = {},
                        const HotCues* hotCues = nullptr, const LoopModel* loops = nullptr);

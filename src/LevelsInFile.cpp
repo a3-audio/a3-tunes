@@ -27,8 +27,8 @@ juce::String store(const juce::File& a3mkv, const std::string& document, const S
 {
     const auto name = a3mkv.getFileName();
     FileLock lock(setwrite::lockFileOf(a3mkv));
-    if (!setwrite::lockForWriting(lock))
-        return name + " " + setwrite::lockedText;
+    if (const auto why = setwrite::whyNotLocked(lock); why.isNotEmpty())
+        return name + " " + why;
     if (const auto why = stillTheSame(); why.isNotEmpty())
         return name + " " + why + "; its levels are not stored";
     const auto opened = a3t::openTrack(a3mkv);

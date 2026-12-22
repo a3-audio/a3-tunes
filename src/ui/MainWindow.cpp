@@ -374,7 +374,7 @@ public:
         deckLoops.markSaved();
         showProblem({});
         showStatus("Folded the rig's sidecar into " + saveBase.file.getFileName() + "; the sidecar was set aside as "
-                   + folded.setAside.getFileName() + " (nothing deleted)");
+                   + folded.setAside.getFullPathName() + " (nothing deleted)");
     }
 
     // `note` goes beside the status once the file is open: what a drop left out.

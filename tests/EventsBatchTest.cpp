@@ -14,6 +14,7 @@
 #include "StemEventsFile.h"
 #include "StemLevelsFile.h"
 
+#include <a3t/Cache.h>
 #include <a3t/Reader.h>
 #include <a3t/Sidecar.h>
 #include <a3t/Writer.h>
@@ -246,6 +247,22 @@ struct Library : ::testing::Test
         return sorted(a3t::openTrack(track).data.events);
     }
 
+    // The events file the rig (StemDeck) keeps beside a loose set, still empty: a run writes into it, never makes one.
+    void rigEventsFile(const juce::File& firstFile)
+    {
+        ASSERT_TRUE(stemevents::fileFor(firstFile).replaceWithText(R"({"version": 1, "events": []})"));
+    }
+
+    // The names below the set's folder, sorted.
+    static juce::StringArray namesBeside(const juce::File& set)
+    {
+        juce::StringArray names;
+        for (const auto& f : set.getParentDirectory().findChildFiles(juce::File::findFilesAndDirectories, false))
+            names.add(f.getFileName());
+        names.sort(false);
+        return names;
+    }
+
     void writeLooseEvents(const juce::File& firstFile, const std::vector<a3t::Event>& events)
     {
         stemevents::EventList list;
@@ -281,23 +298,40 @@ bool hasPreparedShot(const std::vector<a3t::Event>& events)
 
 // ---- loose sets: their events file, as stemdeck-prepare-events writes it ----
 
-TEST_F(Library, ALooseSetWithAGridGetsTheV3EventsBesideItsFirstStem)
+TEST_F(Library, ALooseSetWithTheRigsEventsFileGetsTheV3EventsInItAndItsLevelsInTheCache)
 {
     const auto first = loose("Song");
     giveGrid(first);
+    rigEventsFile(first);
+    const auto names = namesBeside(first);
 
     EXPECT_EQ(run(), 0) << out << err;
     const auto events = looseEvents(first);
     ASSERT_FALSE(events.empty()) << "the groove moves something";
     EXPECT_EQ(events, expected(first));
     EXPECT_NE(out.find("Song: wrote Song - 1 - drums.a3events.json (0 hand kept, "), std::string::npos) << out;
-    EXPECT_TRUE(stemlevels::fileFor(first).existsAsFile()) << "a rerun reads the levels, as the Python's";
+    EXPECT_TRUE(stemlevels::fileFor(first).existsAsFile()) << "a rerun reads the levels from the cache";
+    EXPECT_EQ(namesBeside(first), names) << "the stems and the rig's events file, and nothing else";
+}
+
+// A loose set's events would be a file beside it: none is made in the library. Only a file the rig made is written.
+TEST_F(Library, ALooseSetWithoutAnEventsFileGetsNoneMadeInTheLibrary)
+{
+    const auto first = loose("Song");
+    giveGrid(first);
+    const auto before = snapshot();
+
+    EXPECT_EQ(run(), 0) << out << err;
+    EXPECT_EQ(snapshot(), before) << "no events file, no levels file beside the stems";
+    EXPECT_NE(out.find("skipped Song: loose stems without an events file"), std::string::npos) << out;
+    EXPECT_NE(out.find("skipped 1 (1 no events file)"), std::string::npos) << out;
 }
 
 TEST_F(Library, TheRulesOptionChoosesTheRuleSet)
 {
     const auto first = loose("Song", 40.0); // v1 counts 16-bar phrases: 20 bars give it one
     giveGrid(first);
+    rigEventsFile(first);
 
     EXPECT_EQ(run({"--rules", "v1"}), 0) << out << err;
     EXPECT_EQ(looseEvents(first), expected(first, eventrules::RuleSet::v1));
@@ -360,6 +394,7 @@ TEST_F(Library, ADamagedOrNewerLooseEventsFileIsLeftAloneEvenWithReplace)
 TEST_F(Library, ALooseSetWithoutAGridIsSkippedAndNothingIsWritten)
 {
     const auto first = loose("Song");
+    rigEventsFile(first);
     const auto before = snapshot();
 
     EXPECT_EQ(run(), 0) << out << err;
@@ -373,10 +408,12 @@ TEST_F(Library, SilentOrShortStemsGiveNothingToPrepareAndNoFile)
     const auto shortOne = loose("Short", 2.0);
     giveGrid(silent);
     giveGrid(shortOne);
+    rigEventsFile(silent);
+    rigEventsFile(shortOne);
 
     EXPECT_EQ(run(), 0) << out << err;
-    EXPECT_FALSE(stemevents::fileFor(silent).existsAsFile());
-    EXPECT_FALSE(stemevents::fileFor(shortOne).existsAsFile());
+    EXPECT_EQ(bytes(stemevents::fileFor(silent)), R"({"version": 1, "events": []})") << "as the rig made it";
+    EXPECT_EQ(bytes(stemevents::fileFor(shortOne)), R"({"version": 1, "events": []})");
     EXPECT_NE(out.find("Silent: nothing to prepare"), std::string::npos) << out;
     EXPECT_NE(out.find("Short: nothing to prepare"), std::string::npos) << out;
 }
@@ -387,10 +424,12 @@ TEST_F(Library, OnlyTouchesTheNamedSet)
     const auto other = loose("Other");
     giveGrid(song);
     giveGrid(other);
+    rigEventsFile(song);
+    rigEventsFile(other);
 
     EXPECT_EQ(run({"--only", "Other"}), 0) << out << err;
-    EXPECT_FALSE(stemevents::fileFor(song).existsAsFile());
-    EXPECT_TRUE(stemevents::fileFor(other).existsAsFile());
+    EXPECT_TRUE(looseEvents(song).empty());
+    EXPECT_FALSE(looseEvents(other).empty());
 }
 
 TEST_F(Library, AnOriginalsFolderIsNotASet)
@@ -450,9 +489,31 @@ TEST_F(Library, AnA3mkvWithARigSidecarGetsItsEventsInTheSidecarAndTheFileOnlyIts
 
 // Open in Tunes or on a deck: the window's own save refuses a file with a sidecar that appeared, so nothing it shows is
 // written over; the file stays as it is.
-TEST_F(Library, AnA3mkvInUseGetsItsEventsInItsSidecarAndTheFileStaysAsItWas)
+TEST_F(Library, AnA3mkvInUseIsLeftForLaterAndNoSidecarIsMade)
 {
     const auto track = a3mkv("Track");
+    juce::MemoryBlock before;
+    track.loadFileAsData(before);
+
+    const auto result = eventsbatch::prepareA3mkvFile(track, {}, formats, {}, false, true);
+    EXPECT_EQ(result.outcome, eventsbatch::Outcome::inUse) << result.line;
+    EXPECT_EQ(eventsbatch::groupOf(result.outcome), eventsbatch::Group::skipped);
+    EXPECT_TRUE(result.line.contains("open on a deck, left for later")) << result.line;
+    juce::MemoryBlock after;
+    track.loadFileAsData(after);
+    EXPECT_EQ(after, before);
+    EXPECT_EQ(namesBeside(track), juce::StringArray("Track.a3mkv")) << "no sidecar made in the library";
+}
+
+// In use with the rig's sidecar beside it: that sidecar is written, as before.
+TEST_F(Library, AnA3mkvInUseWithARigSidecarGetsItsEventsInThatSidecar)
+{
+    const auto track = a3mkv("Track");
+    a3t::Sidecar rig;
+    rig.basedOnUuid = a3t::openTrack(track).data.uuid;
+    rig.basedOnRevision = a3t::openTrack(track).data.revision;
+    rig.trackFields.set("rating", 4);
+    ASSERT_TRUE(a3t::saveSidecar(a3t::sidecarFileFor(track), rig));
     juce::MemoryBlock before;
     track.loadFileAsData(before);
 
@@ -461,8 +522,8 @@ TEST_F(Library, AnA3mkvInUseGetsItsEventsInItsSidecarAndTheFileStaysAsItWas)
     juce::MemoryBlock after;
     track.loadFileAsData(after);
     EXPECT_EQ(after, before);
-    EXPECT_TRUE(a3t::sidecarFileFor(track).existsAsFile());
     EXPECT_EQ(playedEvents(track), expected(track));
+    EXPECT_EQ(namesBeside(track), juce::StringArray("Track.a3events.json", "Track.a3mkv"));
 }
 
 // Open on a deck, its sidecar is the only target: no whole-file rewrite under an open set, not even for the levels.
@@ -471,7 +532,7 @@ TEST_F(Library, AnA3mkvInUseGetsNoLevelsInTheFile)
     const auto track = a3mkv("Track");
 
     const auto result = eventsbatch::prepareA3mkvFile(track, {}, formats, {}, false, true);
-    EXPECT_EQ(result.outcome, eventsbatch::Outcome::wrote) << result.line;
+    EXPECT_EQ(result.outcome, eventsbatch::Outcome::inUse) << result.line;
     EXPECT_FALSE(a3t::readLevels(track).has_value());
     EXPECT_FALSE(result.line.contains("levels")) << result.line;
     EXPECT_TRUE(track.getParentDirectory().findChildFiles(juce::File::findFiles, true, "*.a3analysis.json").isEmpty())
@@ -479,7 +540,7 @@ TEST_F(Library, AnA3mkvInUseGetsNoLevelsInTheFile)
 }
 
 // `a3tunes events` on a library as it comes: one .a3mkv, no sidecar, no json beside it. Afterwards the set alone holds
-// its events and levels; beside it is nothing but the writers' lock (FileLock leaves "<set>.lock").
+// its events and levels, and nothing lies beside it: the writers' lock is in the cache (a3t::lockPathFor).
 TEST_F(Library, AnA3mkvAloneEndsAloneWithItsEventsAndLevelsInside)
 {
     const auto track = a3mkv("Track");
@@ -494,9 +555,9 @@ TEST_F(Library, AnA3mkvAloneEndsAloneWithItsEventsAndLevelsInside)
     for (const auto& f : folder.findChildFiles(juce::File::findFiles, true))
         names.add(f.getRelativePathFrom(folder));
     names.sort(false);
-    EXPECT_EQ(names, juce::StringArray({"Track.a3mkv", "Track.a3mkv.lock"}))
-        << "no .a3events.json, no .a3analysis.json, no way back left: " << names.joinIntoString(", ");
-    EXPECT_EQ(track.getSiblingFile("Track.a3mkv.lock").getSize(), 0);
+    EXPECT_EQ(names, juce::StringArray({"Track.a3mkv"}))
+        << "no lock, no .a3events.json, no .a3analysis.json, no way back left: " << names.joinIntoString(", ");
+    EXPECT_TRUE(a3t::lockPathFor(track).existsAsFile()) << "the lock was taken, outside the library";
 }
 
 // Events into the file: the levels measured for them went in the same rewrite, so nothing is left for a second one.
@@ -519,7 +580,7 @@ TEST_F(Library, AnA3mkvWhoseEventsGoIntoTheFileGetsItsLevelsInTheSameRewrite)
 TEST_F(Library, ALockedA3mkvIsAWriteFailureAndNothingIsWritten)
 {
     const auto track = a3mkv("Track");
-    FileLock other(track.getSiblingFile(track.getFileName() + ".lock"));
+    FileLock other(a3t::lockPathFor(track));
     ASSERT_EQ(other.tryAcquire(), FileLock::Result::acquired);
     juce::MemoryBlock before;
     track.loadFileAsData(before);
@@ -773,6 +834,7 @@ TEST_F(Library, ADryRunWritesNothingAtAllAndSaysWhatItWouldWrite)
 {
     const auto first = loose("Song");
     giveGrid(first);
+    rigEventsFile(first);
     const auto track = a3mkv("Track");
     const auto replaced = a3mkv("Replaced", {shotAt(1, 8.0, a3t::Origin::prepared)});
     const auto before = snapshot();
@@ -786,10 +848,14 @@ TEST_F(Library, ADryRunWritesNothingAtAllAndSaysWhatItWouldWrite)
 
 TEST_F(Library, OneLineASetThenTheSummaryByGroupAndReason)
 {
-    giveGrid(loose("Alpha"));
-    loose("Beta"); // no grid
+    const auto alpha = loose("Alpha");
+    giveGrid(alpha);
+    rigEventsFile(alpha);
+    rigEventsFile(loose("Beta")); // no grid
     a3mkv("Gamma", {shotAt(1, 8.0, a3t::Origin::prepared)});
-    giveGrid(loose("Delta", grooveSeconds, silence()));
+    const auto delta = loose("Delta", grooveSeconds, silence());
+    giveGrid(delta);
+    rigEventsFile(delta);
 
     EXPECT_EQ(run(), 0) << out << err;
     std::vector<std::string> lines;
@@ -806,12 +872,14 @@ TEST_F(Library, ASetWhoseStemsCannotBeReadFailsTheRunAndTheRestGoesOn)
     // the levels need every stem: the last one is no audio now (its length still comes from the first)
     ASSERT_TRUE(bad.getSiblingFile("Bad - 4 - vocals.flac").replaceWithText("not audio"));
     giveGrid(bad);
+    rigEventsFile(bad);
     const auto good = loose("Good");
     giveGrid(good);
+    rigEventsFile(good);
 
     EXPECT_EQ(run(), 2) << out << err;
-    EXPECT_FALSE(stemevents::fileFor(bad).existsAsFile());
-    EXPECT_TRUE(stemevents::fileFor(good).existsAsFile()) << "one failure does not stop the run";
+    EXPECT_TRUE(looseEvents(bad).empty());
+    EXPECT_FALSE(looseEvents(good).empty()) << "one failure does not stop the run";
     EXPECT_NE(out.find("skipped Bad: "), std::string::npos) << out;
     EXPECT_NE(out.find("failed 1 (1 no analysis)"), std::string::npos) << out;
 }
@@ -840,16 +908,19 @@ TEST_F(Library, AnInterruptMidRunLeavesNoPartialFileAndStopsTheRun)
     const auto second = loose("Beta");
     const auto third = loose("Gamma");
     for (const auto& f : {first, second, third})
+    {
         giveGrid(f);
+        rigEventsFile(f);
+    }
     // trips while Beta's stems are being measured: Alpha is written whole, Beta not at all
     int askedAfterAlpha = 0;
-    const auto cancelled = [&] { return stemevents::fileFor(first).existsAsFile() && ++askedAfterAlpha > 3; };
+    const auto cancelled = [&] { return !looseEvents(first).empty() && ++askedAfterAlpha > 3; };
 
     EXPECT_EQ(run({}, cancelled), 2) << out << err;
     EXPECT_EQ(looseEvents(first), expected(first));
-    EXPECT_FALSE(stemevents::fileFor(second).existsAsFile());
+    EXPECT_TRUE(looseEvents(second).empty());
     EXPECT_FALSE(stemlevels::fileFor(second).existsAsFile()) << "no levels file half measured";
-    EXPECT_FALSE(stemevents::fileFor(third).existsAsFile());
+    EXPECT_TRUE(looseEvents(third).empty());
     EXPECT_EQ(out.find("Gamma"), std::string::npos) << "the run stops: " << out;
     EXPECT_NE(out.find("Beta: aborted, nothing written"), std::string::npos) << out;
     EXPECT_NE(out.find("interrupted"), std::string::npos) << out;
@@ -883,6 +954,7 @@ TEST_F(Library, TwoRunsOnTheSameLibraryWriteTheSameBytes)
 {
     const auto first = loose("Song");
     giveGrid(first);
+    rigEventsFile(first);
     a3mkv("Track", {shotAt(2, 9.0, a3t::Origin::hand)});
 
     EXPECT_EQ(run({"--replace"}), 0) << out << err;
@@ -892,7 +964,7 @@ TEST_F(Library, TwoRunsOnTheSameLibraryWriteTheSameBytes)
     EXPECT_EQ(countOf(out, ": unchanged ("), 2) << out;
 
     // and a fresh run from scratch gives the same bytes
-    stemevents::fileFor(first).deleteFile();
+    rigEventsFile(first);
     stemlevels::fileFor(first).deleteFile();
     EXPECT_EQ(run({"--replace"}), 0) << out << err;
     EXPECT_EQ(snapshot(), once);
@@ -944,6 +1016,7 @@ TEST_F(Library, SigintStopsTheProgramBetweenWholeFiles)
     {
         firsts.push_back(loose(name, 30.0));
         giveGrid(firsts.back());
+        rigEventsFile(firsts.back());
     }
 
     int pipeEnds[2];
@@ -985,7 +1058,7 @@ TEST_F(Library, SigintStopsTheProgramBetweenWholeFiles)
     for (const auto& first : firsts)
     {
         const auto file = stemevents::fileFor(first);
-        if (!file.existsAsFile())
+        if (stemevents::loadStrict(file).list.events().empty())
             continue;
         ++written;
         EXPECT_EQ(stemevents::loadStrict(file).status, stemevents::Status::ok) << "whole: " << file.getFileName();

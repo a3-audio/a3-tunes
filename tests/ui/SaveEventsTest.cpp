@@ -13,6 +13,7 @@
 #include "TinyA3mkv.h"
 #include "FileLock.h"
 
+#include <a3t/Cache.h>
 #include <a3t/Reader.h>
 #include <a3t/Writer.h>
 
@@ -69,13 +70,12 @@ std::vector<std::vector<std::string>> audioPackets(const juce::File& file)
     return streams;
 }
 
-// The writers' "<set>.lock" stays beside the set, as a3-analysis' and a3t's own do: it is no temporary.
+// Every name in `dir`: a lock or a temporary would show here (the writers lock in the cache, never beside a set).
 juce::StringArray namesIn(const juce::File& dir)
 {
     juce::StringArray names;
     for (const auto& f : dir.findChildFiles(juce::File::findFilesAndDirectories, false))
-        if (f.getFileExtension() != ".lock")
-            names.add(f.getFileName());
+        names.add(f.getFileName());
     names.sort(false);
     return names;
 }
@@ -149,12 +149,12 @@ TEST(SaveEvents, SaveRefusesWhenFileChangedOnDisk)
     EXPECT_EQ(bytesOf(f.file), bytes);
 }
 
-// While a3t adds the stems of a one upload (it holds "<set>.lock"), a save waits for nothing and writes nothing.
+// While a3t adds the stems of a one upload (it holds the set's lock), a save waits for nothing and writes nothing.
 TEST(SaveEvents, SaveRefusesWhileTheSetIsLockedForWriting)
 {
     Fixture f;
     ASSERT_NE(f.track, nullptr);
-    FileLock other(f.file.getSiblingFile(f.file.getFileName() + ".lock"));
+    FileLock other(a3t::lockPathFor(f.file));
     ASSERT_EQ(other.tryAcquire(), FileLock::Result::acquired);
     const auto bytes = bytesOf(f.file);
 

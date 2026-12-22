@@ -6,6 +6,7 @@
 #include "FoldSidecar.h"
 
 #include <StemLevelsFile.h>
+#include <a3t/Cache.h>
 #include <TempoAnalysis.h>
 
 namespace foldlevels
@@ -14,7 +15,7 @@ Result foldLevels(const juce::File& a3mkv, bool dryRun, const levelsinfile::Step
 {
     const auto info = readA3mkvInfo(a3mkv);
     const auto set = a3mkvStemSet(a3mkv, info);
-    const auto beside = stemlevels::fileFor(set);
+    const auto beside = stemlevels::besideFileFor(a3mkv);
     if (!beside.existsAsFile())
         return {Kind::nothing, "no levels file beside " + a3mkv.getFileName(), {}};
     const auto name = beside.getFileName();
@@ -47,13 +48,12 @@ Result foldLevels(const juce::File& a3mkv, bool dryRun, const levelsinfile::Step
             return left(Kind::failed, "not folded: " + why);
     }
     const auto aside = setwrite::setAsideNameFor(beside);
-    if (!FoldSteps::renameWithoutReplacing(beside, aside))
-        return left(Kind::failed, "is in " + a3mkv.getFileName() + " now but could not be renamed to "
-                                      + aside.getFileName());
+    if (const auto why = a3t::moveIntoCache(beside, aside); why.isNotEmpty())
+        return left(Kind::failed, "is in " + a3mkv.getFileName() + " now but could not be moved out of the library: " + why);
     return {Kind::folded,
             (holdsItsOwn ? a3mkv.getFileName() + " holds its own levels already; "
                          : a3mkv.getFileName() + " holds the levels now; ")
-                + name + " is set aside as " + aside.getFileName(),
+                + name + " is set aside as " + aside.getFullPathName(),
             aside};
 }
 

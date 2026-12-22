@@ -15,14 +15,15 @@
 
 // `a3tunes events <library>`: StemDeck's `stemdeck-prepare-events <library>` in C++. Every set of a
 // library gets its prepared events, one set at a time, by a3-analysis' rules:
-//   - loose stems: their .a3events.json beside the first stem (prepareevents::prepareSet,
+//   - loose stems: the .a3events.json the rig keeps beside the first stem (prepareevents::prepareSet,
 //     the Python's rules: damaged or newer files left alone, a file with events kept unless --replace,
-//     hand events always kept, a replace that leaves no event deletes the file);
+//     hand events always kept, a replace that leaves no event deletes the file); a set without one is skipped, as
+//     nothing but music is made in the library (its levels go to the cache, StemLevelsFile.h);
 //   - an .a3mkv: the same rules on the events it plays (its sidecar's, else its own). Without a rig sidecar
 //     they go into the file itself (fold::writeInto: lock, stamp, way back, rewrite, read back), so a copied
-//     set carries them, and no sidecar is made. With one (the rig keeps its changes there), or while the set
-//     is in use in Tunes, they go into the sidecar beside it (a3t::sidecarFileFor) and the file stays as it
-//     is. Every event that is not a prepared shot (hand shots, positions, widths) is kept, and so is every
+//     set carries them, and no sidecar is made. With one (the rig keeps its changes there) they go into that
+//     sidecar (a3t::sidecarFileFor) and the file stays as it is. While the set is in use in Tunes or on a deck
+//     and has no rig sidecar, it is left for later: no sidecar is made in the library. Every event that is not a prepared shot (hand shots, positions, widths) is kept, and so is every
 //     other section of the sidecar. A damaged or newer .a3mkv or sidecar, a sidecar of another track, or a
 //     v1 events file under the sidecar's name is left alone. The stems' levels the rules measure go into the
 //     file itself after the events' write (its levels.json, LevelsInFile.h), never beside it, so the next run
@@ -40,8 +41,9 @@ enum class Outcome
 {
     // done: the set's events are what the rules say
     wrote, removed, wouldWrite, unchanged, nothingToPrepare,
-    // skipped: left as it is, on purpose
-    kept, noStems, noGrid, damaged, newer, notItsSidecar,
+    // skipped: left as it is, on purpose (inUse: open in Tunes or on a deck with no rig sidecar beside it; noEventsFile:
+    // loose stems without the rig's events file; neither gets a file made in the library)
+    kept, noStems, noGrid, damaged, newer, notItsSidecar, inUse, noEventsFile,
     // failed: it should have been prepared and was not
     noAnalysis, noLength, writeFailed, interrupted
 };
@@ -59,8 +61,8 @@ struct SetResult
 
 // One .a3mkv set: into the file, or into its sidecar when the rig has one beside it.
 // analysisRules: rules v5 (EventRulesV5.h) over options.rules where the file stores an analysis.
-// inUse: the set is open in Tunes or on a deck: its sidecar, never the file (the window's own save then refuses
-// instead of writing over what it shows).
+// inUse: the set is open in Tunes or on a deck: never the file (the window's own save then refuses instead of writing
+// over what it shows); a rig sidecar beside it is written, else the set is left for later (Outcome::inUse).
 // levels: the levels this preparation measures (its writer in options.storeA3mkvLevels); when the events go into the
 // file, the levels go in the same rewrite and `levels` is left with nothing to store.
 SetResult prepareA3mkvSet(const StemSet&, const std::optional<BeatGrid>&, const prepareevents::Options&,

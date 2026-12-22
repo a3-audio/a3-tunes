@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Raphael Eismann
 // SPDX-License-Identifier: GPL-3.0-or-later
 // `a3tunes fold`'s second part: the levels file an earlier run left beside an .a3mkv (<name>.a3analysis.json) goes into
-// the file as its levels.json attachment (LevelsInFile.h), is read back, and only then is the file beside it renamed to
-// "<name>.a3analysis.json.folded-<date>-<time>". Nothing is deleted.
+// the file as its levels.json attachment (LevelsInFile.h), is read back, and only then is the file beside it moved out
+// of the library, to <cacheDir>/folded/<key>-<name>.a3analysis.json.folded-<date>-<time>. Nothing is deleted.
 #pragma once
 
 #include "LevelsInFile.h"

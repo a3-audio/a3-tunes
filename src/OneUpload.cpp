@@ -13,6 +13,7 @@
 #include "InputAudio.h"
 #include "WaveformPeaks.h"
 
+#include <a3t/Cache.h>
 #include <a3t/Reader.h>
 
 namespace oneupload
@@ -69,9 +70,11 @@ std::optional<BeatGrid> gridOfFile(const a3t::A3tData& data)
 juce::String storeWaveformAndAnalysis(const juce::File& a3mkv, const analyze::Result& analysis,
                                       const std::function<bool()>& cancelled)
 {
-    // The lock addStems takes: "<file>.lock" beside it. A folder that refuses it is written without, as there.
-    FileLock lock(a3mkv.getSiblingFile(a3mkv.getFileName() + ".lock"));
-    lock.acquire();
+    // The lock addStems takes, in the cache (a3t::lockPathFor); without it nothing is written, as there.
+    FileLock lock(a3t::lockPathFor(a3mkv));
+    if (lock.acquire() != FileLock::Result::acquired)
+        return "waveform and final analysis not stored: no write lock outside the library (the cache folder "
+               + a3t::cacheDir().getFullPathName() + " cannot be used)";
     const auto opened = a3t::openTrack(a3mkv);
     if (opened.status != a3t::Status::ok)
         return "the file does not read after the stems went in: " + opened.error;

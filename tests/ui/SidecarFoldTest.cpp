@@ -14,6 +14,7 @@
 #include "ui/TransportBar.h"
 #include "MessagePump.h"
 #include "TinyA3mkv.h"
+#include "FoldedInCache.h"
 
 #include <a3t/Reader.h>
 #include <a3t/Sidecar.h>
@@ -67,20 +68,20 @@ juce::MemoryBlock bytesOf(const juce::File& file)
     return block;
 }
 
-// The writers' "<set>.lock" (the fold takes it, as a3t's addStems does) stays beside the set: no temporary.
+// Every name in `dir`: a lock, a temporary or a set-aside sidecar would show here (the writers keep them in the cache).
 juce::StringArray namesIn(const juce::File& dir)
 {
     juce::StringArray names;
     for (const auto& f : dir.findChildFiles(juce::File::findFilesAndDirectories, false))
-        if (f.getFileExtension() != ".lock")
-            names.add(f.getFileName());
+        names.add(f.getFileName());
     names.sort(false);
     return names;
 }
 
+// The sidecar of the set in `dir` a fold moved into the cache.
 juce::File setAsideIn(const juce::File& dir)
 {
-    const auto found = dir.findChildFiles(juce::File::findFiles, false, "*.a3events.json.folded-*");
+    const auto found = foldedincache::sidecarsFoldedFrom(dir);
     return found.size() == 1 ? found[0] : juce::File();
 }
 
@@ -273,8 +274,10 @@ TEST(SidecarFold, FoldWritesMergedFileAndSetsSidecarAside)
     const auto aside = setAsideIn(f.temp.dir);
     ASSERT_TRUE(aside.existsAsFile()) << namesIn(f.temp.dir).joinIntoString(", ");
     EXPECT_EQ(folded.setAside, aside);
-    EXPECT_EQ(bytesOf(aside), sidecarBytes) << "renamed, not rewritten: nothing is deleted";
-    EXPECT_EQ(namesIn(f.temp.dir), juce::StringArray(aside.getFileName(), juce::String("set.a3mkv"))) << "no temporary left";
+    EXPECT_EQ(bytesOf(aside), sidecarBytes) << "moved, not rewritten: nothing is deleted";
+    EXPECT_EQ(aside.getParentDirectory(), a3t::cacheDir().getChildFile("folded"));
+    EXPECT_EQ(namesIn(f.temp.dir), juce::StringArray("set.a3mkv"))
+        << "the library holds the set alone: no sidecar, no .folded-, no backup, no lock";
 
     const auto reopened = f.load();
     ASSERT_NE(reopened, nullptr);
@@ -302,7 +305,7 @@ TEST(SidecarFold, FoldVerifiesReadBackBeforeTouchingTheSidecar)
     };
     steps.setAside = [&](const juce::File& from, const juce::File& to) {
         order.push_back("setAside");
-        return from.moveFileTo(to);
+        return FoldSteps::moveIntoCache(from, to);
     };
     const auto folded = foldSidecar(saveBaseOf(*track), track->events, steps);
     ASSERT_TRUE(folded.ok()) << folded.error;

@@ -4,6 +4,7 @@
 
 #include <FileLock.h>
 
+#include <a3t/Cache.h>
 #include <a3t/Json.h>
 #include <a3t/Sidecar.h>
 #include <a3t/Writer.h>
@@ -101,12 +102,19 @@ juce::MemoryBlock bytesOf(const juce::File& file)
 
 juce::File lockFileOf(const juce::File& set)
 {
-    return set.getSiblingFile(set.getFileName() + ".lock");
+    return a3t::lockPathFor(set);
 }
 
-bool lockForWriting(FileLock& lock)
+juce::String whyNotLocked(FileLock& lock)
 {
-    return lock.tryAcquire() != FileLock::Result::heldElsewhere;
+    switch (lock.tryAcquire())
+    {
+        case FileLock::Result::acquired: return {};
+        case FileLock::Result::heldElsewhere: return lockedText;
+        case FileLock::Result::unavailable: break;
+    }
+    return "cannot be locked for writing outside the library (the cache folder " + a3t::cacheDir().getFullPathName()
+           + " cannot be used); nothing written";
 }
 
 bool rigSidecarIsBeside(const juce::File& file, const juce::String& uuid)
@@ -169,10 +177,6 @@ bool putBack(const juce::File& wayBack, const juce::File& file)
 
 juce::File setAsideNameFor(const juce::File& file)
 {
-    const auto base = file.getFileName() + ".folded-" + juce::Time::getCurrentTime().formatted("%Y%m%d-%H%M%S");
-    auto candidate = file.getSiblingFile(base);
-    for (int n = 2; candidate.exists(); ++n)
-        candidate = file.getSiblingFile(base + "-" + juce::String(n));
-    return candidate;
+    return a3t::foldedPathFor(file);
 }
 } // namespace setwrite

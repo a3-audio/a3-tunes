@@ -20,10 +20,11 @@ struct FoldSteps
         a3t::rewriteMetadataWholeWith;
     // The capped reader, as everything else reads the file.
     std::function<a3t::OpenResult(const juce::File&)> readBack = a3t::openTrack;
-    // A rename that never replaces an existing file.
-    std::function<bool(const juce::File& from, const juce::File& to)> setAside = renameWithoutReplacing;
+    // Out of the library into the cache (a3t::moveIntoCache): a rename, or across file systems a copy that reads back
+    // byte for byte before the original goes; never replaces a file there.
+    std::function<bool(const juce::File& from, const juce::File& to)> setAside = moveIntoCache;
 
-    static bool renameWithoutReplacing(const juce::File& from, const juce::File& to);
+    static bool moveIntoCache(const juce::File& from, const juce::File& to);
 };
 
 // "Fold sidecar into file" without any UI: the FOLD button's route (src/ui/SaveEvents' foldSidecar) and the command
@@ -32,7 +33,7 @@ namespace fold
 {
 enum class Kind
 {
-    folded,    // the file holds the sidecar; the sidecar is renamed to "<name>.folded-<date>-<time>"
+    folded,    // the file holds the sidecar; the sidecar is moved to the cache's folded/ (setwrite::setAsideNameFor)
     wouldFold, // a dry run: every check before the first write passed
     nothing,   // no rig sidecar: nothing to fold
     refused,   // left as it was for a reason that is no fault: a sidecar Tunes does not touch, one with keys it cannot
@@ -58,9 +59,11 @@ struct Result
 using Change = std::function<juce::String(a3t::A3tData& data, int fileRevision)>;
 
 // The rig's sidecar of `base` (applied) and `change` go into the file as one rewrite, then the file is read back with
-// the capped reader and compared; only when it holds what was meant is the sidecar renamed to
-// "<name>.folded-<timestamp>" beside it. Nothing is deleted. On any failure the file is put back as it was (from a hard
-// link to it, or a copy where the file system has none, made before the rewrite) and the sidecar stays where it was.
+// the capped reader and compared; only when it holds what was meant is the sidecar moved out of the library, to
+// <cacheDir>/folded/<key>-<name>.folded-<timestamp> (setwrite::setAsideNameFor). Nothing is deleted. On any failure the
+// file is put back as it was (from a hard link to it, or a copy where the file system has none, made beside it before
+// the rewrite: that second name is gone again after the read-back, or renamed over the file when it is put back) and
+// the sidecar stays where it was.
 // Refused, with nothing written, unless the sidecar was applied at load and is still those bytes, when the file
 // changed since `base` was read, when another writer holds the set's lock, when the file is not the track read, holds
 // more than the reader keeps, and when the sidecar holds keys this a3t cannot carry into the file.

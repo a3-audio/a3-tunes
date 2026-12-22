@@ -72,7 +72,8 @@ fold::Result cuesIntoFile(const SaveBase& base, const std::vector<a3t::Cue>& cue
 }
 
 // The suggested cues beside the cues the set plays now (its sidecar's, else its own): into the file when the rig keeps
-// no sidecar beside it and the set is not in use, else into the sidecar.
+// no sidecar beside it and the set is not in use, else into the rig's sidecar; in use without one, left for later (no
+// sidecar is made in the library).
 std::pair<int, juce::String> setCues(const juce::File& a3mkv, const std::function<bool()>& cancelled, bool inUse)
 {
     // Taken before the file is read, so a write by another meanwhile refuses the write into it.
@@ -89,6 +90,9 @@ std::pair<int, juce::String> setCues(const juce::File& a3mkv, const std::functio
     const auto found = a3t::loadSidecar(sidecarFile);
     if (const auto why = eventsbatch::whySidecarIsLeftAlone(found, own.data); why.isNotEmpty())
         return {0, "hot cues: " + why + ", left alone (" + sidecarFile.getFileName() + ")"};
+    const bool intoFile = found.status == a3t::Status::none && eventsbatch::writesIntoFile(base, inUse);
+    if (found.status == a3t::Status::none && !intoFile)
+        return {0, "hot cues: open on a deck, left for later"};
 
     const auto& grid = played.data.analysis.grid;
     if (!grid || grid->bpm <= 0)
@@ -107,7 +111,7 @@ std::pair<int, juce::String> setCues(const juce::File& a3mkv, const std::functio
     cues.cues = played.data.cues;
     cues.cues.insert(cues.cues.end(), added.begin(), added.end());
     a3t::canonicalOrder(cues);
-    if (found.status == a3t::Status::none && eventsbatch::writesIntoFile(base, inUse))
+    if (intoFile)
     {
         if (const auto written = cuesIntoFile(*base, cues.cues); written.kind != fold::Kind::written)
             return {0, "hot cues: " + written.text};

@@ -3,6 +3,7 @@
 // `a3tunes fold`: the rig's sidecars of a library folded into their .a3mkv files from the files alone, with the
 // FOLD button's checks (lock, stamps, bytes, backup, read-back, set aside by a rename, nothing deleted).
 #include "FileLock.h"
+#include "FoldedInCache.h"
 #include "FoldSidecar.h"
 #include "ui/TinyA3mkv.h"
 
@@ -12,6 +13,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cstdlib>
 #include <map>
 #include <sstream>
 
@@ -25,19 +27,19 @@ juce::MemoryBlock bytesOf(const juce::File& file)
     return block;
 }
 
-// Every file below `dir` with its bytes, the writers' "<set>.lock" left out (it stays beside a set once taken).
+// Every file below `dir` with its bytes: a lock or a set-aside file would show here (they lie in the cache).
 std::map<juce::String, juce::MemoryBlock> snapshotOf(const juce::File& dir)
 {
     std::map<juce::String, juce::MemoryBlock> files;
     for (const auto& f : dir.findChildFiles(juce::File::findFiles, true))
-        if (f.getFileExtension() != ".lock")
-            files[f.getRelativePathFrom(dir)] = bytesOf(f);
+        files[f.getRelativePathFrom(dir)] = bytesOf(f);
     return files;
 }
 
+// The sidecars of the sets below `dir` a fold moved into the cache.
 juce::Array<juce::File> setAsideIn(const juce::File& dir)
 {
-    return dir.findChildFiles(juce::File::findFiles, true, "*.a3events.json.folded-*");
+    return foldedincache::sidecarsFoldedFrom(dir);
 }
 
 const std::vector<a3t::Event> rigEvents{tiny::shot(0, 6.0), tiny::shot(2, 10.0)};
@@ -98,7 +100,10 @@ TEST(FoldSidecar, FoldsTheOverlaysEventsIntoTheFileAndSetsTheSidecarAside)
     const auto aside = setAsideIn(temp.dir);
     ASSERT_EQ(aside.size(), 1);
     EXPECT_EQ(result.setAside, aside[0]);
-    EXPECT_EQ(bytesOf(aside[0]), sidecarBytes) << "renamed, not rewritten";
+    EXPECT_EQ(aside[0].getParentDirectory(), a3t::cacheDir().getChildFile("folded"));
+    EXPECT_EQ(bytesOf(aside[0]), sidecarBytes) << "moved, not rewritten";
+    EXPECT_EQ(foldedincache::namesBelow(temp.dir), juce::StringArray("set.a3mkv"))
+        << "the library holds the set alone: no sidecar, no .folded-, no backup, no lock";
 }
 
 TEST(FoldSidecar, ASetWithoutASidecarHasNothingToFold)
@@ -148,7 +153,7 @@ TEST(FoldSidecar, ALockedSetIsRefusedAndNothingIsWritten)
 {
     tiny::TempDir temp;
     const auto file = setIn(temp.dir, "set", true);
-    FileLock other(file.getSiblingFile(file.getFileName() + ".lock"));
+    FileLock other(a3t::lockPathFor(file));
     ASSERT_EQ(other.tryAcquire(), FileLock::Result::acquired);
     const auto before = snapshotOf(temp.dir);
 
@@ -230,6 +235,11 @@ TEST(FoldSidecar, TheCommandScansFoldersRecursivelyAndCounts)
     EXPECT_NE(out.find("Newer.a3mkv"), std::string::npos) << out;
     EXPECT_NE(out.find("sets: 4, folded: 2, nothing to fold: 1, refused: 1, failed: 0"), std::string::npos) << out;
     EXPECT_EQ(setAsideIn(temp.dir).size(), 2);
+    juce::StringArray library{"Cybercity", "Cybercity/deeper", "Cybercity/deeper/AlsoFolds.a3mkv",
+                              "Cybercity/deeper/Newer.a3events.json", "Cybercity/deeper/Newer.a3mkv",
+                              "Cybercity/Folds.a3mkv", "Cybercity/Plain.a3mkv"};
+    library.sort(false);
+    EXPECT_EQ(foldedincache::namesBelow(temp.dir), library) << "only the refused set keeps the sidecar it had";
 }
 
 TEST(FoldSidecar, TheCommandsDryRunWritesNothing)
@@ -364,7 +374,7 @@ TEST(WriteInto, ALockedSetIsRefused)
 {
     tiny::TempDir temp;
     const auto file = setIn(temp.dir, "set", false);
-    FileLock other(file.getSiblingFile(file.getFileName() + ".lock"));
+    FileLock other(a3t::lockPathFor(file));
     ASSERT_EQ(other.tryAcquire(), FileLock::Result::acquired);
     const auto before = snapshotOf(temp.dir);
 
@@ -372,4 +382,25 @@ TEST(WriteInto, ALockedSetIsRefused)
     EXPECT_EQ(result.kind, fold::Kind::refused) << result.text;
     EXPECT_TRUE(result.text.contains("being written")) << result.text;
     EXPECT_EQ(snapshotOf(temp.dir), before);
+}
+
+// Without the cache folder there is no lock outside the library: the write is refused, and no lock lands beside the set.
+TEST(WriteInto, IsRefusedWhenTheLockCannotBeTakenOutsideTheLibrary)
+{
+    tiny::TempDir temp;
+    const auto file = setIn(temp.dir, "set", false);
+    const auto base = fold::baseOf(file);
+    ASSERT_TRUE(base.has_value());
+    const auto before = snapshotOf(temp.dir);
+    const auto blocker = temp.dir.getSiblingFile(temp.dir.getFileName() + "-not-a-folder");
+    ASSERT_TRUE(blocker.replaceWithText("a file where the cache would be"));
+    const auto old = juce::SystemStats::getEnvironmentVariable("A3_CACHE_DIR", {});
+    setenv("A3_CACHE_DIR", blocker.getChildFile("a3").getFullPathName().toRawUTF8(), 1);
+    const auto result = fold::writeInto(*base, putNewEvents());
+    setenv("A3_CACHE_DIR", old.toRawUTF8(), 1);
+    blocker.deleteFile();
+
+    EXPECT_EQ(result.kind, fold::Kind::refused) << result.text;
+    EXPECT_TRUE(result.text.contains("outside the library")) << result.text;
+    EXPECT_EQ(snapshotOf(temp.dir), before) << "nothing written, no lock beside the set";
 }

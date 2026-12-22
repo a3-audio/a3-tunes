@@ -278,7 +278,7 @@ TEST(AnalyzeJobTest, ANewlyAnalysedSetGetsHotCuesOnItsFreePadsAndItsOwnCueStays)
 }
 
 // The whole ANALYZE of a set as it comes (no sidecar, no json beside it): afterwards the .a3mkv alone holds its 3D
-// events, hot cues and measured levels; beside it is nothing but the writers' lock (FileLock leaves "<set>.lock").
+// events, hot cues and measured levels, and nothing lies beside it: the writers' lock is in the cache.
 TEST(AnalyzeJobTest, ASetAloneEndsAloneWithItsEventsCuesAndLevelsInside)
 {
     Rig rig;
@@ -303,13 +303,13 @@ TEST(AnalyzeJobTest, ASetAloneEndsAloneWithItsEventsCuesAndLevelsInside)
     for (const auto& f : rig.music.findChildFiles(juce::File::findFiles, true))
         names.add(f.getRelativePathFrom(rig.music));
     names.sort(false);
-    EXPECT_EQ(names, juce::StringArray({"a.a3mkv", "a.a3mkv.lock"}))
-        << "no .a3events.json, no .a3analysis.json, no way back left: " << names.joinIntoString(", ");
+    EXPECT_EQ(names, juce::StringArray({"a.a3mkv"}))
+        << "no lock, no .a3events.json, no .a3analysis.json, no way back left: " << names.joinIntoString(", ");
 }
 
-// A set on a deck is in use: the window shows it and may save it, so ANALYZE leaves the file to the window and puts the
-// events and cues into the sidecar, whose arrival the window's save refuses instead of writing over them.
-TEST(AnalyzeJobTest, ASetInUseGetsItsEventsAndCuesInItsSidecarNotInTheFile)
+// A set on a deck is in use: the window shows it and may save it, so ANALYZE leaves its events and cues for later. No
+// sidecar is made in the library to hold them.
+TEST(AnalyzeJobTest, ASetInUseIsLeftForLaterAndNoSidecarIsMade)
 {
     Rig rig;
     const auto file = rig.handMadeSet("a");
@@ -320,15 +320,17 @@ TEST(AnalyzeJobTest, ASetInUseGetsItsEventsAndCuesInItsSidecarNotInTheFile)
     ASSERT_TRUE(job.start({file}, false, {file}));
     ASSERT_TRUE(heard.ended());
     ASSERT_TRUE(heard.report->ok) << heard.report->message;
-    EXPECT_EQ(heard.report->eventsRenewed, 1);
-    EXPECT_EQ(heard.report->cuesSet, 2);
+    EXPECT_EQ(heard.report->eventsRenewed, 0);
+    EXPECT_EQ(heard.report->cuesSet, 0);
 
     const auto own = a3t::openTrack(file).data;
     EXPECT_EQ(own.events, ownBefore.events) << "the file's own events are as the window read them";
     EXPECT_EQ(own.cues.size(), ownBefore.cues.size());
-    ASSERT_TRUE(a3t::sidecarFileFor(file).existsAsFile());
-    EXPECT_GT(Rig::played(file).events.size(), own.events.size());
-    EXPECT_EQ(Rig::played(file).cues.size(), own.cues.size() + 2);
+    EXPECT_FALSE(a3t::sidecarFileFor(file).exists());
+    juce::StringArray names;
+    for (const auto& f : rig.music.findChildFiles(juce::File::findFiles, true))
+        names.add(f.getRelativePathFrom(rig.music));
+    EXPECT_EQ(names, juce::StringArray({"a.a3mkv"})) << names.joinIntoString(", ");
 }
 
 // A cue model that failed on the server says so only in the answer's warnings: the status line shows them.
