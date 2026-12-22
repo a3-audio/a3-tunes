@@ -8,6 +8,8 @@
 #include <a3t/Sidecar.h>
 #include <a3t/Writer.h>
 
+#include <filesystem>
+
 namespace
 {
 constexpr int hashedHeadBytes = 1024 * 1024;
@@ -128,5 +130,44 @@ juce::String putEvents(a3t::A3tData& data, std::vector<a3t::Event> events, int r
         return "because the events break the format: " + problem;
     data.events = asStored(data.events);
     return {};
+}
+
+namespace
+{
+std::filesystem::path pathOf(const juce::File& file)
+{
+    return file.getFullPathName().toStdString();
+}
+} // namespace
+
+std::optional<juce::File> keepAWayBack(const juce::File& file, const juce::String& what)
+{
+    const auto wayBack = file.getSiblingFile(file.getFileName() + "." + what + "-" + juce::Uuid().toString());
+    std::error_code error;
+    std::filesystem::create_hard_link(pathOf(file), pathOf(wayBack), error);
+    if (!error)
+        return wayBack;
+    if (file.copyFileTo(wayBack) && wayBack.setLastModificationTime(file.getLastModificationTime()))
+        return wayBack;
+    wayBack.deleteFile();
+    return std::nullopt;
+}
+
+bool putBack(const juce::File& wayBack, const juce::File& file)
+{
+    std::error_code error;
+    if (std::filesystem::equivalent(pathOf(wayBack), pathOf(file), error))
+        return wayBack.deleteFile();
+    std::filesystem::rename(pathOf(wayBack), pathOf(file), error);
+    return !error;
+}
+
+juce::File setAsideNameFor(const juce::File& file)
+{
+    const auto base = file.getFileName() + ".folded-" + juce::Time::getCurrentTime().formatted("%Y%m%d-%H%M%S");
+    auto candidate = file.getSiblingFile(base);
+    for (int n = 2; candidate.exists(); ++n)
+        candidate = file.getSiblingFile(base + "-" + juce::String(n));
+    return candidate;
 }
 } // namespace setwrite

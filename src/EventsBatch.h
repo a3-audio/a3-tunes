@@ -18,7 +18,8 @@
 //     hand events always kept, a replace that leaves no event deletes the file);
 //   - an .a3mkv: the same rules on the events it plays (its sidecar's, else its own), written into its
 //     sidecar beside it (a3t::sidecarFileFor), never into the file itself, as StemDeck keeps the rig's
-//     changes. Every event that is not a prepared shot (hand shots, positions, widths) is kept, and so
+//     changes. The stems' levels the rules measure go into the file itself afterwards (its levels.json,
+//     LevelsInFile.h), never beside it, so the next run reads them there. Every event that is not a prepared shot (hand shots, positions, widths) is kept, and so
 //     is every other section of the sidecar. A damaged or newer .a3mkv or sidecar, a sidecar of another
 //     track, or a v1 events file under the sidecar's name is left alone.
 // Writes are atomic (a temporary, then a rename), and an interrupt is asked between the sets, between

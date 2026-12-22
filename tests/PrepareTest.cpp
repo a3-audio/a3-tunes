@@ -434,10 +434,10 @@ TEST_F(PrepareFixture, OneUploadWritesAVerifiedTrackWithStemsGridWaveformSection
     EXPECT_EQ(waveform->tracks, 5);
     EXPECT_EQ(waveform->columnsPerSecond, 150);
     EXPECT_TRUE(a3t::readSectionFeatures(output()).has_value());
+    EXPECT_TRUE(a3t::readLevels(output()).has_value()) << "the levels rules v5 measured, in the file";
 
-    // The set, the rig's sidecars of its 3D events and analysis (a3-analysis), and the writers' lock beside it.
-    EXPECT_EQ(namesBelowWithoutLocks(out),
-              juce::StringArray({"My Track.a3analysis.json", "My Track.a3events.json", "My Track.a3mkv"}))
+    // The set (the stems' measured levels inside it) and the rig's sidecar of its 3D events beside it.
+    EXPECT_EQ(namesBelowWithoutLocks(out), juce::StringArray({"My Track.a3events.json", "My Track.a3mkv"}))
         << listing(out);
     EXPECT_TRUE(stemLibrary.isAChildOf(environment.tempRoot)) << stemLibrary.getFullPathName();
     EXPECT_FALSE(stemLibrary.isAChildOf(out)) << "a library scan of --out would see the work dir";

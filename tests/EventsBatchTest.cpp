@@ -400,16 +400,16 @@ TEST_F(Library, AnOriginalsFolderIsNotASet)
 
 // ---- .a3mkv: the sidecar beside it, never the file ----
 
-TEST_F(Library, AnA3mkvWithoutEventsGetsThemInItsSidecarAndTheFileStaysAsItWas)
+TEST_F(Library, AnA3mkvWithoutEventsGetsThemInItsSidecarAndTheFileOnlyItsLevels)
 {
     const auto track = a3mkv("Track");
-    juce::MemoryBlock before;
-    track.loadFileAsData(before);
+    auto before = a3t::openTrack(track).data;
 
     EXPECT_EQ(run(), 0) << out << err;
-    juce::MemoryBlock after;
-    track.loadFileAsData(after);
-    EXPECT_EQ(after, before) << "the .a3mkv itself is never written";
+    before.analysis.levels = a3t::AttachmentRef{a3t::levelsAttachment, a3t::levelsVersion, {}};
+    EXPECT_EQ(a3t::openTrack(track).data, before) << "the .a3mkv gains its measured levels, its a3t.json nothing else";
+    EXPECT_TRUE(a3t::readLevels(track).has_value());
+    EXPECT_TRUE(track.getParentDirectory().findChildFiles(juce::File::findFiles, true, "*.a3analysis.json").isEmpty()) << "no levels file beside an .a3mkv";
 
     const auto sidecar = a3t::loadSidecar(a3t::sidecarFileFor(track));
     ASSERT_EQ(sidecar.status, a3t::Status::ok);
@@ -732,19 +732,22 @@ TEST_F(Library, AnInterruptJustBeforeASidecarWriteLeavesTheTrackAsItWas)
 {
     const auto track = a3mkv("Track", {shotAt(1, 8.0, a3t::Origin::prepared)});
     const auto before = snapshot();
-    bool levelsMeasured = false;
-    // the levels file is written after measuring, before the rules and the write: trip on it
-    const auto cancelled = [&] {
-        levelsMeasured = levelsMeasured || stemlevels::fileFor(track).existsAsFile();
-        return levelsMeasured;
-    };
+    // the levels are measured before the rules and the write, and stored in the file only after it: trip on the rules
+    bool rulesDone = false;
+    prepareevents::Progress progress;
+    progress.onStage = [&](prepareevents::Stage stage) { rulesDone = rulesDone || stage == prepareevents::Stage::rules; };
+    progress.shouldAbort = [&] { return rulesDone; };
+    prepareevents::Options options;
+    options.replace = true;
 
-    EXPECT_EQ(run({"--replace"}, cancelled), 2) << out << err;
+    const auto result = eventsbatch::prepareA3mkvFile(track, options, formats, progress);
+    EXPECT_EQ(result.outcome, eventsbatch::Outcome::interrupted) << result.line;
     EXPECT_FALSE(a3t::sidecarFileFor(track).exists());
     juce::MemoryBlock bytesNow;
     track.loadFileAsData(bytesNow);
-    EXPECT_EQ(bytesNow, before.at(track.getFullPathName()));
-    EXPECT_NE(out.find("Track: aborted, nothing written"), std::string::npos) << out;
+    EXPECT_EQ(bytesNow, before.at(track.getFullPathName())) << "not even the measured levels";
+    EXPECT_TRUE(track.getParentDirectory().findChildFiles(juce::File::findFiles, true, "*.a3analysis.json").isEmpty());
+    EXPECT_TRUE(result.line.contains("aborted")) << result.line;
 }
 
 TEST_F(Library, TwoRunsOnTheSameLibraryWriteTheSameBytes)

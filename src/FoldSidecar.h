@@ -68,7 +68,8 @@ Result foldWith(const SaveBase&, const Change&, const FoldSteps& = {}, bool dryR
 Result foldSet(const juce::File& set, bool dryRun = false, const FoldSteps& = {});
 
 // `a3tunes fold <file-or-dir>... [--dry-run]`: every .a3mkv given or below a given folder, a line each, then the
-// counts. 0 unless a set failed; 2 when one failed, a path is neither an .a3mkv nor a folder, or an option is unknown.
+// counts. Before its sidecar, a set's levels file beside it goes into the file (foldlevels::foldLevels: a line
+// "levels ..." for a set that has one, and a second count line). 0 unless a set failed; 2 when one failed, a path is neither an .a3mkv nor a folder, or an option is unknown.
 // A refusal for a reason (Kind::refused) is no failure: the set is as it was and is folded on a later run.
 int run(const juce::StringArray& args, std::ostream& out, std::ostream& err);
 } // namespace fold

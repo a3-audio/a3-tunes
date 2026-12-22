@@ -6,6 +6,7 @@
 #include "AnalyzeStore.h"
 #include "EventRulesV5.h"
 #include "EventSaveTarget.h"
+#include "LevelsInFile.h"
 
 #include <a3t/Reader.h>
 #include <a3t/Sidecar.h>
@@ -271,6 +272,26 @@ SetResult prepareA3mkvSet(const StemSet& set, const std::optional<BeatGrid>& gri
             set.name + (removed ? ": removed " : ": wrote ") + fileName + " " + counted(kept, shots, " kept")};
 }
 
+namespace
+{
+// An .a3mkv's events, then the levels its rules measured into the file (levelsinfile::Deferred): after the events' own
+// write, which checks that the file is as it read it, never in between; not after an interrupt.
+SetResult preparedWithItsLevels(const StemSet& set, const std::optional<BeatGrid>& grid,
+                                const prepareevents::Options& options, juce::AudioFormatManager& formats,
+                                const prepareevents::Progress& progress, bool analysisRules)
+{
+    levelsinfile::Deferred levels(set);
+    auto measuring = options;
+    measuring.storeA3mkvLevels = levels.writer();
+    auto result = prepareA3mkvSet(set, grid, measuring, formats, progress, analysisRules);
+    if (!levels.holdsLevels() || aborted(progress))
+        return result;
+    if (const auto why = levels.store(); why.isNotEmpty())
+        result.line += "; levels not stored: " + why;
+    return result;
+}
+} // namespace
+
 SetResult prepareA3mkvFile(const juce::File& file, const prepareevents::Options& options,
                            juce::AudioFormatManager& formats, const prepareevents::Progress& progress, bool analysisRules)
 {
@@ -280,7 +301,8 @@ SetResult prepareA3mkvFile(const juce::File& file, const prepareevents::Options&
         return skippedSet(Outcome::damaged, set, "not a five-track .a3mkv, left alone");
     const AnalysisCache noCache{juce::File()};
     LibraryGrids grids;
-    return prepareA3mkvSet(set, prepareevents::gridFor(set, noCache, grids), options, formats, progress, analysisRules);
+    return preparedWithItsLevels(set, prepareevents::gridFor(set, noCache, grids), options, formats, progress,
+                                 analysisRules);
 }
 
 SetResult prepareLibrarySet(const StemSet& set, const AnalysisCache& cache, LibraryGrids& grids,
@@ -289,7 +311,7 @@ SetResult prepareLibrarySet(const StemSet& set, const AnalysisCache& cache, Libr
 {
     const auto grid = prepareevents::gridFor(set, cache, grids);
     if (set.a3mkv)
-        return prepareA3mkvSet(set, grid, options, formats, progress, analysisRules);
+        return preparedWithItsLevels(set, grid, options, formats, progress, analysisRules);
     const auto result = prepareevents::prepareSet(set, grid, options, formats, progress);
     return {outcomeOf(result.verdict), result.message};
 }

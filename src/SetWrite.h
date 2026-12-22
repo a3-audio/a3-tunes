@@ -7,6 +7,7 @@
 
 #include <juce_core/juce_core.h>
 
+#include <optional>
 #include <vector>
 
 class FileLock;
@@ -85,4 +86,15 @@ juce::String refusalFor(const SaveBase& base, const a3t::OpenResult& opened);
 // the file will hold it; why not, when the events break the format (checked as given, before the
 // reader's view could quietly mend anything).
 juce::String putEvents(a3t::A3tData& data, std::vector<a3t::Event> events, int revision);
+
+// The way back of a write that replaces the file and reads it back: a second name of it as it is now (a hard link,
+// nothing copied; or a copy with its time where the file system has no links), "<name>.<what>-<uuid>" beside it.
+std::optional<juce::File> keepAWayBack(const juce::File& file, const juce::String& what);
+
+// The file as it was before the write: the way back renamed over it, or, when nothing replaced it, its second name
+// removed. False when that failed (the way back is still there).
+bool putBack(const juce::File& wayBack, const juce::File& file);
+
+// "<name>.folded-<date>-<time>" beside `file`, never a name that is taken: where a folded file is set aside.
+juce::File setAsideNameFor(const juce::File& file);
 } // namespace setwrite

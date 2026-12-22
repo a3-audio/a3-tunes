@@ -3,6 +3,7 @@
 #include "FoldSidecar.h"
 
 #include "AddWaveform.h"
+#include "FoldLevels.h"
 
 #include <FileLock.h>
 
@@ -268,8 +269,15 @@ int run(const juce::StringArray& args, std::ostream& out, std::ostream& err)
         return exitFailure;
 
     std::map<Kind, int> counts;
+    std::map<foldlevels::Kind, int> levelCounts;
     for (const auto& set : sets)
     {
+        // The levels first: whether they match is judged by the file's time, which the sidecar's fold changes.
+        const auto levels = foldlevels::foldLevels(set, dryRun);
+        ++levelCounts[levels.kind];
+        if (levels.kind != foldlevels::Kind::nothing)
+            out << "levels " << foldlevels::wordFor(levels.kind) << "  " << set.getFullPathName() << "  " << levels.text
+                << "\n";
         const auto result = foldSet(set, dryRun);
         ++counts[result.kind];
         out << wordFor(result.kind) << "  " << set.getFullPathName() << "  " << result.text << "\n";
@@ -277,6 +285,11 @@ int run(const juce::StringArray& args, std::ostream& out, std::ostream& err)
     out << "sets: " << sets.size() << ", " << (dryRun ? "would fold: " : "folded: ")
         << counts[dryRun ? Kind::wouldFold : Kind::folded] << ", nothing to fold: " << counts[Kind::nothing]
         << ", refused: " << counts[Kind::refused] << ", failed: " << counts[Kind::failed] << "\n";
-    return counts[Kind::failed] > 0 ? exitFailure : exitOk;
+    if (const auto files = (int)sets.size() - levelCounts[foldlevels::Kind::nothing]; files > 0)
+        out << "levels files: " << files << ", " << (dryRun ? "would fold: " : "folded: ")
+            << levelCounts[dryRun ? foldlevels::Kind::wouldFold : foldlevels::Kind::folded]
+            << ", mismatch (left): " << levelCounts[foldlevels::Kind::mismatch]
+            << ", failed: " << levelCounts[foldlevels::Kind::failed] << "\n";
+    return counts[Kind::failed] > 0 || levelCounts[foldlevels::Kind::failed] > 0 ? exitFailure : exitOk;
 }
 } // namespace fold
