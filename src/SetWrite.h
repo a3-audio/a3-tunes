@@ -98,6 +98,7 @@ std::optional<juce::File> keepAWayBack(const juce::File& file, const juce::Strin
 // removed. False when that failed (the way back is still there).
 bool putBack(const juce::File& wayBack, const juce::File& file);
 
-// "<name>.folded-<date>-<time>" beside `file`, never a name that is taken: where a folded file is set aside.
+// "<name>.folded-<date>-<time>" beside `file`, never a name that is taken: where a folded file is set aside. Not a
+// sidecar or levels-file name, so neither a reader nor StemDeck takes it up again.
 juce::File setAsideNameFor(const juce::File& file);
 } // namespace setwrite

@@ -38,43 +38,6 @@ bool holdsWhatWasMeant(const a3t::OpenResult& readBack, const a3t::A3tData& mean
     return readBack.data == expected;
 }
 
-// "<sidecar name>.folded-<date>-<time>" beside it, never a name that is taken. Not a sidecar name
-// (*.a3events.json), so neither a reader nor StemDeck takes it up again.
-juce::File setAsideNameFor(const juce::File& sidecar)
-{
-    const auto base = sidecar.getFileName() + ".folded-" + juce::Time::getCurrentTime().formatted("%Y%m%d-%H%M%S");
-    auto candidate = sidecar.getSiblingFile(base);
-    for (int n = 2; candidate.exists(); ++n)
-        candidate = sidecar.getSiblingFile(base + "-" + juce::String(n));
-    return candidate;
-}
-
-// A second name for the file as it is, so a fold can put it back: a hard link (nothing is copied),
-// or a copy with its modification time where the file system has no links.
-std::optional<juce::File> keepAWayBack(const juce::File& file)
-{
-    const auto backup = file.getSiblingFile(file.getFileName() + ".fold-backup-" + juce::Uuid().toString());
-    std::error_code error;
-    std::filesystem::create_hard_link(pathOf(file), pathOf(backup), error);
-    if (!error)
-        return backup;
-    if (file.copyFileTo(backup) && backup.setLastModificationTime(file.getLastModificationTime()))
-        return backup;
-    backup.deleteFile();
-    return std::nullopt;
-}
-
-// The file as it was before the fold. When nothing replaced it, the backup is only a second name
-// of the same file and that name goes; otherwise the backup is renamed over the file.
-bool putBack(const juce::File& backup, const juce::File& file)
-{
-    std::error_code error;
-    if (std::filesystem::equivalent(pathOf(backup), pathOf(file), error))
-        return backup.deleteFile();
-    std::filesystem::rename(pathOf(backup), pathOf(file), error);
-    return !error;
-}
-
 // Why a rewrite with its way back stopped. `stranded`: the file could not be put back; its old version is there.
 struct Stop
 {
@@ -89,11 +52,11 @@ struct Stop
 std::optional<Stop> rewriteKeepingAWayBack(const juce::File& file, const a3t::A3tData& data, const FoldSteps& steps,
                                            const std::function<std::optional<Stop>()>& last)
 {
-    const auto backup = keepAWayBack(file);
+    const auto backup = setwrite::keepAWayBack(file, "fold-backup");
     if (!backup)
         return Stop{fold::Kind::failed, "cannot be kept for a way back (no link or copy could be made beside it)", {}};
     const auto putBackAnd = [&](fold::Kind kind, const juce::String& why) {
-        if (!putBack(*backup, file))
+        if (!setwrite::putBack(*backup, file))
             return Stop{fold::Kind::failed, why, *backup};
         return Stop{kind, why, {}};
     };
@@ -183,7 +146,7 @@ Result foldWith(const SaveBase& base, const Change& change, const FoldSteps& ste
     const auto setSidecarAside = [&]() -> std::optional<Stop> {
         if (setwrite::bytesOf(sidecarFile) != base.sidecar.bytes)
             return Stop{Kind::refused, "has a sidecar the rig wrote during the fold", {}};
-        aside = setAsideNameFor(sidecarFile);
+        aside = setwrite::setAsideNameFor(sidecarFile);
         if (!steps.setAside(sidecarFile, aside))
             return Stop{Kind::failed, "has a sidecar that could not be renamed to " + aside.getFileName(), {}};
         return std::nullopt;
