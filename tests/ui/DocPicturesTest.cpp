@@ -595,10 +595,10 @@ TEST(DocPictures, EditorAndTagPages)
     box.player(1).setPosition(barAt(b, 66.0));
     window.selectDeck(0);
 
-    // Hot cues on deck A: its sections' starts and the drop, as a DJ would set them.
+    // Hot cues on deck A: three earlier ones and three inside the bars 45-53 the CUE page shows around the playhead (bar 47).
     window.tabBar().select(tabs::Tab::play);
     int pad = 0;
-    for (const double bar : {0.0, 8.0, 16.0, 32.0, 40.0, 56.0})
+    for (const double bar : {8.0, 24.0, 40.0, 46.0, 49.0, 52.0})
     {
         box.player(0).setPosition(barAt(a, bar));
         box.play(0.02);
@@ -624,7 +624,7 @@ TEST(DocPictures, EditorAndTagPages)
 
     // CUE, the second pad selected.
     window.tabBar().select(tabs::Sub::cue);
-    window.trackPages().cuePage().select(3);
+    window.trackPages().cuePage().select(4);
     shot("cue");
 
     // 3D, as the homepage's step 3.
