@@ -207,7 +207,7 @@ if(A3TUNES_GUI)
     target_link_libraries(a3tunes-gui PRIVATE a3tunes-ui)
 
     # Components need a display: test.sh points DISPLAY at the Xvfb when none is set.
-    add_executable(a3tunes-gui-tests third_party/a3-mkv-format/a3t/tests/TestCacheDir.cpp tests/ui/UiTestMain.cpp tests/ui/GuiOptionsTest.cpp tests/ui/MainWindowTest.cpp
+    add_executable(a3tunes-gui-tests third_party/a3-mkv-format/a3t/tests/TestCacheDir.cpp tests/ui/UiTestMain.cpp tests/ui/DocPicturesTest.cpp tests/ui/GuiOptionsTest.cpp tests/ui/MainWindowTest.cpp
         tests/ui/LoadedTrackTest.cpp
         tests/ui/StripModelTest.cpp tests/ui/WaveformStripTest.cpp
         tests/ui/TrackAudioTest.cpp tests/ui/PlaybackEngineTest.cpp
