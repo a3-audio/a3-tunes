@@ -8,6 +8,7 @@
 #include "EnrichLibrary.h"
 #include "EventsBatch.h"
 #include "EventsStats.h"
+#include "FoldSidecar.h"
 #include "Options.h"
 #include "Prepare.h"
 #include "Rephase.h"
@@ -63,6 +64,11 @@ const char* usage =
     "  events-stats <file-or-dir>...\n"
     "                  count the shots of .a3mkv files by origin, shape and stem: how many carry a thumbs-up\n"
     "                  (marked good in the editor); no thumbs-up means not rated, not bad; writes nothing\n"
+    "  fold <file-or-dir>... [--dry-run]\n"
+    "                  fold the rig's sidecar (<set>.a3events.json) of .a3mkv files into the file, as the FOLD\n"
+    "                  button does: checked, read back, then the sidecar is renamed to <name>.folded-<date>-<time>\n"
+    "                  (nothing is deleted); a set without a sidecar is skipped, one Tunes does not touch is\n"
+    "                  refused with the reason; --dry-run writes nothing; exit 2 only when a set failed\n"
     "  server set <url>  store the separation server's address (https://...)\n"
     "  server check    ask the separation server what it serves\n"
     "  token set       store the separation server's token (typed, never echoed)\n"
@@ -233,6 +239,11 @@ int runEventsStats(const juce::StringArray& args)
     return eventsstats::run(args, std::cout, std::cerr);
 }
 
+int runFold(const juce::StringArray& args)
+{
+    return fold::run(args, std::cout, std::cerr);
+}
+
 int runToken(const juce::StringArray& args)
 {
     const auto home = juce::File::getSpecialLocation(juce::File::userHomeDirectory);
@@ -308,6 +319,8 @@ int main(int argc, char** argv)
         return runEvents(args);
     if (command == "events-stats")
         return runEventsStats(args);
+    if (command == "fold")
+        return runFold(args);
     if (command == "setup")
         return runSetup(args);
 

@@ -2,12 +2,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "FoldSidecar.h"
 
+#include "AddWaveform.h"
+
 #include <FileLock.h>
 
 #include <a3t/Sidecar.h>
 
 #include <filesystem>
+#include <map>
 #include <optional>
+#include <ostream>
 
 namespace
 {
@@ -169,4 +173,110 @@ Result foldWith(const SaveBase& base, const Change& change, const FoldSteps& ste
             stampOf(base.file), aside};
 }
 
+namespace
+{
+constexpr int exitOk = 0, exitFailure = 2;
+
+// What Tunes' loader would make of `set` (LoadedTrack's stamp and sidecar), from the files alone: the stamp is taken
+// and the sidecar's bytes read before the reader opens the file, so a write meanwhile shows up as a change.
+std::optional<SaveBase> baseOf(const juce::File& set)
+{
+    SaveBase base;
+    base.file = set;
+    base.stamp = stampOf(set);
+    const auto beside = a3t::sidecarFileFor(set);
+    auto besideBytes = setwrite::bytesOf(beside);
+    const auto opened = a3t::openTrackWithSidecar(set);
+    if (opened.status != a3t::Status::ok)
+        return std::nullopt;
+    base.uuid = opened.data.uuid;
+    base.sidecar = rigSidecarOf(opened, beside, std::move(besideBytes));
+    return base;
+}
+
+const char* wordFor(Kind kind)
+{
+    switch (kind)
+    {
+        case Kind::folded: return "folded";
+        case Kind::wouldFold: return "would fold";
+        case Kind::nothing: return "nothing";
+        case Kind::refused: return "refused";
+        case Kind::failed: return "failed";
+    }
+    return "failed";
+}
+
+// The sets `paths` name: an .a3mkv, or every .a3mkv below a folder (findA3mkvFiles, as the other commands scan).
+bool collectSets(const juce::StringArray& paths, std::vector<juce::File>& sets, std::ostream& err)
+{
+    for (const auto& path : paths)
+    {
+        const juce::File target(path);
+        if (target.isDirectory())
+            for (const auto& file : findA3mkvFiles(target))
+                sets.push_back(file);
+        else if (target.existsAsFile() && target.hasFileExtension("a3mkv"))
+            sets.push_back(target);
+        else
+        {
+            err << "a3tunes fold: neither an .a3mkv nor a folder: " << path << "\n";
+            return false;
+        }
+    }
+    return true;
+}
+} // namespace
+
+Result foldSet(const juce::File& set, bool dryRun, const FoldSteps& steps)
+{
+    const auto base = baseOf(set);
+    if (!base)
+        return {Kind::failed, "Not folded: " + set.getFileName() + " cannot be read as a track", {}, {}};
+    if (base->sidecar.state == RigSidecar::State::none)
+        return {Kind::nothing, "nothing to fold: " + set.getFileName() + " has no rig sidecar", {}, {}};
+    // The overlay's events as they are at the fold (the sidecar's bytes are checked to be the ones read): no edits.
+    const auto overlayEvents = [](a3t::A3tData& data, int fileRevision) {
+        return setwrite::putEvents(data, data.events, fileRevision);
+    };
+    return foldWith(*base, overlayEvents, steps, dryRun);
+}
+
+int run(const juce::StringArray& args, std::ostream& out, std::ostream& err)
+{
+    bool dryRun = false;
+    juce::StringArray paths;
+    for (const auto& arg : args)
+    {
+        if (arg == "--dry-run")
+            dryRun = true;
+        else if (arg.startsWith("--"))
+        {
+            err << "a3tunes fold: unknown option " << arg << "\n";
+            return exitFailure;
+        }
+        else
+            paths.add(arg);
+    }
+    if (paths.isEmpty())
+    {
+        err << "a3tunes fold: give .a3mkv files or folders\n";
+        return exitFailure;
+    }
+    std::vector<juce::File> sets;
+    if (!collectSets(paths, sets, err))
+        return exitFailure;
+
+    std::map<Kind, int> counts;
+    for (const auto& set : sets)
+    {
+        const auto result = foldSet(set, dryRun);
+        ++counts[result.kind];
+        out << wordFor(result.kind) << "  " << set.getFullPathName() << "  " << result.text << "\n";
+    }
+    out << "sets: " << sets.size() << ", " << (dryRun ? "would fold: " : "folded: ")
+        << counts[dryRun ? Kind::wouldFold : Kind::folded] << ", nothing to fold: " << counts[Kind::nothing]
+        << ", refused: " << counts[Kind::refused] << ", failed: " << counts[Kind::failed] << "\n";
+    return counts[Kind::failed] > 0 ? exitFailure : exitOk;
+}
 } // namespace fold

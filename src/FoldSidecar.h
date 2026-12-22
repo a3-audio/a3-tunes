@@ -7,6 +7,7 @@
 #include <a3t/Writer.h>
 
 #include <functional>
+#include <iosfwd>
 
 // The steps of a fold that touch the disk, replaceable so a test can make each one fail.
 struct FoldSteps
@@ -21,7 +22,8 @@ struct FoldSteps
     static bool renameWithoutReplacing(const juce::File& from, const juce::File& to);
 };
 
-// "Fold sidecar into file" without any UI: the FOLD button's route (src/ui/SaveEvents' foldSidecar).
+// "Fold sidecar into file" without any UI: the FOLD button's route (src/ui/SaveEvents' foldSidecar) and the command
+// `a3tunes fold`.
 namespace fold
 {
 enum class Kind
@@ -61,4 +63,12 @@ using Change = std::function<juce::String(a3t::A3tData& data, int fileRevision)>
 // written.
 Result foldWith(const SaveBase&, const Change&, const FoldSteps& = {}, bool dryRun = false);
 
+// One set from the files alone, as Tunes would load it (the file, the sidecar beside it or naming its uuid): the
+// sidecar's overlay events go into the file, no edits of Tunes' own. A set without a sidecar has nothing to fold.
+Result foldSet(const juce::File& set, bool dryRun = false, const FoldSteps& = {});
+
+// `a3tunes fold <file-or-dir>... [--dry-run]`: every .a3mkv given or below a given folder, a line each, then the
+// counts. 0 unless a set failed; 2 when one failed, a path is neither an .a3mkv nor a folder, or an option is unknown.
+// A refusal for a reason (Kind::refused) is no failure: the set is as it was and is folded on a later run.
+int run(const juce::StringArray& args, std::ostream& out, std::ostream& err);
 } // namespace fold

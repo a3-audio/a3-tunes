@@ -158,7 +158,7 @@ add_executable(a3tunes-tests tests/OptionsTest.cpp tests/TabModelTest.cpp tests/
     tests/SeparationTokenTest.cpp tests/SeparationCostTest.cpp tests/SeparationServiceTest.cpp tests/SeparationClientTest.cpp
     tests/EnrichmentTest.cpp tests/DiscogsTokenTest.cpp tests/LookupTakeTest.cpp tests/SeparationSocketTest.cpp tests/SimSeparationService.cpp tests/SeparationServerTest.cpp
     tests/AnalyzeResultTest.cpp tests/AnalyzeClientTest.cpp tests/AnalyzeCommandTest.cpp tests/EventRulesV5Test.cpp tests/AnalyzeCuesTest.cpp
-    tests/AnalyzeOnGridTest.cpp tests/CueRolesTest.cpp tests/EnrichSetTest.cpp tests/AnalyzeKeyTest.cpp)
+    tests/AnalyzeOnGridTest.cpp tests/CueRolesTest.cpp tests/EnrichSetTest.cpp tests/AnalyzeKeyTest.cpp tests/FoldSidecarTest.cpp)
 target_include_directories(a3tunes-tests PRIVATE tests)
 target_link_libraries(a3tunes-tests PRIVATE a3tunes-core a3tunes-tabs a3tunes-edits a3-analysis a3t-read GTest::gtest_main)
 target_compile_definitions(a3tunes-tests PRIVATE A3T_FAKE_TOOLS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fake-tools"
