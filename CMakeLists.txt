@@ -128,7 +128,8 @@ add_library(a3tunes-core STATIC src/Options.cpp src/OwnerOnlyFile.cpp src/ModalT
     src/InputTags.cpp src/AddWaveform.cpp src/EnrichLibrary.cpp src/AddSections.cpp src/Rephase.cpp src/EventsBatch.cpp src/EventsStats.cpp src/Analysis.cpp src/PreparedEvents.cpp src/Prepare.cpp
     src/Enrichment.cpp src/DiscogsToken.cpp src/SeparationToken.cpp src/SeparationCost.cpp src/SeparationService.cpp src/SeparationServer.cpp src/ServerCommand.cpp
     src/OneUpload.cpp src/AnalyzeResult.cpp src/AnalyzeStore.cpp src/AnalyzeCommand.cpp src/EventRulesV5.cpp src/AnalyzeCues.cpp src/AnalyzeFinish.cpp
-    src/AnalyzeKey.cpp src/AnalyzeOnGrid.cpp src/CueRoles.cpp src/ColourDifference.cpp src/EnrichSet.cpp src/ui/Tags.cpp)
+    src/AnalyzeKey.cpp src/AnalyzeOnGrid.cpp src/CueRoles.cpp src/ColourDifference.cpp src/EnrichSet.cpp src/ui/Tags.cpp
+    src/SetWrite.cpp src/FoldSidecar.cpp)
 target_include_directories(a3tunes-core PUBLIC src)
 target_link_libraries(a3tunes-core PUBLIC a3tunes-juce a3tunes-waveform a3tunes-http a3t a3-analysis)
 
