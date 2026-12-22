@@ -47,6 +47,11 @@ juce::String defaultLabel(const juce::File& stem);
 // The title until the user types one: the original's file name without extension, else the first stem's.
 juce::String defaultTitle(const juce::File& original, const juce::File& firstStem);
 
+// The track fields a mix's own tags give (InputTags.h, as prepare reads them), the title its file name where no tag
+// names one: what the dialog fills into the fields still empty. The set itself keeps the mix's tags as its
+// track.tags (the STEM page's ORIGINAL TAGS).
+a3t::TrackInfo fieldsOfMix(const juce::File& original);
+
 // "<Artist> - <Title>.a3mkv" ("<Title>.a3mkv" without an artist), legal on the file systems a library lives on
 // (a USB stick's too): path separators and the characters FAT refuses become '_', control characters go, no leading
 // dot (a hidden file) and no trailing dot or space, at most 200 bytes. Empty without a title.

@@ -3,6 +3,7 @@
 #include "NewA3mkv.h"
 
 #include "InputAudio.h"
+#include "InputTags.h"
 #include "Separator.h"
 
 #include <a3t/Audio.h>
@@ -152,6 +153,8 @@ a3t::WriteRequest writeRequestOf(const Request& request, const juce::File& outpu
     for (size_t s = 0; s < request.labels.size(); ++s)
         write.data.stems[s].label = request.labels[s].trim();
     write.data.stemSource = looseFiles();
+    if (!write.noOriginal && write.data.track.tags.empty())
+        write.data.track.tags = sourceTagsOf(readInputTags(request.original)).tags;
     return write;
 }
 
@@ -230,6 +233,14 @@ juce::String fileNameFor(const juce::String& artist, const juce::String& title)
     const auto stem = cleanArtist.isNotEmpty() ? cleanArtist + " - " + cleanTitle : cleanTitle;
     const auto name = stripDotsAndSpaces(cutToBytes(stripDotsAndSpaces(stem), maxNameBytes - extension.length()));
     return name.isNotEmpty() ? name + extension : juce::String();
+}
+
+a3t::TrackInfo fieldsOfMix(const juce::File& original)
+{
+    a3t::TrackInfo fields;
+    fields.title = defaultTitle(original, {});
+    applyInputTags(readInputTags(original), fields);
+    return fields;
 }
 
 juce::File targetOf(const Request& request)

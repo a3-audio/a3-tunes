@@ -258,3 +258,27 @@ TEST(NewA3mkv, DefaultsComeFromTheFileNames)
     EXPECT_EQ(newa3mkv::defaultTitle(juce::File(), juce::File("/x/a.flac")), "a");
     EXPECT_EQ(newa3mkv::defaultTitle(juce::File(), juce::File()), "");
 }
+
+TEST(NewA3mkv, TheMixTagsGiveTheFieldsAndAreKeptVerbatim)
+{
+    Sources s;
+    const auto plain = s.tone("plain mix.flac", seconds, {});
+    const auto mix = s.sources.dir.getChildFile("the mix.flac");
+    if (!testaudio::tagWithFfmpeg(plain, mix, {{"title", "Tagged Title"}, {"artist", "Tagged Artist"}, {"URL", "x"}}))
+        GTEST_SKIP() << "ffmpeg not available: cannot write tags to read back";
+
+    const auto fields = newa3mkv::fieldsOfMix(mix);
+    EXPECT_EQ(fields.title, "Tagged Title");
+    EXPECT_EQ(fields.artist, "Tagged Artist");
+    EXPECT_EQ(newa3mkv::fieldsOfMix(plain).title, "plain mix") << "without a title tag: the file's name";
+
+    s.request.original = mix;
+    const auto result = s.create();
+    ASSERT_TRUE(result.ok) << result.message;
+    const auto opened = a3t::openTrack(result.file);
+    EXPECT_EQ(opened.data.track.title, "Night Drive") << "what the user typed wins";
+    bool hasUrl = false;
+    for (const auto& tag : opened.data.track.tags)
+        hasUrl = hasUrl || (tag.name.equalsIgnoreCase("URL") && tag.value == "x");
+    EXPECT_TRUE(hasUrl) << "the mix's tags are the set's ORIGINAL TAGS";
+}
