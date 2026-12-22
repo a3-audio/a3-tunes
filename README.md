@@ -107,8 +107,12 @@ process (a3-analysis' rules, the C++ port of StemDeck's `stemdeck-prepare-events
 ffmpeg). The library is scanned as StemDeck scans it (loose stems and `.a3mkv`; an `originals` folder is
 no set). Each set needs a grid: an `.a3mkv` carries its own, a loose set takes it
 from StemDeck's analysis cache (`--cache`, default `~/.config/StemDeck/analysis.xml`); without one
-it is skipped. The rules (`--rules`, default `v3`) read the stems' levels from
-`<name>.a3analysis.json` beside the set, or measure them and store that file.
+it is skipped. The rules (`--rules`, default `v3`) read the stems' levels from the set's cache, or
+measure them and store them there: a loose set keeps `<name>.a3analysis.json` beside its stems; an
+`.a3mkv` keeps them **inside the file** (its `levels.json` attachment), keyed by the file's own audio, so
+a rewrite of its metadata does not make them stale and no file lies beside it. They go into the file
+after the set's events are written (the set's lock, a check that it still holds the audio measured, a
+hard link as the way back, a whole rewrite, a read-back), its `a3t.json` otherwise unchanged.
 - A loose set's events go to `<first stem>.a3events.json`; an `.a3mkv`'s go into its
   sidecar `<name>.a3events.json` beside it, **never into the `.a3mkv`** (only the sidecar's events
   section changes; its other sections stay).
@@ -119,7 +123,7 @@ it is skipped. The rules (`--rules`, default `v3`) read the stems' levels from
   when it has nothing else to say).
 - A damaged or newer events file, `.a3mkv` or sidecar, a sidecar of another track, and a v1 events
   file under an `.a3mkv`'s sidecar name are left alone and reported.
-- `--dry-run` writes nothing at all, not even the levels file.
+- `--dry-run` writes nothing at all, not even the levels.
 
 One line per set (StemDeck's wording), then `done N (...), skipped N (...), failed N (...)`.
 Failed means a set that should have been prepared and was not: stems that cannot be measured, no
