@@ -113,6 +113,7 @@ struct Settings
     // user removed since never come back from the index.
     bool rootsImported = false;
     bool previewOn = true;                      // the 3D key at start
+    bool showTooltips = true;                   // hover hints on keys and fields ("interface": {"tooltips"})
     PreviewMode previewMode = PreviewMode::full; // FULL | DECK at start
     juce::String models = "space4";             // what `prepare --models` takes
 

@@ -84,6 +84,7 @@ TEST(Settings, ARoundTripKeepsEveryField)
     settings.libraryRoots = {juce::File("/music/a"), juce::File("/music/b")};
     settings.rootsImported = true;
     settings.previewOn = false;
+    settings.showTooltips = false;
     settings.previewMode = PreviewMode::deck;
     settings.models = "sw4";
     settings.provider = SeparationProvider::modal;
@@ -635,4 +636,30 @@ TEST(Settings, TheSettingsWindowsPageIsKept)
     const auto longer = loadKept(file, "{\"version\": 4, \"settingsWindow\": {\"page\": \""
                                            + juce::String::repeatedString("x", maxSettingsPageLength + 1) + "\"}}");
     EXPECT_TRUE(longer.settings.settingsPage.isEmpty());
+}
+
+// Hover tips ("interface": {"tooltips"}): on without a file or without the key (a file from before the
+// switch); a stored false is kept; anything but a bool is the default.
+TEST(Settings, TheTooltipsAreOnUnlessSwitchedOff)
+{
+    tiny::TempDir temp;
+    const auto file = settingsFileIn(temp.dir.getChildFile("config"));
+    EXPECT_TRUE(Settings{}.showTooltips);
+    EXPECT_TRUE(loadSettings(file).settings.showTooltips);
+    EXPECT_TRUE(loadKept(file, "{\"version\": 4, \"preview\": {\"on\": false}}").settings.showTooltips) << "an old file";
+    for (const auto* value : {"\"no\"", "0", "{}"})
+        EXPECT_TRUE(loadKept(file, juce::String("{\"version\": 4, \"interface\": {\"tooltips\": ") + value + "}}")
+                        .settings.showTooltips) << value;
+    for (const auto on : {false, true})
+    {
+        Settings settings;
+        settings.showTooltips = on;
+        juce::String problem;
+        ASSERT_TRUE(saveSettings(file, settings, problem)) << problem;
+        EXPECT_EQ(loadSettings(file).settings.showTooltips, on);
+        EXPECT_EQ(loadSettings(file).settings, settings);
+    }
+    SettingsStore store(file);
+    EXPECT_TRUE(store.update([](Settings& s) { s.showTooltips = false; }));
+    EXPECT_FALSE(loadSettings(file).settings.showTooltips);
 }

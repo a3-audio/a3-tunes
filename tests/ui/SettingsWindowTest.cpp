@@ -1828,3 +1828,35 @@ TEST(SettingsWindow, ClosingTheWindowWhileATokenTestRunsIsSafe)
     ASSERT_TRUE(uitest::pumpUntil([&] { return state->calls.load() == 1; }));
     uitest::pumpFor(50); // the answer arrives for a panel that is gone
 }
+
+// Hover tips: a toggle on the OUTPUT > Processing page, saved at once and live in the one TooltipWindow.
+TEST(SettingsWindow, TheTooltipsSwitchOffAndOnLive)
+{
+    Home h;
+    MainWindow window({}, h.index, h.place());
+    ASSERT_NE(window.tooltipWindow(), nullptr) << "on by default";
+    window.openSettings();
+    auto& panel = *window.settingsPanel();
+    panel.showCategory(SettingsPanel::Category::output);
+    EXPECT_TRUE(panel.tooltipsShown());
+    panel.setShowTooltips(false);
+    EXPECT_FALSE(panel.tooltipsShown());
+    EXPECT_FALSE(h.saved().showTooltips);
+    EXPECT_EQ(window.tooltipWindow(), nullptr) << "no tip can appear, also in the Settings window";
+    panel.setShowTooltips(true);
+    EXPECT_TRUE(h.saved().showTooltips);
+    EXPECT_NE(window.tooltipWindow(), nullptr);
+}
+
+TEST(SettingsWindow, TheTooltipsSettingAppliesAtStart)
+{
+    Home h;
+    Settings settings;
+    settings.showTooltips = false;
+    juce::String problem;
+    ASSERT_TRUE(saveSettings(h.settingsFile, settings, problem)) << problem;
+    MainWindow window({}, h.index, h.place());
+    EXPECT_EQ(window.tooltipWindow(), nullptr);
+    window.openSettings();
+    EXPECT_FALSE(window.settingsPanel()->tooltipsShown());
+}

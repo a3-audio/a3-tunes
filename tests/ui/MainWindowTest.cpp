@@ -83,7 +83,7 @@ TEST(MainWindow, ShowsTheTooltipsTheControlsCarry)
     {
         tiny::TempDir temp;
         MainWindow window(temp.dir, indexIn(temp));
-        window.tooltipWindow().displayTip({100, 100}, "a tip");
+        window.tooltipWindow()->displayTip({100, 100}, "a tip");
         EXPECT_EQ(tooltipWindowsOnTheDesktop(), 1);
     }
     EXPECT_EQ(tooltipWindowsOnTheDesktop(), 0) << "the window takes its tip with it";
