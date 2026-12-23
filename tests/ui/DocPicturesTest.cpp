@@ -4,6 +4,7 @@
 // chords, a voice) with a structure (intro, groove, breakdown, build-up, drop) so the waveforms,
 // the analysis and the rules' 3D events look like a real track's. Nothing outside a temp folder.
 #include "ui/DeckEngine.h"
+#include "ui/DeckHeader.h"
 #include "ui/EditorSession.h"
 #include "ui/EventTile.h"
 #include "ui/HotCuePads.h"
@@ -694,4 +695,55 @@ TEST(DocPictures, EditorAndTagPages)
     shot("library-tags", [&] { window.libraryDivider().onDrag(window.getHeight() * 38 / 100); });
     window.library().clearTags();
     box.close();
+}
+
+// The library's strip with AUTO-DJ off and on, the next row's badge, a mix and a wait (not in the docs yet: to look at).
+TEST(DocPictures, AutoDj)
+{
+    const auto folder = juce::SystemStats::getEnvironmentVariable("A3TUNES_TEST_PICTURES", {});
+    if (folder.isEmpty())
+        GTEST_SKIP() << "A3TUNES_TEST_PICTURES is not set";
+    Sandbox box;
+    box.folder = folder;
+    juce::File(folder).createDirectory();
+    const std::vector<Section> parts{{4, kick | hats}, {8, kick | hats | snare | bass | stabs}, {4, kick | hats}};
+    const std::vector<Song> songs{
+        song("copper-sky", "Marlo Veyra", "Copper Sky", "Deep House", 122.0, 61.74, "10A", "Bm", 41, parts),
+        song("glasshouse-echo", "Ilka Morrow", "Glasshouse Echo", "Tech House", 126.0, 55.0, "8A", "Am", 11, parts),
+        song("low-orbit", "Okto Fennick", "Low Orbit", "Techno", 130.0, 46.25, "5A", "Cm", 31, parts),
+        song("tidal-lanterns", "Selvane Drift", "Tidal Lanterns", "Melodic Techno", 124.0, 49.0, "6A", "Gm", 23, parts)};
+    std::vector<juce::File> files;
+    for (const auto& s : songs)
+        files.push_back(writeSet(box.music, s));
+    auto& window = box.open();
+    auto& library = window.library();
+    library.sortBy(LibraryList::title, true);
+    window.tabBar().select(tabs::Tab::play);
+    auto& deckA = box.player(0);
+    auto& deckB = box.player(1);
+    ASSERT_TRUE(box.loads(0, files[0]));
+    const std::vector<juce::Point<int>> sizes{{1366, 768}, {1920, 1080}};
+    box.pictures("autodj-off", sizes);
+
+    juce::AudioBuffer<float> buffer(2, blockSize);
+    const auto playUntil = [&](const std::function<bool()>& done) {
+        return uitest::pumpUntil(
+            [&] {
+                for (int b = 0; b < 4; ++b)
+                    window.session().decks().getNextAudioBlock(juce::AudioSourceChannelInfo(buffer));
+                return done();
+            },
+            60000);
+    };
+    deckA.play();
+    library.autoDjKey().onClick();
+    ASSERT_TRUE(playUntil([&] { return deckA.getPosition() > 2.0; }));
+    box.pictures("autodj-on", sizes);
+    ASSERT_TRUE(playUntil([&] { return library.autoDjKey().getButtonText() == "MIX 40 %"; }));
+    box.pictures("autodj-mix", sizes);
+    ASSERT_TRUE(playUntil([&] { return deckB.isPlaying() && !deckA.isPlaying(); }));
+    window.deckHeader(1).onPlay();
+    uitest::pumpFor(200);
+    box.pictures("autodj-holds", sizes);
+    library.autoDjKey().onClick();
 }
