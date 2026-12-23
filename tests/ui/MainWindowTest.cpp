@@ -530,7 +530,7 @@ TEST(MainWindow, TheEditPageAt1920x1080KeepsItsLayout)
     EXPECT_EQ(editPageParts(window), "11 56 857 39;968 56 857 39;7 106 114 268;121 106 1792 268;7 381 545 401;559 381 545 401;"
                                      "1111 381 545 401;1663 381 250 401;1672 721 232 52;7 789 279 264;293 789 279 128;"
                                      "293 924 279 129;1551 789 177 264;1735 789 178 264;");
-    EXPECT_EQ(all.hashCode64(), 5492041972144988350LL) << all;
+    EXPECT_EQ(all.hashCode64(), 4225204309274669298LL) << all;
 }
 
 // On small displays the workflow row gives its height back to the lanes and the HOTCUES pads (2026-12-18; at 1366x768

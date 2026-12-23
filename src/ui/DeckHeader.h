@@ -14,9 +14,9 @@
 #include <optional>
 
 // One deck's compact header on the PLAY page: its letter, the title, the remaining time large and the elapsed one small
-// (a tap on them swaps the two; the length is their tooltip's), PLAY, CUE and the tempo (the grid's BPM at the deck's speed; "-" without a grid). The selected deck's
-// header is outlined; a click anywhere on it but its keys selects that deck. It shows what it is
-// told; the window decides what a press does.
+// (a tap on them swaps the two; the length is their tooltip's), PLAY, CUE and the tempo (the grid's BPM at the deck's
+// speed; "-" without a grid). The selected deck's header is outlined; a click anywhere on it but its keys and times
+// selects that deck. It shows what it is told; the window decides what a press does.
 class DeckHeader : public juce::Component, public juce::SettableTooltipClient
 {
 public:
