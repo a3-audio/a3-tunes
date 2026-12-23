@@ -147,9 +147,9 @@ void OnScreenKeyboard::rebuild()
             k->setWantsKeyboardFocus(false);
             k->setLookAndFeel(&look);
             const auto isOk = name == keyboard::ok;
-            const auto lit = isOk || (name == keyboard::shift && shifted);
-            k->setColour(juce::TextButton::buttonColourId, lit ? palette::selected : palette::key);
-            k->setColour(juce::TextButton::textColourOffId, lit ? palette::background : palette::text);
+            k->setColour(juce::TextButton::buttonColourId, isOk ? palette::selected : palette::key);
+            k->setColour(juce::TextButton::textColourOffId, isOk ? palette::background : palette::text);
+            k->setToggleState(name == keyboard::shift && shifted, juce::dontSendNotification);
             k->onClick = [this, name] { press(name); };
             addAndMakeVisible(*k);
             keys.push_back(std::move(k));

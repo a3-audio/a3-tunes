@@ -348,27 +348,19 @@ void ShotKeys::refresh()
     if (!usable)
         return;
     const auto colour = palette::stem(stem);
-    const auto plain = getLookAndFeel().findColour(juce::TextButton::buttonColourId);
-    const auto ink = getLookAndFeel().findColour(juce::TextButton::textColourOffId);
     for (int p = 0; p < shapeCount; ++p)
     {
         const auto shape = (motionlite::Shape)p;
         const auto state = motion->padState(stem, shape);
         auto& key = pads[(size_t)p];
         auto name = shapeName(shape, motion->reversed(stem));
-        auto face = plain;
-        auto text = ink;
-        if (state == motionlite::PadState::armed)
-            face = plain.interpolatedWith(colour, armedAlpha);
-        else if (state == motionlite::PadState::running)
-        {
-            face = colour;
-            text = colour.contrasting();
+        const auto running = state == motionlite::PadState::running;
+        if (running)
             if (const auto progress = motion->progress(stem))
                 name << " " << progress->first << "/" << progress->second;
-        }
-        key.setColour(juce::TextButton::buttonColourId, face);
-        key.setColour(juce::TextButton::textColourOffId, text);
+        key.setColour(juce::TextButton::buttonOnColourId, running ? colour : palette::key.interpolatedWith(colour, armedAlpha));
+        key.setColour(juce::TextButton::textColourOnId, running ? palette::background : palette::text);
+        key.setToggleState(state != motionlite::PadState::idle, juce::dontSendNotification);
         if (key.getButtonText() != name)
             key.setButtonText(name);
     }
