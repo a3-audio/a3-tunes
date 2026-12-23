@@ -6,6 +6,7 @@
 #include "LoopBand.h"
 #include "ListRow.h"
 #include "Palette.h"
+#include "TunesLook.h"
 
 #include <algorithm>
 #include <cmath>
@@ -106,6 +107,7 @@ CuePage::CuePage()
     {
         auto field = std::make_unique<juce::TextEditor>(HotCues::letter(pad) + " name");
         styleField(*field);
+        field->getProperties().set(TunesLook::inList, true);
         field->setTooltip("Pad " + HotCues::letter(pad) + "'s name: type it and press Return");
         field->onReturnKey = [this, pad] { typeName(pad, names[(size_t)pad]->getText()); };
         field->onFocusLost = field->onReturnKey;

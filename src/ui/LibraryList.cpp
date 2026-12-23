@@ -4,6 +4,7 @@
 
 #include "ListRow.h"
 #include "Palette.h"
+#include "TunesLook.h"
 
 #include <algorithm>
 #include <cmath>
@@ -244,6 +245,7 @@ LibraryList::LibraryList()
     };
     addAndMakeVisible(autoDjModeButton);
 
+    nameField.getProperties().set(TunesLook::inList, true);
     nameField.onReturnKey = [this] { confirmRename(); };
     nameField.onEscapeKey = [this] { cancelRename(); };
     addChildComponent(nameField);

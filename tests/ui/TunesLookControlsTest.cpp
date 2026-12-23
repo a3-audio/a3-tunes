@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // TunesLook's fields, combo boxes, menus, scrollbars, table header and tooltips, painted, and their pixels read.
 #include "UiTestImages.h"
+#include "ui/CuePage.h"
+#include "ui/HotCues.h"
 #include "ui/KeyFace.h"
 #include "ui/LibraryList.h"
 #include "ui/ListRow.h"
@@ -175,13 +177,34 @@ TEST(TunesLookControls, AFieldTypedIntoHasAThinLightLine)
 {
     const Rectangle<float> area(0, 0, width, height);
     const auto picture = [&](bool typing, bool enabled) {
-        return canvas(width, height, [&](auto& g) { TunesLook::paintFieldState(g, area, typing, enabled); });
+        return canvas(width, height, [&](auto& g) { TunesLook::paintFieldState(g, area, typing, enabled, false); });
     };
     const auto typing = picture(true, true);
     for (const auto point : {juce::Point<int>(width / 2, 0), {width / 2, height - 1}, {0, height / 2}, {width - 1, height / 2}})
         EXPECT_TRUE(near(typing.getPixelAt(point.x, point.y), palette::focusLine)) << point.toString();
     EXPECT_EQ(typing.getPixelAt(width / 2, 2), palette::panel) << "one pixel, not two";
     EXPECT_EQ(picture(false, true).getPixelAt(width / 2, 0), palette::panel) << "no line at rest";
+}
+
+// A well on a list's ground, as dark as itself: without a line nobody sees where to type.
+TEST(TunesLookControls, AFieldInAListHasAQuietLineAtRest)
+{
+    juce::TextEditor field;
+    dress(field, {});
+    EXPECT_NE(paint(field).getPixelAt(0, height / 2), palette::outline) << "none on a page";
+    field.getProperties().set(TunesLook::inList, true);
+    const auto image = paint(field);
+    for (const auto point : {juce::Point<int>(width / 2, 0), {width / 2, height - 1}, {0, height / 2}, {width - 1, height / 2}})
+        EXPECT_TRUE(near(image.getPixelAt(point.x, point.y), palette::outline, 6)) << point.toString();
+}
+
+TEST(TunesLookControls, TheFieldsInTheListsSayThatTheyAre)
+{
+    LibraryList list;
+    EXPECT_TRUE((bool)list.renameField().getProperties()[TunesLook::inList]);
+    CuePage cues;
+    for (int pad = 0; pad < HotCues::pads; ++pad)
+        EXPECT_TRUE((bool)cues.nameField(pad).getProperties()[TunesLook::inList]) << pad;
 }
 
 TEST(TunesLookControls, ADisabledFieldsTextIsFaint)
@@ -417,7 +440,7 @@ TEST(TunesLookControls, PicturesWhenAsked)
     header.setSortColumnId(2, true);
     const auto typing = canvas(width, height, [&](auto& g) {
         filled.paintEntireComponent(g, true);
-        TunesLook::paintFieldState(g, filled.getLocalBounds().toFloat(), true, true);
+        TunesLook::paintFieldState(g, filled.getLocalBounds().toFloat(), true, true, false);
     });
     const juce::String words("SYNC: follow the other deck's tempo and beat");
     const auto tip = look().getTooltipBounds(words, {10, 10}, {0, 0, 1920, 1080}).withZeroOrigin();

@@ -87,10 +87,10 @@ void TunesLook::fillTextEditorBackground(juce::Graphics& g, int width, int heigh
 void TunesLook::drawTextEditorOutline(juce::Graphics& g, int width, int height, juce::TextEditor& field)
 {
     paintFieldState(g, juce::Rectangle<int>(width, height).toFloat(), field.hasKeyboardFocus(true) && !field.isReadOnly(),
-                    field.isEnabled());
+                    field.isEnabled(), field.getProperties()[inList]);
 }
 
-void TunesLook::paintFieldState(juce::Graphics& g, juce::Rectangle<float> field, bool typing, bool enabled)
+void TunesLook::paintFieldState(juce::Graphics& g, juce::Rectangle<float> field, bool typing, bool enabled, bool inAList)
 {
     const auto corner = surface::keyCorner(field);
     if (!enabled) // JUCE draws a disabled field's text at full strength
@@ -99,9 +99,9 @@ void TunesLook::paintFieldState(juce::Graphics& g, juce::Rectangle<float> field,
         g.fillRoundedRectangle(field, corner);
         return;
     }
-    if (!typing)
+    if (!typing && !inAList)
         return;
-    g.setColour(palette::focusLine);
+    g.setColour(typing ? palette::focusLine : palette::outline);
     g.drawRoundedRectangle(field.reduced(hairline * 0.5f), corner, hairline);
 }
 

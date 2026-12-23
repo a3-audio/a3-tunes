@@ -14,6 +14,8 @@ class TunesLook : public juce::LookAndFeel_V4
 public:
     // Set on a key and true: the dark half of its blink. The owner keeps the beat and repaints the key.
     static const juce::Identifier blinkDark;
+    // Set on a text field and true: it stands in a list, whose ground is as dark as a field, so it has a line at rest.
+    static const juce::Identifier inList;
 
     TunesLook();
 
@@ -23,8 +25,8 @@ public:
     // ---- TunesLookControls.cpp ----
     void fillTextEditorBackground(juce::Graphics&, int width, int height, juce::TextEditor&) override;
     void drawTextEditorOutline(juce::Graphics&, int width, int height, juce::TextEditor&) override;
-    // What goes over a field: a line while it is typed into, a veil while it is disabled.
-    static void paintFieldState(juce::Graphics&, juce::Rectangle<float> field, bool typing, bool enabled);
+    // What goes over a field: a line while it is typed into, a quiet one in a list, a veil while it is disabled.
+    static void paintFieldState(juce::Graphics&, juce::Rectangle<float> field, bool typing, bool enabled, bool inAList);
 
     void drawComboBox(juce::Graphics&, int width, int height, bool down, int, int, int, int, juce::ComboBox&) override;
     juce::Label* createComboBoxTextBox(juce::ComboBox&) override;

@@ -8,6 +8,7 @@
 #include <algorithm>
 
 const juce::Identifier TunesLook::blinkDark{"blinkDark"};
+const juce::Identifier TunesLook::inList{"inList"};
 
 namespace
 {
