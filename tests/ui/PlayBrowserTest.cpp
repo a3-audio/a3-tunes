@@ -10,6 +10,7 @@
 #include "ui/LibraryDivider.h"
 #include "ui/LibraryList.h"
 #include "ui/MainWindow.h"
+#include "ui/ShiftKey.h"
 #include "ui/MixerPanel.h"
 #include "ui/OutputLevels.h"
 #include "ui/SettingsWindow.h"
@@ -245,8 +246,8 @@ TEST_F(PlayBrowser, ThePhonesMixIsSavedAndComesBackAtStart)
     EXPECT_FLOAT_EQ((float)window->outputLevels().mixPot().getValue(), 0.3f);
 }
 
-// Enter (and a double click, the same openRow) loads the highlighted row into the selected deck, also
-// while that deck plays: no question; the other deck plays on.
+// Enter (and a double click, the same openRow) loads the highlighted row into the selected deck, with SHIFT also
+// while that deck plays (Load Lock): no question; the other deck plays on.
 TEST_F(PlayBrowser, EnterLoadsIntoTheSelectedDeckWithoutAQuestion)
 {
     window->openFileInto(0, four);
@@ -260,6 +261,7 @@ TEST_F(PlayBrowser, EnterLoadsIntoTheSelectedDeckWithoutAQuestion)
     const auto seeksA = player(0).seeks();
     window->selectDeck(1);
     library().selectRow(rowOf("Two"));
+    window->shiftKey().state().toggle();
     library().openSelected();
     ASSERT_TRUE(loaded(1, two)) << window->status();
     EXPECT_EQ(session().transport().selected(), 1) << "the loaded deck stays selected";

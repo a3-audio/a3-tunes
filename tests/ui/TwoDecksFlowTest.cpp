@@ -117,7 +117,8 @@ TEST_F(TwoDecksFlow, HeadersForAAndB)
     window->refreshTransport();
     EXPECT_TRUE(window->deckHeader(0).isVisible()) << "on the PLAY page";
     EXPECT_EQ(window->deckHeader(0).titleText(), "Four");
-    EXPECT_TRUE(window->deckHeader(0).timeText().contains("/ 0:06.0")) << window->deckHeader(0).timeText();
+    EXPECT_EQ(window->deckHeader(0).timeText(), "-0:06.0") << "the whole track to go";
+    EXPECT_EQ(window->deckHeader(0).sideTimeText(), "0:00.0");
     EXPECT_EQ(window->deckHeader(0).barShown(), "bar 1.1") << "the title bar's bar, from the grid";
     EXPECT_EQ(window->deckHeader(0).tempoText(), "120.0 BPM  0.0%") << "the file's grid and the fader's 0 %";
     const auto deckA = window->deckHeader(0).getBounds(), deckB = window->deckHeader(1).getBounds();

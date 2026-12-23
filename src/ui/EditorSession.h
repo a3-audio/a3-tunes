@@ -34,7 +34,9 @@ public:
 
     // Into the selected deck, or into `deck`.
     void open(const juce::File&, Done);
-    void openInto(int deck, const juce::File&, Done);
+    // `stillWanted` (optional) is asked right before the deck takes the set: false, and the deck keeps what it has and
+    // `Done` is not called.
+    void openInto(int deck, const juce::File&, Done, std::function<bool()> stillWanted = {});
     // The Auto-DJ's load: the stems (of a track that has any), whatever mode the user chose, which stays theirs for
     // the next track. Any other load cancels it. `stillWanted` is asked right before the deck takes the set (it may
     // have unsaved edits by then): false, and the load counts as cancelled.
@@ -85,7 +87,7 @@ private:
     {
         int deck = 0;
         juce::File file;
-        std::function<bool()> stillWanted; // openStemsInto's
+        std::function<bool()> stillWanted;
         Done done;
     };
 

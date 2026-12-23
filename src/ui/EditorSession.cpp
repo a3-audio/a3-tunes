@@ -119,9 +119,9 @@ void storeWaveform(LoadedTrack& track, const std::function<void(juce::String)>& 
 }
 } // namespace
 
-void EditorSession::openInto(int deck, const juce::File& file, Done done)
+void EditorSession::openInto(int deck, const juce::File& file, Done done, std::function<bool()> stillWanted)
 {
-    load(JobKind::load, {deck, file, {}, std::move(done)});
+    load(JobKind::load, {deck, file, std::move(stillWanted), std::move(done)});
 }
 
 void EditorSession::openStemsInto(int deck, const juce::File& file, std::function<bool()> stillWanted, Done done)
@@ -177,7 +177,11 @@ void EditorSession::load(JobKind kind, Request request)
         post([ready, kind, request, done](EditorSession& s) {
             s.jobKind = JobKind::none;
             if (request.stillWanted && !request.stillWanted())
+            {
+                if (auto pending = std::exchange(s.pendingModeDone, nullptr)) // chosen while loading: the old track's now
+                    s.setMode(s.requestedMode, std::move(pending));
                 return;
+            }
             // The mode chosen by now (also while loading), as far as the track has it (playableMode).
             const auto ownMode = kind == JobKind::stemsLoad;
             const auto mode = playableMode(*ready, ownMode ? StripMode::stems : s.requestedMode);

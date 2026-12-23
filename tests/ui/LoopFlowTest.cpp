@@ -12,6 +12,7 @@
 #include "ui/LoopModel.h"
 #include "ui/DeckTempoRow.h"
 #include "ui/MainWindow.h"
+#include "ui/ShiftKey.h"
 #include "ui/Quantize.h"
 #include "ui/TabBar.h"
 #include "ui/TrackPages.h"
@@ -213,6 +214,7 @@ TEST_F(LoopFlow, ANewTrackEndsTheLoop)
     ASSERT_TRUE(loads(0, looped));
     window->hotCuePads(0).pressPad(1);
     ASSERT_TRUE(player(0).hasLoop());
+    window->shiftKey().state().toggle(); // the pad started the deck (Load Lock)
     ASSERT_TRUE(loads(0, plain));
     EXPECT_FALSE(player(0).hasLoop());
     EXPECT_FALSE(window->loops(0).running());

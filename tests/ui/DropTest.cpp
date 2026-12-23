@@ -6,6 +6,7 @@
 #include "ui/EditorSession.h"
 #include "ui/LibraryList.h"
 #include "ui/MainWindow.h"
+#include "ui/ShiftKey.h"
 #include "ui/OriginalOnlyBar.h"
 #include "ui/Palette.h"
 #include "ui/SeparationQueue.h"
@@ -291,6 +292,7 @@ TEST(Drop, APlayingTrackStopsForTheDroppedOne)
     ASSERT_TRUE(window.session().transport().playing());
 
     const auto file = library.audio("song.flac");
+    window.shiftKey().state().toggle(); // a playing deck takes a load only with SHIFT (Load Lock)
     ASSERT_TRUE(dropOn(window.library(), pathsOf({file})));
     ASSERT_TRUE(shows(window, file)) << window.status();
     EXPECT_FALSE(window.session().transport().playing()) << "the old track stopped, the new one waits for Play";
@@ -312,6 +314,7 @@ TEST(Drop, TheDroppedFileIsNeverWritten)
         MainWindow window(library.music, library.index);
         for (const auto& file : files)
         {
+            window.shiftKey().state().toggle(); // the one before plays (Load Lock)
             ASSERT_TRUE(dropOn(window.library(), pathsOf({file})));
             ASSERT_TRUE(shows(window, file)) << window.status();
             window.transport().pressPlayPause();

@@ -163,6 +163,15 @@ TEST_F(AutoDjFlow, TheListIsTheOneShown)
     EXPECT_TRUE(holds(1, 3));
 }
 
+// Load Lock is the DJ's: the Auto-DJ mixes on and loads the deck it left, SHIFT or not.
+TEST_F(AutoDjFlow, LoadLockDoesNotStopTheAutoDj)
+{
+    startOnA();
+    window->openFileInto(0, songs[3]);
+    EXPECT_TRUE(holds(0, 0)) << "the lock is on";
+    ASSERT_TRUE(playUntil([&] { return holds(0, 2) && player(1).isPlaying(); })) << window->status();
+}
+
 TEST_F(AutoDjFlow, UnsavedEditsOnTheOtherDeckAreWaitedForAndSaid)
 {
     openByHand(1, 3);

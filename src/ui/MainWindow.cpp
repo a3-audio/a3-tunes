@@ -23,6 +23,7 @@
 #include "LibraryIndex.h"
 #include "LibraryNeighbour.h"
 #include "LibraryList.h"
+#include "LoadLock.h"
 #include "MixerPanel.h"
 #include "OutputLevels.h"
 #include "OriginalOnlyBar.h"
@@ -386,13 +387,45 @@ public:
                    + folded.setAside.getFullPathName() + " (nothing deleted)");
     }
 
-    // `note` goes beside the status once the file is open: what a drop left out.
+    // Into the selected deck. `note` goes beside the status once the file is open: what a drop left out.
     void openFile(const juce::File& file, const juce::String& note = {})
     {
-        afterUnsavedEdits([this, file, note] { openFileNow(file, note); });
+        openFileInto(session.transport().selected(), file, note);
     }
 
-    void openFileNow(const juce::File& file, const juce::String& note)
+    // ---- Load Lock: every load of the DJ's passes loadInto (the Auto-DJ's openStemsInto does not) -------------
+
+    // One load uses SHIFT's latch up, whether it was needed or not.
+    void openFileInto(int deck, const juce::File& file, const juce::String& note = {})
+    {
+        loadInto(deck, file, note, shiftKey.state().take(juce::ModifierKeys::currentModifiers.isShiftDown()));
+    }
+
+    // Refused, it leaves everything as it is: the selected deck, the unsaved edits and their question.
+    void loadInto(int deck, const juce::File& file, const juce::String& note, bool shift)
+    {
+        if (!loadAllowedOrSaid(deck, shift))
+            return;
+        selectDeck(deck);
+        afterUnsavedEdits([this, file, note, shift] { openFileNow(file, note, shift); });
+    }
+
+    bool loadAllowed(int deck, bool shift)
+    {
+        return loadlock::allows(session.decks().deck(deck).player().isPlaying(), store.get().loadLock, shift);
+    }
+
+    bool loadAllowedOrSaid(int deck, bool shift)
+    {
+        const auto allowed = loadAllowed(deck, shift);
+        if (!allowed)
+            showStatus("Deck " + deckLetter(deck) + " plays: SHIFT + LOAD loads anyway");
+        return allowed;
+    }
+
+    static juce::String deckLetter(int deck) { return deck == 0 ? "A" : "B"; }
+
+    void openFileNow(const juce::File& file, const juce::String& note, bool shift)
     {
         showStatus("Opening " + file.getFileName());
         const auto deck = session.transport().selected();
@@ -413,7 +446,7 @@ public:
                 showProblem(juce::String(track.open.status == a3t::Status::damaged ? "a3t.json unreadable (damaged)" : "")
                             + (track.open.status == a3t::Status::damaged && !track.waveform ? "; " : "")
                             + (track.waveform ? "" : "no waveform"));
-        });
+        }, [this, deck, shift] { return loadAllowedOrSaid(deck, shift); }); // PLAY may have come while it was read
     }
 
     void showTrack(std::shared_ptr<const LoadedTrack> track)
@@ -489,12 +522,6 @@ public:
         showDeckViews(session.track());
         showDeckParts();
         resized();
-    }
-
-    void openFileInto(int deck, const juce::File& file)
-    {
-        selectDeck(deck);
-        openFile(file);
     }
 
     void park(ParkedEditor& into)
@@ -713,6 +740,18 @@ public:
         overviews[(size_t)deck].setLoops(shownLoops);
     }
 
+    static decktime::Deck timeOf(const StemDeckPlayer& player)
+    {
+        return {player.getPosition(), player.getLength(), player.getSpeed(), player.isPlaying(), player.hasLoop()};
+    }
+
+    // Which time stands large, for both decks and for the next start.
+    void swapTimes()
+    {
+        store.update([](Settings& s) { s.timeMode = decktime::other(s.timeMode); });
+        showHeaders();
+    }
+
     void showHeaders()
     {
         DeckLoads loads;
@@ -733,6 +772,9 @@ public:
             shown.seconds = player.getPosition();
             shown.lengthSeconds = player.getLength();
             shown.playing = deckCommands.playing(d);
+            const auto time = timeOf(player);
+            shown.remainingSeconds = decktime::remaining(time);
+            shown.timeMode = store.get().timeMode;
             const auto grid = player.getBeatGrid();
             if (grid.isValid())
                 shown.bpm = grid.bpm * player.getSpeed();
@@ -741,7 +783,10 @@ public:
             shown.tempoChange = tempoRows[(size_t)d]->percentReadout();
             headers[(size_t)d]->show(shown);
             tempoRows[(size_t)d]->showTransport(shown.loaded, shown.playing);
-            const auto lamps = deckCommands.lamps(d, DeckSync::nowSeconds());
+            auto lamps = deckCommands.lamps(d, DeckSync::nowSeconds());
+            lamps.loadLocked = !loadAllowed(d, shiftKey.state().latched() || juce::ModifierKeys::currentModifiers.isShiftDown());
+            lamps.end = decktime::warningFor(time, store.get().endLimits);
+            overviews[(size_t)d].setEndEdge(lamps.endBlinks() && lamps.beatOn);
             headers[(size_t)d]->showLamps(lamps);
             tempoRows[(size_t)d]->showLamps(lamps);
             // The player let the loop go on its own (a new set by CONTINUE, a load): the model follows it.
@@ -1936,6 +1981,7 @@ public:
     void filesDropped(const juce::StringArray& files, int, int) override
     {
         setDropHover(false);
+        juce::ModifierKeys::getCurrentModifiersRealtime(); // SHIFT as it is at the drop: a drag from outside sends no keys
         for (const auto& path : files)
             if (juce::File(path).isDirectory())
                 return dropIntoLibrary(files); // folders go to the library, nothing opens
@@ -3132,9 +3178,15 @@ public:
             return refreshBar();
         }
         startScan(); // the library index takes the new file
+        const auto deck = session.transport().selected();
         const auto track = session.track();
-        if (track != nullptr && track->file == job.input)
-            return openFile(job.result, job.message);
+        const auto shown = track != nullptr && track->file == job.input;
+        // SHIFT is for the next press, not for a job that ends.
+        if (shown && loadAllowed(deck, false))
+            return loadInto(deck, job.result, job.message, false);
+        if (shown)
+            return showStatus((job.message.isEmpty() ? juce::String() : job.message + "; ") + job.result.getFileName()
+                              + " is in the library; deck " + deckLetter(deck) + " plays on");
         if (job.notAnalysed || job.stemsMissing.isNotEmpty())
             return showStatus(job.message);
         showStatus((job.analyseOnly ? "Analysed " : "Separated ") + job.input.getFileName() + ": "
@@ -3330,6 +3382,7 @@ private:
         for (int d = 0; d < DeckEngine::decks; ++d)
         {
             headers[(size_t)d]->onSelect = [this, d] { selectDeck(d); };
+            headers[(size_t)d]->onTimeTap = [this] { swapTimes(); };
             headers[(size_t)d]->onPlay = [this, d] { deckCommands.play(d); };
             headers[(size_t)d]->onCue = [this, d](bool down) { deckCommands.cue(d, down); };
             // PLAY and CUE are the tempo row's on the PLAY page (mockup play-mirrored), innermost by the mixer.

@@ -10,6 +10,7 @@
 #include "ui/TransportBar.h"
 #include "ui/SpatialPreview.h"
 #include "ui/DeckEngine.h"
+#include "ui/DeckHeader.h"
 #include "ui/EditorSession.h"
 #include "ui/HeadphoneEq.h"
 #include "ui/ZoneOutputs.h"
@@ -1404,7 +1405,7 @@ namespace
 {
 using Category = SettingsPanel::Category;
 using Page = SettingsPanel::Page;
-constexpr Category categories[] = {Category::library, Category::output, Category::separation};
+constexpr Category categories[] = {Category::library, Category::play, Category::output, Category::separation};
 
 // The texts of the controls shown now.
 juce::String shownText(juce::Component& panel)
@@ -1450,7 +1451,7 @@ juce::String nameOf(juce::TreeViewItem& item)
 }
 } // namespace
 
-// The pages are a tree on the left, grouped under LIBRARY, OUTPUT and SEPARATION, a node per section of the
+// The pages are a tree on the left, grouped under LIBRARY, PLAY, OUTPUT and SEPARATION, a node per section of the
 // former single page so nothing is lost; the page chosen is shown alone on the right, and is as tall as itself.
 TEST(SettingsWindow, TheSettingsAreATreeOfPagesLeftAndOnePageRight)
 {
@@ -1466,13 +1467,14 @@ TEST(SettingsWindow, TheSettingsAreATreeOfPagesLeftAndOnePageRight)
 
     auto* root = tree.getRootItem();
     ASSERT_NE(root, nullptr);
-    ASSERT_EQ(root->getNumSubItems(), 3);
+    ASSERT_EQ(root->getNumSubItems(), 4);
     const struct
     {
         Category category;
         const char* heading;
         std::vector<Page> pages;
     } groups[] = {{Category::library, "LIBRARY", {Page::folders, Page::discogs}},
+                  {Category::play, "PLAY", {Page::decks}},
                   {Category::output, "OUTPUT", {Page::processing, Page::ambisonic, Page::layouts, Page::main, Page::booth, Page::phones}},
                   {Category::separation, "SEPARATION", {Page::server, Page::serverToken, Page::models, Page::oldPath}}};
     int group = 0;
@@ -1501,6 +1503,7 @@ TEST(SettingsWindow, TheSettingsAreATreeOfPagesLeftAndOnePageRight)
         const char* notShown;
     } expected[] = {{Page::folders, "Add folder...", "Test token"},
                     {Page::discogs, "Test token", "Add folder..."},
+                    {Page::decks, "Load Lock", "At start"},
                     {Page::processing, "At start", "Decoder weight"},
                     {Page::ambisonic, "Decoder weight", "Headphone curve"},
                     {Page::layouts, "Edit...", "Decoder weight"},
@@ -1550,7 +1553,7 @@ TEST(SettingsWindow, AHeaderShowsItsFirstPageAndStaysOpen)
     MainWindow window({}, h.index, h.place());
     window.openSettings();
     auto& panel = *window.settingsPanel();
-    for (const auto category : {Category::separation, Category::output, Category::library})
+    for (const auto category : {Category::separation, Category::output, Category::play, Category::library})
     {
         tap(panel.pageTree(), panel.categoryItem(category));
         uitest::pumpFor(20);
@@ -1573,7 +1576,10 @@ TEST(SettingsWindow, TheArrowKeysWalkThePages)
     auto& panel = *window.settingsPanel();
     panel.showPage(Page::discogs);
     EXPECT_TRUE(panel.pageTree().keyPressed(juce::KeyPress(juce::KeyPress::downKey)));
+    EXPECT_EQ(panel.shownPage(), Page::decks) << "over the PLAY header";
+    EXPECT_TRUE(panel.pageTree().keyPressed(juce::KeyPress(juce::KeyPress::downKey)));
     EXPECT_EQ(panel.shownPage(), Page::processing) << "over the OUTPUT header";
+    EXPECT_TRUE(panel.pageTree().keyPressed(juce::KeyPress(juce::KeyPress::upKey)));
     EXPECT_TRUE(panel.pageTree().keyPressed(juce::KeyPress(juce::KeyPress::upKey)));
     EXPECT_EQ(panel.shownPage(), Page::discogs);
 }
@@ -1959,4 +1965,63 @@ TEST(SettingsWindow, TheTooltipsSettingAppliesAtStart)
     EXPECT_EQ(window.tooltipWindow(), nullptr);
     window.openSettings();
     EXPECT_FALSE(window.settingsPanel()->tooltipsShown());
+}
+
+// PLAY's page Decks: Load Lock, which time is large, the end warning's two times. Each saved at once.
+TEST(SettingsWindow, DecksPagePaintsAndSaves)
+{
+    Home h;
+    MainWindow window({}, h.index, h.place());
+    window.openSettings();
+    auto& panel = *window.settingsPanel();
+    panel.showPage(Page::decks);
+    auto& decks = panel.decksPage();
+    ASSERT_TRUE(decks.isVisible());
+    EXPECT_TRUE(decks.loadLockShown());
+    EXPECT_EQ(decks.timeModeShown(), decktime::Mode::remain);
+    EXPECT_EQ(decks.warningField().getText(), "30");
+    EXPECT_EQ(decks.blinkField().getText(), "10");
+
+    const auto image = decks.createComponentSnapshot(decks.getLocalBounds(), false, 1.0f);
+    std::vector<juce::Component*> parts;
+    for (auto* child : decks.getChildren())
+    {
+        ASSERT_FALSE(child->getBounds().isEmpty()) << child->getName();
+        EXPECT_TRUE(decks.getLocalBounds().contains(child->getBounds())) << child->getName();
+        EXPECT_GT(uitest::distinctColours(image, child->getBounds()), 1) << child->getName() << " painted";
+        for (auto* other : parts)
+            EXPECT_FALSE(other->getBounds().intersects(child->getBounds())) << other->getName() << "/" << child->getName();
+        parts.push_back(child);
+        if (const auto* label = dynamic_cast<juce::Label*>(child))
+            EXPECT_LE(juce::GlyphArrangement::getStringWidth(label->getFont(), label->getText()), (float)label->getWidth())
+                << label->getText();
+    }
+
+    decks.enterSeconds(decks.warningField(), "45");
+    decks.enterSeconds(decks.blinkField(), "0");
+    decks.elapsedKey().onClick();
+    decks.onLoadLock(false);
+    EXPECT_EQ(h.saved().endLimits, (decktime::Limits{45, 0}));
+    EXPECT_EQ(h.saved().timeMode, decktime::Mode::elapsed);
+    EXPECT_FALSE(h.saved().loadLock);
+    EXPECT_FALSE(decks.loadLockShown());
+    EXPECT_TRUE(decks.elapsedKey().getToggleState());
+
+    decks.enterSeconds(decks.warningField(), "");
+    EXPECT_EQ(decks.warningField().getText(), "45") << "nothing typed: as it was";
+    decks.enterSeconds(decks.warningField(), "999");
+    EXPECT_EQ(h.saved().endLimits.warningSeconds, decktime::mostWarningSeconds);
+    EXPECT_EQ(decks.warningField().getText(), "600");
+}
+
+// The time tapped on a deck while the page is open: the page follows.
+TEST(SettingsWindow, DecksPageFollowsATapOnTheDecksTime)
+{
+    Home h;
+    MainWindow window({}, h.index, h.place());
+    window.openSettings();
+    auto& panel = *window.settingsPanel();
+    panel.showPage(Page::decks);
+    window.deckHeader(0).onTimeTap();
+    EXPECT_TRUE(uitest::pumpUntil([&] { return panel.decksPage().timeModeShown() == decktime::Mode::elapsed; }));
 }

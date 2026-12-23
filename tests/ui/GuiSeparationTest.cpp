@@ -6,6 +6,8 @@
 #include "ui/EditorSession.h"
 #include "ui/LibraryList.h"
 #include "ui/MainWindow.h"
+#include "ui/DeckEngine.h"
+#include "ui/ShiftKey.h"
 #include "ui/OriginalOnlyBar.h"
 #include "ui/SeparationQueue.h"
 #include "ui/Settings.h"
@@ -251,6 +253,29 @@ TEST(GuiSeparation, ASeparationEndsInTheFirstLibraryFolderAndOpens)
     EXPECT_TRUE(rig.work.findChildFiles(juce::File::findFilesAndDirectories, true, "*").isEmpty());
     EXPECT_EQ(rig.sim->jobsCreated(), 1);
     rig.expectNoToken();
+}
+
+// Load Lock: the original that plays stays on its deck, its separated set waits in the library.
+TEST(GuiSeparation, ASeparationOfAPlayingTrackStaysInTheLibrary)
+{
+    Rig rig;
+    rig.open();
+    const auto song = rig.groove("Song.wav");
+    ASSERT_TRUE(rig.drop({song}));
+    ASSERT_TRUE(rig.shows(song));
+    rig.bar().pressSeparate();
+    auto& player = rig.window->session().transport().deck().player();
+    player.play();
+    ASSERT_TRUE(player.isPlaying());
+    rig.window->shiftKey().state().toggle(); // SHIFT is for the next press, not for a job that ends
+    ASSERT_TRUE(rig.jobEnded());
+    ASSERT_TRUE(uitest::pumpUntil([&] { return rig.window->library().rowCount() == 1; }, 10000));
+    EXPECT_EQ(rig.window->session().track()->file, song);
+    EXPECT_TRUE(player.isPlaying());
+    EXPECT_TRUE(rig.window->shiftKey().state().latched());
+    EXPECT_TRUE(rig.statusLog.joinIntoString("|").contains("Song.a3mkv is in the library; deck A plays on"))
+        << rig.statusLog.joinIntoString("|");
+    player.pause();
 }
 
 TEST(GuiSeparation, TheNoticeComesBeforeTheFirstJobOnlyAndIsRemembered)
