@@ -4,6 +4,7 @@
 
 #include "DeskLook.h"
 #include "Palette.h"
+#include "Surface.h"
 
 #include <algorithm>
 #include <cmath>
@@ -25,7 +26,6 @@ constexpr float slotOfWidth = 2.0f / 92.0f, slotAlpha = 0.55f, tickInset = 5.0f 
                 tickShort = 4.0f / 92.0f, capLineOfHeight = 0.12f, capLineOfWidth = 0.85f, capCorner = 0.12f;
 constexpr int ticks = 10;
 
-const juce::Colour well{0xff08090a};
 const juce::Colour slot{0xff050506};
 const juce::Colour tick{0xff4a4d54};
 const juce::Colour capTop{0xff92959c};
@@ -75,8 +75,7 @@ juce::Rectangle<float> segmentArea(juce::Rectangle<float> wellArea, int segments
 
 void paintBar(juce::Graphics& g, juce::Rectangle<float> wellArea, int segments, int lit, int held)
 {
-    g.setColour(well);
-    g.fillRoundedRectangle(wellArea, wellArea.getWidth() * wellCornerOfWidth);
+    surface::paintWell(g, wellArea, wellArea.getWidth() * wellCornerOfWidth);
     for (int i = 0; i < segments; ++i)
     {
         const auto colour = colourOf(zoneOf(i, segments));

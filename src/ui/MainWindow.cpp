@@ -1426,7 +1426,7 @@ public:
         listenKey.setTooltip("Loop the selected event until tapped again (NEXT and PREV move the loop along)");
         listenKey.setWantsKeyboardFocus(false);
         listenKey.setColour(juce::TextButton::buttonColourId, palette::section);
-        listenKey.setColour(juce::TextButton::buttonOnColourId, palette::section.brighter(0.3f));
+        listenKey.setColour(juce::TextButton::buttonOnColourId, palette::listening);
         listenKey.setColour(juce::TextButton::textColourOffId, palette::background);
         listenKey.setColour(juce::TextButton::textColourOnId, palette::background);
         listenKey.setLookAndFeel(&listenLook);

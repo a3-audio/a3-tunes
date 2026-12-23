@@ -33,7 +33,7 @@ int LibraryDivider::dotPitch() const
 void LibraryDivider::paint(juce::Graphics& g)
 {
     const auto grip = gripArea().toFloat();
-    g.setColour(isMouseOverOrDragging() ? palette::textDim : palette::outline.brighter(0.4f));
+    g.setColour(isMouseOverOrDragging() ? palette::textDim : palette::mark);
     const auto diameter = grip.getHeight();
     const auto pitch = (float)dotPitch();
     for (int i = -dotsEachSide; i <= dotsEachSide; ++i)

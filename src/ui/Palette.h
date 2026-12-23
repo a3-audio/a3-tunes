@@ -47,6 +47,8 @@ inline const juce::Colour well{0xff08090a};
 inline const juce::Colour wellLip = text.withAlpha(0.09f);
 inline const juce::Colour panelTop{0xff212327}, panelBottom{0xff1a1b1e};
 inline const juce::Colour panelEdge = text.withAlpha(0.07f);
+// Small greys that are drawn, not pressed: the dashes of an empty place, a number's badge, a grip.
+inline const juce::Colour mark{0xff5d6066};
 // A list row's ground, flat and from edge to edge.
 inline const juce::Colour rowHover = key, rowSelected = keyHoverTop;
 
@@ -55,6 +57,8 @@ inline const juce::Colour rowHover = key, rowSelected = keyHoverTop;
 inline const juce::Colour lit = original;
 inline const juce::Colour cue = selected;
 inline const juce::Colour play = section;
+// LISTEN EVENT while it loops: its own green, lighter.
+inline const juce::Colour listening{0xff6bd09d};
 
 // The ground inside the PLAY page's frames (the decks', the library's), a shade above the background.
 inline const juce::Colour frameGround{0xff16171a};

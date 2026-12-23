@@ -36,7 +36,7 @@ juce::Colour inkOf(const juce::Button& key, keyface::State state, const keyface:
         return key.findColour(juce::TextButton::textColourOffId);
     if (state == State::lit)
         return key.findColour(key.getToggleState() ? juce::TextButton::textColourOnId : juce::TextButton::textColourOffId);
-    return face.ink.withMultipliedAlpha(face.alpha);
+    return face.inkSeen();
 }
 } // namespace
 

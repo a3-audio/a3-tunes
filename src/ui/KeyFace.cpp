@@ -11,7 +11,6 @@ namespace
 constexpr float litShade = 0.108f;       // a lit face: this much towards white at the top, towards black below
 constexpr float litEdge = 0.35f;         // the edges of a bright face
 constexpr float darkEdge = 0.5f;         // the lower edge of a grey face, and the shadow over a held one
-constexpr float disabledAlpha = 0.45f;
 constexpr float brightFace = 0.4f;       // from here a face is bright enough for the strong edges
 constexpr float greyestSaturation = 0.2f;
 

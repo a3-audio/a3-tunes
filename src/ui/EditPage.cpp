@@ -141,7 +141,7 @@ void paintTile(juce::Graphics& g, Rect box, const Keys& keys, const juce::String
     const auto side = (float)keys.head * badgeOfHead;
     const auto badgeArea = head.removeFromLeft(keys.head).toFloat().withSizeKeepingCentre(side, side);
     head.removeFromLeft(keys.gap);
-    g.setColour(palette::outline.brighter(0.15f));
+    g.setColour(palette::mark);
     g.fillEllipse(badgeArea);
     const juce::FontOptions font((float)keys.head * headFontShare, juce::Font::bold);
     g.setFont(font);

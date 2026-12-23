@@ -22,6 +22,9 @@ struct Condition
 
 State stateOf(const Condition&);
 
+// A disabled part's ink and ground: this much of a working one's.
+inline constexpr float disabledAlpha = 0.45f;
+
 struct Face
 {
     juce::Colour top, bottom;         // the gradient
@@ -29,6 +32,8 @@ struct Face
     juce::Colour seat;                // the dark ring the key sits in
     juce::Colour ink;
     float alpha = 1.0f; // of the whole key, its ink included
+
+    juce::Colour inkSeen() const { return ink.withMultipliedAlpha(alpha); }
 };
 
 // `colour`: what a lit key is lit in; the other states do not use it.

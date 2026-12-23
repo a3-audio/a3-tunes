@@ -5,6 +5,7 @@
 #include "Palette.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace surface
 {
@@ -19,12 +20,20 @@ void fillDownwards(juce::Graphics& g, juce::Rectangle<float> area, float corner,
     g.fillRoundedRectangle(area, corner);
 }
 
+// How far from its end a round corner of radius `corner` is still less than a hairline away from the straight edge.
+float edgeInset(float corner)
+{
+    constexpr float depth = 0.7f; // of a pixel
+    const auto rise = std::max(0.0f, corner - depth);
+    return std::max(corner * 0.5f, corner - std::sqrt(corner * corner - rise * rise));
+}
+
 // A line along the straight part of the upper or lower edge, between the round corners.
 void paintEdge(juce::Graphics& g, juce::Rectangle<float> face, float corner, bool upper, juce::Colour colour)
 {
     if (colour.isTransparent())
         return;
-    auto line = face.reduced(corner * 0.5f, 0.0f);
+    auto line = face.reduced(edgeInset(corner), 0.0f);
     g.setColour(colour);
     g.fillRect(upper ? line.removeFromTop(hairline) : line.removeFromBottom(hairline));
 }
@@ -37,7 +46,11 @@ float keyCorner(juce::Rectangle<float> key)
 
 void paintKey(juce::Graphics& g, juce::Rectangle<float> bounds, const keyface::Face& face)
 {
-    const auto corner = keyCorner(bounds);
+    paintKey(g, bounds, face, keyCorner(bounds));
+}
+
+void paintKey(juce::Graphics& g, juce::Rectangle<float> bounds, const keyface::Face& face, float corner)
+{
     const auto inner = bounds.reduced(hairline);
     const auto innerCorner = std::max(0.0f, corner - hairline);
     if (!face.seat.isTransparent())

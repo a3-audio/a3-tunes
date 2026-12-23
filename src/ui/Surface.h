@@ -13,6 +13,8 @@ float keyCorner(juce::Rectangle<float> key);
 
 // `bounds` holds the key and the hairline seat round it.
 void paintKey(juce::Graphics&, juce::Rectangle<float> bounds, const keyface::Face&);
+// With a corner of its own: a part of a larger control (the lit half of S|O).
+void paintKey(juce::Graphics&, juce::Rectangle<float> bounds, const keyface::Face&, float corner);
 // `bounds` holds the well and the light lip under it.
 void paintWell(juce::Graphics&, juce::Rectangle<float> bounds, float corner);
 void paintTile(juce::Graphics&, juce::Rectangle<float> bounds, float corner);
