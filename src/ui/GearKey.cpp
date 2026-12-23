@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "GearKey.h"
 
-#include "Palette.h"
+#include "Surface.h"
 
 #include <cmath>
 
 namespace
 {
 // Shares of the key's side.
-constexpr float cornerShare = 0.12f, outerShare = 0.3f, innerShare = 0.22f, holeShare = 0.1f;
+constexpr float outerShare = 0.3f, innerShare = 0.22f, holeShare = 0.1f;
 constexpr int teeth = 8;
 constexpr float toothShare = 0.45f; // of a tooth's pitch, its width at the rim
 
@@ -49,12 +49,13 @@ GearKey::GearKey() : juce::Button("Settings")
 
 void GearKey::paintButton(juce::Graphics& g, bool highlighted, bool down)
 {
+    keyface::Condition condition;
+    condition.enabled = isEnabled();
+    condition.over = highlighted;
+    condition.down = down;
+    const auto face = keyface::faceOf(keyface::stateOf(condition), {});
     const auto bounds = getLocalBounds().toFloat();
-    const auto side = std::min(bounds.getWidth(), bounds.getHeight());
-    g.setColour(down ? palette::outline : palette::panel);
-    g.fillRoundedRectangle(bounds.reduced(0.5f), side * cornerShare);
-    g.setColour(palette::outline);
-    g.drawRoundedRectangle(bounds.reduced(0.5f), side * cornerShare, 1.0f);
-    g.setColour(highlighted ? palette::text : palette::textDim.brighter(0.3f));
-    g.fillPath(gear(bounds.getCentre(), side));
+    surface::paintKey(g, bounds, face);
+    g.setColour(face.inkSeen());
+    g.fillPath(gear(bounds.getCentre(), std::min(bounds.getWidth(), bounds.getHeight())));
 }

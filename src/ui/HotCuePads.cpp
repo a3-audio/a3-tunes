@@ -5,6 +5,7 @@
 #include "CueFlag.h"
 #include "DeckHeader.h"
 #include "Palette.h"
+#include "Surface.h"
 
 #include <cmath>
 
@@ -13,8 +14,6 @@ namespace
 // Shares of the row's own size.
 constexpr float deleteWidthShare = 1.7f; // of a pad's width
 constexpr float gapShare = 0.12f;        // of the height
-constexpr float cornerShare = 0.15f;     // of the height
-constexpr float outlineShare = 0.06f;    // of the height
 constexpr float letterShare = 0.5f;      // of the height
 constexpr float timeShare = 0.32f;       // of the height
 constexpr float deleteLabelShare = 0.3f; // DELETE's label, of the height (a key's label, as the mockup's)
@@ -27,8 +26,6 @@ bool stacked(juce::Rectangle<int> pad)
 {
     return (float)pad.getWidth() < (float)pad.getHeight() * stackBelowShare;
 }
-constexpr float dimAlpha = 0.4f;         // an empty deck's pads
-constexpr float fillAlpha = 0.85f;       // a set pad's fill
 } // namespace
 
 const juce::String deleteTip = "DELETE (Alt+Delete), then a pad, removes its cue";
@@ -124,19 +121,58 @@ void HotCuePads::pressDelete()
         onDelete();
 }
 
-void HotCuePads::clickAt(juce::Point<float> point)
+int HotCuePads::partAt(juce::Point<float> point) const
 {
     const auto at = point.roundToInt();
-    if (deleteArea().contains(at))
+    for (int part = 0; part <= deleteKey; ++part)
+        if (areaOf(part).contains(at))
+            return part;
+    return nothing;
+}
+
+juce::Rectangle<int> HotCuePads::areaOf(int part) const
+{
+    if (part == nothing)
+        return {};
+    return part == deleteKey ? deleteArea() : padArea(part);
+}
+
+void HotCuePads::clickAt(juce::Point<float> point)
+{
+    const auto part = partAt(point);
+    if (part == deleteKey)
         return pressDelete();
-    for (int pad = 0; pad < HotCues::pads; ++pad)
-        if (padArea(pad).contains(at))
-            return pressPad(pad);
+    pressPad(part);
+}
+
+void HotCuePads::setPart(int& which, int part)
+{
+    if (which == part)
+        return;
+    repaint(areaOf(which));
+    which = part;
+    repaint(areaOf(which));
 }
 
 void HotCuePads::mouseDown(const juce::MouseEvent& event)
 {
+    setPart(held, partAt(event.position)); // before it acts: what it does may take a moment
     clickAt(event.position);
+}
+
+void HotCuePads::mouseUp(const juce::MouseEvent&)
+{
+    setPart(held, nothing);
+}
+
+void HotCuePads::mouseMove(const juce::MouseEvent& event)
+{
+    setPart(under, event.source.canHover() ? partAt(event.position) : nothing);
+}
+
+void HotCuePads::mouseExit(const juce::MouseEvent&)
+{
+    setPart(under, nothing);
 }
 
 // DELETE first, then the pads, all of the row's width: the pad is `padWidth` and DELETE a share more.
@@ -184,62 +220,66 @@ juce::Rectangle<int> HotCuePads::timeArea(int pad) const
 
 void HotCuePads::paint(juce::Graphics& g)
 {
-    const auto height = tiled() ? (float)tileKeyHeight : (float)getHeight();
-    if (editKeys)
-    {
-        editpage::paintTile(g, getLocalBounds(), *editKeys, juce::String::fromUTF8("\xe2\x96\xb6"),
-                            juce::String::fromUTF8("HOTCUES \xc2\xb7 JUMP"));
-    }
-    else if (tiled())
-    {
-        g.setColour(palette::panel);
-        g.fillRoundedRectangle(getLocalBounds().toFloat(), (float)tileGap);
-        g.setColour(palette::outline);
-        g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(0.5f), (float)tileGap, 1.0f);
-    }
-    const auto corner = height * cornerShare;
-    const auto outline = std::max(1.0f, height * outlineShare);
-    const auto alpha = usable ? 1.0f : dimAlpha;
-
-    const auto del = deleteArea().toFloat();
+    paintGround(g);
     if (!tiled())
-    {
-    g.setColour((deleteIsArmed ? palette::rec : palette::panel).withMultipliedAlpha(alpha));
-    g.fillRoundedRectangle(del, corner);
-    g.setColour((deleteIsArmed ? palette::rec : palette::outline).withMultipliedAlpha(alpha));
-    g.drawRoundedRectangle(del.reduced(outline * 0.5f), corner, outline);
-    g.setColour((deleteIsArmed ? palette::background : palette::textDim).withMultipliedAlpha(alpha));
-    g.setFont(deleteFont());
-    g.drawText("DELETE", del, juce::Justification::centred, false);
-    }
-
+        paintDelete(g);
     for (int pad = 0; pad < HotCues::pads; ++pad)
-    {
-        const auto area = padArea(pad).toFloat();
-        const auto& p = shown[(size_t)pad];
-        if (p.set)
-        {
-            g.setColour(p.colour.withAlpha(fillAlpha * alpha));
-            g.fillRoundedRectangle(area, corner);
-        }
-        else
-        {
-            g.setColour((tiled() ? palette::key : palette::panel).withMultipliedAlpha(alpha));
-            g.fillRoundedRectangle(area, corner);
-            g.setColour(palette::outline.withMultipliedAlpha(alpha));
-            g.drawRoundedRectangle(area.reduced(outline * 0.5f), corner, outline);
-        }
-        g.setColour((p.set ? cueflag::inkOn(p.colour) : palette::textDim).withMultipliedAlpha(alpha));
-        g.setFont(juce::FontOptions(height * letterShare, juce::Font::bold));
-        const auto narrow = stacked(padArea(pad));
-        g.drawText(HotCues::letter(pad), letterArea(pad), narrow ? juce::Justification::centred : juce::Justification::centredLeft, false);
-        if (p.set)
-        {
-            g.setFont(juce::FontOptions(height * timeShare));
-            g.drawText(padText(pad).fromFirstOccurrenceOf(" ", false, false), timeArea(pad),
-                       narrow ? juce::Justification::centred : juce::Justification::centredRight, false);
-        }
-    }
+        paintPad(g, pad);
+}
+
+void HotCuePads::paintGround(juce::Graphics& g) const
+{
+    if (editKeys)
+        return editpage::paintTile(g, getLocalBounds(), *editKeys, juce::String::fromUTF8("\xe2\x96\xb6"),
+                                   juce::String::fromUTF8("HOTCUES \xc2\xb7 JUMP"));
+    if (!tiled())
+        return;
+    g.setColour(palette::panel);
+    g.fillRoundedRectangle(getLocalBounds().toFloat(), (float)tileGap);
+    g.setColour(palette::outline);
+    g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(0.5f), (float)tileGap, 1.0f);
+}
+
+keyface::Face HotCuePads::faceFor(int part, bool lit, juce::Colour colour) const
+{
+    keyface::Condition condition;
+    condition.enabled = usable;
+    condition.lit = lit;
+    condition.down = part == held;
+    condition.over = part == under;
+    const auto state = keyface::stateOf(condition);
+    auto face = keyface::faceOf(state, colour);
+    if (state == keyface::State::lit)
+        face.ink = cueflag::inkOn(colour); // a cue may be dark
+    return face;
+}
+
+void HotCuePads::paintDelete(juce::Graphics& g) const
+{
+    const auto face = faceFor(deleteKey, deleteIsArmed, palette::rec);
+    surface::paintKey(g, deleteArea().toFloat(), face);
+    g.setColour(face.inkSeen());
+    g.setFont(deleteFont());
+    g.drawText("DELETE", deleteArea(), juce::Justification::centred, false);
+}
+
+void HotCuePads::paintPad(juce::Graphics& g, int pad) const
+{
+    const auto area = padArea(pad);
+    const auto& shownPad = shown[(size_t)pad];
+    const auto face = faceFor(pad, shownPad.set, shownPad.colour);
+    surface::paintKey(g, area.toFloat(), face);
+
+    const auto height = (float)area.getHeight();
+    const auto narrow = stacked(area);
+    g.setColour(face.inkSeen());
+    g.setFont(juce::FontOptions(height * letterShare, juce::Font::bold));
+    g.drawText(HotCues::letter(pad), letterArea(pad), narrow ? juce::Justification::centred : juce::Justification::centredLeft, false);
+    if (!shownPad.set)
+        return;
+    g.setFont(juce::FontOptions(height * timeShare));
+    g.drawText(padText(pad).fromFirstOccurrenceOf(" ", false, false), timeArea(pad),
+               narrow ? juce::Justification::centred : juce::Justification::centredRight, false);
 }
 
 void HotCuePads::setMirrored(bool shouldMirror)
