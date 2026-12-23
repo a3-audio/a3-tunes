@@ -77,8 +77,6 @@ StemPage::StemPage()
         label.setEditable(false, true, false); // a double click, or RENAME
         label.setJustificationType(juce::Justification::centredLeft);
         label.setColour(juce::Label::textWhenEditingColourId, palette::text);
-        label.setColour(juce::TextEditor::backgroundColourId, palette::background);
-        label.setColour(juce::TextEditor::highlightColourId, palette::outline);
         label.onTextChange = [this, stem] { renameStem(stem, labels[(size_t)stem].getText()); };
         label.addMouseListener(this, false);
         addAndMakeVisible(label);
@@ -87,11 +85,6 @@ StemPage::StemPage()
     {
         Cell cell{info.field, {}, std::make_unique<juce::TextEditor>(info.name)};
         auto& editor = *cell.editor;
-        editor.setColour(juce::TextEditor::backgroundColourId, palette::background);
-        editor.setColour(juce::TextEditor::outlineColourId, palette::outline);
-        editor.setColour(juce::TextEditor::focusedOutlineColourId, palette::selected);
-        editor.setColour(juce::TextEditor::textColourId, palette::text);
-        editor.setColour(juce::TextEditor::highlightColourId, palette::outline);
         editor.setSelectAllWhenFocused(true);
         editor.setJustification(juce::Justification::centredLeft);
         addAndMakeVisible(editor);

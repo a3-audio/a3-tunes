@@ -53,10 +53,6 @@ GridPage::GridPage()
     addAndMakeVisible(zoomed);
 
     bpm.setJustification(juce::Justification::centred);
-    bpm.setColour(juce::TextEditor::backgroundColourId, palette::background);
-    bpm.setColour(juce::TextEditor::outlineColourId, palette::outline);
-    bpm.setColour(juce::TextEditor::focusedOutlineColourId, palette::selected);
-    bpm.setColour(juce::TextEditor::textColourId, palette::text);
     bpm.setSelectAllWhenFocused(true);
     bpm.setTooltip("The grid's tempo: type it and press Return");
     bpm.onReturnKey = [this] { typeBpm(bpm.getText()); };

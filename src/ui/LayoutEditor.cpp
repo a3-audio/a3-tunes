@@ -38,9 +38,6 @@ LayoutEditor::LayoutEditor(LayoutEditTarget target) : editing(std::move(target))
     messageLabel.setMinimumHorizontalScale(1.0f);
     addAndMakeVisible(messageLabel);
 
-    nameField.setColour(juce::TextEditor::backgroundColourId, palette::background);
-    nameField.setColour(juce::TextEditor::textColourId, palette::text);
-    nameField.setColour(juce::TextEditor::outlineColourId, palette::outline);
     nameField.setTextToShowWhenEmpty("the layout's name, e.g. Club 5-1", palette::textDim);
     nameField.onReturnKey = [this] { pressSave(); };
     addAndMakeVisible(nameField);

@@ -160,9 +160,6 @@ LibraryList::LibraryList()
     addAndMakeVisible(tree);
 
     searchField.setTextToShowWhenEmpty("Search title, artist, tags", palette::textDim);
-    searchField.setColour(juce::TextEditor::backgroundColourId, palette::panel);
-    searchField.setColour(juce::TextEditor::textColourId, palette::text);
-    searchField.setColour(juce::TextEditor::outlineColourId, palette::outline);
     searchField.onTextChange = [this] {
         search = searchField.getText();
         refreshRows();
@@ -247,10 +244,6 @@ LibraryList::LibraryList()
     };
     addAndMakeVisible(autoDjModeButton);
 
-    nameField.setColour(juce::TextEditor::backgroundColourId, palette::panel);
-    nameField.setColour(juce::TextEditor::textColourId, palette::text);
-    nameField.setColour(juce::TextEditor::outlineColourId, palette::selected);
-    nameField.setColour(juce::TextEditor::focusedOutlineColourId, palette::selected);
     nameField.onReturnKey = [this] { confirmRename(); };
     nameField.onEscapeKey = [this] { cancelRename(); };
     addChildComponent(nameField);

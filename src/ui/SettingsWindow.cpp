@@ -85,13 +85,6 @@ void styleWrapped(juce::Label& label, juce::Colour colour)
     label.setMinimumHorizontalScale(1.0f);
 }
 
-void styleField(juce::TextEditor& field)
-{
-    field.setColour(juce::TextEditor::backgroundColourId, palette::background);
-    field.setColour(juce::TextEditor::textColourId, palette::text);
-    field.setColour(juce::TextEditor::outlineColourId, palette::outline);
-}
-
 constexpr std::array<SeparationProvider, 3> providers{SeparationProvider::ownServer, SeparationProvider::modal,
                                                       SeparationProvider::gpuHost};
 
@@ -297,10 +290,7 @@ SettingsPanel::SettingsPanel(SettingsStore& store, TokenPlace place, ZoneOutputs
     separationTokenField.setPasswordCharacter(secretBullet[0]);
     discogsField.setPasswordCharacter(secretBullet[0]);
     for (auto* field : {&idField, &secretField, &endpointField, &separationTokenField, &priceField, &discogsField})
-    {
-        styleField(*field);
         addAndMakeVisible(field);
-    }
     idField.setTextToShowWhenEmpty("paste the token id (ak-...)", palette::textDim);
     secretField.setTextToShowWhenEmpty("paste the token secret (as-...)", palette::textDim);
     separationTokenField.setTextToShowWhenEmpty("paste the token the server was started with", palette::textDim);

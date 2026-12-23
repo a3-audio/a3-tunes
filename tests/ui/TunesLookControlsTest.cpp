@@ -336,6 +336,19 @@ TEST(TunesLookControls, ATooltipIsALightPlateWithReadableWords)
 
 // ---- the owners --------------------------------------------------------------------------------------------------
 
+// The look says how a field or a box looks; an owner's own ground or outline would paint over it.
+TEST(PaintRules, NoOwnerColoursAFieldOrABox)
+{
+    const auto folder = juce::File(A3TUNES_FIXTURES_DIR).getParentDirectory().getSiblingFile("src/ui");
+    const auto files = folder.findChildFiles(juce::File::findFiles, false, "*.cpp");
+    ASSERT_GT(files.size(), 50) << folder.getFullPathName();
+    for (const auto& file : files)
+        if (!file.getFileName().startsWith("TunesLook"))
+            for (const auto* id : {"setColour(juce::TextEditor::", "setColour(juce::ComboBox::backgroundColourId",
+                                   "setColour(juce::ComboBox::textColourId"})
+                EXPECT_FALSE(file.loadFileAsString().contains(id)) << file.getFileName() << ": " << id;
+}
+
 TEST(TunesLookControls, TheLibraryWearsThem)
 {
     LibraryList list;

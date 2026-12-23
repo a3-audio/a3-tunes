@@ -55,10 +55,6 @@ const juce::String dash = juce::String::fromUTF8("\xe2\x80\x93");
 
 void styleField(juce::TextEditor& field)
 {
-    field.setColour(juce::TextEditor::backgroundColourId, palette::panel);
-    field.setColour(juce::TextEditor::outlineColourId, palette::outline);
-    field.setColour(juce::TextEditor::focusedOutlineColourId, palette::selected);
-    field.setColour(juce::TextEditor::textColourId, palette::text);
     field.setJustification(juce::Justification::centredLeft);
     field.setTextToShowWhenEmpty(dash, palette::textDim);
     field.setSelectAllWhenFocused(true);
@@ -118,7 +114,6 @@ CuePage::CuePage()
         names[(size_t)pad] = std::move(field);
     }
     styleField(detailNameField);
-    detailNameField.setColour(juce::TextEditor::backgroundColourId, palette::background);
     detailNameField.setTooltip("The selected pad's name: type it and press Return");
     detailNameField.onReturnKey = [this] { typeName(selectedPad, detailNameField.getText()); };
     detailNameField.onFocusLost = detailNameField.onReturnKey;

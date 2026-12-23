@@ -44,11 +44,6 @@ juce::FontOptions fontOf(int line, float count, bool bold = false)
 
 void styleEditor(juce::TextEditor& editor)
 {
-    editor.setColour(juce::TextEditor::backgroundColourId, palette::background);
-    editor.setColour(juce::TextEditor::outlineColourId, palette::outline);
-    editor.setColour(juce::TextEditor::focusedOutlineColourId, palette::selected);
-    editor.setColour(juce::TextEditor::textColourId, palette::text);
-    editor.setColour(juce::TextEditor::highlightColourId, palette::outline);
     editor.setSelectAllWhenFocused(true);
     editor.setJustification(juce::Justification::centredLeft);
 }

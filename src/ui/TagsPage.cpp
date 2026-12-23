@@ -48,9 +48,6 @@ TagsPage::TagsPage() : tilesContent(std::make_unique<Tiles>(*this))
     addGroup = makeChip("+ GROUP", TagChip::Kind::add, [this] { startAddingGroup(); }, tilesContent.get());
     addGroup->setTooltip("A new group of tags (e.g. Energy, Language, Venue)");
 
-    freeField.setColour(juce::TextEditor::backgroundColourId, palette::background);
-    freeField.setColour(juce::TextEditor::textColourId, palette::text);
-    freeField.setColour(juce::TextEditor::outlineColourId, palette::outline);
     freeField.setTextToShowWhenEmpty("comma separated", palette::textDim);
     freeField.onReturnKey = [this] { typeFreeText(freeField.getText()); };
     freeField.onFocusLost = [this] {
@@ -59,9 +56,6 @@ TagsPage::TagsPage() : tilesContent(std::make_unique<Tiles>(*this))
     };
     addAndMakeVisible(freeField);
 
-    nameEditor.setColour(juce::TextEditor::backgroundColourId, palette::background);
-    nameEditor.setColour(juce::TextEditor::textColourId, palette::text);
-    nameEditor.setColour(juce::TextEditor::outlineColourId, palette::selected);
     nameEditor.onReturnKey = [this] { typeName(nameEditor.getText()); };
     nameEditor.onEscapeKey = [this] {
         addingGroup = -2;

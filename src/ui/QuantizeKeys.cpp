@@ -31,9 +31,6 @@ QuantizeKeys::QuantizeKeys(Quantize& model) : quantize(model)
         stepBox.addItem(Quantize::stepName(steps[i]), firstItemId + (int)i);
     stepBox.setTooltip("The QUANTIZE step recorded paths snap to");
     stepBox.setWantsKeyboardFocus(false);
-    stepBox.setColour(juce::ComboBox::backgroundColourId, palette::key);
-    stepBox.setColour(juce::ComboBox::outlineColourId, palette::outline);
-    stepBox.setColour(juce::ComboBox::textColourId, palette::text);
     stepBox.onChange = [this] {
         const auto index = stepBox.getSelectedItemIndex();
         const auto offered = Quantize::steps();

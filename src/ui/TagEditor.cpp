@@ -171,10 +171,6 @@ TagEditor::TagEditor()
     tileView.setViewedComponent(&tileContent, false);
     rowView.setViewedComponent(rowContent.get(), false);
 
-    field.setColour(juce::TextEditor::backgroundColourId, palette::background);
-    field.setColour(juce::TextEditor::textColourId, palette::text);
-    field.setColour(juce::TextEditor::outlineColourId, palette::selected);
-    field.setColour(juce::TextEditor::focusedOutlineColourId, palette::selected);
     field.setInputRestrictions(tags::maxNameLength, {});
     field.onReturnKey = [this] { confirmName(); };
     field.onEscapeKey = [this] { cancel(); };
