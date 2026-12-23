@@ -452,6 +452,203 @@ TEST_F(TunesAutoDjTest, ATrackThatPlayedToItsEndIsNotPaused)
     EXPECT_TRUE(window.deck[B].view.playing) << "straight on";
 }
 
+// ---- MIX NOW, and < > on the playing deck ----------------------------------------------------------------------------
+
+TEST_F(TunesAutoDjTest, MixNowTakesTheWaitingTrackWithoutASecondLoad)
+{
+    playing("/a", 180.0);
+    untilNextWaits();
+    window.taken();
+    ASSERT_TRUE(autoDj.shown().canMixNow);
+    EXPECT_FALSE(autoDj.shown().mixNowArmed);
+    EXPECT_TRUE(autoDj.mixNow());
+    EXPECT_TRUE(autoDj.shown().mixNowArmed);
+    EXPECT_TRUE(said("mixes b at the next downbeat"));
+    ASSERT_TRUE(runUntil([&] { return mixing(); }, 2.1));
+    EXPECT_EQ(window.taken(), (Calls{"sync B", "start B 0.5"}));
+    EXPECT_FALSE(autoDj.shown().mixNowArmed);
+    EXPECT_FALSE(autoDj.shown().canMixNow) << "not during a mix";
+    EXPECT_FALSE(autoDj.mixNow());
+}
+
+TEST_F(TunesAutoDjTest, MixNowWhileNothingWaitsLoadsTheNextTrackAndMixesWhenItIsThere)
+{
+    window.finishesAtOnce = false;
+    playing("/a");
+    EXPECT_TRUE(autoDj.mixNow());
+    EXPECT_TRUE(said("mixes b as soon as it is loaded"));
+    run(5.0);
+    EXPECT_EQ(window.taken(), (Calls{"load B /b", "unity B"}));
+    EXPECT_TRUE(autoDj.shown().mixNowArmed);
+    EXPECT_TRUE(autoDj.mixNow()) << "pressed again it changes nothing";
+    ASSERT_TRUE(window.running.has_value());
+    window.finish();
+    ASSERT_TRUE(runUntil([&] { return mixing(); }, 2.2));
+    EXPECT_EQ(window.taken(), (Calls{"sync B", "start B 0.5"}));
+}
+
+TEST_F(TunesAutoDjTest, MixNowWithRepeatOneKeepsTheTrack)
+{
+    autoDj.setMode(Mode::repeatOne);
+    playing("/b", 180.0);
+    untilNextWaits();
+    window.taken();
+    EXPECT_TRUE(autoDj.mixNow());
+    ASSERT_TRUE(runUntil([&] { return mixing(); }, 2.1));
+    EXPECT_EQ(window.deck[B].track, "/b");
+    EXPECT_EQ(window.taken(), (Calls{"sync B", "start B 0.5"}));
+}
+
+// A row, and MIX NOW straight after it: that row, though another track waits and the choice has not stood a second.
+TEST_F(TunesAutoDjTest, MixNowRightAfterAPickMixesThePick)
+{
+    playing("/a", 180.0);
+    untilNextWaits();
+    window.taken();
+    autoDj.pick({"/d"});
+    EXPECT_TRUE(autoDj.mixNow());
+    ASSERT_TRUE(runUntil([&] { return mixing(); }, 2.3));
+    EXPECT_EQ(window.taken(), (Calls{"load B /d", "unity B", "sync B", "start B 0.5"}));
+}
+
+TEST_F(TunesAutoDjTest, MixNowIsOffWhileHeld)
+{
+    EXPECT_FALSE(autoDj.shown().canMixNow) << "Auto-DJ off";
+    EXPECT_FALSE(autoDj.mixNow());
+
+    playing("/a", 100.0);
+    EXPECT_TRUE(autoDj.shown().canMixNow);
+    window.deck[A].view.playing = false;
+    run(0.1);
+    EXPECT_FALSE(autoDj.shown().canMixNow) << "paused";
+    window.deck[A].view.playing = true;
+    window.deck[B].dirty = true;
+    run(0.1);
+    EXPECT_FALSE(autoDj.shown().canMixNow) << "the deck it would load onto has unsaved edits";
+    window.deck[B].dirty = false;
+    window.rows.clear();
+    autoDj.listChanged();
+    run(0.1);
+    EXPECT_FALSE(autoDj.shown().canMixNow) << "an empty list";
+    EXPECT_FALSE(autoDj.mixNow());
+    window.rows = {"/a", "/b"};
+    autoDj.listChanged();
+    run(0.1);
+    EXPECT_TRUE(autoDj.shown().canMixNow);
+}
+
+TEST_F(TunesAutoDjTest, AWaitingTrackWithUnsavedEditsCanStillBeMixedNow)
+{
+    playing("/a", 180.0);
+    untilNextWaits();
+    window.deck[B].dirty = true;
+    window.taken();
+    autoDj.pick({"/d"});
+    EXPECT_TRUE(autoDj.mixNow());
+    EXPECT_TRUE(said("mixes b at the next downbeat"));
+    ASSERT_TRUE(runUntil([&] { return mixing(); }, 2.1));
+    EXPECT_EQ(window.deck[B].track, "/b");
+}
+
+TEST_F(TunesAutoDjTest, MixNowIsKeptUntilTheLoopEndsAndSaysSo)
+{
+    playing("/a", 180.0);
+    untilNextWaits();
+    window.deck[A].view.looping = true;
+    EXPECT_TRUE(autoDj.mixNow());
+    run(5.0);
+    EXPECT_FALSE(mixing());
+    EXPECT_TRUE(autoDj.shown().mixNowArmed);
+    EXPECT_EQ(notice(), "Auto-DJ mixes after the loop on deck A");
+    window.deck[A].view.looping = false;
+    ASSERT_TRUE(runUntil([&] { return mixing(); }, 2.2));
+    EXPECT_EQ(notice(), juce::String());
+}
+
+TEST_F(TunesAutoDjTest, NextOnThePlayingDeckMixesTheWaitingTrackNow)
+{
+    playing("/a", 180.0);
+    untilNextWaits();
+    window.taken();
+    ASSERT_TRUE(autoDj.canMixTo(TunesAutoDj::Beside::next));
+    EXPECT_TRUE(autoDj.mixTo(TunesAutoDj::Beside::next));
+    ASSERT_TRUE(runUntil([&] { return mixing(); }, 2.1));
+    EXPECT_EQ(window.taken(), (Calls{"sync B", "start B 0.5"})) << "no second load";
+    EXPECT_EQ(autoDj.shown().next, "/c");
+}
+
+TEST_F(TunesAutoDjTest, NextWithRepeatOneMovesOnInTheListAndRepeatsThatTrack)
+{
+    autoDj.setMode(Mode::repeatOne);
+    playing("/b", 180.0);
+    untilNextWaits();
+    window.taken();
+    EXPECT_TRUE(autoDj.mixTo(TunesAutoDj::Beside::next));
+    EXPECT_EQ(autoDj.shown().next, "/c");
+    ASSERT_TRUE(runUntil([&] { return mixing(); }, 2.3));
+    EXPECT_EQ(window.taken(), (Calls{"load B /c", "unity B", "sync B", "start B 0.5"}));
+    EXPECT_EQ(autoDj.shown().next, "/c");
+}
+
+// Longer than the second after which another next track replaces a waiting one: the previous track is the next now.
+TEST_F(TunesAutoDjTest, PreviousOnThePlayingDeckMixesTheTrackAboveNow)
+{
+    playing("/c", 180.0);
+    untilNextWaits();
+    window.taken();
+    window.deck[A].view.looping = true;
+    EXPECT_TRUE(autoDj.mixTo(TunesAutoDj::Beside::previous));
+    EXPECT_EQ(autoDj.shown().next, "/b") << "its row has the badge";
+    run(4.0);
+    EXPECT_EQ(window.taken(), (Calls{"load B /b", "unity B"}));
+    window.deck[A].view.looping = false;
+    ASSERT_TRUE(runUntil([&] { return mixing(); }, 2.2));
+    EXPECT_EQ(window.taken(), (Calls{"sync B", "start B 0.5"}));
+    EXPECT_EQ(autoDj.shown().next, "/c") << "the list goes on below it";
+}
+
+TEST_F(TunesAutoDjTest, NextTakesTheTrackTheDjLoadedAndPreviousReplacesIt)
+{
+    playing("/c", 100.0);
+    EXPECT_TRUE(autoDj.mixTo(TunesAutoDj::Beside::next)); // so that a track waits
+    window.deck[A].view.looping = true;
+    run(0.5);
+    window.put(B, "/mine", false);
+    run(0.1);
+    window.taken();
+    EXPECT_TRUE(autoDj.mixTo(TunesAutoDj::Beside::next));
+    run(2.0);
+    EXPECT_EQ(window.taken(), Calls{});
+    EXPECT_EQ(autoDj.shown().next, "/mine");
+    EXPECT_TRUE(autoDj.mixTo(TunesAutoDj::Beside::previous));
+    run(0.1);
+    EXPECT_EQ(window.taken(), (Calls{"load B /b", "unity B"}));
+}
+
+TEST_F(TunesAutoDjTest, NothingIsMixedToOverUnsavedEdits)
+{
+    playing("/c", 180.0);
+    untilNextWaits();
+    window.deck[B].dirty = true;
+    EXPECT_FALSE(autoDj.canMixTo(TunesAutoDj::Beside::previous)) << "it would be loaded over them";
+    EXPECT_FALSE(autoDj.mixTo(TunesAutoDj::Beside::previous));
+    EXPECT_EQ(autoDj.shown().next, "/d");
+    EXPECT_TRUE(autoDj.canMixTo(TunesAutoDj::Beside::next)) << "that one waits already";
+}
+
+// The DJ's track went over the Auto-DJ's /b; a click on /b's row wants it back.
+TEST_F(TunesAutoDjTest, APickOfTheTrackTheDjLoadedOverIsLoadedAgain)
+{
+    playing("/a", 170.0);
+    untilNextWaits();
+    window.put(B, "/mine", false);
+    run(0.1);
+    window.taken();
+    autoDj.pick({"/b"});
+    run(1.2);
+    EXPECT_EQ(window.taken(), (Calls{"load B /b", "unity B"}));
+}
+
 // ---- off, and an original -------------------------------------------------------------------------------------------
 
 TEST_F(TunesAutoDjTest, SwitchedOffInAMixTheHeldStemsBecomeMutesTheDjSees)

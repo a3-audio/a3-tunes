@@ -78,10 +78,25 @@ public:
 
     void setMode(AutoDjList::Mode);
     AutoDjList::Mode mode() const { return list.mode(); }
+    int playingDeck() const { return runner.playingDeck(); } // the outgoing one during a mix
 
     // The library's shown rows changed; the list is asked for at the next tick.
     void listChanged() { listIsOld = true; }
     void pick(const Pick&);
+
+    // MIX NOW: the next track (Shown::next) at the next downbeat, or once it is loaded; after a loop of the playing deck.
+    // False and nothing happens when canMixNow is: off, a mix runs, nothing plays, it holds, or there is no next track.
+    bool canMixNow() const;
+    bool mixNow();
+    // The playing deck's < and >: the track above or below it in the list becomes the next one and is mixed now. With
+    // REPEAT ONE > moves on in the list. Not when it would be loaded over unsaved edits.
+    enum class Beside
+    {
+        previous,
+        next
+    };
+    bool canMixTo(Beside) const;
+    bool mixTo(Beside);
 
     // At 60 Hz, after SYNC's step.
     void tick();
@@ -95,6 +110,7 @@ public:
         juce::String notice;                  // why it does not go on now
         std::string next;                     // empty: none
         int nextOccurrence = 0;
+        bool canMixNow = false, mixNowArmed = false; // armed: from MIX NOW until its mix starts
         bool operator==(const Shown&) const;
     };
     Shown shown() const;
@@ -123,6 +139,9 @@ private:
     };
 
     bool aTrackWaits() const;
+    bool theDjsTrackWaits() const;
+    bool anotherTrackIsNext() const;
+    std::optional<Pick> beside(Beside) const;
     void readLoads();
     void skipRefused(const juce::String& why);
     std::optional<int> pausedDeck() const;

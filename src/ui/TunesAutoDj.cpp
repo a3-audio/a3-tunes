@@ -26,7 +26,8 @@ juce::String nameOf(const std::string& track)
 bool TunesAutoDj::Shown::operator==(const Shown& other) const
 {
     return on == other.on && mode == other.mode && mixPercent == other.mixPercent && notice == other.notice
-           && next == other.next && nextOccurrence == other.nextOccurrence;
+           && next == other.next && nextOccurrence == other.nextOccurrence && canMixNow == other.canMixNow
+           && mixNowArmed == other.mixNowArmed;
 }
 
 // ---- on, off and the list -------------------------------------------------------------------------------------------
@@ -96,6 +97,68 @@ void TunesAutoDj::pick(const Pick& picked)
         deck.djs = false; // the row is the later choice
 }
 
+// ---- MIX NOW --------------------------------------------------------------------------------------------------------
+
+bool TunesAutoDj::canMixNow() const
+{
+    if (!runner.canMixNow() || runner.waitsForDeck() || !host.deckView(runner.playingDeck()).playing)
+        return false;
+    if (runner.phase() == AutoDj::Phase::ready)
+        return true; // the track is there
+    return !host.hasUnsavedEdits(1 - runner.playingDeck()) && (host.loadRuns() || theDjsTrackWaits() || list.peekNext());
+}
+
+bool TunesAutoDj::mixNow()
+{
+    if (!canMixNow())
+        return false;
+    if (listIsOld)
+        takeList();
+    runner.requestMixNowWaiting();
+    const auto replaced = anotherTrackIsNext(); // just picked: not after its second
+    if (replaced)
+        runner.nextChanged();
+    const auto isThere = runner.phase() == AutoDj::Phase::ready && !replaced;
+    // One with unsaved edits is mixed though another is next.
+    host.say("Auto-DJ mixes "
+             + (isThere ? nameOf(host.trackOn(1 - runner.playingDeck())) + " at the next downbeat"
+                        : nameOf(shown().next) + " as soon as it is loaded"));
+    return true;
+}
+
+// Of the list; > with a track of the DJ's waiting: that one.
+std::optional<TunesAutoDj::Pick> TunesAutoDj::beside(Beside which) const
+{
+    using Step = AutoDjList::Step;
+    if (which == Beside::next && theDjsTrackWaits())
+        return Pick{host.trackOn(1 - runner.playingDeck())};
+    const auto track = which == Beside::next ? list.peekNext(Step::skipped) : list.peekPrevious();
+    if (!track)
+        return std::nullopt;
+    const auto row = which == Beside::next ? list.peekNextOccurrence(Step::skipped) : list.peekPreviousOccurrence();
+    return Pick{*track, row.value_or(0)};
+}
+
+bool TunesAutoDj::canMixTo(Beside which) const
+{
+    const auto wanted = canMixNow() ? beside(which) : std::nullopt;
+    if (!wanted)
+        return false;
+    const auto idle = 1 - runner.playingDeck();
+    return !host.hasUnsavedEdits(idle) || host.trackOn(idle) == wanted->track;
+}
+
+bool TunesAutoDj::mixTo(Beside which)
+{
+    if (listIsOld)
+        takeList();
+    if (!canMixTo(which))
+        return false;
+    if (which == Beside::previous || !theDjsTrackWaits())
+        pick(*beside(which));
+    return mixNow();
+}
+
 TunesAutoDj::Shown TunesAutoDj::shown() const
 {
     Shown out;
@@ -105,9 +168,11 @@ TunesAutoDj::Shown TunesAutoDj::shown() const
         return out;
     if (runner.phase() == AutoDj::Phase::mixing)
         out.mixPercent = juce::roundToInt(runner.mixProgress() * 100.0);
+    out.canMixNow = canMixNow();
+    out.mixNowArmed = runner.mixNowRequested();
     out.notice = notice;
-    if (const auto idle = 1 - runner.playingDeck(); aTrackWaits() && onDeck[(size_t)idle].djs)
-        out.next = host.trackOn(idle);
+    if (theDjsTrackWaits())
+        out.next = host.trackOn(1 - runner.playingDeck());
     else
     {
         out.next = list.peekNext().value_or(std::string());
@@ -137,8 +202,11 @@ void TunesAutoDj::tick()
     applyGates();
 
     const auto blockedBy = runner.waitsForDeck();
+    const auto playing = runner.playingDeck();
+    const auto afterALoop = runner.mixNowRequested() && host.deckView(playing).looping;
     setNotice(blockedBy     ? "Auto-DJ waits for " + deckName(*blockedBy) + ": unsaved edits"
               : listIsEmpty ? juce::String("Auto-DJ waits: no track with stems in the list")
+              : afterALoop  ? "Auto-DJ mixes after the loop on " + deckName(playing)
                             : juce::String());
 }
 
@@ -147,6 +215,20 @@ bool TunesAutoDj::aTrackWaits() const
 {
     const auto phase = runner.phase();
     return phase == AutoDj::Phase::preparing || (phase == AutoDj::Phase::ready && runner.mixProgress() >= 0.0);
+}
+
+bool TunesAutoDj::theDjsTrackWaits() const
+{
+    return aTrackWaits() && onDeck[(size_t)(1 - runner.playingDeck())].djs;
+}
+
+// A waiting track the DJ has edited stays: it cannot be loaded over, and waiting for that would end in silence.
+bool TunesAutoDj::anotherTrackIsNext() const
+{
+    const auto idle = 1 - runner.playingDeck();
+    const auto& asked = onDeck[(size_t)idle].asked;
+    const auto next = list.peekNext();
+    return aTrackWaits() && !theDjsTrackWaits() && !host.hasUnsavedEdits(idle) && !asked.empty() && next && *next != asked;
 }
 
 // A load counts once the track can play, whoever loaded it.
@@ -168,7 +250,10 @@ void TunesAutoDj::readLoads()
             host.say("Auto-DJ has " + nameOf(deck.asked) + " ready on " + deckName(d)); // over the load's own reports
         }
         else if (aTrackWaits() && d != runner.playingDeck())
+        {
             deck.djs = true;
+            deck.asked = host.trackOn(d); // what the Auto-DJ had there is gone
+        }
     }
 }
 
@@ -203,14 +288,11 @@ std::optional<int> TunesAutoDj::pausedDeck() const
     return std::nullopt;
 }
 
-// Not at once: the DJ walks through the rows, a search is typed letter by letter. A waiting track the DJ has edited
-// stays: it cannot be loaded over, and waiting for that would end in silence.
+// Not at once: the DJ walks through the rows, a search is typed letter by letter.
 void TunesAutoDj::replaceWaitingTrack()
 {
-    const auto idle = 1 - runner.playingDeck();
-    const auto& waiting = onDeck[(size_t)idle];
     const auto next = list.peekNext();
-    if (!aTrackWaits() || host.hasUnsavedEdits(idle) || waiting.djs || waiting.asked.empty() || !next || *next == waiting.asked)
+    if (!anotherTrackIsNext())
     {
         candidate.clear();
         return;
