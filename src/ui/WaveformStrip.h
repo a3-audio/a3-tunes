@@ -55,6 +55,8 @@ public:
     // swipe). The scrolled view keeps its distance to the playhead, so it still travels with it while playing; a
     // seek in the lanes or another track centres it on the playhead again. Within the track, either way.
     double viewCentreSeconds() const;
+    // From the wave area's left edge to its right one; past the track's ends the view shows nothing of it.
+    juce::Range<double> shownSeconds() const;
     // Moves the view by `seconds` (positive: later), not the playhead; nothing without a track.
     void scrollBy(double seconds);
     // The view centres on the playhead again (after a jump the hand did not make: a cue).

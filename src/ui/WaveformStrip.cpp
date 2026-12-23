@@ -467,6 +467,12 @@ double WaveformStrip::viewCentreSeconds() const
     return view.anchor(playhead, trackSeconds());
 }
 
+juce::Range<double> WaveformStrip::shownSeconds() const
+{
+    const auto wave = waveArea().toFloat();
+    return {secondsAtX(wave.getX()), secondsAtX(wave.getRight())};
+}
+
 void WaveformStrip::scrollBy(double seconds)
 {
     view.scrollBy(seconds, playhead, trackSeconds());

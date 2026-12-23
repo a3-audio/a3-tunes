@@ -1118,3 +1118,18 @@ TEST_F(Strip, AHotCuesFlagCarriesItsLetter)
     EXPECT_GT(pixelsNear(image, box, juce::Colour(0xffff2d2d)), box.getWidth() * box.getHeight() / 4) << "DROP is red";
     EXPECT_GT(pixelsNear(image, box, palette::background), 5) << "its letter in ink";
 }
+
+// What the lanes show of the track, for the frame in the deck's overview.
+TEST_F(Strip, ShownSecondsAreTheViewsEdges)
+{
+    strip.setBounds(0, 0, 800, 300);
+    strip.setTrack(five());
+    strip.setSpanSeconds(4.0);
+    strip.setPlayheadSeconds(1.5);
+    const auto shown = strip.shownSeconds();
+    EXPECT_NEAR(shown.getStart(), -0.5, 0.02) << "before the track: nothing of it there";
+    EXPECT_NEAR(shown.getEnd(), 3.5, 0.02);
+    strip.scrollBy(0.25);
+    EXPECT_NEAR(strip.shownSeconds().getStart(), -0.25, 0.02) << "a scrolled view, not the playhead's";
+    EXPECT_NEAR(strip.shownSeconds().getLength(), 4.0, 0.02);
+}
