@@ -26,6 +26,8 @@ constexpr float gapLines = 0.3f, keyLines = 1.46f, keyGapLines = 0.23f, paddingL
 // Of the page's width: one key (the mockup's 70 at 1920). Of the viewers' row: the HOTCUES tile (the mockup's 246 of
 // its 1884 wide row).
 constexpr float keyWidthShare = 70.0f / 1920.0f, hotcueShare = 246.0f / 1884.0f;
+// The deck bar's < and > keys (previous and next track): as high as a key, this share of a key's width each.
+constexpr float navKeyShare = 0.5f;
 // Of the lanes' width: the stems' controls at their left.
 constexpr float laneControlsShare = 0.06f;
 // The workflow row's tiles, left to right; 2 START POSITION stands over 3 LENGTH in one column, half high each, and
@@ -84,6 +86,7 @@ struct Layout
     int barHeight = 0; // a full key and a key gap above and below it: the deck select bar keeps its keys whole
     Keys keys;
     juce::Rectangle<int> deckBar[decks];
+    juce::Rectangle<int> prevKey[decks], nextKey[decks]; // inside each deck bar, at its right end: < and >
     juce::Rectangle<int> laneControls; // the stems' G, W over M, S
     juce::Rectangle<int> strip;        // the ruler over the stem lanes
     std::array<juce::Rectangle<int>, viewerCount> viewers; // TOP, SIDE, 3D, left to right

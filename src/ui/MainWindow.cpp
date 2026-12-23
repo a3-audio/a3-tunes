@@ -20,6 +20,7 @@
 #include "LoopModel.h"
 #include "LibraryColumns.h"
 #include "LibraryIndex.h"
+#include "LibraryNeighbour.h"
 #include "LibraryList.h"
 #include "MixerPanel.h"
 #include "OutputLevels.h"
@@ -173,6 +174,7 @@ public:
         for (auto* bar : editBars())
             addChildComponent(bar);
         setUpListenKey();
+        setUpNavKeys();
         for (int d = 0; d < DeckEngine::decks; ++d)
         {
             auto& own = *deckSpheres[(size_t)d];
@@ -229,6 +231,9 @@ public:
     {
         quantize.removeListener(this);
         listenKey.setLookAndFeel(nullptr);
+        for (auto& row : navKeys)
+            for (auto& key : row)
+                key.setLookAndFeel(nullptr);
         settingsWindow.reset();
         syncTicker.stopTimer();
         stopTimer();
@@ -771,6 +776,7 @@ public:
             padRows[(size_t)d]->show(hotCues[(size_t)d], track != nullptr && !track->originalOnly());
         }
         library.setDeckLoads(loads);
+        showNavKeys();
     }
 
     // A new document for the track's events; the last one's edits are dropped (saving is plan 6b).
@@ -853,7 +859,8 @@ public:
     // EDIT's bars and tiles, shown with the page.
     std::vector<juce::Component*> editBars()
     {
-        return {&eventTile, &startTile, &lengthTile, &shotSettings, &widthTile, &nextTile, &listenKey};
+        return {&eventTile, &startTile, &lengthTile, &shotSettings, &widthTile, &nextTile, &listenKey,
+                &navKeys[0][0], &navKeys[0][1], &navKeys[1][0], &navKeys[1][1]};
     }
 
     // The workflow row from the document and its selection.
@@ -1426,6 +1433,61 @@ public:
         addChildComponent(listenKey);
     }
 
+    // ---- EDIT's deck bar: < and > load the previous / next track of the whole library onto the deck ----
+
+    void setUpNavKeys()
+    {
+        static const char* const texts[] = {"<", ">"};
+        static const char* const tips[] = {"Previous track in the library", "Next track in the library"};
+        for (int d = 0; d < DeckEngine::decks; ++d)
+            for (int step = 0; step < 2; ++step)
+            {
+                auto& key = navKeys[(size_t)d][(size_t)step];
+                key.setButtonText(texts[step]);
+                key.setTooltip(tips[step]);
+                key.setWantsKeyboardFocus(false);
+                key.setColour(juce::TextButton::buttonColourId, palette::section);
+                key.setColour(juce::TextButton::textColourOffId, palette::background);
+                key.setLookAndFeel(&navLook);
+                key.onClick = [this, d, step] { loadNeighbour(d, step == 0); };
+                addChildComponent(key);
+            }
+    }
+
+    // The library's tracks in their stable path order (ALL, not the filtered view); a missing file is no neighbour.
+    void rememberLibraryOrder()
+    {
+        libraryOrder.clear();
+        for (const auto& track : index.tracks())
+            if (!track.missing)
+                libraryOrder.push_back(track.file);
+    }
+
+    libraryneighbour::Neighbours neighboursOf(int deck) const
+    {
+        const auto loaded = session.trackOf(deck);
+        return libraryneighbour::around(libraryOrder, loaded != nullptr ? loaded->file : juce::File());
+    }
+
+    void loadNeighbour(int deck, bool previous)
+    {
+        const auto n = neighboursOf(deck);
+        const auto& wanted = previous ? n.previous : n.next;
+        if (wanted)
+            openFileInto(deck, *wanted);
+    }
+
+    // A key is off at its end of the library (no wrap).
+    void showNavKeys()
+    {
+        for (int d = 0; d < DeckEngine::decks; ++d)
+        {
+            const auto n = neighboursOf(d);
+            navKeys[(size_t)d][0].setEnabled(n.previous.has_value());
+            navKeys[(size_t)d][1].setEnabled(n.next.has_value());
+        }
+    }
+
     void listenToSelected()
     {
         const auto track = session.track();
@@ -1959,11 +2021,16 @@ public:
         nextTile.setKeys(l.keys);
         listenKey.setBounds(l.listen);
         listenLook.letterHeight = editpage::keyFont(l.keys, listenKey.getButtonText(), l.listen.getWidth()).getHeight();
+        navLook.letterHeight = editpage::keyFont(l.keys, ">", l.prevKey[0].getWidth()).getHeight();
         panel.setBounds(l.tile(editpage::Tile::event)); // hidden: the editor's logic, its controls are the bars
         const auto border = std::max(1, juce::roundToInt((float)l.keys.gap * deckBarBorderOfGap));
         for (int d = 0; d < DeckEngine::decks; ++d)
         {
-            headers[(size_t)d]->setBounds(l.deckBar[d].reduced(border * 2));
+            auto headerArea = l.deckBar[d].reduced(border * 2);
+            headerArea.setRight(l.prevKey[d].getX() - l.keys.gap);
+            headers[(size_t)d]->setBounds(headerArea);
+            navKeys[(size_t)d][0].setBounds(l.prevKey[d]);
+            navKeys[(size_t)d][1].setBounds(l.nextKey[d]);
             const auto hotcue = l.hotcue;
             padRows[(size_t)d]->setBounds(hotcue);
             padRows[(size_t)d]->setEditTile(l.keys, l.hotcuePads - hotcue.getPosition());
@@ -2873,6 +2940,9 @@ public:
     NextTile nextTile;              // 8 NEXT
     editpage::KeyLook listenLook;   // before the key that uses it: it goes last
     juce::TextButton listenKey;     // LISTEN EVENT, under the hot cue pads
+    editpage::KeyLook navLook;      // before the keys that use it
+    std::array<std::array<juce::TextButton, 2>, DeckEngine::decks> navKeys; // a deck's < and > in EDIT's deck bar
+    std::vector<juce::File> libraryOrder; // the whole library by path, for them
     bool listening = false;         // LISTEN EVENT loops the selected event
     bool goodHeld = false;          // the T key is down: the keyboard's repeat does not toggle again
     ShotDefaults shotDefaults;      // what the next new shot gets, while no shot is selected
@@ -3299,6 +3369,8 @@ private:
         library.setRoots(index.roots());
         library.setPlaylists(index.playlists);
         library.setTracks(index.tracks());
+        rememberLibraryOrder();
+        showNavKeys();
     }
 
     void saveIndex()

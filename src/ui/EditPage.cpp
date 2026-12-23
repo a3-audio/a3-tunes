@@ -94,6 +94,14 @@ Layout layoutFor(Rect page, int line)
     l.deckBar[0] = deckRow.withWidth(half);
     l.deckBar[1] = deckRow.withLeft(deckRow.getRight() - half);
     body.removeFromTop(l.gap);
+    const auto navWidth = std::max(1, juce::roundToInt((float)l.keys.width * navKeyShare));
+    for (int d = 0; d < decks; ++d)
+    {
+        auto ends = l.deckBar[d].reduced(l.keys.gap).removeFromRight(2 * navWidth + l.keys.gap);
+        ends = ends.withSizeKeepingCentre(ends.getWidth(), l.keys.height);
+        l.prevKey[d] = ends.removeFromLeft(navWidth);
+        l.nextKey[d] = ends.removeFromRight(navWidth);
+    }
 
     l.workflow = tilesOf(body.removeFromBottom(workflowHeight(l.keys)), l.gap);
     body.removeFromBottom(l.gap);
