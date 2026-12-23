@@ -53,7 +53,7 @@ public:
     void setMirrored(bool);
     // PLAY reads PAUSE while the deck plays; both keys dimmed while it is empty.
     void showTransport(bool loaded, bool playing);
-    void showLamps(const DeckLamps&);
+    void showLamps(const DeckLamps&); // PLAY and CUE, and LOAD's lock
     juce::Slider& fader() { return tempoFader; }
 
     // What the loop keys show: LOOP lit while a loop runs and dimmed while there is none to end or start, IN lit

@@ -40,6 +40,9 @@ public:
     std::vector<float> cueTicks() const;
     // Each cue's flag (CueFlag.h), in time order.
     std::vector<juce::Rectangle<float>> cueFlags() const;
+    // The end warning's edge (DeckTime.h), lit or not: whoever makes it blink gives the phase.
+    void setEndEdge(bool lit);
+    bool endEdgeLit() const { return endEdge; }
     // What it says instead of a waveform; empty when it draws one.
     juce::String notice() const;
 
@@ -59,6 +62,7 @@ private:
     std::shared_ptr<const LoadedTrack> track;
     double length = 0.0;
     double playhead = 0.0;
+    bool endEdge = false;
     std::vector<a3t::Cue> cues;
     std::vector<ShownLoop> loops;
     void paintLoops(juce::Graphics&) const;

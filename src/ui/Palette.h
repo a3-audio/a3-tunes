@@ -58,6 +58,8 @@ inline const juce::Colour rowOdd = background, rowHover = key, rowSelected = key
 inline const juce::Colour lit = original;
 inline const juce::Colour cue = selected;
 inline const juce::Colour play = section;
+// The end is near: a deck's remaining time, and the edge round its overview.
+inline const juce::Colour endWarning = selected;
 // LISTEN EVENT while it loops: its own green, lighter.
 inline const juce::Colour listening{0xff6bd09d};
 

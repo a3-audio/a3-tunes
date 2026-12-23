@@ -4,6 +4,7 @@
 #include "ui/DeskLook.h"
 #include "ui/DualView.h"
 #include "ui/Palette.h"
+#include "ui/TunesLook.h"
 #include "UiTestImages.h"
 
 #include <gtest/gtest.h>
@@ -499,4 +500,44 @@ TEST_F(TempoRow, TheLitLoopKeyPaintsInTheDecksColour)
     const auto inFace = row.loopInKey().getBounds().reduced(row.loopInKey().getHeight() / 4);
     EXPECT_NE(colourAt({inFace.getX() + 1, inFace.getCentreY()}), lit);
     EXPECT_GT(uitest::pixelsUnlike(picture, row.fader().getBounds(), palette::panel), 0) << "the pot is painted";
+}
+
+// Load Lock: LOAD is greyed with a small lock beside its word, and still takes a press, which says why.
+TEST_F(TempoRow, ALockedLoadIsGreyWithALockAndStillPresses)
+{
+    row.setTileGrid(50, 38, 7);
+    row.setSize(4 * 50 + 7 * 7, 4 * 38 + 5 * 7);
+    auto& load = row.loadKey();
+    const auto paint = [&load] { return load.createComponentSnapshot(load.getLocalBounds(), false, 1.0f); };
+    const auto brightest = [](const juce::Image& image) {
+        float most = 0.0f;
+        for (int y = 0; y < image.getHeight(); ++y)
+            for (int x = 0; x < image.getWidth(); ++x)
+                most = std::max(most, image.getPixelAt(x, y).getBrightness() * image.getPixelAt(x, y).getFloatAlpha());
+        return most;
+    };
+    const auto free = paint();
+    DeckLamps lamps;
+    lamps.loadLocked = true;
+    row.showLamps(lamps);
+    const auto locked = paint();
+    EXPECT_LT(brightest(locked), brightest(free) * 0.75f) << "greyed";
+    load.setEnabled(false);
+    load.getProperties().set(TunesLook::locked, false);
+    const auto disabled = paint();
+    load.setEnabled(true);
+    int lockPixels = 0;
+    for (int y = 0; y < locked.getHeight(); ++y)
+        for (int x = 0; x < locked.getWidth() / 2; ++x)
+            lockPixels += locked.getPixelAt(x, y) != disabled.getPixelAt(x, y) ? 1 : 0;
+    EXPECT_GT(lockPixels, 20) << "a lock, not only grey";
+
+    row.showLamps(lamps);
+    int loads = 0;
+    row.onLoad = [&loads] { ++loads; };
+    EXPECT_TRUE(load.isEnabled());
+    load.onClick();
+    EXPECT_EQ(loads, 1);
+    row.showLamps({});
+    EXPECT_NEAR(brightest(paint()), brightest(free), 0.01f);
 }

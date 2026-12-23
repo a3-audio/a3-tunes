@@ -23,11 +23,13 @@ TEST(DeckHeader, ShowsWhatItIsTold)
     shown.title = "Song";
     shown.seconds = 65.43;
     shown.lengthSeconds = 300.0;
+    shown.remainingSeconds = 234.57;
     shown.playing = true;
     shown.bpm = 124.0;
     header.show(shown);
     EXPECT_EQ(header.titleText(), "Song");
-    EXPECT_EQ(header.timeText(), "1:05.4 / 5:00.0");
+    EXPECT_EQ(header.timeText(), "-3:54.5") << "the remaining time is the large one";
+    EXPECT_EQ(header.sideTimeText(), "1:05.4");
     EXPECT_EQ(header.tempoText(), "124.0 BPM");
     EXPECT_EQ(header.playText(), "PAUSE");
     EXPECT_TRUE(header.keysEnabled());
@@ -124,6 +126,7 @@ TEST(DeckHeader, TheDualViewsHeadersCutNoText)
         shown.title = "Cirez D - Glow";
         shown.seconds = 557.9;
         shown.lengthSeconds = 683.4;
+        shown.remainingSeconds = 683.4;
         shown.bpm = 128.0;
         header.show(shown);
         const auto fits = [&](const juce::Label& label, const juce::String& text) {
@@ -131,6 +134,8 @@ TEST(DeckHeader, TheDualViewsHeadersCutNoText)
         };
         const auto where = juce::String(page.getWidth());
         EXPECT_TRUE(fits(header.timeLabel(), header.timeText())) << "time at " << where << ": " << header.timeText();
+        EXPECT_TRUE(fits(header.sideTimeLabel(), header.sideTimeText())) << "the other time at " << where;
+        EXPECT_FALSE(header.timeLabel().getBounds().intersects(header.sideTimeLabel().getBounds())) << where;
         EXPECT_TRUE(fits(header.tempoLabel(), header.tempoText())) << "tempo at " << where;
         EXPECT_FALSE(header.timeLabel().getBounds().intersects(header.tempoLabel().getBounds()));
         EXPECT_FALSE(header.timeLabel().getBounds().intersects(header.titleLabel().getBounds()));
@@ -216,6 +221,7 @@ struct TitleBar
         shown.title = "Cirez D - Glow";
         shown.seconds = 557.9;
         shown.lengthSeconds = 683.4;
+        shown.remainingSeconds = 683.4;
         shown.bpm = 128.0;
         shown.tempoChange = "+0.8%";
         shown.beat = 4.0 * 295 + 3.2; // bar 296, its fourth beat
@@ -237,16 +243,21 @@ TEST(DeckHeader, TheTitleBarShowsTitleTempoTimeBarAndTheSwitchAndNoKeys)
             EXPECT_FALSE(header.keysShown()) << "PLAY and CUE: the tempo row's";
             EXPECT_EQ(header.titleText(), "Cirez D - Glow");
             EXPECT_EQ(header.tempoText(), "128.0 BPM  +0.8%");
-            EXPECT_EQ(header.timeText(), "9:17.9 / 11:23.4");
+            EXPECT_EQ(header.timeText(), "-11:23.4");
+            EXPECT_EQ(header.sideTimeText(), "9:17.9");
             EXPECT_EQ(header.barShown(), "bar 296.4");
             EXPECT_EQ(header.letterArea(), bar.parts.letter) << where;
             EXPECT_EQ(header.titleLabel().getBounds(), bar.parts.name) << where;
             EXPECT_EQ(header.tempoLabel().getBounds(), bar.parts.tempo) << where;
-            EXPECT_EQ(header.timeLabel().getBounds().getUnion(header.barLabel().getBounds()), bar.parts.time) << where;
+            EXPECT_EQ(header.timeLabel().getBounds().getUnion(header.barLabel().getBounds()).getUnion(header.sideTimeLabel().getBounds()),
+                      bar.parts.time) << where;
             EXPECT_LE(header.timeLabel().getBottom(), header.barLabel().getY()) << "the bar under the time, " << where;
+            EXPECT_LE(header.timeLabel().getBottom(), header.sideTimeLabel().getY()) << "the other time beside the bar, " << where;
+            EXPECT_FALSE(header.sideTimeLabel().getBounds().intersects(header.barLabel().getBounds())) << where;
             EXPECT_TRUE(header.modeSwitch().isVisible());
             EXPECT_EQ(header.modeSwitch().getBounds(), bar.parts.modes) << where;
-            for (const auto* label : {&header.titleLabel(), &header.tempoLabel(), &header.timeLabel(), &header.barLabel()})
+            for (const auto* label : {&header.titleLabel(), &header.tempoLabel(), &header.timeLabel(), &header.sideTimeLabel(),
+                                      &header.barLabel()})
             {
                 EXPECT_TRUE(label->isVisible());
                 EXPECT_LE(juce::GlyphArrangement::getStringWidth(label->getFont(), label->getText()), (float)label->getWidth())
@@ -302,5 +313,130 @@ TEST(DeckHeader, TheSelectedDeckHasNoFrame)
         for (const auto& edge : {juce::Point<int>(0, 0), juce::Point<int>(599, 0), juce::Point<int>(0, 39),
                                  juce::Point<int>(599, 39), juce::Point<int>(300, 0), juce::Point<int>(300, 39)})
             EXPECT_EQ(idle.getPixelAt(edge.x, edge.y), selected.getPixelAt(edge.x, edge.y)) << letter << " " << edge.x << "," << edge.y;
+    }
+}
+
+namespace
+{
+int inkHeight(const juce::Image& image, juce::Rectangle<int> area, juce::Colour colour)
+{
+    int top = area.getBottom(), bottom = area.getY() - 1;
+    for (int y = area.getY(); y < area.getBottom(); ++y)
+        if (pixelsNearColour(image, area.withY(y).withHeight(1), colour) > 0)
+        {
+            top = std::min(top, y);
+            bottom = std::max(bottom, y);
+        }
+    return bottom - top + 1;
+}
+
+// A press as the screen gives it: every touch arrives twice, as the touch and as the pointer X makes of it.
+void touch(juce::Component& component, juce::Point<int> at)
+{
+    auto mouse = juce::Desktop::getInstance().getMainMouseSource();
+    const auto now = juce::Time::getCurrentTime();
+    const juce::MouseEvent event(mouse, at.toFloat(), juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier),
+                                 juce::MouseInputSource::defaultPressure, 0.0f, 0.0f, 0.0f, 0.0f, &component, &component, now,
+                                 at.toFloat(), now, 1, false);
+    component.mouseDown(event);
+    component.mouseDown(event);
+    component.mouseUp(event);
+    component.mouseUp(event);
+}
+
+const DeckLamps steady{};
+DeckLamps ending(decktime::Warning stage, bool beatOn)
+{
+    DeckLamps lamps;
+    lamps.end = stage;
+    lamps.beatOn = beatOn;
+    return lamps;
+}
+} // namespace
+
+TEST(DeckHeader, ATapOnTheTimeSwapsAndDoesNotSelect)
+{
+    for (const auto titleBar : {true, false})
+        for (int deck = 0; deck < dualview::decks; ++deck)
+        {
+            TitleBar bar(deck, {1366, 742});
+            auto& header = bar.header;
+            header.setTitleBar(titleBar);
+            int taps = 0, selects = 0;
+            header.onTimeTap = [&taps] { ++taps; };
+            header.onSelect = [&selects] { ++selects; };
+            touch(header, header.timeLabel().getBounds().getCentre());
+            EXPECT_EQ(taps, 1) << "once, though a touch arrives twice";
+            touch(header, header.sideTimeLabel().getBounds().getCentre());
+            EXPECT_EQ(taps, 2);
+            EXPECT_EQ(selects, 0);
+            touch(header, header.titleLabel().getBounds().getCentre());
+            EXPECT_EQ(taps, 2);
+            EXPECT_GT(selects, 0) << "beside it a click still selects";
+        }
+}
+
+TEST(DeckHeader, TheChosenTimePaintsLargerThanTheOther)
+{
+    for (const auto titleBar : {true, false})
+        for (const auto mode : {decktime::Mode::remain, decktime::Mode::elapsed})
+        {
+            TitleBar bar(0, {1366, 742});
+            auto& header = bar.header;
+            header.setTitleBar(titleBar);
+            DeckHeader::Shown shown;
+            shown.loaded = true;
+            shown.seconds = 557.9;
+            shown.lengthSeconds = 683.4;
+            shown.remainingSeconds = 125.5;
+            shown.timeMode = mode;
+            header.show(shown);
+            header.showLamps(steady);
+            const auto remains = mode == decktime::Mode::remain;
+            EXPECT_EQ(header.timeText(), remains ? "-2:05.5" : "9:17.9");
+            EXPECT_EQ(header.sideTimeText(), remains ? "9:17.9" : "-2:05.5");
+            const auto image = header.createComponentSnapshot(header.getLocalBounds(), false, 1.0f);
+            const auto large = inkHeight(image, header.timeLabel().getBounds(), palette::text);
+            const auto small = inkHeight(image, header.sideTimeLabel().getBounds(), palette::textDim);
+            EXPECT_GT(small, 0);
+            EXPECT_GT(large * 2, small * 3) << large << " to " << small;
+        }
+}
+
+// The remaining time carries the warning, large or small.
+TEST(DeckHeader, TheRemainingTimePaintsOrangeAndBlinksByThePhaseGiven)
+{
+    using decktime::Warning;
+    for (const auto mode : {decktime::Mode::remain, decktime::Mode::elapsed})
+    {
+        TitleBar bar(1, {1366, 742}); // deck B: nothing else is orange
+        auto& header = bar.header;
+        DeckHeader::Shown shown;
+        shown.loaded = true;
+        shown.seconds = 557.9;
+        shown.lengthSeconds = 683.4;
+        shown.remainingSeconds = 9.5;
+        shown.timeMode = mode;
+        const auto& label = mode == decktime::Mode::remain ? header.timeLabel() : header.sideTimeLabel();
+        // How orange the strongest pixel is: small letters are all edge, none of their pixels has the full colour.
+        const auto orange = [&](DeckLamps lamps) {
+            header.show(shown);
+            header.showLamps(lamps);
+            juce::Image image(juce::Image::RGB, header.getWidth(), header.getHeight(), true);
+            juce::Graphics g(image);
+            g.fillAll(palette::panel); // the window's tile: a dimmed colour shows only over its ground
+            header.paintEntireComponent(g, false);
+            int most = 0;
+            for (int y = label.getY(); y < label.getBottom(); ++y)
+                for (int x = label.getX(); x < label.getRight(); ++x)
+                    most = std::max(most, image.getPixelAt(x, y).getRed() - image.getPixelAt(x, y).getBlue());
+            return most;
+        };
+        const auto lit = orange(ending(Warning::orange, true));
+        EXPECT_LT(orange(ending(Warning::none, true)), 10);
+        EXPECT_GT(lit, 100);
+        EXPECT_EQ(orange(ending(Warning::orange, false)), lit) << "this stage does not blink";
+        EXPECT_EQ(orange(ending(Warning::blink, true)), lit);
+        EXPECT_LT(orange(ending(Warning::blink, false)), lit / 2) << "the dark half";
     }
 }

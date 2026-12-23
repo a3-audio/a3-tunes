@@ -14,6 +14,8 @@ class TunesLook : public juce::LookAndFeel_V4
 public:
     // Set on a key and true: the dark half of its blink. The owner keeps the beat and repaints the key.
     static const juce::Identifier blinkDark;
+    // Set on a key and true: it looks disabled and wears a small lock, but takes a press, which says why.
+    static const juce::Identifier locked;
     // Set on a text field and true: it stands in a list, whose ground is as dark as a field, so it has a line at rest.
     static const juce::Identifier inList;
 

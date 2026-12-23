@@ -198,3 +198,29 @@ TEST_F(Overview, TwoCuesCloseTogetherKeepBothLetters)
     EXPECT_FALSE(flags[0].intersects(flags[1]) && flags[0].getIntersection(flags[1]).getWidth() > 0.01f
                  && flags[0].getIntersection(flags[1]).getHeight() > 0.01f);
 }
+
+// The end warning's edge: two phases, two pictures, and only the edge differs.
+TEST_F(Overview, TheEdgeBlinksByThePhaseGiven)
+{
+    overview.setTrack(track());
+    overview.setPlayheadSeconds(4.0);
+    const auto without = picture();
+    overview.setEndEdge(true);
+    const auto lit = picture();
+    overview.setEndEdge(false);
+    const auto dark = picture();
+    const auto inside = overview.getLocalBounds().reduced(6);
+    int onTheEdge = 0;
+    for (int y = 0; y < overview.getHeight(); ++y)
+        for (int x = 0; x < overview.getWidth(); ++x)
+        {
+            ASSERT_EQ(dark.getPixelAt(x, y), without.getPixelAt(x, y));
+            if (lit.getPixelAt(x, y) == without.getPixelAt(x, y))
+                continue;
+            ASSERT_FALSE(inside.contains(x, y)) << x << "," << y;
+            ++onTheEdge;
+        }
+    EXPECT_GT(onTheEdge, 2 * 600);
+    for (const auto at : {juce::Point<int>(0, 0), juce::Point<int>(599, 59), juce::Point<int>(0, 30), juce::Point<int>(300, 59)})
+        EXPECT_EQ(lit.getPixelAt(at.x, at.y), palette::endWarning) << at.toString();
+}

@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "DeckTime.h"
+
 #include <CueLight.h>
 
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -13,10 +15,14 @@ struct DeckLamps
     cuelight::CueLight play = cuelight::CueLight::off;
     cuelight::CueLight cue = cuelight::CueLight::off;
     bool beatOn = true; // the lit half of a blink
+    bool loadLocked = false; // a load would be refused now (LoadLock.h)
+    decktime::Warning end = decktime::Warning::none;
 
+    bool endBlinks() const { return end == decktime::Warning::blink; }
     bool operator==(const DeckLamps& other) const
     {
-        return play == other.play && cue == other.cue && beatOn == other.beatOn;
+        return play == other.play && cue == other.cue && beatOn == other.beatOn && loadLocked == other.loadLocked
+               && end == other.end;
     }
 };
 

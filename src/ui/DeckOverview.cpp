@@ -18,6 +18,7 @@ constexpr float flagShare = 0.42f;       // a cue's flag, of the height: two row
 constexpr float tickWidthShare = 0.005f; // of the width, at least one pixel either side
 constexpr float lineWidthShare = 0.003f;
 constexpr float textHeightShare = 0.4f;
+constexpr float endEdgeShare = 0.07f; // the end warning's edge, of the height
 
 double lengthOf(const LoadedTrack* track)
 {
@@ -41,6 +42,14 @@ void DeckOverview::setPlayheadSeconds(double seconds)
     if (!std::isfinite(seconds) || seconds == playhead)
         return;
     playhead = seconds;
+    repaint();
+}
+
+void DeckOverview::setEndEdge(bool lit)
+{
+    if (lit == endEdge)
+        return;
+    endEdge = lit;
     repaint();
 }
 
@@ -124,6 +133,10 @@ void DeckOverview::paint(juce::Graphics& g)
     const auto width = std::max(2.0f, (float)getWidth() * lineWidthShare);
     g.setColour(palette::playhead);
     g.fillRect(x - width / 2.0f, 0.0f, width, (float)getHeight());
+    if (!endEdge)
+        return;
+    g.setColour(palette::endWarning);
+    g.drawRect(getLocalBounds(), std::max(2, juce::roundToInt((float)getHeight() * endEdgeShare)));
 }
 
 void DeckOverview::paintPeaks(juce::Graphics& g) const

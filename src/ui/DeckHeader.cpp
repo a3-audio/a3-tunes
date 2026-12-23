@@ -5,6 +5,7 @@
 #include "Palette.h"
 
 #include <cmath>
+#include <utility>
 
 namespace
 {
@@ -18,21 +19,25 @@ constexpr float tempoWidthShare = 0.16f; // of the width left for the texts
 constexpr float stackedColumnHeights = 2.9f; // the stacked column's width, in heights
 constexpr float stackedTextShare = 0.3f;     // of the height
 // The title bar's letters and the time's line, of its height; the bar's line takes the rest.
-constexpr float titleBarTempoShare = 0.32f, titleBarTimeShare = 0.36f, titleBarBarShare = 0.28f, timeLineShare = 0.6f;
+constexpr float titleBarTempoShare = 0.32f, titleBarTimeShare = 0.52f, titleBarBarShare = 0.28f, timeLineShare = 0.6f;
+constexpr float sideTimeShare = 0.46f; // of the lower line: the small time, then the bar
+// Without the title bar: the two times one over the other, or beside each other in the stacked column.
+constexpr float largeTimeShare = 0.5f, smallTimeShare = 0.32f, stackedSideShare = 0.45f, stackedSideTextShare = 0.24f;
+constexpr float endDarkAlpha = 0.3f; // the dark half of the end warning's blink: still readable
 
 juce::Colour deckColour(const juce::String& letter) { return letter == "A" ? palette::deckA : palette::deckB; }
 } // namespace
 
 DeckHeader::DeckHeader(const juce::String& deckLetter) : letter(deckLetter), mode(deckColour(deckLetter))
 {
-    for (auto* label : {&title, &time, &tempo, &bar})
+    for (auto* label : {&title, &time, &sideTime, &tempo, &bar})
     {
-        label->setInterceptsMouseClicks(false, false); // a click on the text selects the deck
+        label->setInterceptsMouseClicks(false, false); // a click on the text is the header's
         label->setColour(juce::Label::textColourId, palette::text);
         label->setMinimumHorizontalScale(0.6f);
         addAndMakeVisible(label);
     }
-    for (auto* label : {&tempo, &bar})
+    for (auto* label : {&sideTime, &tempo, &bar})
         label->setColour(juce::Label::textColourId, palette::textDim);
     bar.setVisible(false);
     alignTexts();
@@ -115,11 +120,12 @@ void DeckHeader::alignTexts()
     const auto inner = mirrored ? juce::Justification::centredLeft : juce::Justification::centredRight;
     title.setJustificationType(outer);
     tempo.setJustificationType(titleBar ? inner : juce::Justification::centredRight);
-    time.setJustificationType(titleBar ? outer : inner);
+    for (auto* label : {&time, &sideTime})
+        label->setJustificationType(titleBar ? outer : inner);
     bar.setJustificationType(outer);
     // The title bar's parts are the layout's to a pixel; elsewhere a label keeps JUCE's own border.
     const auto border = titleBar ? juce::BorderSize<int>() : juce::BorderSize<int>(1, 5, 1, 5);
-    for (auto* label : {&title, &time, &tempo, &bar})
+    for (auto* label : {&title, &time, &sideTime, &tempo, &bar})
         label->setBorderSize(border);
 }
 
@@ -138,8 +144,10 @@ void DeckHeader::show(const Shown& shown)
     last = shown;
     title.setText(shown.loaded ? shown.title : juce::String("empty"), juce::dontSendNotification);
     title.setColour(juce::Label::textColourId, shown.loaded ? palette::text : palette::textDim);
-    time.setText(shown.loaded ? clock(shown.seconds) + " / " + clock(shown.lengthSeconds) : juce::String("-"),
-                 juce::dontSendNotification);
+    const auto remains = shown.timeMode == decktime::Mode::remain;
+    const auto elapsedText = clock(shown.seconds), remainingText = "-" + clock(shown.remainingSeconds);
+    time.setText(!shown.loaded ? juce::String("-") : remains ? remainingText : elapsedText, juce::dontSendNotification);
+    sideTime.setText(!shown.loaded ? juce::String() : remains ? elapsedText : remainingText, juce::dontSendNotification);
     bar.setText(shown.loaded && shown.beat ? barText(*shown.beat) : juce::String(), juce::dontSendNotification);
     auto tempoText = shown.loaded && shown.bpm ? juce::String(*shown.bpm, 1) + " BPM" : juce::String("-");
     if (titleBar && shown.loaded)
@@ -148,6 +156,19 @@ void DeckHeader::show(const Shown& shown)
     playButton.setButtonText(shown.playing ? "PAUSE" : "PLAY");
     playButton.setEnabled(shown.loaded);
     cueButton.setEnabled(shown.loaded);
+}
+
+void DeckHeader::showLamps(const DeckLamps& lamps)
+{
+    decklamps::show(lamps, playButton, cueButton);
+    const auto dark = lamps.endBlinks() && !lamps.beatOn;
+    const auto warning = dark ? palette::endWarning.withAlpha(endDarkAlpha) : palette::endWarning;
+    // One colour a label and refresh: a colour that stays repaints nothing.
+    const auto colourOf = [&](juce::Label& label, juce::Colour own) {
+        return lamps.end != decktime::Warning::none && &label == &remainingLabel() ? warning : own;
+    };
+    time.setColour(juce::Label::textColourId, colourOf(time, palette::text));
+    sideTime.setColour(juce::Label::textColourId, colourOf(sideTime, palette::textDim));
 }
 
 void DeckHeader::setSelected(bool on)
@@ -185,13 +206,35 @@ void DeckHeader::clickAt(juce::Point<float> point)
         return pressPlay();
     if (cueButton.getBounds().contains(at))
         return pressCue();
+    if (timeArea.contains(at))
+    {
+        if (onTimeTap)
+            onTimeTap();
+        return;
+    }
     pressSelect();
 }
 
-// The keys take their own clicks; this one only sees the rest of the header.
+// The keys take their own clicks; this one only sees the rest of the header. The time swaps on the release, once for
+// both presses of a touch (X delivers it again as the pointer), as a key does.
 void DeckHeader::mouseDown(const juce::MouseEvent& event)
 {
-    clickAt(event.position);
+    timePressed = timeArea.contains(event.getPosition());
+    if (!timePressed)
+        clickAt(event.position);
+}
+
+void DeckHeader::mouseUp(const juce::MouseEvent& event)
+{
+    if (std::exchange(timePressed, false) && timeArea.contains(event.getPosition()))
+        clickAt(event.position);
+}
+
+juce::String DeckHeader::getTooltip()
+{
+    if (!last.loaded || !timeArea.contains(getMouseXYRelative()))
+        return SettableTooltipClient::getTooltip();
+    return "Remaining and elapsed time of " + clock(last.lengthSeconds) + ": click to swap them";
 }
 
 void DeckHeader::paint(juce::Graphics& g)
@@ -227,19 +270,25 @@ void DeckHeader::resized()
     if (stacked)
     {
         auto column = area.removeFromRight(juce::roundToInt((float)height * stackedColumnHeights));
-        time.setBounds(column.removeFromTop(column.getHeight() / 2));
+        timeArea = column.removeFromTop(column.getHeight() / 2);
         tempo.setBounds(column);
+        auto times = timeArea;
+        sideTime.setBounds(times.removeFromRight(juce::roundToInt((float)times.getWidth() * stackedSideShare)));
+        time.setBounds(times);
     }
     else
     {
         tempo.setBounds(area.removeFromRight(juce::roundToInt((float)texts * tempoWidthShare)));
-        time.setBounds(area.removeFromRight(juce::roundToInt((float)texts * timeWidthShare)));
+        timeArea = area.removeFromRight(juce::roundToInt((float)texts * timeWidthShare));
+        auto times = timeArea;
+        time.setBounds(times.removeFromTop(juce::roundToInt((float)times.getHeight() * timeLineShare)));
+        sideTime.setBounds(times);
     }
     title.setBounds(area);
     title.setFont(juce::FontOptions().withHeight((float)height * textShare));
-    const auto small = juce::FontOptions().withHeight((float)height * (stacked ? stackedTextShare : textShare));
-    for (auto* label : {&time, &tempo})
-        label->setFont(small);
+    tempo.setFont(juce::FontOptions().withHeight((float)height * (stacked ? stackedTextShare : textShare)));
+    time.setFont(juce::FontOptions().withHeight((float)height * (stacked ? stackedTextShare : largeTimeShare)));
+    sideTime.setFont(juce::FontOptions().withHeight((float)height * (stacked ? stackedSideTextShare : smallTimeShare)));
 }
 
 void DeckHeader::layTitleBar()
@@ -247,12 +296,16 @@ void DeckHeader::layTitleBar()
     const auto height = (float)getHeight();
     title.setBounds(parts.name);
     tempo.setBounds(parts.tempo);
-    auto clockArea = parts.time;
+    timeArea = parts.time;
+    auto clockArea = timeArea;
     time.setBounds(clockArea.removeFromTop(juce::roundToInt((float)clockArea.getHeight() * timeLineShare)));
+    const auto sideWidth = juce::roundToInt((float)clockArea.getWidth() * sideTimeShare);
+    sideTime.setBounds(mirrored ? clockArea.removeFromRight(sideWidth) : clockArea.removeFromLeft(sideWidth));
     bar.setBounds(clockArea);
     mode.setBounds(parts.modes);
     title.setFont(juce::FontOptions().withHeight(height * textShare).withStyle("Bold"));
     tempo.setFont(juce::FontOptions().withHeight(height * titleBarTempoShare));
     time.setFont(juce::FontOptions().withHeight(height * titleBarTimeShare));
-    bar.setFont(juce::FontOptions().withHeight(height * titleBarBarShare));
+    for (auto* label : {&sideTime, &bar})
+        label->setFont(juce::FontOptions().withHeight(height * titleBarBarShare));
 }

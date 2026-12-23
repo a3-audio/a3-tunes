@@ -78,7 +78,8 @@ DeckTempoRow::DeckTempoRow(int deckIndex)
     reset.setVisible(false);
     load.setVisible(false); // a tile's key
     load.setName(letter + " LOAD");
-    load.setTooltip("LOAD: the library's highlighted track onto deck " + letter);
+    load.setTooltip("LOAD: the library's highlighted track onto deck " + letter
+                    + "; while the deck plays only with SHIFT (Load Lock, in the Settings)");
     load.onClick = [this] {
         if (onLoad)
             onLoad();
@@ -207,6 +208,8 @@ void DeckTempoRow::showTransport(bool loaded, bool playing)
 void DeckTempoRow::showLamps(const DeckLamps& lamps)
 {
     decklamps::show(lamps, play, cue);
+    if (load.getProperties().set(TunesLook::locked, lamps.loadLocked))
+        load.repaint();
 }
 
 void DeckTempoRow::showLoop(const LoopShown& now)
