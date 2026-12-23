@@ -167,20 +167,101 @@ TEST_F(TempoRow, TheLoadKeyAsksForTheHighlightedTrack)
 // the deck is empty.
 TEST_F(TempoRow, PlayAndCueTellTheWindow)
 {
-    int plays = 0, cues = 0;
+    int plays = 0;
     row.onPlay = [&plays] { ++plays; };
-    row.onCue = [&cues] { ++cues; };
     row.showTransport(false, false);
     EXPECT_FALSE(row.playKey().isEnabled());
     EXPECT_FALSE(row.cueKey().isEnabled());
     row.showTransport(true, false);
     EXPECT_EQ(row.playKey().getButtonText(), "PLAY");
     row.playKey().onClick();
-    row.cueKey().onClick();
     EXPECT_EQ(plays, 1);
-    EXPECT_EQ(cues, 1);
     row.showTransport(true, true);
     EXPECT_EQ(row.playKey().getButtonText(), "PAUSE") << "as the header's key was";
+}
+
+// CUE acts while it is held, so the window hears its press and its release, each once, whatever ends the press.
+TEST_F(TempoRow, CueSendsDownAndUp)
+{
+    std::vector<bool> edges;
+    row.onCue = [&edges](bool down) { edges.push_back(down); };
+    row.setVisible(true);
+    row.showTransport(true, false);
+    auto& cue = row.cueKey();
+    using State = juce::Button::ButtonState;
+    const auto expectOnePress = [&](const char* endedBy) {
+        EXPECT_EQ(edges, (std::vector<bool>{true, false})) << endedBy;
+        edges.clear();
+        cue.setState(State::buttonNormal);
+        row.setVisible(true);
+        row.showTransport(true, false);
+        edges.clear();
+    };
+    cue.setState(State::buttonOver);
+    EXPECT_TRUE(edges.empty()) << "hovering is no press";
+    cue.setState(State::buttonDown);
+    cue.setState(State::buttonOver);
+    expectOnePress("the finger goes up");
+    cue.setState(State::buttonDown);
+    cue.setState(State::buttonNormal);
+    expectOnePress("the finger leaves the key");
+    cue.setState(State::buttonDown);
+    row.showTransport(false, false);
+    expectOnePress("the key is disabled");
+    cue.setState(State::buttonDown);
+    row.setVisible(false);
+    expectOnePress("the page changes");
+    cue.setState(State::buttonDown);
+    row.showLamps({cuelight::CueLight::blink, cuelight::CueLight::steady, false});
+    EXPECT_EQ(edges, std::vector<bool>{true}) << "its light is not its press";
+}
+
+// PLAY green and CUE orange, on both decks: steady, the dark half of the blink (the plain key, its letters in the
+// key's colour) and off. Painted, and looked at.
+TEST_F(TempoRow, PlayAndCuePaintTheirLamps)
+{
+    using cuelight::CueLight;
+    DeckTempoRow deckB(1);
+    for (auto* shownRow : {&row, &deckB})
+    {
+        auto& r = *shownRow;
+        const auto where = shownRow == &row ? "A" : "B";
+        r.setSize(300, 180);
+        r.setTileGrid(68, 38, 6);
+        const auto face = [&](juce::TextButton& key) {
+            const auto image = r.createComponentSnapshot(r.getLocalBounds());
+            return image.getPixelAt(key.getX() + 8, key.getBounds().getCentreY());
+        };
+        const auto letters = [&](juce::TextButton& key, juce::Colour colour) {
+            const auto image = r.createComponentSnapshot(r.getLocalBounds());
+            int count = 0;
+            for (int y = key.getY() + 4; y < key.getBottom() - 4; ++y)
+                for (int x = key.getX() + 12; x < key.getRight() - 12; ++x)
+                {
+                    const auto pixel = image.getPixelAt(x, y);
+                    count += pixel.getSaturation() > 0.45f && std::abs(pixel.getHue() - colour.getHue()) < 0.04f ? 1 : 0;
+                }
+            return count;
+        };
+        const auto isLit = [](juce::Colour pixel, juce::Colour colour) {
+            return pixel.getSaturation() > 0.45f && std::abs(pixel.getHue() - colour.getHue()) < 0.04f;
+        };
+        r.showTransport(true, false);
+        r.showLamps({CueLight::steady, CueLight::steady, false});
+        EXPECT_TRUE(isLit(face(r.playKey()), palette::play)) << where << ": steady is lit in the dark half too";
+        EXPECT_TRUE(isLit(face(r.cueKey()), palette::cue)) << where;
+        r.showLamps({CueLight::blink, CueLight::blink, true});
+        EXPECT_TRUE(isLit(face(r.playKey()), palette::play)) << where;
+        EXPECT_TRUE(isLit(face(r.cueKey()), palette::cue)) << where;
+        for (const auto& dark : {DeckLamps{CueLight::blink, CueLight::blink, false}, DeckLamps{CueLight::off, CueLight::off, true}})
+        {
+            r.showLamps(dark);
+            EXPECT_LT(face(r.playKey()).getSaturation(), 0.2f) << where << ": the plain key";
+            EXPECT_LT(face(r.cueKey()).getSaturation(), 0.2f) << where;
+            EXPECT_GT(letters(r.playKey(), palette::play), 10) << where << ": green letters";
+            EXPECT_GT(letters(r.cueKey(), palette::cue), 10) << where << ": orange letters";
+        }
+    }
 }
 
 // The widest range word (±50%) keeps its key's width: cycling never moves the fader's ends.

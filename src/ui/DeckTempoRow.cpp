@@ -65,14 +65,16 @@ DeckTempoRow::DeckTempoRow(int deckIndex)
     play.setName(letter + " PLAY");
     cue.setName(letter + " CUE");
     play.setTooltip("Play or pause deck " + letter);
-    cue.setTooltip("CUE: standing, sets the cue at the playhead; playing, back to the cue and stands");
+    cue.setTooltip("CUE (X on the selected deck): paused, sets the cue at the playhead; on the cue, "
+                   "plays while held; playing, back to the cue and stands");
+    decklamps::setUp(play, cue);
     play.onClick = [this] {
         if (onPlay)
             onPlay();
     };
-    cue.onClick = [this] {
+    cueEdges.onEdge = [this](bool down) {
         if (onCue)
-            onCue();
+            onCue(down);
     };
     reset.setVisible(false);
     load.setVisible(false); // a tile's key
@@ -200,6 +202,11 @@ void DeckTempoRow::showTransport(bool loaded, bool playing)
     play.setButtonText(playing ? "PAUSE" : "PLAY");
     play.setEnabled(loaded);
     cue.setEnabled(loaded);
+}
+
+void DeckTempoRow::showLamps(const DeckLamps& lamps)
+{
+    decklamps::show(lamps, play, cue);
 }
 
 void DeckTempoRow::showLoop(const LoopShown& now)

@@ -138,7 +138,7 @@ TEST_F(PlayheadCue, TheHeaderCueFromPlayGoesBackAndTheViewsFollow)
     scrollEveryViewAway();
     player().setCuePoint(cueAt);
     player().play();
-    window->deckHeader(0).onCue();
+    window->deckHeader(0).pressCue();
     EXPECT_FALSE(player().isPlaying());
     expectEveryViewAtTheCue("CUE from play");
 }

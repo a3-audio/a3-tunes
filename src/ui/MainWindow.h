@@ -202,6 +202,7 @@ public:
     // What the 30 Hz timer does: playhead, position text, Play/Pause.
     void refreshTransport();
     bool keyPressedInContent(const juce::KeyPress&);
+    void keysReleasedInContent();
 
     // Ctrl+S: the events into the file. False when there was nothing to save or it was refused (the
     // status line says why; the edits stay).

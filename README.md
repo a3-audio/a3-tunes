@@ -301,8 +301,11 @@ yet: their keys are dimmed and do nothing. The window starts on BROWSE; a track 
 them in one window. Two headers across the top of PLAY show each deck's title, time, PLAY, CUE and tempo
 (the grid's BPM at the deck's speed); the selected deck is outlined, a click on a header selects it.
 The strip, the event panel, the sphere, the shot keys, Space and the transport work on the selected
-deck; a header's PLAY and CUE only on its own deck (CUE as on a CDJ: standing, it sets the cue at the
-playhead; playing, it goes back there and stands). Each deck keeps its own events document while the
+deck; a header's PLAY and CUE only on its own deck. CUE works as on a CDJ: standing, it sets the cue at the
+playhead (on the beat with QUANTIZE); on the cue, it plays for as long as it is held and goes back; playing, it
+goes back there and stands. X is the selected deck's CUE. PLAY is green and blinks while the deck stands; CUE is
+orange, steady on the cue, blinking away from it, dark while playing. They blink on the beat: the other deck's
+while it plays, else the track's own tempo. Each deck keeps its own events document while the
 other is shown, so selecting a deck changes nothing that plays. Opening a track (double click, Return,
 a drop) loads the selected deck; LOAD A and LOAD B on the library page load the highlighted track into
 that deck, and a finished load shows its deck. The two decks are summed at unity: there is no desk yet

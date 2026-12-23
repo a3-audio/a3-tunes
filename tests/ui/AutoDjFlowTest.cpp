@@ -209,3 +209,47 @@ TEST_F(AutoDjFlow, TheModeKeyGoesRound)
     key.onClick();
     EXPECT_EQ(key.getButtonText(), "REPEAT ALL");
 }
+
+// The DJ listens into the waiting deck with CUE held: it plays, but it is no start of theirs. The mix comes at its own
+// time, and then the deck is the Auto-DJ's: letting go of CUE does not stop it.
+TEST_F(AutoDjFlow, APreviewOnTheWaitingDeckDoesNotStartAMix)
+{
+    startOnA();
+    ASSERT_TRUE(playUntil([&] { return holds(1, 1) && player(1).isReady() && !session().loading(); }));
+    ASSERT_FALSE(player(1).isPlaying());
+    player(1).setPosition(player(1).getCuePoint());
+    window->deckHeader(1).onCue(true);
+    ASSERT_TRUE(player(1).isPlaying()) << "the preview";
+    const auto from = player(0).getPosition();
+    playUntil([&] { return player(0).getPosition() > from + 0.5; });
+    window->refreshTransport();
+    EXPECT_FALSE(library().autoDjKey().getButtonText().startsWith("MIX")) << "no mix because of it";
+    window->deckHeader(1).onCue(false);
+    EXPECT_FALSE(player(1).isPlaying());
+    EXPECT_NEAR(player(1).getPosition(), player(1).getCuePoint(), 0.01);
+
+    window->deckHeader(1).onCue(true); // held into the mix
+    ASSERT_TRUE(playUntil([&] {
+        window->refreshTransport();
+        return library().autoDjKey().getButtonText().startsWith("MIX");
+    }));
+    window->deckHeader(1).onCue(false);
+    EXPECT_TRUE(player(1).isPlaying()) << "the mix goes on";
+}
+
+// Paused by the DJ, the Auto-DJ holds; a preview on that deck is not its going on.
+TEST_F(AutoDjFlow, APreviewOnThePausedDeckIsStillAPause)
+{
+    startOnA();
+    ASSERT_TRUE(playUntil([&] { return holds(1, 1) && player(1).isReady() && !session().loading(); }));
+    window->deckHeader(0).onPlay(); // pause
+    player(0).setPosition(player(0).getCuePoint());
+    const auto held = [&] { return library().hintText().contains("Auto-DJ holds"); };
+    ASSERT_TRUE(playUntil(held));
+    window->deckHeader(0).onCue(true);
+    ASSERT_TRUE(player(0).isPlaying());
+    const auto from = player(0).getPosition();
+    playUntil([&] { return player(0).getPosition() > from + 0.5; });
+    EXPECT_TRUE(held()) << library().hintText();
+    window->deckHeader(0).onCue(false);
+}

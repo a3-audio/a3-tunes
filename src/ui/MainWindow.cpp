@@ -6,6 +6,7 @@
 #include "DiscogsToken.h"
 #include "DropDecision.h"
 #include "DropPlan.h"
+#include "DeckCommands.h"
 #include "DeckEngine.h"
 #include "DeckHeader.h"
 #include "DeckLoads.h"
@@ -514,40 +515,6 @@ public:
         trackNote = from.trackNote;
     }
 
-    // A header's PLAY: that deck only, selected or not.
-    void togglePlay(int deck)
-    {
-        auto& player = session.decks().deck(deck).player();
-        if (session.trackOf(deck) == nullptr)
-            return;
-        if (player.isPlaying())
-            player.pause();
-        else
-        {
-            recentreViews(deck);
-            player.play();
-        }
-        refreshTransport();
-    }
-
-    // A header's CUE, as on a CDJ: standing, the cue goes to the playhead; playing, the deck goes
-    // back to the cue and stands.
-    void cue(int deck)
-    {
-        auto& player = session.decks().deck(deck).player();
-        if (session.trackOf(deck) == nullptr)
-            return;
-        if (player.isPlaying())
-        {
-            player.pause();
-            player.setPosition(player.getCuePoint());
-            recentreViews(deck);
-        }
-        else
-            player.setCuePoint(player.getPosition());
-        refreshTransport();
-    }
-
     // A jump the hand did not make in a view (a cue): every view that shows the deck's playhead follows it again, at
     // its fixed place, instead of keeping the distance a wheel scroll had left. The edit strip and the track pages
     // show the selected deck.
@@ -590,7 +557,7 @@ public:
                 DeckTransport::seekPlayerToSeconds(player, press.seconds);
             }
             recentreViews(deck);
-            player.play();
+            deckCommands.start(deck);
         }
         if (press.action == HotCues::Action::set)
             showStatus(press.loopStored ? "Loop stored on hot cue " + letter + " (in at " + DeckHeader::clock(press.seconds) + ")"
@@ -763,7 +730,7 @@ public:
             }
             shown.seconds = player.getPosition();
             shown.lengthSeconds = player.getLength();
-            shown.playing = player.isPlaying();
+            shown.playing = deckCommands.playing(d);
             const auto grid = player.getBeatGrid();
             if (grid.isValid())
                 shown.bpm = grid.bpm * player.getSpeed();
@@ -771,6 +738,9 @@ public:
                 shown.beat = secondsToBeat(track->open.data, shown.seconds);
             headers[(size_t)d]->show(shown);
             tempoRows[(size_t)d]->showTransport(shown.loaded, shown.playing);
+            const auto lamps = deckCommands.lamps(d, DeckSync::nowSeconds());
+            headers[(size_t)d]->showLamps(lamps);
+            tempoRows[(size_t)d]->showLamps(lamps);
             // The player let the loop go on its own (a new set by CONTINUE, a load): the model follows it.
             if (loops[(size_t)d].running() && !player.hasLoop() && loops[(size_t)d].end())
                 showLoops(d);
@@ -1543,7 +1513,7 @@ public:
             return showProblem("The event lies outside the track: nothing to loop");
         DeckTransport::seekPlayerToSeconds(player, *in);
         recentreViews(session.transport().selected());
-        player.play();
+        deckCommands.start(session.transport().selected());
         showListening(true);
         showStatus("Listening: " + panel.shownText(EventPanel::Field::header) + " loops");
     }
@@ -1771,13 +1741,15 @@ public:
             return true; // a block's handle let go of: the drag leaves nothing
         if (key == juce::KeyPress::spaceKey)
         {
-            togglePlay();
+            deckCommands.play(session.transport().selected());
             return true;
         }
         if (key.getModifiers().isCommandDown())
             return commandKey(key);
         if (key.getModifiers().isAltDown())
             return hotCueKey(key);
+        if (cueKey(key))
+            return true;
         if (readOnly())
         {
             // The shot engine never sees them (the host gives it none); the keys only say why.
@@ -1806,8 +1778,37 @@ public:
         return true;
     }
 
+    // X, held: CUE of the deck selected at the press. Not while typing.
+    bool cueKey(const juce::KeyPress& key)
+    {
+        const auto isX = juce::CharacterFunctions::toUpperCase(key.getTextCharacter()) == cueKeyCode && !key.getModifiers().isShiftDown();
+        const auto typing = dynamic_cast<juce::TextEditor*>(juce::Component::getCurrentlyFocusedComponent()) != nullptr;
+        if (!isX || typing)
+            return false;
+        if (cueKeyDeck >= 0)
+            return true; // the keyboard's repeat
+        cueKeyDeck = session.transport().selected();
+        deckCommands.cue(cueKeyDeck, true);
+        return true;
+    }
+
+    void releaseCueKey()
+    {
+        if (const auto deck = std::exchange(cueKeyDeck, -1); deck >= 0)
+            deckCommands.cue(deck, false);
+    }
+
+    // The window lost the keyboard: the keys held there are never let go of here.
+    void keyboardLost()
+    {
+        releaseCueKey();
+        deckCommands.releaseCues();
+    }
+
     bool keyStateChanged(bool) override
     {
+        if (!juce::KeyPress::isKeyCurrentlyDown(cueKeyCode))
+            releaseCueKey();
         if (goodHeld && !juce::KeyPress::isKeyCurrentlyDown('T'))
             goodHeld = false;
         for (auto* row : deckShots)
@@ -2363,7 +2364,7 @@ public:
             const auto grid = player.getBeatGrid();
             AutoDj::DeckView view;
             view.loaded = player.isLoaded() && player.isReady();
-            view.playing = player.isPlaying();
+            view.playing = owner.deckCommands.playing(deck);
             view.position = player.getPosition();
             view.length = player.getLength();
             view.gridBpm = grid.isValid() ? grid.bpm : 0.0;
@@ -2428,7 +2429,7 @@ public:
             auto& player = playerOf(deck);
             DeckTransport::seekPlayerToSeconds(player, seconds);
             owner.recentreViews(deck);
-            player.play();
+            owner.deckCommands.start(deck);
         }
         void stop(int deck) override { playerOf(deck).pause(); }
         void say(const juce::String& text) override { owner.showStatus(text); }
@@ -3169,6 +3170,9 @@ public:
     std::array<DeckTempoRow*, DeckEngine::decks> tempoRows{&tempoA, &tempoB};
     std::array<int, DeckEngine::decks> tempoLoads{}; // the decks' load generations the rows have seen
     DeckSync deckSync{session.decks()};             // SYNC between A and B, local only
+    DeckCommands deckCommands{session.decks()};     // PLAY and CUE, for the keys and the keyboard alike
+    static constexpr int cueKeyCode = 'X';
+    int cueKeyDeck = -1; // the deck whose CUE the keyboard holds; -1: none
     // The follow step, on the message thread at StemDeck's rhythm (its updateSync runs at 60 Hz).
     struct SyncTicker : juce::Timer
     {
@@ -3238,6 +3242,11 @@ private:
                 showPage();
         };
         gear.onClick = [this] { openSettings(); };
+        deckCommands.onChange = [this](int deck, bool moved) {
+            if (moved)
+                recentreViews(deck);
+            refreshTransport();
+        };
         // The divider's share is kept for the session; saving it waits for the Settings branch (OUTPUT plan).
         divider.onDrag = [this](int top) {
             deckShare = dualview::deckShareFor(dualArea, lineHeight(), top);
@@ -3252,11 +3261,11 @@ private:
         for (int d = 0; d < DeckEngine::decks; ++d)
         {
             headers[(size_t)d]->onSelect = [this, d] { selectDeck(d); };
-            headers[(size_t)d]->onPlay = [this, d] { togglePlay(d); };
-            headers[(size_t)d]->onCue = [this, d] { cue(d); };
+            headers[(size_t)d]->onPlay = [this, d] { deckCommands.play(d); };
+            headers[(size_t)d]->onCue = [this, d](bool down) { deckCommands.cue(d, down); };
             // PLAY and CUE are the tempo row's on the PLAY page (mockup play-mirrored), innermost by the mixer.
-            tempoRows[(size_t)d]->onPlay = [this, d] { togglePlay(d); };
-            tempoRows[(size_t)d]->onCue = [this, d] { cue(d); };
+            tempoRows[(size_t)d]->onPlay = [this, d] { deckCommands.play(d); };
+            tempoRows[(size_t)d]->onCue = [this, d](bool down) { deckCommands.cue(d, down); };
             tempoRows[(size_t)d]->onLoad = [this, d] { library.pressLoad(d); };
             tempoRows[(size_t)d]->onLoop = [this, d] { pressLoop(d); };
             tempoRows[(size_t)d]->onLoopIn = [this, d] { pressLoopIn(d); };
@@ -3289,7 +3298,7 @@ private:
         wireAutoDj();
         outputLevels.onMixChosen = [this](float mix) { store.update([mix](Settings& s) { s.phonesMix = mix; }); };
         library.onAddToPlaylist = [this](int playlist, std::vector<int> tracks) { addToPlaylist(playlist, tracks); };
-        transport.onPlayPause = [this] { togglePlay(); };
+        transport.onPlayPause = [this] { deckCommands.play(session.transport().selected()); };
         transport.onMode = [this](StripMode mode) { switchMode(mode); };
         transport.onFold = [this] { foldSidecar(); };
         transport.onSettings = [this] { openSettings(); };
@@ -3526,23 +3535,6 @@ private:
         else
             panel.refresh();
         refreshEditor();
-    }
-
-    void togglePlay()
-    {
-        auto& engine = session.transport();
-        if (session.track() == nullptr)
-            return;
-        if (engine.playing())
-            engine.pause();
-        else
-        {
-            if (engine.positionFrames() >= engine.lengthFrames())
-                engine.seekFrames(0);
-            recentreViews(engine.selected());
-            engine.play();
-        }
-        refreshTransport();
     }
 
     void switchMode(StripMode mode)
@@ -3860,12 +3852,15 @@ void MainWindow::checkLibrary()
     content->checkLibrary();
 }
 
-// Back to the front: files may have been copied into a library folder meanwhile.
+// Back to the front: files may have been copied into a library folder meanwhile. Away from it: the held keys are let go.
 void MainWindow::activeWindowStatusChanged()
 {
     juce::DocumentWindow::activeWindowStatusChanged();
-    if (isActiveWindow() && content != nullptr)
-        content->checkLibrary();
+    if (content == nullptr)
+        return;
+    if (!isActiveWindow())
+        return content->keyboardLost();
+    content->checkLibrary();
 }
 
 bool MainWindow::scanning() const
@@ -4078,6 +4073,11 @@ void MainWindow::refreshTransport()
 bool MainWindow::keyPressedInContent(const juce::KeyPress& key)
 {
     return content->keyPressed(key);
+}
+
+void MainWindow::keysReleasedInContent()
+{
+    content->keyStateChanged(false);
 }
 
 void MainWindow::closeButtonPressed()

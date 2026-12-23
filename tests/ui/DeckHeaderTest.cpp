@@ -5,6 +5,7 @@
 #include "ui/Palette.h"
 
 #include <cmath>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -44,7 +45,7 @@ TEST(DeckHeader, KeysAndClicksSayWhatWasPressed)
     header.setSize(700, 40);
     int plays = 0, cues = 0, selects = 0;
     header.onPlay = [&] { ++plays; };
-    header.onCue = [&] { ++cues; };
+    header.onCue = [&](bool down) { cues += down ? 1 : 0; };
     header.onSelect = [&] { ++selects; };
     header.pressPlay();
     header.pressCue();
@@ -59,6 +60,35 @@ TEST(DeckHeader, KeysAndClicksSayWhatWasPressed)
     header.clickAt(header.playArea().getCentre().toFloat());
     EXPECT_EQ(plays, 2);
     EXPECT_EQ(selects, 2) << "a key press does not also select";
+}
+
+// EDIT's deck bar has PLAY and CUE too: the same lights, and CUE's press and release.
+TEST(DeckHeader, ItsKeysShowTheLampsAndCueIsHeld)
+{
+    DeckHeader header("B");
+    header.setVisible(true);
+    header.setSize(700, 40);
+    DeckHeader::Shown shown;
+    shown.loaded = true;
+    header.show(shown);
+    const auto faceOf = [&](juce::Rectangle<int> key) {
+        return header.createComponentSnapshot(header.getLocalBounds()).getPixelAt(key.getX() + 6, key.getCentreY());
+    };
+    header.showLamps({cuelight::CueLight::steady, cuelight::CueLight::blink, true});
+    EXPECT_NEAR(faceOf(header.playArea()).getHue(), palette::play.getHue(), 0.04f);
+    EXPECT_NEAR(faceOf(header.cueArea()).getHue(), palette::cue.getHue(), 0.04f);
+    EXPECT_GT(faceOf(header.cueArea()).getSaturation(), 0.45f);
+    header.showLamps({cuelight::CueLight::steady, cuelight::CueLight::blink, false});
+    EXPECT_GT(faceOf(header.playArea()).getSaturation(), 0.45f);
+    EXPECT_LT(faceOf(header.cueArea()).getSaturation(), 0.2f);
+
+    std::vector<bool> edges;
+    header.onCue = [&edges](bool down) { edges.push_back(down); };
+    auto* cue = dynamic_cast<juce::Button*>(header.getComponentAt(header.cueArea().getCentre()));
+    ASSERT_NE(cue, nullptr);
+    cue->setState(juce::Button::buttonDown);
+    header.setTitleBar(true); // the page changes: LIVE's header has no keys
+    EXPECT_EQ(edges, (std::vector<bool>{true, false}));
 }
 
 TEST(DeckHeader, TheSelectedOneIsMarked)

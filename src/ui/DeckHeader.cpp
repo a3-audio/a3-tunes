@@ -33,9 +33,14 @@ DeckHeader::DeckHeader(const juce::String& deckLetter) : letter(deckLetter)
     tempo.setJustificationType(juce::Justification::centredRight);
     tempo.setColour(juce::Label::textColourId, palette::textDim);
     playButton.setTooltip("Play or pause deck " + letter);
-    cueButton.setTooltip("CUE: standing, sets the cue at the playhead; playing, back to the cue and stands");
+    cueButton.setTooltip("CUE (X on the selected deck): paused, sets the cue at the playhead; on the cue, "
+                         "plays while held; playing, back to the cue and stands");
+    decklamps::setUp(playButton, cueButton);
     playButton.onClick = [this] { pressPlay(); };
-    cueButton.onClick = [this] { pressCue(); };
+    cueEdges.onEdge = [this](bool down) {
+        if (onCue)
+            onCue(down);
+    };
     addAndMakeVisible(playButton);
     addAndMakeVisible(cueButton);
     setTooltip("Deck " + letter + ": click to select it");
@@ -117,8 +122,10 @@ void DeckHeader::pressPlay()
 
 void DeckHeader::pressCue()
 {
-    if (onCue)
-        onCue();
+    if (!onCue)
+        return;
+    onCue(true);
+    onCue(false);
 }
 
 void DeckHeader::pressSelect()

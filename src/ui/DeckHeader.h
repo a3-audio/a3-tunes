@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "DeckLamps.h"
+#include "PressEdges.h"
+
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include <functional>
@@ -27,6 +30,7 @@ public:
     explicit DeckHeader(const juce::String& letter);
 
     void show(const Shown&);
+    void showLamps(const DeckLamps& lamps) { decklamps::show(lamps, playButton, cueButton); }
     void setSelected(bool);
     // The time over the tempo, in a smaller font and a column of its own: for a header under half the
     // page wide (the dual view). Off: side by side across the header's width (the EDIT page).
@@ -55,18 +59,20 @@ public:
 
     // What a click does, callable from a test.
     void pressPlay();
-    void pressCue();
+    void pressCue(); // down and up again
     void pressSelect();
     // A click at `point` (the header's coordinates): a key presses it, anywhere else selects.
     void clickAt(juce::Point<float> point);
     juce::Rectangle<int> playArea() const { return playButton.getBounds(); }
     juce::Rectangle<int> cueArea() const { return cueButton.getBounds(); }
 
-    std::function<void()> onSelect, onPlay, onCue;
+    std::function<void()> onSelect, onPlay;
+    std::function<void(bool down)> onCue; // held it previews: its press and its release
 
     void paint(juce::Graphics&) override;
     void resized() override;
     void mouseDown(const juce::MouseEvent&) override;
+    void visibilityChanged() override { cueEdges.check(); }
 
     static juce::String clock(double seconds); // m:ss.t
 
@@ -74,6 +80,7 @@ private:
     const juce::String letter;
     juce::Label title, time, tempo;
     juce::TextButton playButton{"PLAY"}, cueButton{"CUE"};
+    PressEdges cueEdges{cueButton};
     bool isSelected = false;
     bool stacked = false;
     bool titleBar = false;

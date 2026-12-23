@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "DeckLamps.h"
+#include "PressEdges.h"
 #include "TempoModel.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -51,6 +53,7 @@ public:
     void setMirrored(bool);
     // PLAY reads PAUSE while the deck plays; both keys dimmed while it is empty.
     void showTransport(bool loaded, bool playing);
+    void showLamps(const DeckLamps&);
     juce::Slider& fader() { return tempoFader; }
 
     // What the loop keys show: LOOP lit while a loop runs and dimmed while there is none to end or start, IN lit
@@ -107,7 +110,7 @@ public:
     std::function<void()> onSync;
     std::function<void()> onMaster;
     std::function<void()> onPlay;
-    std::function<void()> onCue;
+    std::function<void(bool down)> onCue; // held it previews: its press and its release
     // LOAD (a tile's last key): the library's highlighted track onto this deck.
     std::function<void()> onLoad;
     // LOOP, IN, OUT: what they do to the deck is the window's.
@@ -115,6 +118,7 @@ public:
 
     void paint(juce::Graphics&) override;
     void resized() override;
+    void visibilityChanged() override { cueEdges.check(); }
 
 private:
     class KeyLook;
@@ -133,6 +137,7 @@ private:
     std::unique_ptr<desk::KnobLook> potLook;
     juce::TextButton play{"PLAY"}, cue{"CUE"}, sync{"SYNC"}, master{"MASTER"}, keyLock{"KEY"}, range, reset{"RESET"},
         load{"LOAD"}, loop{"LOOP"}, loopIn{"IN"}, loopOut{"OUT"};
+    PressEdges cueEdges{cue};
     int tileKeyWidth = 0, tileKeyHeight = 0, tileGap = 0; // 0: the line
     bool tiled() const { return tileKeyWidth > 0; }
     void layoutTiles();
