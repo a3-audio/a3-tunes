@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "TagEditor.h"
 
+#include "ListRow.h"
 #include "Palette.h"
 #include "Surface.h"
 
@@ -126,6 +127,11 @@ private:
 // ---- Building -------------------------------------------------------------------------------------------------
 
 TagEditor::TagEditor()
+    : hoveredGroup(groupContent, [this](juce::Point<int> at) { return groupAt(at); },
+                   [this](int row) {
+                       if (row < (int)groupRows.size())
+                           groupRows[(size_t)row]->repaint();
+                   })
 {
     rowContent = std::make_unique<Painted>([this](juce::Graphics& g) { paintRows(g); });
     overlay = std::make_unique<Painted>([this](juce::Graphics& g) { paintOverlay(g); });
@@ -746,6 +752,19 @@ void TagEditor::done()
 
 // ---- What is shown --------------------------------------------------------------------------------------------
 
+int TagEditor::groupAt(juce::Point<int> at) const
+{
+    for (size_t row = 0; row < groupRows.size(); ++row)
+        if (groupRows[row]->getBounds().contains(at))
+            return (int)row;
+    return RowHover::none;
+}
+
+juce::Button& TagEditor::groupRow(int index)
+{
+    return *groupRows[(size_t)index];
+}
+
 juce::StringArray TagEditor::shownTags() const
 {
     const auto& groups = vocabulary().groups();
@@ -857,15 +876,13 @@ void TagEditor::rebuild()
     {
         const auto index = (int)g;
         groupRows.push_back(makeTile(
-            [this, index, outline, twoLines](juce::Graphics& gr, juce::Rectangle<int> box, keyface::Condition key) {
+            [this, index, twoLines](juce::Graphics& gr, juce::Rectangle<int> box, keyface::Condition) {
                 const auto& all = vocabulary().groups();
                 if (index >= (int)all.size())
                     return;
                 const auto selected = index == group;
-                gr.setColour(key.down || key.over ? palette::keyHoverBottom : palette::key);
-                gr.fillRoundedRectangle(box.toFloat(), (float)line * cornerLines);
-                if (selected)
-                    outline(gr, box, palette::text);
+                const auto face = listrow::faceOf(selected, hoveredGroup.isOn(index));
+                gr.fillAll(face.ground);
                 auto inner = box.reduced(juce::roundToInt((float)line * padLines), 0);
                 const auto dotSize = (float)line * dotLines;
                 const auto dotBox = inner.removeFromLeft(juce::roundToInt(dotSize * 2.2f));
@@ -876,7 +893,7 @@ void TagEditor::rebuild()
                 }
                 const auto n = all[(size_t)index].tags.size();
                 twoLines(gr, inner, all[(size_t)index].name, selected, juce::String(n) + (n == 1 ? " tag" : " tags"),
-                         palette::text, palette::textDim);
+                         face.ink, face.sideInk);
             },
             [this, index] { selectGroup(index); }, groupContent));
         auto up = newKey(unicode("\xe2\x96\xb2"), [this, index] { moveGroup(index, -1); });
@@ -1065,7 +1082,7 @@ void TagEditor::layoutGroups(juce::Rectangle<int> area)
     const auto gap = juce::roundToInt((float)line * gapLines);
     const auto rowHeight = juce::roundToInt((float)line * rowLines);
     groupView.setBounds(area);
-    const auto total = (int)groupRows.size() * (rowHeight + gap / 2);
+    const auto total = (int)groupRows.size() * rowHeight;
     const auto width = area.getWidth() - (total > area.getHeight() ? groupView.getScrollBarThickness() : 0);
     const auto arrow = juce::roundToInt((float)rowHeight * arrowShare * 1.4f);
     const auto keyHeight = juce::roundToInt((float)rowHeight * arrowShare * 1.15f);
@@ -1080,7 +1097,7 @@ void TagEditor::layoutGroups(juce::Rectangle<int> area)
         upKeys[i]->setBounds(keys.removeFromRight(arrow).withSizeKeepingCentre(arrow, keyHeight));
         upKeys[i]->toFront(false);
         downKeys[i]->toFront(false);
-        y += rowHeight + gap / 2;
+        y += rowHeight;
     }
     groupContent.setSize(width, y);
 }
@@ -1332,6 +1349,8 @@ void TagEditor::paint(juce::Graphics& g)
     const auto& groups = vocabulary().groups();
     const auto groupName = groups.empty() ? juce::String() : groups[(size_t)group].name;
     box(groupsBox);
+    g.setColour(palette::well);
+    g.fillRect(groupView.getBounds());
     numbered(groupCaption, 1, "GROUPS" + dot() + "order = order on the deck");
     box(tagsBox);
     numbered(tagCaption, 2, "TAGS IN " + quoted(groupName).toUpperCase());

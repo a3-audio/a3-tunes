@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "LibraryList.h"
 
+#include "ListRow.h"
 #include "Palette.h"
 
 #include <algorithm>
@@ -62,7 +63,7 @@ public:
         : owner(owner), source(source), index(index), text(std::move(text)), key(std::move(key)), folder(std::move(folder)),
           heading(heading)
     {
-        setDrawsInLeftMargin(false);
+        setDrawsInLeftMargin(true); // a row's ground covers its indent too
     }
 
     bool mightContainSubItems() override { return source == Source::header || getNumSubItems() > 0; }
@@ -76,8 +77,8 @@ public:
     void paintItem(juce::Graphics& g, int width, int height) override
     {
         const auto tagOn = source == Source::tag && owner.filter.isOn(text);
-        if (isSelected() || tagOn)
-            g.fillAll(palette::outline);
+        const auto face = listrow::faceOf(isSelected() || tagOn, owner.hoveredSource.isOn(getRowNumberInTree()));
+        g.fillAll(face.ground);
         auto area = juce::Rectangle<int>(0, 0, width, height);
         if (source == Source::header && !heading)
         {
@@ -85,7 +86,7 @@ public:
             g.setColour(palette::tagGroup(index));
             g.fillEllipse(area.removeFromLeft(dot * 2).withSizeKeepingCentre(dot, dot).toFloat());
         }
-        g.setColour(heading ? palette::textDim : (tagOn ? palette::selected : palette::text));
+        g.setColour(heading ? face.sideInk : face.ink);
         g.setFont(juce::FontOptions((float)height * textShare));
         g.drawFittedText(heading ? text.toUpperCase() : text, area, juce::Justification::centredLeft, 1);
     }
@@ -124,6 +125,14 @@ private:
     bool heading;
 };
 
+// The tree's invisible root: the headings hang from it.
+class LibraryList::HiddenRoot : public juce::TreeViewItem
+{
+public:
+    bool mightContainSubItems() override { return true; }
+    bool canBeSelected() const override { return false; }
+};
+
 // The table's header: its right-click menu is every column (LibraryColumns.h), a tick shows or hides one.
 class LibraryList::Header : public juce::TableHeaderComponent
 {
@@ -146,7 +155,7 @@ private:
 LibraryList::LibraryList()
 {
     tree.setRootItemVisible(false);
-    tree.setColour(juce::TreeView::backgroundColourId, palette::panel);
+    tree.setColour(juce::TreeView::backgroundColourId, palette::well);
     tree.setDefaultOpenness(false);
     addAndMakeVisible(tree);
 
@@ -251,7 +260,7 @@ LibraryList::LibraryList()
     addChildComponent(keyboardPanel);
 
     table.setModel(this);
-    table.setColour(juce::ListBox::backgroundColourId, palette::background);
+    table.setColour(juce::ListBox::backgroundColourId, palette::well);
     table.setMultipleSelectionEnabled(true);
     table.setHeader(std::make_unique<Header>(*this));
     auto& header = table.getHeader();
@@ -580,27 +589,20 @@ void LibraryList::rebuildTree()
     const auto scrolled = tree.getViewport()->getViewPosition();
     const juce::ScopedValueSetter<bool> quiet(rebuilding, true);
     tree.setRootItem(nullptr);
-    const auto heading = [this](const juce::String& text, const juce::String& key) {
-        return std::make_unique<SourceItem>(*this, Source::header, -1, text, key, juce::File(), true);
+    treeRoot = std::make_unique<HiddenRoot>();
+    const auto addHeading = [this](const juce::String& text, const juce::String& key) -> juce::TreeViewItem& {
+        auto* item = new SourceItem(*this, Source::header, -1, text, key, juce::File(), true);
+        treeRoot->addSubItem(item);
+        return *item;
     };
     if (shownView == View::playlist)
-    {
-        treeRoot = heading("Playlists", "playlists");
-        addPlaylistItems(*treeRoot);
-    }
+        addPlaylistItems(addHeading("Playlists", "playlists"));
     else
     {
-        treeRoot = heading("Library", "library");
-        addItem(*treeRoot, Source::all, -1, "All tracks", "all");
-        auto folders = heading("Folders", "folders");
-        addFolderItems(*folders);
-        treeRoot->addSubItem(folders.release());
-        auto lists = heading("Playlists", "playlists");
-        addPlaylistItems(*lists);
-        treeRoot->addSubItem(lists.release());
-        auto tagsBranch = heading("Tags", "tags");
-        addTagItems(*tagsBranch);
-        treeRoot->addSubItem(tagsBranch.release());
+        addItem(addHeading("Library", "library"), Source::all, -1, "All tracks", "all");
+        addFolderItems(addHeading("Folders", "folders"));
+        addPlaylistItems(addHeading("Playlists", "playlists"));
+        addTagItems(addHeading("Tags", "tags"));
     }
     // Opened before the tree takes them: it lays them out at once (an opening later is laid out asynchronously).
     std::function<void(juce::TreeViewItem*)> open = [&](juce::TreeViewItem* item) {
@@ -1339,21 +1341,24 @@ int LibraryList::getNumRows()
 
 void LibraryList::paintRowBackground(juce::Graphics& g, int row, int, int, bool selected)
 {
-    if (selected)
-        g.fillAll(palette::outline);
-    else if (row % 2 == 1)
-        g.fillAll(palette::panel);
+    g.fillAll(faceOfRow(row, selected).ground);
 }
 
-void LibraryList::paintCell(juce::Graphics& g, int row, int column, int width, int height, bool)
+listrow::Face LibraryList::faceOfRow(int row, bool selected) const
+{
+    const auto present = juce::isPositiveAndBelow(row, (int)rows.size()) && !rowIsMissing(rows[(size_t)row]);
+    return listrow::faceOf(selected, hoveredTrack.isOn(row), present, row % 2 == 1);
+}
+
+void LibraryList::paintCell(juce::Graphics& g, int row, int column, int width, int height, bool selected)
 {
     if (row < 0 || row >= (int)rows.size())
         return;
     // Sizes follow the font's line, not the row: taller rows (BROWSE) keep the text as it is.
     const auto line = lineHeight();
-    const auto missing = rowIsMissing(rows[(size_t)row]);
+    const auto face = faceOfRow(row, selected);
     const auto text = textAt(row, column);
-    const auto dim = missing || rowIsOnADeck(row) || (column == status && text != "ok");
+    const auto dim = rowIsOnADeck(row) || (column == status && text != "ok");
     auto left = juce::roundToInt((float)line * cellPaddingShare);
     const auto right = left;
     if (column == title)
@@ -1368,7 +1373,7 @@ void LibraryList::paintCell(juce::Graphics& g, int row, int column, int width, i
             left = next.getRight() + right;
         }
     }
-    g.setColour(dim ? palette::textDim : palette::text);
+    g.setColour(dim && !selected ? face.sideInk : face.ink);
     g.setFont(juce::FontOptions((float)line * textShare));
     const auto* shown = librarycolumns::find(column);
     const auto numeric = shown != nullptr && shown->numeric;

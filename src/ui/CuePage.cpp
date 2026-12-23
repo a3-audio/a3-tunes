@@ -4,6 +4,7 @@
 
 #include "DeckHeader.h"
 #include "LoopBand.h"
+#include "ListRow.h"
 #include "Palette.h"
 
 #include <algorithm>
@@ -15,7 +16,7 @@ namespace
 constexpr float gapLines = 0.3f;
 constexpr float padLines = 0.35f;
 constexpr float captionLines = 0.8f;
-constexpr float rowLines = 1.9f;          // a pad's row in the list
+constexpr float rowLines = 2.05f;         // a pad's row in the list
 constexpr float rowGapLines = 0.2f;
 constexpr float columnGapLines = 0.9f;
 constexpr float detailLines = 3.0f;       // the detail box
@@ -73,6 +74,8 @@ void fillBox(juce::Graphics& g, juce::Rectangle<int> box, float corner, juce::Co
 } // namespace
 
 CuePage::CuePage()
+    : hoveredRow(*this, [this](juce::Point<int> at) { return rowHolding(rows, at); },
+                 [this](int pad) { repaint(rows[(size_t)pad]); })
 {
     zoomed.setInterceptsMouseClicks(false, false); // the page takes the presses: handles, flags, seeks
     addAndMakeVisible(zoomed);
@@ -629,7 +632,7 @@ void CuePage::resized()
     const auto gap = lines(line, gapLines);
     detailBox = area.removeFromBottom(lines(line, detailLines));
     area.removeFromBottom(gap);
-    const auto listHeight = lines(line, captionLines) + 4 * lines(line, rowLines) + 3 * lines(line, rowGapLines)
+    const auto listHeight = lines(line, captionLines) + 4 * lines(line, rowLines)
                             + 2 * lines(line, padLines);
     listBox = area.removeFromBottom(listHeight);
     area.removeFromBottom(gap);
@@ -646,7 +649,7 @@ void CuePage::resized()
     {
         const auto column = pad % 2, row = pad / 2;
         rows[(size_t)pad] = {inner.getX() + column * (columnWidth + columnGap),
-                             inner.getY() + row * (lines(line, rowLines) + lines(line, rowGapLines)), columnWidth,
+                             inner.getY() + row * lines(line, rowLines), columnWidth,
                              lines(line, rowLines)};
         auto parts = rows[(size_t)pad].reduced(lines(line, padLines), lines(line, rowGapLines));
         parts.removeFromLeft(lines(line, letterLines) + lines(line, padLines));
@@ -684,13 +687,9 @@ void CuePage::paint(juce::Graphics& g)
     for (int pad = 0; pad < HotCues::pads; ++pad)
     {
         const auto row = rows[(size_t)pad];
-        g.setColour(palette::background);
-        g.fillRoundedRectangle(row.toFloat(), corner);
-        if (pad == selectedPad)
-        {
-            g.setColour(palette::selected);
-            g.drawRoundedRectangle(row.toFloat().reduced(1.0f), corner, std::max(1.0f, (float)line * flagLineWidthLines));
-        }
+        const auto face = listrow::faceOf(pad == selectedPad, hoveredRow.isOn(pad));
+        g.setColour(face.ground);
+        g.fillRect(row);
         auto parts = row.reduced(lines(line, padLines), lines(line, rowGapLines));
         const auto set = editable() && cues->isSet(pad);
         const auto letterBox = parts.removeFromLeft(lines(line, letterLines))
@@ -701,13 +700,13 @@ void CuePage::paint(juce::Graphics& g)
         g.setFont(fontOf(line, valueFontLines, true));
         g.drawText(HotCues::letter(pad), letterBox, juce::Justification::centred, false);
         auto right = parts.removeFromRight(lines(line, timeLines + barLines + kindLines));
-        g.setColour(palette::text);
+        g.setColour(face.ink);
         g.setFont(fontOf(line, valueFontLines));
         g.drawText(timeText(pad), right.removeFromLeft(lines(line, timeLines)), juce::Justification::centred, false);
-        g.setColour(palette::textDim);
+        g.setColour(face.sideInk);
         g.drawText(barText(pad), right.removeFromLeft(lines(line, barLines)), juce::Justification::centred, false);
         const auto looped = set && loops->hasLoop(pad);
-        g.setColour(looped ? colourOf(pad) : palette::textDim);
+        g.setColour(looped ? colourOf(pad) : face.sideInk);
         g.setFont(fontOf(line, valueFontLines, looped));
         g.drawText(looped ? utf8("\xe2\x86\xbb ") + kindText(pad) : kindText(pad), right, juce::Justification::centred, false);
     }

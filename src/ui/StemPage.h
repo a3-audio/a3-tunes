@@ -5,6 +5,7 @@
 #include "Enrichment.h"
 #include "LoadedTrack.h"
 #include "NewA3mkvDialog.h"
+#include "RowHover.h"
 #include "TrackEdit.h"
 #include "TrackPageBar.h"
 
@@ -75,6 +76,8 @@ public:
     void takeCandidate(size_t index);
     juce::Rectangle<int> stemRowArea(int stem) const;
     juce::Label& stemLabel(int stem);
+    RowHover& stemHover() { return hoveredStem; }
+    RowHover& tagHover() { return hoveredTag; }
 
     std::function<void()> onEdited, onSave, onRevert;
     std::function<void(const enrichment::TrackIdentity&, std::function<void(enrichment::LookupResult)> done)> onLookup;
@@ -103,6 +106,7 @@ private:
     void commit(Cell&);
     void showValues();
     void showKeys();
+    void showLabelInks();
     void chooseColour();
     void startLookup();
     void showCandidateMenu();
@@ -119,6 +123,7 @@ private:
     std::vector<juce::Rectangle<int>> groupHeads; // CREDITS, DJ
     std::vector<Cell> cells;
     juce::ListBox tags;
+    RowHover hoveredStem, hoveredTag{tags};
     TrackPageBar toolbar;
     juce::TextButton *rename = nullptr, *colour = nullptr, *save = nullptr, *revert = nullptr, *lookUp = nullptr,
                      *newSet = nullptr;

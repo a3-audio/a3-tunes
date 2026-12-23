@@ -5,7 +5,9 @@
 #include "DeckLoads.h"
 #include "LibraryColumns.h"
 #include "LibraryIndex.h"
+#include "ListRow.h"
 #include "OnScreenKeyboard.h"
+#include "RowHover.h"
 #include "TagFilterPanel.h"
 #include "Tags.h"
 
@@ -220,6 +222,10 @@ public:
     void dropTracks(int playlist, const juce::var& description);
     static bool isTrackDrag(const juce::var& description);
 
+    // The rows under the mouse.
+    RowHover& tableHover() { return hoveredTrack; }
+    RowHover& treeHover() { return hoveredSource; }
+
     void paint(juce::Graphics&) override;
     void resized() override;
 
@@ -241,6 +247,7 @@ private:
     };
 
     class SourceItem;
+    class HiddenRoot;
     class Header;
 
     void show(Source, int index, const juce::File& folder = {});
@@ -263,6 +270,7 @@ private:
     void endRename();
     void placeRename();
     bool rowIsMissing(const Row&) const;
+    listrow::Face faceOfRow(int row, bool selected) const;
     juce::String textOf(const Row&, int column) const;
     int lineHeight() const;
     const IndexedTrack* trackOfRow(int row) const;
@@ -321,6 +329,7 @@ private:
     juce::TextEditor searchField;
     juce::TextButton newPlaylistButton{"New playlist"};
     juce::TableListBox table;
+    RowHover hoveredSource{tree}, hoveredTrack{table};
     std::array<juce::TextButton, 3> viewKeys{juce::TextButton{"BROWSE"}, juce::TextButton{"PLAYLIST"},
                                              juce::TextButton{"TAGS"}};
     juce::Label hint;

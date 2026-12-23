@@ -6,6 +6,7 @@
 #include "HoldKey.h"
 #include "KeyFace.h"
 #include "OnScreenKeyboard.h"
+#include "RowHover.h"
 #include "TagEdits.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -113,6 +114,8 @@ public:
     juce::TextButton& addAllKey() { return addAllButton; }
     // The tag tiles in their shown order; the tile of `tag`'s count ("37 tracks"); -1 when none.
     juce::StringArray shownTags() const;
+    juce::Button& groupRow(int);
+    RowHover& groupHover() { return hoveredGroup; }
     int countShown(const juce::String& tag) const;
     // The list's choices (picking).
     juce::StringArray choices() const;
@@ -141,6 +144,7 @@ private:
     void say(const juce::String&) const;
     int usage(const juce::String& name) const;
     int groupUsage(int group) const;
+    int groupAt(juce::Point<int>) const;
     juce::TextButton& makeKey(juce::TextButton&, const juce::String& text, std::function<void()> action);
     std::unique_ptr<juce::TextButton> newKey(const juce::String& text, std::function<void()> action);
     void post(std::function<void()> action);
@@ -189,6 +193,7 @@ private:
     std::vector<Row> rows;
     juce::Viewport tileView, groupView, rowView;
     juce::Component tileContent, groupContent;
+    RowHover hoveredGroup;
     std::unique_ptr<Painted> rowContent, overlay;
 
     // Painted areas.

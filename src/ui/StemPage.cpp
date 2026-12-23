@@ -4,6 +4,7 @@
 
 #include "LookupTake.h"
 
+#include "ListRow.h"
 #include "Palette.h"
 #include "StripModel.h"
 
@@ -18,7 +19,7 @@ namespace
 constexpr float gapLines = 0.3f;          // between the columns and over the toolbar
 constexpr float padLines = 0.4f;          // inside a column's box
 constexpr float captionLines = 0.75f;     // a column's title
-constexpr float stemRowLines = 4.9f, stemGapLines = 0.55f;
+constexpr float stemRowLines = 5.45f;
 constexpr float colourEdgeLines = 0.23f;  // the stem's colour along a row's left edge
 constexpr float rowHeadLines = 0.95f;     // number, label and audio line over the waveform
 constexpr float fieldLines = 1.3f, fieldGapLines = 0.3f, captionWidthLines = 3.85f, fieldColumnGapLines = 0.7f;
@@ -67,6 +68,8 @@ juce::String audioLine(const LoadedTrack& track)
 } // namespace
 
 StemPage::StemPage()
+    : hoveredStem(*this, [this](juce::Point<int> at) { return rowHolding(rows, at); },
+                  [this](int stem) { repaint(rows[(size_t)stem]); })
 {
     for (int stem = 0; stem < a3t::numStems; ++stem)
     {
@@ -102,8 +105,7 @@ StemPage::StemPage()
         c->editor->onEscapeKey = [this] { showValues(); };
     }
     tags.setModel(this);
-    tags.setColour(juce::ListBox::backgroundColourId, palette::panel);
-    tags.setColour(juce::ListBox::outlineColourId, palette::panel);
+    tags.setColour(juce::ListBox::backgroundColourId, palette::well);
     addAndMakeVisible(tags);
 
     toolbar.addSection("STEM");
@@ -175,12 +177,22 @@ void StemPage::showValues()
         auto& label = labels[(size_t)stem];
         const auto text = edit != nullptr ? edit->stemLabel(stem) : juce::String();
         label.setText(text.isNotEmpty() ? text : juce::String(noLabel), juce::dontSendNotification);
-        label.setColour(juce::Label::textColourId, text.isNotEmpty() ? stemColour(stem) : palette::textDim);
         label.setFont(fontOf(line, stemFontLines, true));
         label.setEditable(false, editable(), false);
     }
+    showLabelInks();
     showKeys();
     repaint();
+}
+
+void StemPage::showLabelInks()
+{
+    for (int stem = 0; stem < a3t::numStems; ++stem)
+    {
+        const auto named = edit != nullptr && edit->stemLabel(stem).isNotEmpty();
+        labels[(size_t)stem].setColour(juce::Label::textColourId,
+                                       named ? stemColour(stem) : listrow::faceOf(stem == selected).sideInk);
+    }
 }
 
 void StemPage::showKeys()
@@ -211,6 +223,7 @@ void StemPage::selectStem(int stem)
     if (stem < 0 || stem >= a3t::numStems || stem == selected)
         return;
     selected = stem;
+    showLabelInks();
     showKeys();
     repaint();
 }
@@ -381,23 +394,20 @@ int StemPage::getNumRows()
     return tagRows();
 }
 
-void StemPage::paintListBoxItem(int row, juce::Graphics& g, int width, int height, bool)
+void StemPage::paintListBoxItem(int row, juce::Graphics& g, int width, int height, bool selectedRow)
 {
     if (track == nullptr || row < 0 || row >= tagRows())
         return;
     const auto& tag = track->open.data.track.tags[(size_t)row];
-    if (row % 2 == 0)
-    {
-        g.setColour(palette::background);
-        g.fillRoundedRectangle(0.0f, 0.0f, (float)width, (float)height, (float)line * cornerLines * 0.5f);
-    }
+    const auto face = listrow::faceOf(selectedRow, hoveredTag.isOn(row), true, row % 2 == 1);
+    g.fillAll(face.ground);
     auto area = juce::Rectangle<int>(0, 0, width, height).reduced(lines(line, padLines * 0.6f), 0);
     g.setFont(fontOf(line, tagFontLines));
-    g.setColour(palette::textDim);
+    g.setColour(face.sideInk);
     g.drawText(tag.name, area.removeFromLeft(std::min(area.getWidth() / 2, lines(line, tagNameLines))),
                juce::Justification::centredLeft, true);
     area.removeFromLeft(lines(line, padLines));
-    g.setColour(palette::text);
+    g.setColour(face.ink);
     g.drawText(tag.value.replaceCharacters("\r\n\t", "   "), area, juce::Justification::centredLeft, true);
 }
 
@@ -439,13 +449,10 @@ void StemPage::resized()
 
 void StemPage::layoutStems(juce::Rectangle<int> column)
 {
-    auto inside = column.reduced(lines(line, padLines)).withTrimmedTop(lines(line, captionLines));
-    const auto gap = lines(line, stemGapLines);
-    const auto fit = (inside.getHeight() - gap * a3t::numStems) / a3t::numStems;
-    const auto height = std::max(0, std::min(lines(line, stemRowLines), fit));
+    auto inside = column.reduced(lines(line, padLines)).withTrimmedTop(lines(line, captionLines + padLines * 0.5f));
+    const auto height = std::max(0, std::min(lines(line, stemRowLines), inside.getHeight() / a3t::numStems));
     for (int stem = 0; stem < a3t::numStems; ++stem)
     {
-        inside.removeFromTop(gap);
         rows[(size_t)stem] = inside.removeFromTop(height);
         auto head = rows[(size_t)stem].withTrimmedLeft(lines(line, colourEdgeLines + padLines))
                         .removeFromTop(lines(line, rowHeadLines));
@@ -545,25 +552,20 @@ void StemPage::paintStemRow(juce::Graphics& g, int stem) const
         return;
     const auto colourOfStem = stemColour(stem);
     const auto has = track != nullptr && stem < track->stemCount();
-    const auto corner = (float)line * cornerLines;
-    g.setColour(palette::background);
-    g.fillRoundedRectangle(area.toFloat(), corner);
-    if (stem == selected && has)
-    {
-        g.setColour(palette::selected);
-        g.drawRoundedRectangle(area.toFloat().reduced(1.0f), corner, 2.0f);
-    }
+    const auto face = listrow::faceOf(has && stem == selected, hoveredStem.isOn(stem), has);
+    g.setColour(face.ground);
+    g.fillRect(area);
     g.setColour(has ? colourOfStem : palette::outline);
     g.fillRect(area.withWidth(lines(line, colourEdgeLines)));
 
     auto inside = area.withTrimmedLeft(lines(line, colourEdgeLines + padLines)).withTrimmedRight(lines(line, padLines));
     auto head = inside.removeFromTop(lines(line, rowHeadLines));
     g.setFont(fontOf(line, stemFontLines, true));
-    g.setColour(has ? colourOfStem : palette::textDim);
+    g.setColour(has ? colourOfStem : face.ink);
     g.drawText(juce::String(stem + 1), head.removeFromLeft(lines(line, stemFontLines * 1.6f)),
                juce::Justification::centredLeft, false);
     g.setFont(fontOf(line, smallFontLines));
-    g.setColour(palette::textDim);
+    g.setColour(has ? face.sideInk : face.ink);
     g.drawText(has ? audioLine(*track) : juce::String("no stem"), head, juce::Justification::centredRight, true);
 
     const auto wave = inside.reduced(0, lines(line, padLines * 0.5f));

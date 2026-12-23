@@ -1623,10 +1623,10 @@ TEST(SettingsWindow, TheTreeIsTheLeftFifthAndItsRowsAreFingertipHigh)
     {
         const auto row = panel.pageItem(info.page).getItemPosition(true).getIntersection(tree.getLocalBounds());
         ASSERT_FALSE(row.isEmpty()) << info.word << " in sight at the opening size";
-        EXPECT_GT(uitest::pixelsUnlike(image, row, palette::panel), 0) << info.word << " painted";
+        EXPECT_GT(uitest::pixelsUnlike(image, row, palette::well), 0) << info.word << " painted";
     }
     const auto lit = panel.pageItem(panel.shownPage()).getItemPosition(true);
-    EXPECT_EQ(image.getPixelAt(tree.getWidth() - 2, lit.getCentreY()), palette::outline) << "lit across the column";
+    EXPECT_EQ(image.getPixelAt(tree.getWidth() - 2, lit.getCentreY()), palette::rowSelected) << "lit across the column";
 }
 
 // Every control of the panel is on one page and only one, so nothing is out of reach.

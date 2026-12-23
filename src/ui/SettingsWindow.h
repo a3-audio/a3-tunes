@@ -3,6 +3,7 @@
 #pragma once
 
 #include "AmbisonicChapter.h"
+#include "RowHover.h"
 #include "Settings.h"
 #include "SpeakerLayouts.h"
 #include "ZoneChapter.h"
@@ -120,6 +121,9 @@ public:
     Category shownCategory() const;
     // The tree of pages: owned here, shown by SettingsWindow left of the page.
     juce::TreeView& pageTree() { return tree; }
+    RowHover& pageHover() { return hoveredPage; }
+    juce::ListBox& folderList() { return rootList; }
+    RowHover& folderHover() { return hoveredFolder; }
     juce::TreeViewItem& pageItem(Page);
     juce::TreeViewItem& categoryItem(Category);
 
@@ -278,6 +282,7 @@ private:
     juce::Label libraryHeading{{}, "FOLDERS"}, separationHeading{{}, "SERVER"}, serverTokenHeading{{}, "SERVER TOKEN"},
         modelsHeading{{}, "MODELS AND COST"};
     juce::ListBox rootList;
+    RowHover hoveredFolder{rootList};
     juce::TextButton addButton{"Add folder..."}, removeButton{"Remove"}, rescanButton{"Rescan"};
     juce::Label discogsHeading{{}, "DISCOGS"}, discogsCaption{{}, "Token"}, discogsStatusLabel;
     juce::TextEditor discogsField;
@@ -323,6 +328,7 @@ private:
     juce::ToggleButton phonesOnToggle{"On"};
     juce::ComboBox phonesEqBox;
     juce::TreeView tree;
+    RowHover hoveredPage{tree};
     std::unique_ptr<juce::TreeViewItem> treeRoot; // the destructor takes it out of the tree first
     std::array<TreeNode*, categoryCount> headerNodes{};
     std::array<TreeNode*, pageCount> pageNodes{};

@@ -3,6 +3,7 @@
 #include "NewA3mkvDialog.h"
 
 #include "DropPlan.h"
+#include "ListRow.h"
 #include "Palette.h"
 
 #include <InputAudio.h>
@@ -452,9 +453,11 @@ void NewA3mkvDialog::layoutLeft(juce::Rectangle<int> area)
 
     stemsCaption = area.removeFromTop(lines(line, captionLines));
     stemsFolderButton.setBounds(stemsCaption.removeFromRight(chooseWidth).reduced(0, gap / 4));
+    area.removeFromTop(gap / 2);
     for (auto& stem : stems)
     {
-        auto r = row();
+        stem.row = area.removeFromTop(rowHeight + gap);
+        auto r = stem.row.reduced(0, gap / 2);
         stem.number = r.removeFromLeft(lines(line, numberLines));
         stem.choose->setBounds(r.removeFromRight(chooseWidth));
         r.removeFromRight(gap);
@@ -547,11 +550,14 @@ void NewA3mkvDialog::paintLeft(juce::Graphics& g) const
     for (int s = 0; s < a3t::numStems; ++s)
     {
         const auto& stem = stems[(size_t)s];
+        const auto face = listrow::faceOf(false, false, stem.file != juce::File());
+        g.setColour(face.ground);
+        g.fillRect(stem.row);
         g.setFont(fontOf(line, numberFontLines, true));
         g.setColour(palette::stem(s));
         g.drawText(juce::String(s + 1), stem.number, juce::Justification::centred, false);
         g.setFont(fontOf(line, smallFontLines));
-        g.setColour(stem.file != juce::File() ? palette::text : palette::textDim);
+        g.setColour(face.ink);
         g.drawText(nameOrNone(stem.file, "no file"), stem.name, juce::Justification::centredLeft, true);
     }
     g.setColour(original != juce::File() ? palette::text : palette::textDim);

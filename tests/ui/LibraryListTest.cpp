@@ -69,9 +69,9 @@ TEST(LibraryList, PaintsOneRowPerTrackAndAMissingRowDimmer)
     {
         const auto area = list.rowBounds(row);
         ASSERT_FALSE(area.isEmpty()) << row;
-        EXPECT_GT(uitest::pixelsUnlike(image, area, palette::background), 20) << "row " << row << " has text";
+        EXPECT_GT(uitest::pixelsUnlike(image, area, image.getPixelAt(area.getX(), area.getY())), 20) << "row " << row << " has text";
     }
-    EXPECT_TRUE(list.rowBounds(3).isEmpty() || uitest::pixelsUnlike(image, list.rowBounds(3), palette::background) == 0);
+    EXPECT_TRUE(list.rowBounds(3).isEmpty() || uitest::pixelsUnlike(image, list.rowBounds(3), palette::well) == 0);
     EXPECT_LT(brightest(image, list.rowBounds(1)), brightest(image, list.rowBounds(2)))
         << "the missing row is drawn dimmer";
     EXPECT_EQ(list.textAt(1, LibraryList::status), "missing");

@@ -4,6 +4,7 @@
 
 #include "LayoutEditor.h"
 #include "LoadedTrack.h"
+#include "ListRow.h"
 #include "Palette.h"
 #include "SeparationSettings.h"
 #include "HeadphoneEq.h"
@@ -123,15 +124,15 @@ constexpr int noCurveId = 1; // the curve box's first item; model i is i + 2
 class SettingsPanel::Roots : public juce::ListBoxModel
 {
 public:
-    explicit Roots(SettingsStore& store) : store(store) {}
+    Roots(SettingsStore& store, const RowHover& hover) : store(store), hover(hover) {}
 
     int getNumRows() override { return store.get().libraryRoots.size(); }
 
     void paintListBoxItem(int row, juce::Graphics& g, int width, int height, bool selected) override
     {
-        if (selected)
-            g.fillAll(palette::outline);
-        g.setColour(palette::text);
+        const auto face = listrow::faceOf(selected, hover.isOn(row));
+        g.fillAll(face.ground);
+        g.setColour(face.ink);
         g.drawFittedText(text(row), height / 4, 0, width - height / 2, height, juce::Justification::centredLeft, 1);
     }
 
@@ -143,6 +144,7 @@ public:
 
 private:
     SettingsStore& store;
+    const RowHover& hover;
 };
 
 // The words name the page, never a secret: settings.json keeps them (the Server token page is "access").
@@ -185,9 +187,9 @@ juce::String SettingsPanel::categoryName(Category category)
 }
 
 // A node of the tree of pages, drawn as the library's tree draws its own: a header in dim capitals, a page in text,
-// the shown one on the outline grey. A header is not chosen itself: taken, it shows its first page. Every action is
-// a "show", so a touch that X delivers twice (touch, then the emulated pointer) does the same thing twice; and no
-// group closes (no open/close buttons, no double click), which a doubled tap would undo.
+// each on the ground of its state (ListRow.h). A header is not chosen itself: taken, it shows its first page. Every
+// action is a "show", so a touch that X delivers twice (touch, then the emulated pointer) does the same thing twice;
+// and no group closes (no open/close buttons, no double click), which a doubled tap would undo.
 class SettingsPanel::TreeNode : public juce::TreeViewItem
 {
 public:
@@ -195,7 +197,7 @@ public:
         : owner(owner), page(page), category(category),
           text(page ? juce::String(pages()[(size_t)*page].name) : categoryName(category))
     {
-        setDrawsInLeftMargin(false);
+        setDrawsInLeftMargin(true); // a row's ground covers its indent too
     }
 
     bool mightContainSubItems() override { return !page.has_value(); }
@@ -208,9 +210,9 @@ public:
 
     void paintItem(juce::Graphics& g, int width, int height) override
     {
-        if (isSelected())
-            g.fillAll(palette::outline);
-        g.setColour(page ? palette::text : palette::textDim);
+        const auto face = listrow::faceOf(isSelected(), owner.hoveredPage.isOn(getRowNumberInTree()));
+        g.fillAll(face.ground);
+        g.setColour(page ? face.ink : face.sideInk);
         g.setFont(juce::FontOptions());
         const auto inset = juce::roundToInt((float)height * treeTextInsetShare);
         g.drawFittedText(text, juce::Rectangle<int>(0, 0, width, height).withTrimmedLeft(inset),
@@ -239,7 +241,7 @@ private:
 };
 
 SettingsPanel::SettingsPanel(SettingsStore& store, TokenPlace place, ZoneOutputs* output, BlockControl* block)
-    : store(store), place(std::move(place)), roots(std::make_unique<Roots>(store)), output(output), block(block)
+    : store(store), place(std::move(place)), roots(std::make_unique<Roots>(store, hoveredFolder)), output(output), block(block)
 {
     for (auto* heading : {&libraryHeading, &discogsHeading, &separationHeading, &serverTokenHeading, &modelsHeading,
                           &oldPathHeading, &processingHeading, &layoutsHeading, &phonesHeading})
@@ -273,9 +275,7 @@ SettingsPanel::SettingsPanel(SettingsStore& store, TokenPlace place, ZoneOutputs
     }
 
     rootList.setModel(roots.get());
-    rootList.setColour(juce::ListBox::backgroundColourId, palette::background);
-    rootList.setColour(juce::ListBox::outlineColourId, palette::outline);
-    rootList.setOutlineThickness(1);
+    rootList.setColour(juce::ListBox::backgroundColourId, palette::well);
     addAndMakeVisible(rootList);
     addButton.onClick = [this] { pressAddFolder(); };
     removeButton.onClick = [this] { pressRemove(); };
@@ -1481,7 +1481,7 @@ void SettingsPanel::buildTree()
     tree.setDefaultOpenness(true);
     tree.setMultiSelectEnabled(false);
     tree.setIndentSize(juce::roundToInt((float)treeRowHeight() * treeIndentPerRow));
-    tree.setColour(juce::TreeView::backgroundColourId, palette::panel);
+    tree.setColour(juce::TreeView::backgroundColourId, palette::well);
     tree.setTitle("Settings pages");
     treeRoot = std::make_unique<TreeRoot>();
     for (const auto category : {Category::library, Category::output, Category::separation})

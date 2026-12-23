@@ -7,6 +7,7 @@
 #include "HotCues.h"
 #include "LoadedTrack.h"
 #include "LoopModel.h"
+#include "RowHover.h"
 #include "TrackEdit.h"
 #include "TrackPageBar.h"
 
@@ -99,6 +100,7 @@ public:
     juce::Rectangle<int> loopArea(int pad) const;
     juce::Rectangle<int> handleArea(int pad, Edge) const;
     juce::Rectangle<int> rowArea(int pad) const { return rows[(size_t)pad]; }
+    RowHover& rowHover() { return hoveredRow; }
     juce::Rectangle<int> detailArea() const { return detailBox; }
     juce::Rectangle<int> swatchArea(int index) const;
     juce::String timeText(int pad) const;
@@ -178,6 +180,7 @@ private:
     juce::TextButton typeCueKey{"CUE"}, typeLoopKey{"LOOP"};
     juce::Rectangle<int> listBox, detailBox;
     std::array<juce::Rectangle<int>, (size_t)HotCues::pads> rows;
+    RowHover hoveredRow;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(CuePage)
 };

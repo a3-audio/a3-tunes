@@ -81,7 +81,7 @@ private:
         juce::String defaultLabel; // what the label field was filled with; a field still holding it follows the file
         std::unique_ptr<juce::TextEditor> label;
         std::unique_ptr<juce::TextButton> choose;
-        juce::Rectangle<int> number, name;
+        juce::Rectangle<int> row, number, name;
     };
     struct Cell
     {
