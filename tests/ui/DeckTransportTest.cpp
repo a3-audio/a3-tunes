@@ -90,7 +90,7 @@ TEST_F(Transport, SumsFourSourcesWithGain)
     desk.stemFader(deck, 2).store(0.0f);
     const auto half = desk.stemGain(deck, 1);
     transport.play();
-    for (int b = 0; b < 8; ++b) // past the gains' 20 ms ramp
+    for (int b = 0; b < 8; ++b) // past the output's first blocks
         render();
     EXPECT_NEAR(buffer.getSample(0, 100), 0.1f + 0.2f * half + 0.0f + 0.4f, 1e-5f);
     EXPECT_NEAR(buffer.getSample(1, 100), 0.1f + 0.2f * half + 0.0f - 0.4f, 1e-5f);

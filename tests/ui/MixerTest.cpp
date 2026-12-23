@@ -5,6 +5,7 @@
 
 #include <ChannelStrip.h>
 #include <DeckStrip.h>
+#include <GainStage.h>
 #include <Laws.h>
 
 #include <gtest/gtest.h>
@@ -14,6 +15,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <functional>
 #include <iostream>
 #include <vector>
 
@@ -159,6 +161,57 @@ Planes libraryDeckStrip(const a3::StripControls& controls, const Planes& in16)
         strip.process(pin.data(), taps, block, controls);
     }
     return out;
+}
+
+// What Core's stage makes of these channels, its control set before every block.
+Planes libraryStage(const Planes& in, const std::function<float(int)>& controlAt)
+{
+    a3::GainStage stage;
+    stage.prepare(rate);
+    Planes out = in;
+    for (int at0 = 0; at0 < frames; at0 += block)
+    {
+        stage.set(controlAt(at0 / block));
+        auto io = at(out, at0);
+        stage.process(io.data(), block, (int)io.size());
+    }
+    return out;
+}
+
+// Every channel at 1, so what comes out is the gain.
+Planes ones(int channels) { return Planes((size_t)channels, std::vector<float>((size_t)frames, 1.0f)); }
+
+float largestStep(const std::vector<float>& x)
+{
+    float worst = 0.0f;
+    for (size_t i = 1; i < x.size(); ++i)
+        worst = std::max(worst, std::abs(x[i] - x[i - 1]));
+    return worst;
+}
+
+// The three outputs' own controls, by Output.
+std::atomic<float>& levelOf(Mixer& mixer, Mixer::Output output)
+{
+    return output == Mixer::Output::main ? mixer.main : output == Mixer::Output::booth ? mixer.booth : mixer.phones;
+}
+
+// One block of the desk with nothing playing: it sets the stages' levels.
+void deskBlock(Mixer& mixer, int numSamples = block)
+{
+    static const auto none2 = silence(2), none16 = silence(Mixer::bformatChannels);
+    static auto phones = silence(2), bus = silence(Mixer::bformatChannels), plain = silence(2);
+    const auto n2 = at(none2, 0), n16 = at(none16, 0);
+    auto ph = at(phones, 0), bu = at(bus, 0), pl = at(plain, 0);
+    mixer.mixOutputs({n2.data(), n2.data()}, ph.data(), {n16.data(), n16.data()}, {n2.data(), n2.data()},
+                     {bu.data(), pl.data()}, numSamples);
+}
+
+// That block, then the zone's decoder outputs through its stage.
+void stageBlock(Mixer& mixer, Mixer::Output zone, Planes& ports, int at0, int numSamples = block)
+{
+    deskBlock(mixer, numSamples);
+    auto po = at(ports, at0);
+    mixer.zoneStage(zone, po.data(), (int)po.size(), numSamples);
 }
 
 struct MixerTest : ::testing::Test
@@ -425,7 +478,7 @@ TEST_F(MixerTest, OutputMetersReadTheirOwnPath)
 }
 
 // MAIN and BOOTH are Core's stage law on their zone's decoder outputs (behind the decoder, as Core's
-// EngineZone has it): exactly 1 at the top, stageGain in between after the 10 ms glide, exact silence at 0;
+// EngineZone has it): exactly 1 at the top, stageGain in between, exact silence at 0;
 // the zone's meter reads those outputs (the loudest one). One zone's level leaves the other alone.
 TEST_F(MixerTest, EachZoneIsTheStageLawOnItsDecodersOutputs)
 {
@@ -442,14 +495,126 @@ TEST_F(MixerTest, EachZoneIsTheStageLawOnItsDecodersOutputs)
             const auto gain = (float)a3::laws::stageGain(control);
             for (size_t c = 0; c < ports.size(); ++c)
                 for (int i = 0; i < frames; ++i)
-                    ASSERT_EQ(ports[c][(size_t)i], in[c][(size_t)i] * gain)
-                        << "zone " << (int)zone << ", control " << control << ", port " << c;
+                {
+                    const auto out = ports[c][(size_t)i], expected = in[c][(size_t)i] * gain;
+                    if (control == 0.5f)
+                        ASSERT_NEAR(out, expected, 1e-6f) << "zone " << (int)zone << ", port " << c;
+                    else
+                        ASSERT_EQ(out, expected) << "zone " << (int)zone << ", control " << control << ", port " << c;
+                }
             float loudest = 0.0f;
             for (const auto& port : ports)
                 for (const auto x : port)
                     loudest = std::max(loudest, std::abs(x));
             EXPECT_EQ(m.takeOutputLevel(zone).peak, loudest) << "control " << control;
         }
+}
+
+// MAIN, BOOTH and PHONES are the very stage Core has (a3-library's GainStage: PurestGain and silence at 0):
+// a fader moved up, down and to 0 comes out bit for bit as that stage renders it.
+TEST_F(MixerTest, ASweepIsBitForBitCoresStage)
+{
+    using Output = Mixer::Output;
+    const auto controlAt = [](int b) { return std::max(0.0f, (float)std::sin(b / 40.0)); };
+    const auto in = noise(5, 50);
+    for (const auto zone : {Output::main, Output::booth})
+    {
+        Mixer m;
+        levelOf(m, zone).store(controlAt(0));
+        m.prepare(rate, block);
+        auto ports = in;
+        for (int b = 0; b < blocks; ++b)
+        {
+            levelOf(m, zone).store(controlAt(b));
+            stageBlock(m, zone, ports, b * block);
+        }
+        const auto expected = libraryStage(in, controlAt);
+        for (size_t c = 0; c < in.size(); ++c)
+            ASSERT_TRUE(ports[c] == expected[c]) << "zone " << (int)zone << ", port " << c;
+    }
+
+    // PHONES, with MAIN and MIX at their tops: the desk's pair before it is a run with PHONES at its top.
+    const auto a = noise(2, 51), none2 = silence(2), none16 = silence(Mixer::bformatChannels);
+    Mixer unity, moved;
+    moved.phones.store(controlAt(0));
+    unity.prepare(rate, block);
+    moved.prepare(rate, block);
+    const auto before = mixPairs(unity, a, none2).phones;
+    auto phones = silence(2), bus = silence(Mixer::bformatChannels), plain = silence(2);
+    for (int b = 0; b < blocks; ++b)
+    {
+        moved.phones.store(controlAt(b));
+        const auto pa = at(a, b * block), n2 = at(none2, 0), n16 = at(none16, 0);
+        auto ph = at(phones, b * block), bu = at(bus, 0), pl = at(plain, 0);
+        moved.mixOutputs({pa.data(), n2.data()}, ph.data(), {n16.data(), n16.data()}, {n2.data(), n2.data()},
+                         {bu.data(), pl.data()}, block);
+    }
+    const auto expected = libraryStage(before, controlAt);
+    for (size_t side = 0; side < 2; ++side)
+        EXPECT_TRUE(phones[side] == expected[side]) << "PHONES, side " << side;
+}
+
+// A step follows PurestGain's 128-frame grid, whatever the host's block; a jump is spread, never a click.
+TEST_F(MixerTest, AStepStartsOnTheGridAndAJumpDoesNotClick)
+{
+    using Output = Mixer::Output;
+    for (const auto zone : {Output::main, Output::booth})
+    {
+        Mixer m;
+        m.prepare(rate, block);
+        auto step = ones(1);
+        for (int at0 = 0; at0 < 1000; at0 += 50)
+        {
+            if (at0 == 200)
+                levelOf(m, zone).store(0.5f); // inside the grid's second block: heard from its third, frame 256
+            stageBlock(m, zone, step, at0, 50);
+        }
+        for (size_t i = 0; i < 256; ++i)
+            ASSERT_EQ(step[0][i], 1.0f) << "zone " << (int)zone << ", frame " << i;
+        for (size_t i = 256; i < 1000; ++i)
+            ASSERT_LT(step[0][i], step[0][i - 1]) << "zone " << (int)zone << ", frame " << i;
+
+        Mixer jumping;
+        jumping.prepare(rate, block);
+        auto jump = ones(1);
+        for (int b = 0; b < blocks; ++b)
+        {
+            levelOf(jumping, zone).store(b >= 50 && b < 150 ? 0.0f : 1.0f);
+            stageBlock(jumping, zone, jump, b * block);
+        }
+        EXPECT_LT(largestStep(jump[0]), 0.005f) << "zone " << (int)zone;
+        for (int i = 54 * block; i < 150 * block; ++i)
+            ASSERT_EQ(jump[0][(size_t)i], 0.0f) << "zone " << (int)zone << ": silent 10 ms after the jump, frame " << i;
+    }
+}
+
+// A zone at rest at 0 is not decoded (meterSilence instead of zoneStage); raised again it comes up exactly
+// as Core's stage, which never rests, does.
+TEST_F(MixerTest, AZoneComesBackFromItsRestAsCoresStageDoes)
+{
+    const auto zone = Mixer::Output::booth;
+    const auto controlAt = [](int b) { return b >= 50 && b < 150 ? 0.0f : 1.0f; };
+    const auto in = noise(3, 52);
+    auto ports = in;
+    int rested = 0;
+    for (int b = 0; b < blocks; ++b)
+    {
+        mixer.booth.store(controlAt(b));
+        if (mixer.zoneSilent(zone))
+        {
+            deskBlock(mixer);
+            mixer.meterSilence(zone, block);
+            for (auto* port : at(ports, b * block))
+                std::fill(port, port + block, 0.0f); // the engine's outputs, cleared
+            ++rested;
+            continue;
+        }
+        stageBlock(mixer, zone, ports, b * block);
+    }
+    EXPECT_GT(rested, 90);
+    const auto expected = libraryStage(in, controlAt);
+    for (size_t c = 0; c < in.size(); ++c)
+        ASSERT_TRUE(ports[c] == expected[c]) << "port " << c;
 }
 
 // The zones' bus is the decks' sum before MAIN, as Core's zones decode the same bus: MAIN moves the

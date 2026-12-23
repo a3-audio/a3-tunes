@@ -4,6 +4,7 @@
 
 #include <ChannelStrip.h>
 #include <DeckStrip.h>
+#include <GainStage.h>
 #include <Meters.h>
 
 #include <juce_audio_basics/juce_audio_basics.h>
@@ -14,7 +15,8 @@
 
 // A3 Tunes' desk: one channel per deck and the Main, Booth and phones outputs, with Core's channel DSP
 // from a3-library (DeckStrip on a deck's B-format; ChannelStrip at 3D 0 on a stereo pair, the same
-// TRIM -> EQ -> DJ filter -> VOLUME laws) and Core's stage law for MAIN, BOOTH, PHONES and the stem faders.
+// TRIM -> EQ -> DJ filter -> VOLUME laws), Core's stage itself for MAIN, BOOTH and PHONES (a3::GainStage:
+// PurestGain and exact silence at 0) and its law for the stem faders.
 // No DSP of Tunes' own: that is the point (plan, anti-goal).
 //
 // One way through, all three outputs at once (DeckEngine), every block:
@@ -90,17 +92,19 @@ public:
     };
     // pairs[d]: deck d's two channels; phonesOut: the headphone pair, two channels, written. bformat[d]: deck
     // d's 16 channels; dry[d]: its dry pair (the plain sum at the rest of its 3D). The zones' sums into
-    // zoneBus, both written. MAIN's and BOOTH's curves for this block are staged here, applied by zoneStage.
+    // zoneBus, both written. MAIN's and BOOTH's levels for this block are read here, applied by zoneStage.
     void mixOutputs(const std::array<const float* const*, channels>& pairs, float* const* phonesOut,
                     const std::array<const float* const*, channels>& bformat,
                     const std::array<const float* const*, channels>& dry, ZoneBus zoneBus, int numSamples);
-    // MAIN or BOOTH (Core's stage law, its 10 ms glide, staged by this block's mixOutputs) on that zone's
+    // MAIN or BOOTH (Core's stage, at the level this block's mixOutputs read) on that zone's
     // decoder outputs in place; the zone's meter reads them (the loudest, sample by sample).
     void zoneStage(Output zone, float* const* ports, int numPorts, int numSamples);
-    // MAIN or BOOTH stands at 0 (not gliding): that zone's path may rest, its outputs silent; its meter then
+    // MAIN or BOOTH stands at 0 (not fading): that zone's path may rest, its outputs silent; its meter then
     // takes silence (meterSilence).
     bool zoneSilent(Output zone) const;
-    // An output that does not play this block: its meter falls.
+    // An output that does not play this block: its meter falls. A zone's stage runs on, on silence, so its
+    // next sound comes up as Core's stage, which never rests, would bring it. Every block, a zone gets either
+    // zoneStage or this.
     void meterSilence(Output, int numSamples);
 
     Level takeChannelLevel(int deck);
@@ -114,6 +118,8 @@ private:
     void sumDeckStrips(const std::array<const float* const*, channels>& bformat, float* const* bus, int numSamples);
     void mixPhonesPair(const std::array<const float* const*, channels>& pairs, float* const* phonesOut, int numSamples);
     a3::Meters& meter(Output output) { return outputMeters[(size_t)output]; }
+    void setStages();
+    a3::GainStage& stageOf(Output output) { return output == Output::booth ? boothStage : output == Output::phones ? phonesStage : mainStage; }
 
     std::array<a3::StripControls, channels> controls;
     std::array<a3::FilterControls, channels> filters;
@@ -124,8 +130,10 @@ private:
     std::array<a3::ChannelStrip, channels> zoneStrips; // the dry pairs the zones' decoders encode at the front
     std::array<a3::DeckStrip, channels> deckStrips;
     std::array<bool, channels> deckStripRan{};
-    juce::LinearSmoothedValue<float> mainGain, boothGain, phonesGain, mixWeight, cueWeight;
-    juce::AudioBuffer<float> moving, steady, movingPre, steadyPre, sum, cue, zoneSum, strip16, gains, loudest;
+    // MAIN twice, at one level: behind the main zone's decoder, and on the phones' pair (mainOnPhones).
+    a3::GainStage mainStage, boothStage, phonesStage, mainOnPhones;
+    juce::LinearSmoothedValue<float> mixWeight, cueWeight; // MIX: Core's linear 10 ms send ramps, not a stage
+    juce::AudioBuffer<float> moving, steady, movingPre, steadyPre, sum, cue, zoneSum, strip16, weights, loudest;
     std::array<a3::Meters, 3> outputMeters; // by Output
     int blockSize = 0;
 };

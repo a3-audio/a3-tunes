@@ -9,7 +9,7 @@
 
 namespace
 {
-constexpr double stageRampSeconds = 0.01; // MAIN, BOOTH and PHONES glide as Core's stages do (10 ms)
+constexpr double weightRampSeconds = 0.01; // MIX's two weights glide as Core's sends do (10 ms)
 
 // Plain sums, scaled by a gain curve: the planes the strips leave are summed per deck.
 void addInto(float* target, const float* source, int numSamples)
@@ -17,8 +17,8 @@ void addInto(float* target, const float* source, int numSamples)
     juce::FloatVectorOperations::add(target, source, numSamples);
 }
 
-// A stage's gain over the block: its glide, or one value (exactly 1 at 0 dB) when it stands.
-void stage(juce::LinearSmoothedValue<float>& gain, float target, float* curve, int numSamples)
+// A weight over the block: its glide, or one value (exactly 1 at 0 dB) when it stands.
+void weightCurve(juce::LinearSmoothedValue<float>& gain, float target, float* curve, int numSamples)
 {
     gain.setTargetValue(target);
     if (!gain.isSmoothing())
@@ -85,16 +85,26 @@ void Mixer::prepare(double sampleRate, int maxBlock)
     zoneSum.setSize(2, blockSize);
     loudest.setSize(1, blockSize);
     strip16.setSize(bformatChannels, blockSize);
-    gains.setSize(5, blockSize);
-    for (auto* stage : {&mainGain, &boothGain, &phonesGain, &mixWeight, &cueWeight})
-        stage->reset(sampleRate, stageRampSeconds);
+    weights.setSize(2, blockSize);
+    for (auto* weight : {&mixWeight, &cueWeight})
+        weight->reset(sampleRate, weightRampSeconds);
     mixWeight.setCurrentAndTargetValue((float)a3::laws::mixWeight(phonesMix.load()));
     cueWeight.setCurrentAndTargetValue((float)a3::laws::cueWeight(phonesMix.load()));
-    mainGain.setCurrentAndTargetValue((float)a3::laws::stageGain(main.load()));
-    boothGain.setCurrentAndTargetValue((float)a3::laws::stageGain(booth.load()));
-    phonesGain.setCurrentAndTargetValue((float)a3::laws::stageGain(phones.load()));
+    for (auto* stage : {&mainStage, &boothStage, &phonesStage, &mainOnPhones})
+        stage->prepare(sampleRate);
+    setStages();
     for (auto& m : outputMeters)
         m.prepare(sampleRate);
+}
+
+// The outputs' levels, once a block: MAIN's two stages get the same one.
+void Mixer::setStages()
+{
+    const auto mainLevel = main.load(std::memory_order_relaxed);
+    mainStage.set(mainLevel);
+    mainOnPhones.set(mainLevel);
+    boothStage.set(booth.load(std::memory_order_relaxed));
+    phonesStage.set(phones.load(std::memory_order_relaxed));
 }
 
 // The analog strip at 3D 0 is TRIM -> EQ -> DJ filter -> VOLUME on a pair: moving is exactly 0 and
@@ -134,10 +144,10 @@ void Mixer::runStrip(a3::ChannelStrip& strip, int deck, const float* const* pair
 void Mixer::blendCue(float* const* phonesOut, int numSamples)
 {
     const auto mix = phonesMix.load(std::memory_order_relaxed);
-    float* mixCurve = gains.getWritePointer(3);
-    float* cueCurve = gains.getWritePointer(4);
-    stage(mixWeight, (float)a3::laws::mixWeight(mix), mixCurve, numSamples);
-    stage(cueWeight, (float)a3::laws::cueWeight(mix), cueCurve, numSamples);
+    float* mixCurve = weights.getWritePointer(0);
+    float* cueCurve = weights.getWritePointer(1);
+    weightCurve(mixWeight, (float)a3::laws::mixWeight(mix), mixCurve, numSamples);
+    weightCurve(cueWeight, (float)a3::laws::cueWeight(mix), cueCurve, numSamples);
     if (!mixWeight.isSmoothing() && !cueWeight.isSmoothing() && mixWeight.getTargetValue() == 1.0f
         && cueWeight.getTargetValue() == 0.0f)
         return;
@@ -169,9 +179,8 @@ void Mixer::sumDeckStrips(const std::array<const float* const*, channels>& bform
     }
 }
 
-// The phones' pair: each deck's pair through its stereo strip, the sum at MAIN, MIX, then PHONES. Stages
-// MAIN's and BOOTH's curves for the block (gains' first two channels), which zoneStage applies behind the
-// zones' decoders: each glide runs once per block.
+// The phones' pair: each deck's pair through its stereo strip, the sum at MAIN, MIX, then PHONES. Reads
+// every output's level for the block; zoneStage applies MAIN's and BOOTH's behind the zones' decoders.
 void Mixer::mixPhonesPair(const std::array<const float* const*, channels>& pairs, float* const* phonesOut, int numSamples)
 {
     sum.clear(0, numSamples);
@@ -179,18 +188,13 @@ void Mixer::mixPhonesPair(const std::array<const float* const*, channels>& pairs
     for (int d = 0; d < channels; ++d)
         runStrip(stereoStrips[(size_t)d], d, pairs[(size_t)d], sum, numSamples, &cue); // the phones: their cue too
 
-    float* mainCurve = gains.getWritePointer(0);
-    float* boothCurve = gains.getWritePointer(1);
-    float* phonesCurve = gains.getWritePointer(2);
-    stage(mainGain, (float)a3::laws::stageGain(main.load(std::memory_order_relaxed)), mainCurve, numSamples);
-    stage(boothGain, (float)a3::laws::stageGain(booth.load(std::memory_order_relaxed)), boothCurve, numSamples);
-    stage(phonesGain, (float)a3::laws::stageGain(phones.load(std::memory_order_relaxed)), phonesCurve, numSamples);
+    setStages();
     for (int side = 0; side < 2; ++side)
-        juce::FloatVectorOperations::multiply(phonesOut[side], sum.getReadPointer(side), mainCurve, numSamples);
+        juce::FloatVectorOperations::copy(phonesOut[side], sum.getReadPointer(side), numSamples);
+    mainOnPhones.process(phonesOut, numSamples, 2);
     blendCue(phonesOut, numSamples);
     // PHONES after MAIN and MIX, in place: at its top (exactly 1) the pair is that bit for bit.
-    for (int side = 0; side < 2; ++side)
-        juce::FloatVectorOperations::multiply(phonesOut[side], phonesCurve, numSamples);
+    phonesStage.process(phonesOut, numSamples, 2);
     meter(Output::phones).push(phonesOut, numSamples);
 }
 
@@ -210,15 +214,12 @@ void Mixer::mixOutputs(const std::array<const float* const*, channels>& pairs, f
 
 void Mixer::zoneStage(Output zone, float* const* ports, int numPorts, int numSamples)
 {
-    const float* curve = gains.getReadPointer(zone == Output::booth ? 1 : 0);
+    stageOf(zone).process(ports, numSamples, numPorts);
     auto* level = loudest.getWritePointer(0);
     std::fill(level, level + numSamples, 0.0f);
     for (int p = 0; p < numPorts; ++p)
-    {
-        juce::FloatVectorOperations::multiply(ports[p], curve, numSamples);
         for (int i = 0; i < numSamples; ++i)
             level[i] = std::max(level[i], std::abs(ports[p][i]));
-    }
     const float* const both[] = {level, level};
     meter(zone).push(both, numSamples);
 }
@@ -226,15 +227,17 @@ void Mixer::zoneStage(Output zone, float* const* ports, int numPorts, int numSam
 bool Mixer::zoneSilent(Output zone) const
 {
     const auto& level = zone == Output::booth ? booth : main;
-    const auto& gain = zone == Output::booth ? boothGain : mainGain;
-    return a3::laws::stageGain(level.load(std::memory_order_relaxed)) == 0.0 && !gain.isSmoothing()
-           && gain.getCurrentValue() == 0.0f;
+    const auto& stage = zone == Output::booth ? boothStage : mainStage;
+    return a3::laws::isSilent(level.load(std::memory_order_relaxed)) && stage.silent();
 }
 
-// An output that does not play this block: its meter falls (`steady` is free once the strips ran).
+// An output that does not play this block: its meter falls (`steady` is free once the strips ran), a zone's
+// stage runs on. The phones' stage has run already: they are mixed every block.
 void Mixer::meterSilence(Output output, int numSamples)
 {
     steady.clear(0, numSamples);
+    if (output != Output::phones)
+        stageOf(output).process(steady.getArrayOfWritePointers(), numSamples, 1);
     meter(output).push(steady.getArrayOfReadPointers(), numSamples);
 }
 
