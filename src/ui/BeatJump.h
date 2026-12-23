@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "BeatSizes.h"
+
 #include <algorithm>
 #include <array>
 #include <optional>
@@ -13,17 +15,8 @@ namespace beatjump
 constexpr std::array<int, 6> sizes{1, 2, 4, 8, 16, 32};
 constexpr int defaultBeats = 16; // the CDJ-3000's
 
-inline bool isSize(int beats)
-{
-    return std::find(sizes.begin(), sizes.end(), beats) != sizes.end();
-}
-
-// The size a tap on it steps to: the next larger one, after the largest the smallest.
-inline int nextSize(int beats)
-{
-    const auto larger = std::find_if(sizes.begin(), sizes.end(), [beats](int size) { return size > beats; });
-    return larger != sizes.end() ? *larger : sizes.front();
-}
+inline bool isSize(int beats) { return beatsizes::isSize(sizes, beats); }
+inline int nextSize(int beats) { return beatsizes::next(sizes, beats); } // a tap on the size
 
 enum class Direction { back = -1, forward = 1 };
 

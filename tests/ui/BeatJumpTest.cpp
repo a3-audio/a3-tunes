@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Raphael Eismann
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/BeatJump.h"
+#include "ui/BeatLoop.h"
 
 #include <gtest/gtest.h>
 
@@ -67,4 +68,15 @@ TEST(BeatJump, TheSizesStepFrom1To32AndStartAgain)
     }
     EXPECT_TRUE(beatjump::isSize(beatjump::defaultBeats));
     EXPECT_FALSE(beatjump::isSize(3));
+}
+
+TEST(BeatLoop, TheSizeStepsFrom1To16)
+{
+    EXPECT_EQ(beatloop::defaultBeats, 4);
+    int beats = 4;
+    for (const auto expected : {8, 16, 1, 2, 4})
+        EXPECT_EQ(beats = beatloop::nextSize(beats), expected);
+    EXPECT_TRUE(beatloop::isSize(16));
+    EXPECT_FALSE(beatloop::isSize(32));
+    EXPECT_FALSE(beatloop::isSize(3));
 }

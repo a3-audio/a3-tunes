@@ -67,6 +67,10 @@ public:
     // minimum, held inside the track; the loop runs and IN is unmarked.
     Out markOut(double playheadSeconds, hotcues::Grid, bool quantize, double lengthSeconds);
 
+    // A loop of `beats` on the grid from `in` (already quantised by the caller); it runs, a marked IN goes. False
+    // (nothing changed) without a grid or where it would leave the track.
+    bool startBeats(double in, double beats, hotcues::Grid, double lengthSeconds);
+
     std::optional<Range> current() const { return currentRange; }
     bool running() const { return isRunning; }
     // The pad whose loop is current; -1: a memory loop or none.
@@ -79,6 +83,19 @@ public:
     // The running loop `seconds` further (a beat jump takes it along), its length kept. It is a memory loop then: the pad
     // it came from keeps its loop as saved. False (nothing changed) when none runs or it would leave the track.
     bool moveCurrent(double seconds, double lengthSeconds);
+    // The running loop made longer or shorter from its in: by a factor (÷2, ×2) or to `beats` of the grid. A memory loop
+    // then, as moveCurrent's: the pad keeps its loop as saved. Refused, nothing changes.
+    enum class Resize
+    {
+        done,
+        none,     // no loop runs (or beats without a grid)
+        tooShort, // under a quarter beat (without a grid under minSeconds)
+        pastEnd   // of the track
+    };
+    Resize scaleCurrent(double factor, hotcues::Grid, double lengthSeconds);
+    Resize setCurrentBeats(double beats, hotcues::Grid, double lengthSeconds);
+    // The running loop's length; none without one or without a grid.
+    std::optional<double> runningBeats(hotcues::Grid) const;
     // A new track: no current loop, nothing marked.
     void clearCurrent();
     // The running (or current) loop onto a pad that holds none; that pad's loop is current then.
@@ -100,6 +117,7 @@ private:
     static bool padSlot(const a3t::Loop& loop) { return loop.slot >= 0 && loop.slot < pads; }
     static bool validPad(int p) { return p >= 0 && p < pads; }
     std::optional<Range> held(Range, double lengthSeconds, double minimum) const;
+    Resize resizeCurrent(double seconds, hotcues::Grid, double lengthSeconds);
 
     std::array<std::optional<a3t::Loop>, (size_t)pads> slots;
     std::optional<Range> currentRange;

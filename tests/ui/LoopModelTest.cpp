@@ -149,6 +149,78 @@ TEST(LoopModel, MoveCurrentKeepsTheLengthAndLeavesThePadAsSaved)
     EXPECT_FALSE(loops.moveCurrent(1.0, length)) << "ended: it stays for the reloop";
 }
 
+TEST(LoopModel, StartBeatsMakesALoopOfThatLengthOnTheGrid)
+{
+    LoopModel loops;
+    loops.markIn(3.0);
+    ASSERT_TRUE(loops.startBeats(10.0, 4.0, grid120, length));
+    EXPECT_DOUBLE_EQ(loops.current()->in, 10.0);
+    EXPECT_DOUBLE_EQ(loops.current()->out, 12.0);
+    EXPECT_TRUE(loops.running());
+    EXPECT_EQ(loops.currentPad(), -1);
+    EXPECT_FALSE(loops.markedIn()) << "a mark from before is gone";
+    EXPECT_FALSE(loops.dirty());
+    EXPECT_NEAR(*loops.runningBeats(grid120), 4.0, 1e-9);
+    EXPECT_FALSE(loops.runningBeats(noGrid));
+    EXPECT_FALSE(loops.startBeats(59.0, 4.0, grid120, length)) << "past the end";
+    EXPECT_FALSE(loops.startBeats(20.0, 4.0, noGrid, length));
+    EXPECT_DOUBLE_EQ(loops.current()->in, 10.0) << "refused: as it was";
+    EXPECT_TRUE(loops.startBeats(58.0, 4.0, grid120, length)) << "to the very end";
+    loops.toggle();
+    EXPECT_FALSE(loops.runningBeats(grid120)) << "ended";
+}
+
+TEST(LoopModel, ScaleCurrentGoesFromItsInAndStopsAtAQuarterBeat)
+{
+    LoopModel loops;
+    EXPECT_EQ(loops.scaleCurrent(0.5, grid120, length), LoopModel::Resize::none);
+    loops.startBeats(10.0, 4.0, grid120, length);
+    for (const auto beats : {2.0, 1.0, 0.5, 0.25})
+    {
+        EXPECT_EQ(loops.scaleCurrent(0.5, grid120, length), LoopModel::Resize::done);
+        EXPECT_DOUBLE_EQ(loops.current()->in, 10.0);
+        EXPECT_NEAR(*loops.runningBeats(grid120), beats, 1e-9);
+    }
+    EXPECT_EQ(loops.scaleCurrent(0.5, grid120, length), LoopModel::Resize::tooShort);
+    EXPECT_NEAR(*loops.runningBeats(grid120), 0.25, 1e-9) << "refused: as it was";
+    EXPECT_EQ(loops.scaleCurrent(2.0, grid120, length), LoopModel::Resize::done);
+    EXPECT_NEAR(*loops.runningBeats(grid120), 0.5, 1e-9);
+    loops.toggle();
+    EXPECT_EQ(loops.scaleCurrent(2.0, grid120, length), LoopModel::Resize::none) << "ended: it stays for the reloop";
+}
+
+TEST(LoopModel, ScalingPastTheEndIsRefusedNotCut)
+{
+    LoopModel loops;
+    loops.startBeats(57.0, 4.0, grid120, length);
+    EXPECT_EQ(loops.scaleCurrent(2.0, grid120, length), LoopModel::Resize::pastEnd);
+    EXPECT_DOUBLE_EQ(loops.current()->out, 59.0);
+    EXPECT_EQ(loops.setCurrentBeats(8.0, grid120, length), LoopModel::Resize::pastEnd);
+    EXPECT_EQ(loops.setCurrentBeats(2.0, grid120, length), LoopModel::Resize::done);
+    EXPECT_DOUBLE_EQ(loops.current()->out, 58.0);
+    EXPECT_EQ(loops.setCurrentBeats(2.0, noGrid, length), LoopModel::Resize::none);
+}
+
+TEST(LoopModel, WithoutAGridALoopScalesInSeconds)
+{
+    LoopModel loops({loop(0, 1.0, 1.15)});
+    loops.startPad(0);
+    EXPECT_EQ(loops.scaleCurrent(0.5, noGrid, length), LoopModel::Resize::done);
+    EXPECT_NEAR(loops.current()->out, 1.075, 1e-9);
+    EXPECT_EQ(loops.scaleCurrent(0.5, noGrid, length), LoopModel::Resize::tooShort);
+}
+
+TEST(LoopModel, ScalingLeavesThePadAsSaved)
+{
+    LoopModel loops({loop(2, 4.0, 6.0)});
+    loops.startPad(2);
+    ASSERT_EQ(loops.scaleCurrent(0.5, grid120, length), LoopModel::Resize::done);
+    EXPECT_DOUBLE_EQ(loops.current()->out, 5.0);
+    EXPECT_DOUBLE_EQ(loops.rangeOf(2)->out, 6.0);
+    EXPECT_EQ(loops.currentPad(), -1);
+    EXPECT_FALSE(loops.dirty()) << "nothing to save";
+}
+
 TEST(LoopModel, RemovingARunningPadsLoopLeavesItRunningAsAMemoryLoop)
 {
     LoopModel loops({loop(0, 1.0, 2.0)});

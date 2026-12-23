@@ -9,6 +9,8 @@
 
 namespace
 {
+constexpr double rounding = 1e-5; // seconds: less than a frame
+
 double beatSeconds(hotcues::Grid grid)
 {
     return 60.0 / grid.bpm;
@@ -182,7 +184,6 @@ bool LoopModel::end()
 
 bool LoopModel::moveCurrent(double seconds, double lengthSeconds)
 {
-    constexpr double rounding = 1e-5; // less than a frame
     if (!isRunning || !currentRange)
         return false;
     const Range moved{currentRange->in + seconds, currentRange->out + seconds};
@@ -191,6 +192,53 @@ bool LoopModel::moveCurrent(double seconds, double lengthSeconds)
     currentRange = Range{std::max(0.0, moved.in), std::min(lengthSeconds, moved.out)};
     pad = -1;
     return true;
+}
+
+bool LoopModel::startBeats(double in, double beats, hotcues::Grid grid, double lengthSeconds)
+{
+    if (grid.bpm <= 0.0 || beats < minBeats)
+        return false;
+    const auto from = std::max(0.0, in), out = from + beats * beatSeconds(grid);
+    if (out > lengthSeconds + rounding)
+        return false;
+    currentRange = Range{from, std::min(out, lengthSeconds)};
+    pad = -1;
+    isRunning = true;
+    marked.reset();
+    return true;
+}
+
+LoopModel::Resize LoopModel::resizeCurrent(double seconds, hotcues::Grid grid, double lengthSeconds)
+{
+    if (seconds < minimumFor(grid) - 1e-9)
+        return Resize::tooShort;
+    const auto out = currentRange->in + seconds;
+    if (out > lengthSeconds + rounding)
+        return Resize::pastEnd;
+    currentRange->out = std::min(out, lengthSeconds);
+    pad = -1;
+    return Resize::done;
+}
+
+LoopModel::Resize LoopModel::scaleCurrent(double factor, hotcues::Grid grid, double lengthSeconds)
+{
+    if (!isRunning || !currentRange)
+        return Resize::none;
+    return resizeCurrent(currentRange->length() * factor, grid, lengthSeconds);
+}
+
+LoopModel::Resize LoopModel::setCurrentBeats(double beats, hotcues::Grid grid, double lengthSeconds)
+{
+    if (!isRunning || !currentRange || grid.bpm <= 0.0)
+        return Resize::none;
+    return resizeCurrent(beats * beatSeconds(grid), grid, lengthSeconds);
+}
+
+std::optional<double> LoopModel::runningBeats(hotcues::Grid grid) const
+{
+    if (!isRunning || !currentRange || grid.bpm <= 0.0)
+        return std::nullopt;
+    return currentRange->length() / beatSeconds(grid);
 }
 
 void LoopModel::clearCurrent()

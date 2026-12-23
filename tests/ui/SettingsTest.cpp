@@ -792,6 +792,23 @@ TEST(Settings, TheBeatJumpIs16BeatsAndKeepsOnlyItsSizes)
     EXPECT_EQ(loadSettings(file).settings.jumpBeats, 4);
 }
 
+TEST(Settings, TheBeatLoopIs4BeatsAndKeepsOnlyItsSizes)
+{
+    tiny::TempDir temp;
+    const auto file = settingsFileIn(temp.dir.getChildFile("config"));
+    EXPECT_EQ(loadKept(file, "{\"version\": 4}").settings.loopBeats, 4) << "a file from before it";
+    for (const auto* odd : {"3", "0", "-4", "32", "4.5", "\"8\""})
+        EXPECT_EQ(loadKept(file, juce::String("{\"version\": 4, \"play\": {\"loopBeats\": ") + odd + "}}").settings.loopBeats, 4)
+            << odd;
+    Settings settings;
+    settings.loopBeats = 16;
+    EXPECT_NE(settings, Settings{});
+    juce::String problem;
+    ASSERT_TRUE(saveSettings(file, settings, problem)) << problem;
+    EXPECT_EQ(loadSettings(file).settings, settings);
+    EXPECT_EQ(loadSettings(file).settings.loopBeats, 16);
+}
+
 TEST(Settings, EndWarningDefaultsAre30And10AndTheTimeModeIsRemain)
 {
     tiny::TempDir temp;

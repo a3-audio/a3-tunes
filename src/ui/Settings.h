@@ -26,6 +26,7 @@
 #include "AmbisonicOrder.h"
 #include "AudioBlock.h"
 #include "BeatJump.h"
+#include "BeatLoop.h"
 #include "DeckTime.h"
 #include "PitchBend.h"
 #include "PlayLayout.h"
@@ -148,12 +149,13 @@ struct Settings
     // The Decks page's ("play": {"loadLock", "timeMode", "endWarningSeconds", "endBlinkSeconds", "bendPercent",
     // "jumpBeats"}, 2026-12-23): a playing deck keeps its track (LoadLock.h), the time a deck shows large and the end
     // warning's seconds (DeckTime.h), how far a bend key bends (PitchBend.h) and how far both decks' BEAT JUMP goes
-    // (BeatJump.h; a tap on the size on LIVE sets it too).
+    // (BeatJump.h; a tap on the size on LIVE sets it too). "loopBeats": both decks' beat loop (BeatLoop.h), set on LIVE.
     bool loadLock = true;
     decktime::Mode timeMode = decktime::Mode::remain;
     decktime::Limits endLimits;
     int bendPercent = pitchbend::defaultPercent;
     int jumpBeats = beatjump::defaultBeats;
+    int loopBeats = beatloop::defaultBeats;
     // The phones' MIX at start ("phones": {"mix"}): 0 the cue, 1 Main (MASTER, the phones as they were).
     float phonesMix = 1.0f;
     // The decks' tempo rows at start ("tempo": {"range", "keyLock"}): the fader's range (±8 / ±16 / ±50 %)
