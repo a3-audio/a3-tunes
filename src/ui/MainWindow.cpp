@@ -17,6 +17,7 @@
 #include "EventPublisher.h"
 #include "HotCuePads.h"
 #include "HotCues.h"
+#include "JumpTile.h"
 #include "LoopBand.h"
 #include "LoopModel.h"
 #include "LibraryColumns.h"
@@ -87,7 +88,7 @@ constexpr int minimumWidth = 900, minimumHeight = 560;
 constexpr int refreshHz = 30;
 constexpr int syncHz = 60;
 constexpr float lineHeightPerFont = 1.7f;  // of the default font's height
-constexpr bool beatJumpPlace = true;        // LIVE's pads leave BEAT JUMP its place; its keys come later
+constexpr bool beatJumpPlace = true;        // LIVE's pads leave BEAT JUMP its place
 const char* const deckAnalysisCacheName = "deck-analysis-cache.xml"; // the decks' grids and sections
 constexpr float statusLines = 0.85f;      // the slim status line at the very bottom, in line heights
 constexpr float deckBarBorderOfGap = 0.25f; // EDIT's deck select bar: the selected deck's border, of the key gap
@@ -154,6 +155,8 @@ public:
             addAndMakeVisible(header);
         for (auto* row : padRows)
             addAndMakeVisible(row);
+        for (auto* tile : jumpTiles)
+            addChildComponent(tile);
         headers[0]->setSelected(true);
         addAndMakeVisible(transport);
         for (auto* row : deckShots)
@@ -630,6 +633,39 @@ public:
             player.setPosition(at);
     }
 
+    // BEAT JUMP: the playhead of `deck`, playing or not, by the size's whole beats; a running loop goes along.
+    void beatJump(int deck, beatjump::Direction direction)
+    {
+        auto& player = session.decks().deck(deck).player();
+        const auto bpm = gridOf(player).bpm;
+        if (session.trackOf(deck) == nullptr || bpm <= 0.0)
+            return showStatus("BEAT JUMP needs a track with a beat grid");
+        if (deck == session.transport().selected())
+            stopListening(); // its loop would hold the playhead back
+        auto& model = loops[(size_t)deck];
+        beatjump::Place place{player.getPosition(), player.getLength(), bpm, {}};
+        if (model.running() && model.current())
+            place.loop = beatjump::Place::Loop{model.current()->in, model.current()->out};
+        const auto shift = beatjump::shiftSeconds(place, direction, store.get().jumpBeats);
+        if (!shift)
+            return showStatus("No BEAT JUMP: " + juce::String(place.loop ? "the loop" : "it") + " would go "
+                              + (direction == beatjump::Direction::back ? "before the track's start" : "past the track's end"));
+        if (model.moveCurrent(*shift, place.length))
+        {
+            putLoopIntoPlayer(deck, true);
+            showLoops(deck);
+        }
+        DeckTransport::seekPlayerToSeconds(player, std::max(0.0, place.position + *shift));
+        recentreViews(deck);
+        refreshTransport();
+    }
+
+    void setJumpBeats(int beats)
+    {
+        store.update([beats](Settings& s) { s.jumpBeats = beats; });
+        showHeaders();
+    }
+
     // LIVE's IN: the next loop's start at the playhead, on the grid's nearest beat with QUANTIZE.
     void pressLoopIn(int deck)
     {
@@ -783,6 +819,7 @@ public:
             shown.tempoChange = tempoRows[(size_t)d]->percentReadout();
             headers[(size_t)d]->show(shown);
             tempoRows[(size_t)d]->showTransport(shown.loaded, shown.playing);
+            jumpTiles[(size_t)d]->show({shown.loaded && grid.isValid(), store.get().jumpBeats});
             auto lamps = deckCommands.lamps(d, DeckSync::nowSeconds());
             lamps.loadLocked = !loadAllowed(d, shiftKey.state().latched() || juce::ModifierKeys::currentModifiers.isShiftDown());
             lamps.end = decktime::warningFor(time, store.get().endLimits);
@@ -1817,7 +1854,7 @@ public:
         if (key.getModifiers().isCommandDown())
             return commandKey(key);
         if (key.getModifiers().isAltDown())
-            return hotCueKey(key);
+            return beatJumpKey(key) || hotCueKey(key);
         if (cueKey(key) || bendKey(key) || mixNowKey(key) || headphoneKey(key))
             return true;
         if (readOnly())
@@ -1889,6 +1926,23 @@ public:
         return false;
     }
 
+    // Alt+Left and Alt+Right: BEAT JUMP of the selected deck, on every page. Not while typing; the keyboard's repeat does
+    // not jump again.
+    bool beatJumpKey(const juce::KeyPress& key)
+    {
+        const auto typing = dynamic_cast<juce::TextEditor*>(juce::Component::getCurrentlyFocusedComponent()) != nullptr;
+        for (auto& jump : jumpKeys)
+        {
+            if (key != juce::KeyPress(jump.code, juce::ModifierKeys::altModifier, 0) || typing)
+                continue;
+            if (!jump.held || !juce::KeyPress::isKeyCurrentlyDown(jump.code))
+                beatJump(session.transport().selected(), jump.direction);
+            jump.held = true;
+            return true;
+        }
+        return false;
+    }
+
     void releaseCueKey()
     {
         if (const auto deck = std::exchange(cueKeyDeck, -1); deck >= 0)
@@ -1903,6 +1957,8 @@ public:
         releaseBendKeys(true);
         deckSync.releaseBends();
         headphoneKeyHeld.fill(false);
+        for (auto& jump : jumpKeys)
+            jump.held = false;
     }
 
     bool keyStateChanged(bool) override
@@ -1914,6 +1970,8 @@ public:
             goodHeld = false;
         for (size_t d = 0; d < headphoneKeyCodes.size(); ++d)
             headphoneKeyHeld[d] = headphoneKeyHeld[d] && juce::KeyPress::isKeyCurrentlyDown(headphoneKeyCodes[d]);
+        for (auto& jump : jumpKeys)
+            jump.held = jump.held && juce::KeyPress::isKeyCurrentlyDown(jump.code);
         for (auto* row : deckShots)
             row->keysReleased();
         return false;
@@ -2196,6 +2254,8 @@ public:
             headers[(size_t)d]->setTitleParts(inside(deck.titleParts, deck.title.getPosition()));
             padRows[(size_t)d]->setBounds(deck.hotTile);
             padRows[(size_t)d]->setTileGrid(layout.keyWidth, layout.padHeight, layout.gap);
+            jumpTiles[(size_t)d]->setGap(layout.gap);
+            jumpTiles[(size_t)d]->setBounds(deck.jumpTile);
             dualStrips[(size_t)d].setBounds(deck.strip);
             stemLanes[(size_t)d]->setBounds(deck.laneControls);
             overviews[(size_t)d].setBounds(deck.overview);
@@ -2240,6 +2300,7 @@ public:
             row.setActive(deckRows && d == selected);
             row.setVisible(deckRows); // EDIT: no row of 3D keys (the keyboard's keys still work)
             tempoRows[(size_t)d]->setVisible(deckRows); // EDIT: none (the editor)
+            jumpTiles[(size_t)d]->setVisible(deckRows);
             padRows[(size_t)d]->setVisible(dual || (threeDPage() && d == selected)); // EDIT: the selected deck's HOTCUE tile
         }
     }
@@ -3284,6 +3345,8 @@ public:
     std::array<DeckHeader*, DeckEngine::decks> headers{&deckA, &deckB};
     HotCuePads padsA{"A"}, padsB{"B"};
     std::array<HotCuePads*, DeckEngine::decks> padRows{&padsA, &padsB};
+    JumpTile jumpA{"A"}, jumpB{"B"};
+    std::array<JumpTile*, DeckEngine::decks> jumpTiles{&jumpA, &jumpB};
     ShiftKey shiftKey; // the header's one SHIFT, for both decks and both pages
     Quantize quantize; // the header's one QUANTIZE and its step, for the shot keys, the hot cues and REC
     QuantizeKeys quantizeKeys{quantize};
@@ -3355,6 +3418,14 @@ public:
     std::array<BendKey, 2> bendKeys{{{',', pitchbend::Direction::slower}, {'.', pitchbend::Direction::faster}}};
     const std::array<int, DeckEngine::decks> headphoneKeyCodes{juce::KeyPress::F9Key, juce::KeyPress::F10Key};
     std::array<bool, DeckEngine::decks> headphoneKeyHeld{};
+    struct JumpKey
+    {
+        int code;
+        beatjump::Direction direction;
+        bool held = false;
+    };
+    std::array<JumpKey, 2> jumpKeys{{{juce::KeyPress::leftKey, beatjump::Direction::back},
+                                     {juce::KeyPress::rightKey, beatjump::Direction::forward}}};
     // The follow step, on the message thread at StemDeck's rhythm (its updateSync runs at 60 Hz).
     struct SyncTicker : juce::Timer
     {
@@ -3461,6 +3532,8 @@ private:
             deckShots[(size_t)d]->setMirrored(mirrored);
             dualStrips[(size_t)d].setDeckLanes(true); // events fill their lanes, loops lie over them
             padRows[(size_t)d]->onPad = [this, d](int pad) { pressHotCue(d, pad); };
+            jumpTiles[(size_t)d]->onJump = [this, d](beatjump::Direction direction) { beatJump(d, direction); };
+            jumpTiles[(size_t)d]->onSize = [this](int beats) { setJumpBeats(beats); };
             wireTempoRow(d);
             padRows[(size_t)d]->onDelete = [this, d] { toggleHotCueDelete(d); };
         }
@@ -4207,6 +4280,11 @@ ShiftKey& MainWindow::shiftKey()
 HotCuePads& MainWindow::hotCuePads(int deck)
 {
     return *content->padRows[(size_t)deck];
+}
+
+JumpTile& MainWindow::jumpTile(int deck)
+{
+    return *content->jumpTiles[(size_t)deck];
 }
 
 const HotCues& MainWindow::hotCues(int deck) const

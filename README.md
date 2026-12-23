@@ -307,7 +307,11 @@ goes back there and stands. X is the selected deck's CUE. The keys − and + bes
 the tempo knob bend the pitch: while one is held its deck plays 4 % slower or faster (2 or 8 % on Settings > PLAY >
 Decks), then exactly its tempo as before; comma and full stop do it for the selected deck. The knob and the BPM do not
 move. A deck that follows by SYNC cannot bend, and SYNC switched on during a bend ends it; a bend of the leading deck
-takes its follower along. PLAY is green and blinks while the deck stands; CUE is
+takes its follower along. BEAT JUMP, the keys under the hot cue pads, moves the playhead by 1 to 32 beats back or
+forward: always whole beats from where it is, so the beat and SYNC hold; a tap on the number changes the size (16 at
+first, one size for both decks, also on Settings > PLAY > Decks), Alt+Left and Alt+Right do it for the selected deck. A
+running loop goes along; a jump that would leave the track does nothing, and without a beat grid the keys are greyed.
+PLAY is green and blinks while the deck stands; CUE is
 orange, steady on the cue, blinking away from it, dark while playing. They blink on the beat: the other deck's
 while it plays, else the track's own tempo. Each deck keeps its own events document while the
 other is shown, so selecting a deck changes nothing that plays. Opening a track (double click, Return,

@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Raphael Eismann
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "ui/BeatJump.h"
 #include "ui/DeckSync.h"
+#include "ui/DeckTransport.h"
 #include "ui/DeckSets.h"
 #include "MessagePump.h"
 #include "TinyA3mkv.h"
@@ -155,6 +157,42 @@ TEST_F(DeckSyncTest, SetSyncedIsNoToggle)
     load(0, noGrid);
     deckSync.setSynced(1, true);
     EXPECT_FALSE(deckSync.synced(1)) << "no grid to follow";
+}
+
+// A beat jump on the follower, then on the leader: whole beats, so SYNC has nothing to correct.
+TEST_F(DeckSyncTest, ABeatJumpKeepsSyncWithoutAPhaseJump)
+{
+    for (const auto keyLock : {false, true})
+    {
+        load(0, song120);
+        load(1, song126);
+        for (int d = 0; d < DeckEngine::decks; ++d)
+        {
+            player(d).setKeyLock(keyLock);
+            player(d).setPosition(1.0);
+            player(d).play();
+        }
+        ASSERT_TRUE(deckSync.pressSync(1));
+        play(2.0);
+        ASSERT_NEAR(phaseGap(), 0.0, 0.02);
+        for (const auto jumping : {1, 0})
+        {
+            const auto seeks = player(1).seeks() + (jumping == 1 ? 1u : 0u);
+            auto& deck = player(jumping);
+            const auto shift = beatjump::shiftSeconds({deck.getPosition(), deck.getLength(), deck.getBeatGrid().bpm, {}},
+                                                      beatjump::Direction::forward, 4);
+            ASSERT_TRUE(shift.has_value());
+            DeckTransport::seekPlayerToSeconds(deck, deck.getPosition() + *shift);
+            for (int step = 0; step < 100; ++step)
+            {
+                play(0.01);
+                ASSERT_NEAR(player(1).getEffectiveRate() / player(1).getSpeed(), 1.0, 0.021) << jumping << ", key lock " << keyLock;
+            }
+            EXPECT_EQ(player(1).seeks(), seeks) << "no correcting jump, deck " << jumping << ", key lock " << keyLock;
+            EXPECT_NEAR(phaseGap(), 0.0, 0.02) << jumping << ", key lock " << keyLock;
+        }
+        ASSERT_FALSE(deckSync.pressSync(1));
+    }
 }
 
 // A seek on a synced deck: it jumps back into the beat (more than 50 ms off).

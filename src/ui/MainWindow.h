@@ -41,6 +41,7 @@ class LengthTile;
 class WidthTile;
 class NextTile;
 class HotCuePads;
+class JumpTile;
 class ShiftKey;
 class HotCues;
 class LoopModel;
@@ -189,6 +190,8 @@ public:
     juce::TextButton& neighbourKey(int deck, bool previous);
     // A deck's hot cue pads (A-H, DELETE) and the cues behind them, shown deck or not.
     HotCuePads& hotCuePads(int deck);
+    // BEAT JUMP under a deck's pads on LIVE.
+    JumpTile& jumpTile(int deck);
     ShiftKey& shiftKey();
     // The header's QUANTIZE (after SHIFT): the window's one switch and step, and its keys.
     Quantize& quantize();
