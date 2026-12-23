@@ -3,6 +3,7 @@
 #pragma once
 
 #include "Mixer.h"
+#include "PhonesKey.h"
 #include "VolumeTile.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -21,7 +22,8 @@
 // rest at unity). The meters show the peaks a timer takes from the Mixer, with a fall.
 // On the PLAY page (setTiles, mockup play-mirrored 2026-12-09) a channel stands in its deck's tiles, inner to
 // outer: VOLUME (the fader, then the dB numbers, the segment meter and its clip lamp: VolumeTile); GAIN, HI,
-// MID, LOW; FILTER. The window paints the tiles' ground.
+// MID, LOW; FILTER over the headphone key. The window paints the tiles' ground.
+// The headphone key shows the Mixer's channelCue, whoever switched it (the key, the keyboard, later a controller).
 namespace desk
 {
 class KnobLook;
@@ -52,6 +54,10 @@ public:
     // A knob's caption (GAIN, HI, MID, LOW, FILTER); null for VOLUME, which is a fader.
     const juce::Label* caption(Control, int deck) const;
 
+    PhonesKey& phonesKey(int deck);
+    // The channel onto the headphones' cue side, or off it: what its key and the keyboard do.
+    void toggleCue(int deck);
+
     // The bars as shown now (peaks, linear), painted at once; the timer feeds them from the Mixer.
     void showLevels(const Levels&);
     // The same at a time given, in seconds: the held peak and the clip lamp go by it.
@@ -66,7 +72,7 @@ public:
     // A deck's tiles on the PLAY page, in the panel's coordinates; clearTiles: the EDIT page's columns.
     struct Tiles
     {
-        juce::Rectangle<int> volume, eq, filter;
+        juce::Rectangle<int> volume, eq, filter, phonesKey;
     };
     void setTiles(int deck, const Tiles&);
     void clearTiles();
@@ -80,6 +86,7 @@ private:
     void paintMeter(juce::Graphics&, juce::Rectangle<int> area, Mixer::Level) const;
     class FaderLook;
     void layTiles(Strip&, const Tiles&);
+    void showCues();
     void paintTiles(juce::Graphics&) const;
 
     Mixer& mixer;

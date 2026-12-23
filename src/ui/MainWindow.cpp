@@ -1818,7 +1818,7 @@ public:
             return commandKey(key);
         if (key.getModifiers().isAltDown())
             return hotCueKey(key);
-        if (cueKey(key) || bendKey(key) || mixNowKey(key))
+        if (cueKey(key) || bendKey(key) || mixNowKey(key) || headphoneKey(key))
             return true;
         if (readOnly())
         {
@@ -1874,6 +1874,21 @@ public:
         return true;
     }
 
+    // F9 and F10: the headphone keys of channel A and B, on every page. The keyboard's repeat does not switch again.
+    bool headphoneKey(const juce::KeyPress& key)
+    {
+        for (size_t d = 0; d < headphoneKeyCodes.size(); ++d)
+        {
+            if (key != juce::KeyPress(headphoneKeyCodes[d]))
+                continue;
+            if (!headphoneKeyHeld[d] || !juce::KeyPress::isKeyCurrentlyDown(headphoneKeyCodes[d]))
+                mixer.toggleCue((int)d);
+            headphoneKeyHeld[d] = true;
+            return true;
+        }
+        return false;
+    }
+
     void releaseCueKey()
     {
         if (const auto deck = std::exchange(cueKeyDeck, -1); deck >= 0)
@@ -1887,6 +1902,7 @@ public:
         deckCommands.releaseCues();
         releaseBendKeys(true);
         deckSync.releaseBends();
+        headphoneKeyHeld.fill(false);
     }
 
     bool keyStateChanged(bool) override
@@ -1896,6 +1912,8 @@ public:
         releaseBendKeys(false);
         if (goodHeld && !juce::KeyPress::isKeyCurrentlyDown('T'))
             goodHeld = false;
+        for (size_t d = 0; d < headphoneKeyCodes.size(); ++d)
+            headphoneKeyHeld[d] = headphoneKeyHeld[d] && juce::KeyPress::isKeyCurrentlyDown(headphoneKeyCodes[d]);
         for (auto* row : deckShots)
             row->keysReleased();
         return false;
@@ -2195,7 +2213,7 @@ public:
         for (int d = 0; d < DeckEngine::decks; ++d)
         {
             const auto& deck = layout.deck[d];
-            mixer.setTiles(d, {local(deck.volume), local(deck.eq), local(deck.filter)});
+            mixer.setTiles(d, {local(deck.volume), local(deck.eq), local(deck.filter), local(deck.phonesKey)});
         }
     }
 
@@ -3335,6 +3353,8 @@ public:
         int deck = -1; // the deck the keyboard bends; -1: not held
     };
     std::array<BendKey, 2> bendKeys{{{',', pitchbend::Direction::slower}, {'.', pitchbend::Direction::faster}}};
+    const std::array<int, DeckEngine::decks> headphoneKeyCodes{juce::KeyPress::F9Key, juce::KeyPress::F10Key};
+    std::array<bool, DeckEngine::decks> headphoneKeyHeld{};
     // The follow step, on the message thread at StemDeck's rhythm (its updateSync runs at 60 Hz).
     struct SyncTicker : juce::Timer
     {

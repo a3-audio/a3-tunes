@@ -238,6 +238,27 @@ TEST_F(TwoDecksFlow, KeysActOnTheSelectedDeck)
     EXPECT_EQ(runningA, 0) << "A's does not";
 }
 
+// The channels' headphone keys on every page, though only LIVE shows them: on EDIT too the DJ listens into a deck.
+TEST_F(TwoDecksFlow, F9AndF10AreTheChannelsHeadphoneKeys)
+{
+    auto& desk = session().decks().mixer();
+    const juce::KeyPress f9(juce::KeyPress::F9Key), f10(juce::KeyPress::F10Key);
+    for (const auto tab : {tabs::Tab::play, tabs::Tab::edit})
+    {
+        window->tabBar().select(tab);
+        EXPECT_TRUE(window->keyPressedInContent(f9));
+        EXPECT_TRUE(desk.channelCue(0).load());
+        EXPECT_FALSE(desk.channelCue(1).load());
+        EXPECT_TRUE(window->keyPressedInContent(f10));
+        EXPECT_TRUE(desk.channelCue(0).load() && desk.channelCue(1).load()) << "both may be lit";
+        EXPECT_TRUE(window->mixerPanel().phonesKey(0).getToggleState() && window->mixerPanel().phonesKey(1).getToggleState());
+        EXPECT_TRUE(window->keyPressedInContent(f9));
+        EXPECT_TRUE(window->keyPressedInContent(f10));
+        EXPECT_FALSE(desk.channelCue(0).load() || desk.channelCue(1).load());
+    }
+    EXPECT_FALSE(window->keyPressedInContent(juce::KeyPress(juce::KeyPress::F9Key, juce::ModifierKeys::shiftModifier, 0)));
+}
+
 // CUE on a header, as on a CDJ: standing, it sets the cue at the playhead; playing, it goes back there and stands.
 TEST_F(TwoDecksFlow, TheHeadersCueWorksAsOnACdj)
 {

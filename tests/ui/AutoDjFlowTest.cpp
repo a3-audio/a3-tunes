@@ -16,6 +16,9 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
+#include <vector>
+
 // The Auto-DJ in the window: real decks playing short sets from the library, blocks rendered as a device asks for
 // them. What it decides is TunesAutoDjTest's; here is that the window carries it out.
 namespace
@@ -97,6 +100,26 @@ struct AutoDjFlow : ::testing::Test
     }
     bool bothPlay() { return player(0).isPlaying() && player(1).isPlaying(); }
 };
+
+// The strongest sine within 3 % of `hz` (SYNC may still pull the tempo), its amplitude, through a Hann window.
+double levelNear(const std::vector<float>& heard, double hz)
+{
+    double strongest = 0.0;
+    const auto n = (double)heard.size();
+    for (double f = hz * 0.97; f <= hz * 1.03; f += 1.0)
+    {
+        double re = 0.0, im = 0.0;
+        for (size_t i = 0; i < heard.size(); ++i)
+        {
+            const auto window = 1.0 - std::cos(juce::MathConstants<double>::twoPi * (double)i / n);
+            const auto phase = juce::MathConstants<double>::twoPi * f * (double)i / 44100.0;
+            re += window * heard[i] * std::cos(phase);
+            im += window * heard[i] * std::sin(phase);
+        }
+        strongest = std::max(strongest, 2.0 * std::sqrt(re * re + im * im) / n);
+    }
+    return strongest;
+}
 
 // Long enough that a mix of its own accord comes later than one asked for: 40 s, it would begin at about 20 s.
 struct AutoDjMixNow : AutoDjFlow
@@ -261,6 +284,52 @@ TEST_F(AutoDjFlow, APreviewOnTheWaitingDeckDoesNotStartAMix)
     }));
     window->deckHeader(1).onCue(false);
     EXPECT_TRUE(player(1).isPlaying()) << "the mix goes on";
+}
+
+// The waiting deck is held back before the desk: with its headphone key lit and MIX at CUE the phones stay silent while
+// it waits, and once the mix runs they carry the stems it has let in and none it still holds.
+TEST_F(AutoDjFlow, TheWaitingDeckIsSilentInThePhonesWithCueLit)
+{
+    desk().phonesMix.store(0.0f);
+    window->mixerPanel().toggleCue(1);
+    deckplay::render(session(), 20, blockSize); // past MIX's own glide
+    startOnA();
+    juce::AudioBuffer<float> buffer(2, blockSize);
+    const auto render = [&] {
+        session().decks().getNextAudioBlock(juce::AudioSourceChannelInfo(buffer));
+        return buffer.getMagnitude(0, blockSize);
+    };
+    int silentBlocks = 0;
+    ASSERT_TRUE(uitest::pumpUntil(
+        [&] {
+            if (player(1).isPlaying())
+                return true;
+            for (int b = 0; b < 2; ++b, ++silentBlocks)
+                EXPECT_EQ(render(), 0.0f) << "deck B waits, block " << silentBlocks;
+            return false;
+        },
+        20000));
+    EXPECT_GT(silentBlocks, 100) << "deck A played meanwhile";
+
+    // Half a second of the mix, with no turn of the window between the blocks: the gates stand.
+    std::vector<float> heard;
+    while (heard.size() < 22050)
+    {
+        render();
+        heard.insert(heard.end(), buffer.getReadPointer(0), buffer.getReadPointer(0) + blockSize);
+    }
+    int open = 0, held = 0;
+    for (int s = 0; s < Mixer::stems; ++s)
+    {
+        const auto level = levelNear(heard, 220.0 + 110.0 * (s + 1)); // tiny::sample's pitch of the stem
+        const auto isHeld = desk().stemHeldBack(1, s).load();
+        ++(isHeld ? held : open);
+        EXPECT_TRUE(isHeld ? level < 0.002 : level > 0.02) << "stem " << s << (isHeld ? " is held: " : " is let in: ") << level;
+    }
+    EXPECT_GT(held, 0);
+    EXPECT_GT(open, 0);
+    EXPECT_TRUE(desk().channelCue(1).load()) << "the Auto-DJ leaves the keys alone";
+    EXPECT_FALSE(desk().channelCue(0).load());
 }
 
 // Paused by the DJ, the Auto-DJ holds; a preview on that deck is not its going on.

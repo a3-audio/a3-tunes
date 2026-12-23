@@ -5,9 +5,12 @@
 #include "ui/DualView.h"
 #include "ui/MixerPanel.h"
 #include "ui/Palette.h"
+#include "MessagePump.h"
 #include "UiTestImages.h"
 
 #include <gtest/gtest.h>
+
+#include <optional>
 
 using Control = MixerPanel::Control;
 
@@ -105,7 +108,7 @@ TEST(MixerPanel, HoldsTheChannelsOnlyNoMasterColumn)
         EXPECT_FALSE(child->getName().startsWith("MAIN")) << child->getName();
         EXPECT_FALSE(child->getName().startsWith("BOOTH")) << child->getName();
     }
-    EXPECT_EQ(panel.getNumChildComponents(), 2 * (6 + 5 + 1)) << "no S|O (the deck's title), no WIDTH, no LOAD: a pot per stem, LOAD in the PLAY tile";
+    EXPECT_EQ(panel.getNumChildComponents(), 2 * (6 + 5 + 1 + 1)) << "no S|O (the deck's title), no WIDTH, no LOAD: a pot per stem, LOAD in the PLAY tile";
     const auto a = panel.slider(Control::volume, 0).getBounds(), b = panel.slider(Control::volume, 1).getBounds();
     EXPECT_GT(panel.meterArea(1).getRight(), panel.getWidth() * 9 / 10) << "deck B reaches the panel's right edge";
     EXPECT_NEAR(a.getWidth(), b.getWidth(), 1);
@@ -133,7 +136,7 @@ TEST(MixerPanel, LayoutHasNoOverlap)
     {
         panel.setSize(size.x, size.y);
         const auto children = panel.getChildren();
-        EXPECT_GE(children.size(), 2 * (6 + 5 + 1)) << "both channels";
+        EXPECT_GE(children.size(), 2 * (6 + 5 + 1 + 1)) << "both channels";
         for (auto* a : children)
         {
             if (!a->isVisible())
@@ -230,7 +233,8 @@ struct Tiled
     dualview::Layout layout;
     juce::Rectangle<int> desk;
 
-    explicit Tiled(juce::Point<int> page = {1920, 1054}) : layout(dualview::layoutFor({0, 0, page.x, page.y}, 24))
+    explicit Tiled(juce::Point<int> page = {1920, 1054}, std::optional<float> share = {})
+        : layout(dualview::layoutFor({0, 0, page.x, page.y}, 24, share))
     {
         for (const auto& d : layout.deck)
             for (const auto& tile : {d.volume, d.eq, d.filter})
@@ -240,7 +244,7 @@ struct Tiled
         {
             const auto& deck = layout.deck[(size_t)d];
             const auto local = [this](juce::Rectangle<int> r) { return r - desk.getPosition(); };
-            panel.setTiles(d, {local(deck.volume), local(deck.eq), local(deck.filter)});
+            panel.setTiles(d, {local(deck.volume), local(deck.eq), local(deck.filter), local(deck.phonesKey)});
         }
     }
 
@@ -434,6 +438,52 @@ TEST(MixerPanel, TheFilterPotPaintsLowPassOffAndHighPass)
     }
 }
 
+// The key is the desk's channelCue: a press switches its own channel, and it lights whoever switched it.
+TEST(MixerPanel, CueKeyTogglesItsChannelAndPaintsLit)
+{
+    Tiled t;
+    const auto picture = [&t](int d) {
+        return t.panel.createComponentSnapshot(t.panel.phonesKey(d).getBounds(), false, 1.0f);
+    };
+    for (int d = 0; d < dualview::decks; ++d)
+    {
+        auto& key = t.panel.phonesKey(d);
+        EXPECT_TRUE(key.getTooltip().contains(d == 0 ? "F9" : "F10")) << key.getTooltip();
+        const auto dark = picture(d), otherBefore = picture(1 - d);
+        ASSERT_TRUE(key.onClick != nullptr);
+        key.onClick();
+        EXPECT_TRUE(t.mixer.channelCue(d).load());
+        EXPECT_FALSE(t.mixer.channelCue(1 - d).load()) << "the other channel's stays";
+        EXPECT_TRUE(key.getToggleState());
+        EXPECT_GT(pixelsApart(picture(d), dark), dark.getWidth() * dark.getHeight() / 2) << "lit all over, " << d;
+        EXPECT_EQ(pixelsApart(picture(1 - d), otherBefore), 0) << d;
+        key.onClick();
+        EXPECT_FALSE(t.mixer.channelCue(d).load());
+        EXPECT_EQ(pixelsApart(picture(d), dark), 0) << d;
+    }
+    t.mixer.channelCue(1).store(true); // from elsewhere
+    EXPECT_TRUE(uitest::pumpUntil([&] { return t.panel.phonesKey(1).getToggleState(); }, 2000));
+    EXPECT_FALSE(t.panel.phonesKey(0).getToggleState());
+}
+
+// In FILTER's tile the pot, its caption and the key keep apart at every size, and with the divider at its ends.
+TEST(MixerPanel, TiledTheHeadphoneKeyStandsUnderTheFilterPot)
+{
+    for (const auto page : {juce::Point<int>{1366, 742}, juce::Point<int>{1440, 874}, juce::Point<int>{1920, 1054}})
+        for (const auto share : {std::optional<float>(), std::optional<float>(0.0f), std::optional<float>(1.0f)})
+        {
+            Tiled t(page, share);
+            for (int d = 0; d < dualview::decks; ++d)
+            {
+                const auto key = t.panel.phonesKey(d).getBounds();
+                EXPECT_EQ(key, t.tile(d, &dualview::Deck::phonesKey)) << page.x;
+                EXPECT_FALSE(key.isEmpty()) << page.x;
+                EXPECT_GE(key.getY(), t.panel.caption(Control::filter, d)->getBottom()) << page.x;
+                EXPECT_FALSE(key.intersects(t.panel.slider(Control::filter, d).getBounds())) << page.x;
+            }
+        }
+}
+
 // Not a check: with A3TUNES_TEST_PICTURES naming a folder, both channels' tiles with a level, a held peak and a clip,
 // four times enlarged; and the cap in its states.
 TEST(MixerPanel, PicturesWhenAsked)
@@ -464,6 +514,7 @@ TEST(MixerPanel, PicturesWhenAsked)
     t.panel.showLevels(levels, 1.5);
     t.panel.slider(Control::volume, 1).setValue(0.5, juce::dontSendNotification);
     t.panel.slider(Control::filter, 1).setValue(0.75, juce::dontSendNotification);
+    t.panel.toggleCue(1);
     write(t.panel.createComponentSnapshot(t.panel.getLocalBounds(), false, 1.0f), "mixer-tiles@4x.png");
 
     using keyface::State;

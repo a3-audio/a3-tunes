@@ -65,6 +65,7 @@ struct Deck
     juce::Rectangle<int> polar;        // the polar view's tile: a square, level with the lanes
     juce::Rectangle<int> sphere;       // in it, a gap from each side
     juce::Rectangle<int> volume, eq, filter; // the mixer's tiles, inner to outer, all that is left under the polar tile
+    juce::Rectangle<int> phonesKey;          // the channel's headphone key: at the filter tile's bottom, on the keys' last row
 };
 
 struct Layout

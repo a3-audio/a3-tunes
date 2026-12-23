@@ -60,10 +60,13 @@ struct MixerPanel::Strip
     std::array<juce::Slider, 6> controls; // by Control
     std::array<juce::Label, 5> captions;  // the knobs' (all but VOLUME), by Control
     juce::Label letter;
+    PhonesKey phones;
     juce::Rectangle<int> meter;
     VolumeTile volume; // tiled: where the panel paints the slot, the meter, its numbers and the lamp
     PeakHold held;
     ClipLamp clip;
+
+    explicit Strip(const juce::String& deckName) : phones(deckName + " headphones") {}
 
     juce::Slider& control(Control c) { return controls[(size_t)c]; }
 };
@@ -91,8 +94,8 @@ MixerPanel::MixerPanel(Mixer& desk)
     setLookAndFeel(knobLook.get());
     for (int d = 0; d < Mixer::channels; ++d)
     {
-        auto strip = std::make_unique<Strip>();
         const auto deckName = juce::String::charToString((juce::juce_wchar)('A' + d));
+        auto strip = std::make_unique<Strip>(deckName);
         auto& channel = mixer.channel(d);
         std::atomic<float>* values[] = {&channel.gain, &channel.eqHigh, &channel.eqMid, &channel.eqLow,
                                         &mixer.filter(d).frequency, &channel.volume};
@@ -120,9 +123,15 @@ MixerPanel::MixerPanel(Mixer& desk)
         strip->letter.setColour(juce::Label::textColourId, palette::text);
         addAndMakeVisible(strip->letter);
 
+        strip->phones.setTooltip(deckName + " HEADPHONES: this channel in the phones, before its fader. MIX sets how much of it, against the mix ("
+                                 + (d == 0 ? "F9" : "F10") + ")");
+        strip->phones.onClick = [this, d] { toggleCue(d); };
+        addAndMakeVisible(strip->phones);
+
         strip->control(Control::volume).getProperties().set("deck", d);
         strips.push_back(std::move(strip));
     }
+    showCues();
     startTimerHz(meterHz);
 }
 
@@ -153,6 +162,21 @@ juce::Slider& MixerPanel::slider(Control control, int deck) { return strips[(siz
 const juce::Label* MixerPanel::caption(Control control, int deck) const
 {
     return control == Control::volume ? nullptr : &strips[(size_t)deck]->captions[(size_t)control];
+}
+
+PhonesKey& MixerPanel::phonesKey(int deck) { return strips[(size_t)deck]->phones; }
+
+void MixerPanel::toggleCue(int deck)
+{
+    auto& cued = mixer.channelCue(deck);
+    cued.store(!cued.load());
+    showCues();
+}
+
+void MixerPanel::showCues()
+{
+    for (int d = 0; d < Mixer::channels; ++d)
+        phonesKey(d).setToggleState(mixer.channelCue(d).load(), juce::dontSendNotification);
 }
 
 juce::Rectangle<int> MixerPanel::meterArea(int deck) const { return strips[(size_t)deck]->meter; }
@@ -190,6 +214,7 @@ void MixerPanel::timerCallback()
                                     std::max(taken.post, shown.channels[(size_t)d].post * fallPerTick)};
     }
     showLevels(next);
+    showCues();
 }
 
 void MixerPanel::paintMeter(juce::Graphics& g, juce::Rectangle<int> area, Mixer::Level level) const
@@ -259,6 +284,8 @@ void MixerPanel::resized()
         auto volume = column;
         strip->meter = volume.removeFromRight(std::max(2, juce::roundToInt((float)volume.getWidth() * meterWidthShare)));
         volume.removeFromRight(gap);
+        strip->phones.setBounds(volume.removeFromBottom(2 * labelHeight));
+        volume.removeFromBottom(gap);
         strip->control(Control::volume).setBounds(volume);
     }
 }
@@ -299,8 +326,10 @@ void MixerPanel::layTiles(Strip& strip, const Tiles& t)
     for (const auto control : column)
         layPot(strip.control(control), strip.captions[(size_t)control], eq.removeFromTop(rowHeight), side, captionHeight);
 
-    // FILTER at its tile's top.
+    // FILTER at its tile's top, the headphone key at its bottom.
+    strip.phones.setBounds(t.phonesKey);
     auto filter = t.filter.reduced(0, inset);
+    filter = filter.withBottom(std::min(filter.getBottom(), t.phonesKey.getY()));
     const auto filterSide = std::max(4, std::min(filter.getHeight() - captionHeight, juce::roundToInt((float)t.filter.getWidth() * potOfWidth)));
     layPot(strip.control(Control::filter), strip.captions[(size_t)Control::filter],
            filter.removeFromTop(filterSide + captionHeight), filterSide, captionHeight);

@@ -110,6 +110,7 @@ TEST(DualView, DeckBIsDeckAMirrored)
             EXPECT_EQ(partsB[i], mirrored(partsA[i], page)) << i << " at " << size.width;
         for (size_t i = 0; i < tilesA.size(); ++i)
             EXPECT_EQ(tilesB[i], mirrored(tilesA[i], page)) << "tile " << i << " at " << size.width;
+        EXPECT_EQ(b.phonesKey, mirrored(a.phonesKey, page)) << size.width;
         EXPECT_LT(a.frame.getRight(), b.frame.getX());
     }
 }
@@ -642,3 +643,21 @@ TEST(DualView, EveryTileHoldsTwoKeyColumnsOfOneKeySize)
     }
 }
 
+
+// The headphone key is one of the grid's keys: their size, on the line of their last row, in FILTER's tile beside the
+// fader; the pot keeps the room over it wherever the divider stands.
+TEST(DualView, TheHeadphoneKeyStandsUnderFilterOnTheKeysLastRow)
+{
+    for (const auto size : windows)
+        for (const auto share : {std::optional<float>(), std::optional<float>(0.0f), std::optional<float>(1.0f)})
+        {
+            const auto l = at(size, share);
+            const auto& a = l.deck[0];
+            EXPECT_TRUE(a.filter.contains(a.phonesKey)) << size.width;
+            EXPECT_EQ(a.phonesKey.getWidth(), l.keyWidth) << size.width;
+            EXPECT_EQ(a.phonesKey.getHeight(), l.keyHeight) << size.width;
+            EXPECT_EQ(a.phonesKey.getBottom(), a.playTile.getBottom() - l.gap) << "LOAD's row, " << size.width;
+            EXPECT_NEAR(a.phonesKey.getCentreX(), a.filter.getCentreX(), 1) << size.width;
+            EXPECT_GE(a.phonesKey.getY() - a.filter.getY(), 2 * a.filter.getWidth()) << "the pot and its caption, " << size.width;
+        }
+}

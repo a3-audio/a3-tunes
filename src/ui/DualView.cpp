@@ -133,9 +133,9 @@ void layColumn(Deck& d, int line, int gap, int keyWidth)
 }
 
 // Deck A's half of the middle: the polar tile, a square no higher than the lanes beside it, and under it the mixer's
-// three tiles from the inside (the right) outwards: volume, GAIN and EQ, FILTER. Where the lanes are higher than the
-// middle is wide, the rest of their height is the mixer's.
-void layMiddle(Deck& d, int gap)
+// three tiles from the inside (the right) outwards: volume, GAIN and EQ, FILTER with the headphone key at its bottom.
+// Where the lanes are higher than the middle is wide, the rest of their height is the mixer's.
+void layMiddle(Deck& d, int gap, int keyWidth, int keyHeight)
 {
     auto middle = d.middle;
     const auto side = std::min(middle.getWidth(), d.lanes.getHeight());
@@ -149,6 +149,8 @@ void layMiddle(Deck& d, int gap)
     d.eq = middle.removeFromRight(shareOf(tiles, eqShare));
     middle.removeFromRight(gap);
     d.filter = middle;
+    d.phonesKey = d.filter.withTrimmedBottom(gap).removeFromBottom(keyHeight);
+    d.phonesKey = d.phonesKey.withSizeKeepingCentre(std::min(keyWidth, d.filter.getWidth()), keyHeight);
 }
 
 Rect mirror(Rect r, Rect page)
@@ -162,7 +164,7 @@ Deck mirror(const Deck& a, Rect page)
     for (const auto part : {&Deck::frame, &Deck::column, &Deck::middle, &Deck::title, &Deck::lanes, &Deck::strip,
                             &Deck::laneControls, &Deck::overviewTile, &Deck::overview, &Deck::shotTile, &Deck::hotTile,
                             &Deck::pitchTile, &Deck::playTile, &Deck::polar, &Deck::sphere, &Deck::volume, &Deck::eq,
-                            &Deck::filter})
+                            &Deck::filter, &Deck::phonesKey})
         b.*part = mirror(a.*part, page);
     if (!a.jumpTile.isEmpty())
         b.jumpTile = mirror(a.jumpTile, page);
@@ -207,7 +209,7 @@ Layout layoutFor(Rect page, int lineHeight, std::optional<float> deckShare, bool
     layTitle(a, gap);
     layColumn(a, line, gap, l.keyWidth);
     l.padHeight = layPadTile(a, l.keyHeight, gap, beatJump);
-    layMiddle(a, gap);
+    layMiddle(a, gap, l.keyWidth, l.keyHeight);
     l.deck[1] = mirror(a, page);
     return l;
 }
