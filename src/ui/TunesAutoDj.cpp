@@ -203,12 +203,14 @@ std::optional<int> TunesAutoDj::pausedDeck() const
     return std::nullopt;
 }
 
-// Not at once: the DJ walks through the rows, a search is typed letter by letter.
+// Not at once: the DJ walks through the rows, a search is typed letter by letter. A waiting track the DJ has edited
+// stays: it cannot be loaded over, and waiting for that would end in silence.
 void TunesAutoDj::replaceWaitingTrack()
 {
-    const auto& waiting = onDeck[(size_t)(1 - runner.playingDeck())];
+    const auto idle = 1 - runner.playingDeck();
+    const auto& waiting = onDeck[(size_t)idle];
     const auto next = list.peekNext();
-    if (!aTrackWaits() || waiting.djs || waiting.asked.empty() || !next || *next == waiting.asked)
+    if (!aTrackWaits() || host.hasUnsavedEdits(idle) || waiting.djs || waiting.asked.empty() || !next || *next == waiting.asked)
     {
         candidate.clear();
         return;

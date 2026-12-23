@@ -223,6 +223,20 @@ TEST_F(TunesAutoDjTest, APickedRowReplacesTheWaitingTrackOnceItStands)
     EXPECT_EQ(autoDj.shown().next, "/a") << "below the picked row, from the top";
 }
 
+// Edited while it waits, the track on deck B cannot be replaced: it is mixed as planned, no silence instead.
+TEST_F(TunesAutoDjTest, AWaitingTrackWithUnsavedEditsIsMixedAndThePickComesAfterIt)
+{
+    playing("/a", 180.0);
+    untilNextWaits();
+    window.taken();
+    window.deck[B].dirty = true;
+    autoDj.pick({"/d"});
+    ASSERT_TRUE(runUntil([&] { return mixing(); }));
+    EXPECT_EQ(window.deck[B].track, "/b");
+    EXPECT_EQ(notice(), juce::String());
+    EXPECT_EQ(autoDj.shown().next, "/d");
+}
+
 TEST_F(TunesAutoDjTest, ARunningMixGoesThroughWhateverIsPicked)
 {
     playing("/a", 200.0);
