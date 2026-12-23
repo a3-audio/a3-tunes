@@ -195,6 +195,40 @@ TEST_F(DeckSyncTest, ABeatJumpKeepsSyncWithoutAPhaseJump)
     }
 }
 
+// A loop shorter than a beat (÷2 goes down to a quarter) comes round within the beat: SYNC measures against the loop's own
+// length. Against the beat it jumped at every step of the half that is not there. On the follower as on the leader.
+TEST_F(DeckSyncTest, ALoopShorterThanABeatKeepsSyncWithoutJumps)
+{
+    for (const auto keyLock : {false, true})
+        for (const auto looping : {1, 0})
+            for (const auto beats : {0.5, 0.25})
+            {
+                const auto where = juce::String(looping) + ", " + juce::String(beats) + " beats, key lock " + (keyLock ? "on" : "off");
+                load(0, song120);
+                load(1, song126);
+                for (int d = 0; d < DeckEngine::decks; ++d)
+                {
+                    player(d).setKeyLock(keyLock);
+                    player(d).setPosition(1.0);
+                    player(d).play();
+                }
+                ASSERT_TRUE(deckSync.pressSync(1));
+                play(2.0);
+                ASSERT_NEAR(phaseGap(), 0.0, 0.02) << where;
+                auto& deck = player(looping);
+                const auto grid = deck.getBeatGrid();
+                const auto in = grid.firstBeat + std::ceil(grid.beatsAt(deck.getPosition())) * grid.beatLength();
+                deck.resizeLoop(in, in + beats * grid.beatLength());
+                const auto seeks = player(1).seeks();
+                play(2.0);
+                EXPECT_EQ(player(1).seeks(), seeks) << "no correcting jump, deck " << where;
+                EXPECT_TRUE(deck.hasLoop());
+                const auto gap = phaseGap() - beats * std::round(phaseGap() / beats);
+                EXPECT_NEAR(gap, 0.0, 0.03) << where;
+                ASSERT_FALSE(deckSync.pressSync(1));
+            }
+}
+
 // A seek on a synced deck: it jumps back into the beat (more than 50 ms off).
 TEST_F(DeckSyncTest, ASeekOnASyncedDeckFallsBackIntoTheBeat)
 {

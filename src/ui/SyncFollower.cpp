@@ -4,6 +4,9 @@
 
 #include <FollowLeader.h>
 
+#include <algorithm>
+#include <cmath>
+
 namespace syncfollow
 {
 juce::String whyNot(const Deck& self, const Deck& other)
@@ -14,7 +17,26 @@ juce::String whyNot(const Deck& self, const Deck& other)
         return "SYNC needs a beat grid on both decks: the other deck's track has none";
     return {};
 }
+
+double phasePeriod(double beats)
+{
+    constexpr double tolerance = 1e-3; // a loop's edges are rounded to frames
+    for (const auto period : {1.0, 0.5, 0.25})
+        if (const auto count = beats / period; std::abs(count - std::round(count)) * period < tolerance)
+            return period;
+    return 1.0;
+}
 } // namespace syncfollow
+
+namespace
+{
+// The follower's phase with its error against the leader's taken within `period`: the short way round the loop.
+double withinPeriod(double leaderBeats, double followerBeats, double period)
+{
+    const auto error = leaderBeats - followerBeats;
+    return leaderBeats - (error - period * std::round(error / period));
+}
+} // namespace
 
 bool SyncFollower::engage(int deck, const syncfollow::Deck& self, const syncfollow::Deck& other)
 {
@@ -70,7 +92,14 @@ syncfollow::Action SyncFollower::step(int deck, const syncfollow::Deck& self, co
     in.multiple = multiples[(size_t)deck];
     in.alignBars = false; // beat and tempo only (decided 2026-12-09)
 
-    const auto out = followLeader(in);
+    auto out = followLeader(in);
+    const auto period = std::min(syncfollow::phasePeriod(self.loopBeats), syncfollow::phasePeriod(leader.loopBeats * out.multiple));
+    if (period < 1.0)
+    {
+        in.multiple = out.multiple;
+        in.followerBeatPhase = withinPeriod(in.leaderBeatPhase * out.multiple, in.followerBeatPhase, period);
+        out = followLeader(in);
+    }
     multiples[(size_t)deck] = out.multiple;
     action.speed = out.tempo;
     if (out.jumpBeats)

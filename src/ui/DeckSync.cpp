@@ -19,6 +19,8 @@ syncfollow::Deck DeckSync::stateOf(int deck, double now) const
     syncfollow::Deck state;
     if (host.hasGrid())
         state.grid = player.getBeatGrid();
+    if (const auto loop = player.loopBeats())
+        state.loopBeats = loop->second - loop->first;
     state.speed = player.getSpeed();
     state.effectiveRate = player.getEffectiveRate();
     state.playing = player.isPlaying();

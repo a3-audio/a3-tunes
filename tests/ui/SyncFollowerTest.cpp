@@ -184,3 +184,29 @@ TEST(SyncFollower, AMasterLeadsAndSyncOnTheMasterDoesNothing)
     sync.release(1);
     EXPECT_FALSE(sync.leaderOf(1, 0).has_value()) << "not synced: nobody";
 }
+
+// A loop of halves or quarters of a beat comes round within the beat: only its place in the half or quarter is held.
+TEST(SyncFollower, WhileOneLoopsUnderABeatThePhaseIsTheLoops)
+{
+    EXPECT_DOUBLE_EQ(syncfollow::phasePeriod(0.0), 1.0) << "no loop";
+    EXPECT_DOUBLE_EQ(syncfollow::phasePeriod(4.0), 1.0);
+    EXPECT_DOUBLE_EQ(syncfollow::phasePeriod(0.5), 0.5);
+    EXPECT_DOUBLE_EQ(syncfollow::phasePeriod(1.5), 0.5) << "half a beat on at every pass";
+    EXPECT_DOUBLE_EQ(syncfollow::phasePeriod(0.25), 0.25);
+    EXPECT_DOUBLE_EQ(syncfollow::phasePeriod(1.37), 1.0) << "off the grid: the beat, as ever";
+
+    auto follower = deckAt(120.0, 1.0);
+    const auto leader = deckAt(120.0, 1.26); // 0.52 beats ahead
+    ASSERT_TRUE(once(follower, leader).jumpSeconds.has_value());
+    follower.loopBeats = 0.5;
+    const auto action = once(follower, leader);
+    EXPECT_FALSE(action.jumpSeconds.has_value());
+    EXPECT_NEAR(action.nudge, 1.0 + 0.01 * 1.5, 1e-9) << "10 ms behind in the half";
+    auto loopingLeader = leader;
+    loopingLeader.loopBeats = 0.5;
+    EXPECT_FALSE(once(deckAt(120.0, 1.0), loopingLeader).jumpSeconds.has_value());
+    follower.position = 1.13; // a quarter beat off: outside, it jumps the short way
+    const auto off = once(follower, deckAt(120.0, 1.0));
+    ASSERT_TRUE(off.jumpSeconds.has_value());
+    EXPECT_LE(std::abs(*off.jumpSeconds), 0.125 + 1e-9) << "at most half the loop";
+}

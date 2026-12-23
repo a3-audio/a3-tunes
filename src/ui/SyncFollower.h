@@ -28,7 +28,13 @@ struct Deck
     double effectiveRate = 1.0;
     bool playing = false;
     bool scratching = false;
+    double loopBeats = 0.0; // the running loop's length on the grid; 0: none
 };
+
+// What of the beat two decks can be held to while one loops: a loop of whole beats leaves the beat (1), one of halves or
+// quarters comes round within it, so only its place in the half (0.5) or quarter (0.25) counts. Any other length: the beat,
+// which a loop off the grid loses at every pass. `beats` in the follower's.
+double phasePeriod(double beats);
 
 // What the follower's player gets: a new tempo (setSpeed) when it changes, a jump of the playhead by
 // this many seconds of the track, and the phase nudge (setSyncNudge; 1: none).
