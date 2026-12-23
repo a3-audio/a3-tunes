@@ -18,13 +18,26 @@ constexpr float letterShare = 0.5f;      // of the height
 constexpr float timeShare = 0.32f;       // of the height
 constexpr float deleteLabelShare = 0.3f; // DELETE's label, of the height (a key's label, as the mockup's)
 constexpr float deleteFill = 0.85f;      // the most of DELETE's width its label takes
-constexpr float stackBelowShare = 2.0f;  // a pad narrower than this share of its height stacks letter over time
+constexpr float stackBelowShare = 1.8f;  // a pad narrower than this share of its height stacks letter over time
+constexpr float compactBelowShare = 3.0f; // side by side, but tight: a low pad's letter and time move together
 constexpr float stackedLetterShare = 0.55f; // of the height, the letter's part of a stacked pad
-constexpr float letterInsetShare = 0.3f, letterWidthShare = 0.6f, timeInsetShare = 0.25f; // of the height, side by side
 
 bool stacked(juce::Rectangle<int> pad)
 {
     return (float)pad.getWidth() < (float)pad.getHeight() * stackBelowShare;
+}
+
+// Side by side, of the height: the letter's inset and width, the time's inset at the other end, the time's letters.
+struct SideBySide
+{
+    float letterInset, letterWidth, timeInset, time;
+};
+
+SideBySide sideBySide(juce::Rectangle<int> pad)
+{
+    if ((float)pad.getWidth() < (float)pad.getHeight() * compactBelowShare)
+        return {0.16f, 0.46f, 0.12f, 0.42f};
+    return {0.3f, 0.6f, 0.25f, timeShare};
 }
 } // namespace
 
@@ -84,10 +97,10 @@ void HotCuePads::pressPad(int pad)
         onPad(pad);
 }
 
-void HotCuePads::setTileGrid(int keyWidth, int keyHeight, int gap)
+void HotCuePads::setTileGrid(int keyWidth, int padHeight, int gap)
 {
     tileKeyWidth = keyWidth;
-    tileKeyHeight = keyHeight;
+    tileKeyHeight = padHeight;
     tileGap = gap;
     tileColumns = 2;
     editKeys.reset();
@@ -205,7 +218,8 @@ juce::Rectangle<int> HotCuePads::letterArea(int pad) const
     const auto height = (float)area.getHeight();
     if (stacked(area))
         return area.removeFromTop(juce::roundToInt(height * stackedLetterShare));
-    return area.withTrimmedLeft(juce::roundToInt(height * letterInsetShare)).withWidth(juce::roundToInt(height * letterWidthShare));
+    const auto shares = sideBySide(area);
+    return area.withTrimmedLeft(juce::roundToInt(height * shares.letterInset)).withWidth(juce::roundToInt(height * shares.letterWidth));
 }
 
 juce::Rectangle<int> HotCuePads::timeArea(int pad) const
@@ -214,8 +228,23 @@ juce::Rectangle<int> HotCuePads::timeArea(int pad) const
     const auto height = (float)area.getHeight();
     if (stacked(area))
         return area.withTrimmedTop(juce::roundToInt(height * stackedLetterShare));
-    return area.withTrimmedLeft(juce::roundToInt(height * (letterInsetShare + letterWidthShare)))
-        .withTrimmedRight(juce::roundToInt(height * timeInsetShare));
+    return area.withLeft(letterArea(pad).getRight()).withTrimmedRight(juce::roundToInt(height * sideBySide(area).timeInset));
+}
+
+juce::FontOptions HotCuePads::timeFont(int pad) const
+{
+    const auto area = padArea(pad);
+    return juce::FontOptions((float)area.getHeight() * (stacked(area) ? timeShare : sideBySide(area).time));
+}
+
+juce::String HotCuePads::timeText(int pad) const
+{
+    return padText(pad).fromFirstOccurrenceOf(" ", false, false);
+}
+
+bool HotCuePads::timeFits(int pad) const
+{
+    return juce::GlyphArrangement::getStringWidth(juce::Font(timeFont(pad)), timeText(pad)) <= (float)timeArea(pad).getWidth();
 }
 
 void HotCuePads::paint(juce::Graphics& g)
@@ -230,14 +259,8 @@ void HotCuePads::paint(juce::Graphics& g)
 void HotCuePads::paintGround(juce::Graphics& g) const
 {
     if (editKeys)
-        return editpage::paintTile(g, getLocalBounds(), *editKeys, juce::String::fromUTF8("\xe2\x96\xb6"),
-                                   juce::String::fromUTF8("HOTCUES \xc2\xb7 JUMP"));
-    if (!tiled())
-        return;
-    g.setColour(palette::panel);
-    g.fillRoundedRectangle(getLocalBounds().toFloat(), (float)tileGap);
-    g.setColour(palette::outline);
-    g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(0.5f), (float)tileGap, 1.0f);
+        editpage::paintTile(g, getLocalBounds(), *editKeys, juce::String::fromUTF8("\xe2\x96\xb6"),
+                            juce::String::fromUTF8("HOTCUES \xc2\xb7 JUMP"));
 }
 
 keyface::Face HotCuePads::faceFor(int part, bool lit, juce::Colour colour) const
@@ -275,10 +298,10 @@ void HotCuePads::paintPad(juce::Graphics& g, int pad) const
     g.setColour(face.inkSeen());
     g.setFont(juce::FontOptions(height * letterShare, juce::Font::bold));
     g.drawText(HotCues::letter(pad), letterArea(pad), narrow ? juce::Justification::centred : juce::Justification::centredLeft, false);
-    if (!shownPad.set)
+    if (!shownPad.set || !timeFits(pad))
         return;
-    g.setFont(juce::FontOptions(height * timeShare));
-    g.drawText(padText(pad).fromFirstOccurrenceOf(" ", false, false), timeArea(pad),
+    g.setFont(timeFont(pad));
+    g.drawText(timeText(pad), timeArea(pad),
                narrow ? juce::Justification::centred : juce::Justification::centredRight, false);
 }
 

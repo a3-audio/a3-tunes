@@ -105,7 +105,7 @@ TEST(MixerPanel, HoldsTheChannelsOnlyNoMasterColumn)
         EXPECT_FALSE(child->getName().startsWith("MAIN")) << child->getName();
         EXPECT_FALSE(child->getName().startsWith("BOOTH")) << child->getName();
     }
-    EXPECT_EQ(panel.getNumChildComponents(), 2 * (6 + 5 + 1 + 1)) << "and per channel the S|O switch (no WIDTH, no LOAD: a pot per stem, LOAD in the PLAY tile)";
+    EXPECT_EQ(panel.getNumChildComponents(), 2 * (6 + 5 + 1)) << "no S|O (the deck's title), no WIDTH, no LOAD: a pot per stem, LOAD in the PLAY tile";
     const auto a = panel.slider(Control::volume, 0).getBounds(), b = panel.slider(Control::volume, 1).getBounds();
     EXPECT_GT(panel.meterArea(1).getRight(), panel.getWidth() * 9 / 10) << "deck B reaches the panel's right edge";
     EXPECT_NEAR(a.getWidth(), b.getWidth(), 1);
@@ -227,20 +227,20 @@ struct Tiled
 {
     Mixer mixer;
     MixerPanel panel{mixer};
-    dualview::Layout layout = dualview::layoutFor({0, 0, 1920, 1054}, 26);
+    dualview::Layout layout;
     juce::Rectangle<int> desk;
 
-    Tiled()
+    explicit Tiled(juce::Point<int> page = {1920, 1054}) : layout(dualview::layoutFor({0, 0, page.x, page.y}, 24))
     {
         for (const auto& d : layout.deck)
-            for (const auto& tile : {d.volume, d.eq, d.modes, d.filter})
+            for (const auto& tile : {d.volume, d.eq, d.filter})
                 desk = desk.isEmpty() ? tile : desk.getUnion(tile);
         panel.setBounds(desk);
         for (int d = 0; d < dualview::decks; ++d)
         {
             const auto& deck = layout.deck[(size_t)d];
             const auto local = [this](juce::Rectangle<int> r) { return r - desk.getPosition(); };
-            panel.setTiles(d, {local(deck.volume), local(deck.eq), local(deck.modes), local(deck.filter), layout.keyHeight});
+            panel.setTiles(d, {local(deck.volume), local(deck.eq), local(deck.filter)});
         }
     }
 
@@ -252,7 +252,7 @@ struct Tiled
 } // namespace
 
 // Each deck's channel in its three tiles (mockup play-mirrored): volume and the meter; GAIN, HI, MID, LOW
-// one under the other; the S|O switch and FILTER.
+// one under the other; FILTER.
 TEST(MixerPanel, TiledEachControlStandsInItsTile)
 {
     Tiled t;
@@ -278,7 +278,6 @@ TEST(MixerPanel, TiledEachControlStandsInItsTile)
             EXPECT_GE(caption.getY(), knob.getBottom() - 1) << "the caption under its pot";
             lastBottom = caption.getBottom();
         }
-        EXPECT_TRUE(t.tile(d, &dualview::Deck::modes).contains(t.panel.modeSwitch(d).getBounds())) << d;
         const auto filter = t.tile(d, &dualview::Deck::filter);
         EXPECT_TRUE(filter.contains(t.panel.slider(Control::filter, d).getBounds())) << d;
         EXPECT_TRUE(filter.contains(t.panel.caption(Control::filter, d)->getBounds())) << d;
@@ -370,22 +369,31 @@ TEST(MixerPanel, EachChannelsKnobsWearItsDecksColour)
     }
 }
 
-// The S|O switch: STEMS or ORIGINAL for its deck; the window decides, the switch shows.
-TEST(MixerPanel, TiledTheSwitchTellsTheWindowStemsOrOriginal)
+// The tiles' size is the knobs' (they looked small before the grid): most of their tile's width, all four alike, at every
+// window size; the captions keep their line and the fader its travel.
+TEST(MixerPanel, TiledTheKnobsFillTheirTiles)
+{
+    for (const auto page : {juce::Point<int>{1366, 742}, juce::Point<int>{1440, 874}, juce::Point<int>{1920, 1054}})
+    {
+        Tiled t(page);
+        const auto eq = t.tile(0, &dualview::Deck::eq), filter = t.tile(0, &dualview::Deck::filter);
+        const auto side = t.panel.slider(Control::gain, 0).getWidth();
+        EXPECT_GE(side, std::min(eq.getWidth(), eq.getHeight() / 4) * 7 / 10) << page.x << ": or of its row where the strip is low";
+        for (auto c : {Control::eqHigh, Control::eqMid, Control::eqLow})
+            EXPECT_EQ(t.panel.slider(c, 0).getWidth(), side) << page.x;
+        EXPECT_GE(t.panel.slider(Control::filter, 0).getWidth(), filter.getWidth() * 7 / 10) << page.x;
+        EXPECT_GT(t.panel.slider(Control::filter, 0).getWidth(), side) << "FILTER is the larger one, " << page.x;
+        const auto parts = t.panel.volumeParts(0);
+        EXPECT_GE(parts.slot.getHeight() - parts.cap.getHeight(), 170.0f) << "the fader's travel, " << page.x;
+    }
+}
+
+TEST(MixerPanel, TiledItHasNoGroundOfItsOwn)
 {
     Tiled t;
-    std::vector<std::pair<int, StripMode>> heard;
-    t.panel.onMode = [&heard](int deck, StripMode mode) { heard.push_back({deck, mode}); };
-    t.panel.showMode(1, true, true, StripMode::stems);
-    EXPECT_FALSE(t.panel.modeSwitch(1).getToggleState()) << "S";
-    t.panel.modeSwitch(1).triggerClick();
-    juce::MessageManager::getInstance()->runDispatchLoopUntil(20);
-    ASSERT_EQ(heard.size(), 1u);
-    EXPECT_EQ(heard[0].first, 1);
-    EXPECT_EQ(heard[0].second, StripMode::original);
-    t.panel.showMode(0, true, false, StripMode::original);
-    EXPECT_TRUE(t.panel.modeSwitch(0).getToggleState()) << "O";
-    EXPECT_FALSE(t.panel.modeSwitch(0).isEnabled()) << "an original-only track has no stems to switch to";
+    const auto image = t.panel.createComponentSnapshot(t.panel.getLocalBounds(), false, 1.0f);
+    for (const auto tile : {t.tile(0, &dualview::Deck::filter), t.tile(1, &dualview::Deck::eq), t.tile(1, &dualview::Deck::volume)})
+        EXPECT_EQ(image.getPixelAt(tile.getX() + 1, tile.getBottom() - 2).getAlpha(), 0) << "the window paints the tiles";
 }
 
 namespace

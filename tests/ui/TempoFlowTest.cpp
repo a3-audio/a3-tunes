@@ -113,7 +113,7 @@ TEST_F(TempoFlow, TheRowsStandUnderTheOverviewsOnPlayOnly)
         {
             ASSERT_TRUE(row(d).isVisible()) << size.x;
             EXPECT_GT(row(d).getY(), window->deckOverview(d).getBottom()) << size.x;
-            const auto overview = window->deckOverview(d).getBounds();
+            const auto overview = window->deckOverview(d).getBounds().expanded(window->tabBar().getY(), 0); // its tile: a gap more
             EXPECT_TRUE(overview.getHorizontalRange().contains(row(d).getBounds().getHorizontalRange())) << "in the deck's column, " << size.x;
             EXPECT_GT(row(d).getHeight(), row(d).getWidth() / 4) << "four rows of keys, " << size.x;
             EXPECT_TRUE(row(d).loadKey().isVisible()) << size.x;

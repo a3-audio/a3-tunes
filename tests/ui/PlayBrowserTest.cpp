@@ -184,8 +184,8 @@ TEST_F(PlayBrowser, TheLibraryLiesUnderTheDecksOnThePlayPage)
     }
 }
 
-// On PLAY each channel stands in its deck's tiles (mockup play-mirrored): VOLUME innermost, the outer column
-// with the S|O switch over FILTER; on EDIT the columns again, without S|O.
+// On PLAY each channel stands in its deck's tiles (mockup play-mirrored): VOLUME innermost, FILTER outermost; S|O is in
+// the title, at its inner end. EDIT has no S|O.
 TEST_F(PlayBrowser, TheMixerStandsInEachDecksTiles)
 {
     showPlay();
@@ -194,19 +194,26 @@ TEST_F(PlayBrowser, TheMixerStandsInEachDecksTiles)
     for (int d = 0; d < DeckEngine::decks; ++d)
     {
         const auto volume = mixer.slider(MixerPanel::Control::volume, d).getBounds();
-        const auto modes = mixer.modeSwitch(d).getBounds();
+        auto& header = window->deckHeader(d);
+        const auto modes = header.modeSwitch().getBounds() + header.getPosition();
         const auto filter = mixer.slider(MixerPanel::Control::filter, d).getBounds();
-        EXPECT_TRUE(mixer.modeSwitch(d).isVisible()) << d;
-        EXPECT_LT(modes.getBottom(), filter.getY()) << d;
+        EXPECT_TRUE(header.modeSwitch().isVisible()) << d;
+        EXPECT_LT(modes.getBottom(), window->deckSphere(d).getY()) << d;
         if (d == 0)
-            EXPECT_LT(modes.getRight(), volume.getX()) << "A: the outer column at the left";
+        {
+            EXPECT_LT(filter.getRight(), volume.getX()) << "A: FILTER at the left";
+            EXPECT_EQ(modes.getRight(), header.getRight()) << "A: S|O next to deck B";
+        }
         else
-            EXPECT_GT(modes.getX(), volume.getRight()) << "B: the outer column at the right";
+        {
+            EXPECT_GT(filter.getX(), volume.getRight()) << "B: FILTER at the right";
+            EXPECT_EQ(modes.getX(), header.getX()) << "B: S|O next to deck A";
+        }
     }
     window->tabBar().select(tabs::Tab::edit);
     for (int d = 0; d < DeckEngine::decks; ++d)
     {
-        EXPECT_FALSE(mixer.modeSwitch(d).isVisible()) << d;
+        EXPECT_FALSE(window->deckHeader(d).modeSwitch().isVisible()) << d;
     }
 }
 

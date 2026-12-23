@@ -1,13 +1,12 @@
 // SPDX-FileCopyrightText: 2026 Raphael Eismann
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The PLAY page as mirrored decks (mockup play-mirrored, approved 2026-12-09): the key row across the top
-// (PLAY, EDIT, the output pots, the gear key), under it two framed decks, A at the left and B its mirror image
-// at the right, then a divider and the library across the bottom. A frame holds its deck's column (title, mode bar, stem
-// lanes, overview, tempo row, hot cue row) and its half of the middle (the polar viewer with the 3D keys over
-// the deck's mixer tiles), the middle on the inner side, next to the other deck. One gap everywhere: window and
-// header, frame and frame, frame and its tiles, tile and tile. Pure: rows that hold text are font lines, the
-// rest shares of what they hang on; deck B is deck A mirrored about the page's centre line. Also the decks'
-// blobs (their events at their playheads). No window, no pixel literals.
+// The PLAY page as mirrored decks (mockup play-mirrored 2026-12-09, its grid since "Raised", 2026-12-23): the key row
+// across the top, under it two framed decks, A at the left and B its mirror image at the right, then a divider and the
+// library across the bottom. In a frame the title runs across the deck; under it the deck's column (lanes, overview,
+// four tiles of keys) and, on the inner side, the middle (the polar view level with the lanes, the mixer's tiles under
+// it). One gap everywhere: window and header, frame and tiles, tile and tile, a tile and what it holds, key and key.
+// Pure: rows that hold text are font lines, the rest shares of what they hang on; deck B is deck A mirrored about the
+// page's centre line. Also the decks' blobs (their events at their playheads). No window, no pixel literals.
 #pragma once
 
 #include <StemDirection.h>
@@ -23,53 +22,57 @@ namespace dualview
 {
 constexpr int decks = 2;
 
-// The one gap (the mockup's 8 units at 1080p), and a frame's border of it.
+// The one gap (7 px at the window's line of 24), and a frame's border of it.
 constexpr float gapLines = 0.3f, borderOfGap = 0.25f;
-// Rows that hold text, in font lines: the key row; a deck's title; its S|O switch's tile in the mixer; the
-// overview; and one key (every key of every tile is this high; its width is a share of the column).
-constexpr float keyLines = 1.46f; // the one key height of every key on the PLAY page
-constexpr float headerLines = keyLines, titleLines = 1.6f, modeSwitchLines = 1.5f, overviewLines = 2.0f;
+// Rows that hold text, in font lines: every key, the header and a deck's title alike; the overview with its tile.
+constexpr float keyLines = 1.58f, headerLines = keyLines, titleLines = keyLines, overviewLines = 2.33f;
 // A tile of keys: two key columns, each side and between them the one gap, so a tile of `rows` key rows is
 // rows * key + (rows + 1) gaps high.
-constexpr int tileKeyColumns = 2, tileRows = 4;
-// Shares: the middle of a frame's inner width; the stem controls of the deck's column (the inner side of
-// its lanes); the volume
-// tile's and the outer column's each of the mixer's width less its gaps (the EQ tile takes the rest); the
-// filter tile takes what the S|O tile leaves of the outer column.
-constexpr float middleShare = 0.29f, laneControlsShare = 0.13f, volumeTileShare = 0.365f;
-// The divider: the frames' share of what the header leaves (less the divider's gap), at first and as
-// dragged; the frames keep at least a line a stem lane under their fixed rows, the library its strip and a
-// few rows (decided 2026-12-09: the divider stops there, no pane collapses).
+constexpr int tileKeyColumns = 2, tileRows = 4, padRows = 4;
+// Shares: the middle of a frame's inner width; the stem controls of what the lanes' tile holds; the volume's and the
+// EQ's tile of the mixer's width less its gaps (FILTER takes the rest); the tempo in the title, of the column.
+constexpr float middleShare = 0.30f, laneControlsShare = 0.13f, volumeShare = 0.41f, eqShare = 0.26f, titleTempoShare = 0.34f;
+// S|O in the title, of the title's height.
+constexpr float modesWidthShare = 2.0f;
+// The divider: the frames' share of what the header leaves (less the divider's gap); the frames keep at least a line a
+// stem lane under their fixed rows, the library its strip and a few rows (decided 2026-12-09: the divider stops there,
+// no pane collapses).
 constexpr float defaultDeckShare = 0.64f, minLaneLines = 4.0f, minLibraryLines = 5.0f;
-// The filter tile keeps this many lines (its pot and the caption).
-constexpr float minFilterLines = 3.0f;
+
+// The title across a deck, from its outer end inwards.
+struct TitleParts
+{
+    juce::Rectangle<int> letter, name, tempo; // over the column
+    juce::Rectangle<int> time, modes;         // over the middle; `modes`: the S|O switch
+};
 
 // One deck's frame and what it holds, in the page's coordinates.
 struct Deck
 {
     juce::Rectangle<int> frame;        // the coloured frame (A orange, B blue), its border inside
-    juce::Rectangle<int> column;       // the deck's column, on the outer side
-    juce::Rectangle<int> middle;       // the deck's half of the middle, on the inner side
-    juce::Rectangle<int> title;        // letter, title, time / length, bar
-    juce::Rectangle<int> modes;        // the S|O switch (STEMS | ORIGINAL), between WIDTH and FILTER
-    juce::Rectangle<int> strip;        // the stems' waveforms, the outer part of the stem tile
-    juce::Rectangle<int> laneControls; // the stems' pot, M and S, the inner part of the stem tile
-    juce::Rectangle<int> overview;
-    // The four tiles of keys under the overview, outer to inner (deck A: left to right): 3D events, HOTCUE,
-    // PITCH, PLAY; bottom aligned, tileRows key rows high, alike.
-    juce::Rectangle<int> shotTile, hotTile, pitchTile, playTile;
-    juce::Rectangle<int> polar;        // the polar viewer's tile, the sphere alone
-    juce::Rectangle<int> sphere;       // square, centred in the polar tile
-    juce::Rectangle<int> volume;       // the mixer's inner tile: the volume fader over one wide meter
-    juce::Rectangle<int> eq;           // GAIN, HI, MID, LOW
-    juce::Rectangle<int> filter;       // FILTER, under the S|O tile
+    juce::Rectangle<int> column;       // under the title, on the outer side
+    juce::Rectangle<int> middle;       // under the title, on the inner side, next to the other deck
+    juce::Rectangle<int> title;        // a tile across the whole deck
+    TitleParts titleParts;
+    juce::Rectangle<int> lanes;        // the stem tile; in it:
+    juce::Rectangle<int> strip;        // the stems' waveforms, its outer part
+    juce::Rectangle<int> laneControls; // the stems' pots, M and S, its inner part
+    juce::Rectangle<int> overviewTile, overview; // the tile and the waveform in it
+    // The four tiles of keys under the overview, outer to inner (deck A: left to right): 3D events, HOTCUE, PITCH with
+    // LOOP, PLAY; tileRows key rows high. `jumpTile`: BEAT JUMP's place under the pads (empty without it), the two and
+    // their gap as high as the other tiles.
+    juce::Rectangle<int> shotTile, hotTile, jumpTile, pitchTile, playTile;
+    juce::Rectangle<int> polar;        // the polar view's tile: a square, level with the lanes
+    juce::Rectangle<int> sphere;       // in it, a gap from each side
+    juce::Rectangle<int> volume, eq, filter; // the mixer's tiles, inner to outer, all that is left under the polar tile
 };
 
 struct Layout
 {
     int gap = 0, border = 0;
     int keyWidth = 0, keyHeight = 0; // the one key size of every tile
-    juce::Rectangle<int> header; // PLAY, EDIT | MAIN, BOOTH, PHONES, MIX | the gear key
+    int padHeight = 0;               // a hot cue pad's: lower than a key where BEAT JUMP stands under the pads
+    juce::Rectangle<int> header; // the tabs, SHIFT, QUANTIZE | MAIN, BOOTH, PHONES, MIX | the gear key
     juce::Rectangle<int> gear;   // square, at the header's right end
     Deck deck[decks];
     juce::Rectangle<int> divider; // the gap between the frames and the library, its grip in the middle
@@ -79,9 +82,10 @@ struct Layout
 // A tile of `rows` key rows: its height (the keys, and the gap between and around them).
 int tileHeight(const Layout&, int rows);
 
-// `page`: what the window gives the page; `lineHeight`: the font's line, the text rows' unit; `deckShare`:
-// where the divider sits (clampDeckShare'd, then held inside the panes' limits).
-Layout layoutFor(juce::Rectangle<int> page, int lineHeight, float deckShare = defaultDeckShare);
+// `page`: what the window gives the page; `lineHeight`: the font's line, the text rows' unit; `deckShare`: where the
+// divider was dragged to (clampDeckShare'd, then held inside the panes' limits), none while nobody has: then the frames
+// are at least high enough for a polar view that fills the middle. `beatJump`: BEAT JUMP has its place under the pads.
+Layout layoutFor(juce::Rectangle<int> page, int lineHeight, std::optional<float> deckShare = {}, bool beatJump = false);
 // Between 0 and 1; anything not a number (a hand-edited file) the default.
 float clampDeckShare(float);
 // The share whose divider's top is at `dividerY` (a drag), clamped.

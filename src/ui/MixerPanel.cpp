@@ -5,7 +5,6 @@
 #include "DeskLook.h"
 #include "DeskMeter.h"
 #include "MeterHold.h"
-#include "ModeSwitch.h"
 #include "Palette.h"
 
 #include <a3t/Events.h>
@@ -65,7 +64,6 @@ struct MixerPanel::Strip
     VolumeTile volume; // tiled: where the panel paints the slot, the meter, its numbers and the lamp
     PeakHold held;
     ClipLamp clip;
-    std::unique_ptr<ModeSwitch> mode;
 
     juce::Slider& control(Control c) { return controls[(size_t)c]; }
 };
@@ -123,13 +121,6 @@ MixerPanel::MixerPanel(Mixer& desk)
         addAndMakeVisible(strip->letter);
 
         strip->control(Control::volume).getProperties().set("deck", d);
-        strip->mode = std::make_unique<ModeSwitch>(deckColour(d));
-        strip->mode->setName(deckName + " S|O");
-        strip->mode->onClick = [this, d] {
-            if (onMode)
-                onMode(d, strips[(size_t)d]->mode->getToggleState() ? StripMode::stems : StripMode::original);
-        };
-        addChildComponent(*strip->mode);
         strips.push_back(std::move(strip));
     }
     startTimerHz(meterHz);
@@ -140,15 +131,6 @@ MixerPanel::~MixerPanel()
     for (auto& strip : strips)
         strip->control(Control::volume).setLookAndFeel(nullptr);
     setLookAndFeel(nullptr);
-}
-
-juce::Button& MixerPanel::modeSwitch(int deck) { return *strips[(size_t)deck]->mode; }
-
-void MixerPanel::showMode(int deck, bool loaded, bool stemsAvailable, StripMode mode)
-{
-    auto& key = *strips[(size_t)deck]->mode;
-    key.setToggleState(mode == StripMode::original, juce::dontSendNotification);
-    key.setEnabled(loaded && stemsAvailable);
 }
 
 void MixerPanel::setTiles(int deck, const Tiles& tiled)
@@ -240,7 +222,6 @@ void MixerPanel::resized()
     for (size_t d = 0; d < strips.size(); ++d)
     {
         auto& strip = *strips[d];
-        strip.mode->setVisible(tiled);
         strip.control(Control::volume).setLookAndFeel(tiled ? faderLook.get() : nullptr);
         strip.letter.setText(tiled ? "CH " + juce::String::charToString((juce::juce_wchar)('A' + (int)d))
                                    : juce::String::charToString((juce::juce_wchar)('A' + (int)d)),
@@ -284,10 +265,11 @@ void MixerPanel::resized()
 
 namespace
 {
-// The tiles' insides, after the mockup (a 92 wide volume tile): the gap round a tile's contents, of a
-// tile's width; the caption's line and a pot's side, of the EQ tile's width; the volume's caption, of the
-// tile's height. The volume tile's own parts: VolumeTile.
-constexpr float tileInset = 8.0f / 92.0f, captionOfWidth = 0.22f, potOfWidth = 0.6f, volumeCaption = 34.0f / 600.0f;
+// The tiles' insides, after the mockup (an 80 wide volume tile, a 50 wide one of four pots): the gap round a tile's
+// contents and the volume's caption, of the volume tile's width; the caption's line under a pot, of the EQ tile's
+// and no more than its share of a row, so the pots grow with the window; a pot, of its own tile's. The volume tile's own parts: VolumeTile.
+constexpr float tileInset = 7.0f / 80.0f, volumeCaption = 16.0f / 80.0f, captionOfWidth = 13.0f / 50.0f, captionOfRow = 13.0f / 59.0f,
+                potOfWidth = 38.0f / 50.0f;
 
 // A pot with its caption under it, centred in `area`.
 void layPot(juce::Slider& pot, juce::Label& caption, juce::Rectangle<int> area, int side, int captionHeight)
@@ -300,45 +282,38 @@ void layPot(juce::Slider& pot, juce::Label& caption, juce::Rectangle<int> area, 
 
 void MixerPanel::layTiles(Strip& strip, const Tiles& t)
 {
-    const auto volumeHeight = (float)t.volume.getHeight();
-    auto volume = t.volume;
-    strip.letter.setBounds(volume.removeFromTop(juce::roundToInt(volumeHeight * volumeCaption)).reduced(0, 1));
+    const auto inset = std::max(1, juce::roundToInt((float)t.volume.getWidth() * tileInset));
+    auto volume = t.volume.withTrimmedTop(inset);
+    strip.letter.setBounds(volume.removeFromTop(juce::roundToInt((float)t.volume.getWidth() * volumeCaption)));
+    volume.removeFromTop(inset / 2);
     strip.volume = volumeTile(volume.toFloat(), meterIsLeft(strip.control(Control::volume).getProperties()["deck"]));
     strip.control(Control::volume).setBounds(strip.volume.fader.toNearestInt());
     strip.meter = strip.volume.meter.toNearestInt();
 
     // GAIN, HI, MID, LOW: a row each, the caption under the pot.
-    const auto inset = std::max(1, juce::roundToInt((float)t.eq.getWidth() * tileInset));
     auto eq = t.eq.reduced(0, inset);
-    const auto captionHeight = std::max(8, juce::roundToInt((float)t.eq.getWidth() * captionOfWidth));
     const Control column[] = {Control::gain, Control::eqHigh, Control::eqMid, Control::eqLow};
     const auto rowHeight = eq.getHeight() / (int)std::size(column);
+    const auto captionHeight = std::max(8, juce::roundToInt(std::min((float)t.eq.getWidth() * captionOfWidth, (float)rowHeight * captionOfRow)));
     const auto side = std::max(4, std::min(rowHeight - captionHeight, juce::roundToInt((float)t.eq.getWidth() * potOfWidth)));
     for (const auto control : column)
         layPot(strip.control(control), strip.captions[(size_t)control], eq.removeFromTop(rowHeight), side, captionHeight);
 
-    // The S|O switch, FILTER at its tile's top.
-    const auto outerInset = std::max(1, juce::roundToInt((float)t.filter.getWidth() * tileInset));
-    const auto outerSide = std::max(4, juce::roundToInt((float)t.filter.getWidth() * potOfWidth));
-    strip.mode->setBounds(t.modes.reduced(outerInset, 0));
-    auto filter = t.filter.reduced(outerInset);
-    const auto filterSide = std::max(4, std::min(filter.getHeight() - captionHeight, outerSide));
+    // FILTER at its tile's top.
+    auto filter = t.filter.reduced(0, inset);
+    const auto filterSide = std::max(4, std::min(filter.getHeight() - captionHeight, juce::roundToInt((float)t.filter.getWidth() * potOfWidth)));
     layPot(strip.control(Control::filter), strip.captions[(size_t)Control::filter],
-           filter.withHeight(std::min(filter.getHeight(), filterSide + captionHeight)), filterSide, captionHeight);
+           filter.removeFromTop(filterSide + captionHeight), filterSide, captionHeight);
 }
 
-// The tiles in the panel's colour (the frame shows between them); in the volume tile the meter with its lamp and
-// numbers, the slot and its ticks; the cap is the slider's.
+// In the volume tile the meter with its lamp and numbers, the slot and its ticks; the cap is the slider's, the tiles'
+// ground the window's.
 void MixerPanel::paintTiles(juce::Graphics& g) const
 {
     for (size_t d = 0; d < strips.size(); ++d)
     {
         if (!tiles[d])
             continue;
-        const auto& t = *tiles[d];
-        g.setColour(palette::panel);
-        for (const auto& tile : {t.volume, t.eq, t.modes, t.filter})
-            g.fillRect(tile);
         const auto& strip = *strips[d];
         const auto segments = [](float level) { return deskdraw::segmentsLit(level, meterSegments); };
         deskdraw::paintBar(g, strip.volume.meter, meterSegments, segments(shown.channels[d].post), segments(strip.held.at(shownAt)));

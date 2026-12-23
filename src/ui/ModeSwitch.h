@@ -4,9 +4,9 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
-// The S|O slide switch on a deck's mixer tile (mockup play-mirrored, 2026-12-09): STEMS at the left, ORIGINAL
-// at the right, the knob in the channel's colour on the side that plays. Toggled on: ORIGINAL. A click asks
-// for the other side; the window decides and shows it (setToggleState). Sizes are shares of its bounds.
+// The S|O slide switch in a deck's title on LIVE (mockup play-mirrored, 2026-12-09; in the title since D6): STEMS at
+// the left, ORIGINAL at the right, the knob in the channel's colour on the side that plays. Toggled on: ORIGINAL. A
+// click asks for the other side; the window decides and shows it (setToggleState). Sizes are shares of its bounds.
 class ModeSwitch : public juce::Button
 {
 public:

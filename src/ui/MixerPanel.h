@@ -3,13 +3,11 @@
 #pragma once
 
 #include "Mixer.h"
-#include "StripModel.h"
 #include "VolumeTile.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include <array>
-#include <functional>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -23,12 +21,11 @@
 // rest at unity). The meters show the peaks a timer takes from the Mixer, with a fall.
 // On the PLAY page (setTiles, mockup play-mirrored 2026-12-09) a channel stands in its deck's tiles, inner to
 // outer: VOLUME (the fader, then the dB numbers, the segment meter and its clip lamp: VolumeTile); GAIN, HI,
-// MID, LOW; the S|O switch and FILTER. Between the tiles the frame shows.
+// MID, LOW; FILTER. The window paints the tiles' ground.
 namespace desk
 {
 class KnobLook;
 }
-class ModeSwitch;
 
 class MixerPanel : public juce::Component, private juce::Timer
 {
@@ -69,17 +66,10 @@ public:
     // A deck's tiles on the PLAY page, in the panel's coordinates; clearTiles: the EDIT page's columns.
     struct Tiles
     {
-        juce::Rectangle<int> volume, eq, modes, filter;
-        int keyHeight = 0; // the layout's one key height; no key stands in these tiles at present
+        juce::Rectangle<int> volume, eq, filter;
     };
     void setTiles(int deck, const Tiles&);
     void clearTiles();
-
-    // S|O: STEMS (off) or ORIGINAL (on). A click asks for the other mode; showMode shows what the deck plays.
-    juce::Button& modeSwitch(int deck);
-
-    void showMode(int deck, bool loaded, bool stemsAvailable, StripMode);
-    std::function<void(int deck, StripMode)> onMode;
 
     void paint(juce::Graphics&) override;
     void resized() override;

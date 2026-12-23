@@ -423,14 +423,9 @@ void ShotKeys::paint(juce::Graphics& g)
 {
     if (!tiled())
         return g.fillAll(palette::panel);
-    const auto bounds = getLocalBounds().toFloat();
-    const auto corner = (float)tileGap;
-    g.setColour(palette::panel);
-    g.fillRoundedRectangle(bounds, corner);
-    g.setColour(palette::outline);
-    g.drawRoundedRectangle(bounds.reduced(0.5f), corner, 1.0f);
-    g.setColour(palette::key); // the stepper is one key over two cells
-    g.fillRoundedRectangle(stepperArea().toFloat(), corner * 0.8f);
+    // The tile's ground is the window's; the stepper is one key over two cells.
+    g.setColour(palette::key);
+    g.fillRoundedRectangle(stepperArea().toFloat(), (float)tileGap * 0.8f);
 }
 
 // The length stepper's key: the bottom row over both columns.

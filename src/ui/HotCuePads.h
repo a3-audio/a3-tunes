@@ -33,15 +33,17 @@ public:
 
     juce::Rectangle<int> padArea(int pad) const;
     // Where a pad's letter and its time are written, inside the pad: side by side on a wide pad, the letter over
-    // the time on one hardly wider than tall (a deck's row in the dual view).
+    // the time on one hardly wider than tall (a tile's, where BEAT JUMP takes no room).
     juce::Rectangle<int> letterArea(int pad) const;
     juce::Rectangle<int> timeArea(int pad) const;
+    // Whether a set pad has room for its time beside or under its letter; without it only the letter is written.
+    bool timeFits(int pad) const;
     juce::Rectangle<int> deleteArea() const;
     // The DELETE label's font: a key label's size, smaller where the key is narrow so the word fits.
     juce::FontOptions deleteFont() const;
-    // PLAY's HOTCUE tile: the pads in two columns of four rows, each keyWidth x keyHeight, a gap between and around
-    // them; no DELETE key (SHIFT and a pad deletes). EDIT keeps the row.
-    void setTileGrid(int keyWidth, int keyHeight, int gap);
+    // PLAY's HOTCUE tile: the pads in two columns of four rows, each keyWidth x padHeight, a gap between and around
+    // them; no DELETE key (SHIFT and a pad deletes). The window paints the tile's ground. EDIT keeps the row.
+    void setTileGrid(int keyWidth, int padHeight, int gap);
     // EDIT's HOTCUES tile, the workflow row's last (mockup tunes-edit-workflow, 2026-12-17): the tile's box with
     // "HOTCUES · JUMP" at its top, the pads in two columns of four rows filling `pads` (this component's coordinates;
     // what the tile leaves above LISTEN EVENT); no DELETE.
@@ -76,6 +78,8 @@ private:
     void paintGround(juce::Graphics&) const;
     void paintDelete(juce::Graphics&) const;
     void paintPad(juce::Graphics&, int pad) const;
+    juce::FontOptions timeFont(int pad) const;
+    juce::String timeText(int pad) const;
     int held = nothing, under = nothing; // under a finger or a pressed mouse; under a mouse
     void showTooltip();
     bool mirrored = false;

@@ -13,6 +13,7 @@
 #include "ui/MainWindow.h"
 #include "ui/EventTile.h"
 #include "ui/MixerPanel.h"
+#include "ui/Palette.h"
 #include "ui/Quantize.h"
 #include "ui/ShotKeys.h"
 #include "ui/StemLanes.h"
@@ -117,8 +118,8 @@ TEST_F(TwoDecksFlow, HeadersForAAndB)
     EXPECT_TRUE(window->deckHeader(0).isVisible()) << "on the PLAY page";
     EXPECT_EQ(window->deckHeader(0).titleText(), "Four");
     EXPECT_TRUE(window->deckHeader(0).timeText().contains("/ 0:06.0")) << window->deckHeader(0).timeText();
-    EXPECT_TRUE(window->deckHeader(0).timeText().endsWith("bar 1.1")) << "the title bar's bar, from the grid";
-    EXPECT_EQ(window->deckHeader(0).tempoText(), "120.0 BPM") << "the file's grid";
+    EXPECT_EQ(window->deckHeader(0).barShown(), "bar 1.1") << "the title bar's bar, from the grid";
+    EXPECT_EQ(window->deckHeader(0).tempoText(), "120.0 BPM  0.0%") << "the file's grid and the fader's 0 %";
     const auto deckA = window->deckHeader(0).getBounds(), deckB = window->deckHeader(1).getBounds();
     EXPECT_EQ(deckA.getY(), deckB.getY()) << "side by side across the top";
     EXPECT_LT(deckA.getRight(), deckB.getX() + 1);
@@ -454,6 +455,7 @@ TEST_F(TwoDecksFlow, ThePlayPageIsTheDualView)
         const auto where = juce::String(size.x) + "x" + juce::String(size.y);
         const auto page = window->getContentComponent()->getLocalBounds();
 
+        const auto gap = window->tabBar().getY(); // the window's
         EXPECT_FALSE(window->strip().isVisible()) << "the EDIT tab's strip, " << where;
         EXPECT_FALSE(window->eventPanel().isVisible()) << where;
         EXPECT_FALSE(window->viewer(SphereView::View::top).isVisible()) << "the editor's sphere is EDIT's, " << where;
@@ -486,8 +488,15 @@ TEST_F(TwoDecksFlow, ThePlayPageIsTheDualView)
         EXPECT_GE(window->dualStrip(1).getX(), sphere.getRight()) << "B is right of them, " << where;
         EXPECT_GE(window->mixerPanel().getY(), sphere.getBottom()) << "the desk under the spheres, " << where;
         EXPECT_NEAR(window->mixerPanel().getBounds().getCentreX(), sphere.getCentreX(), 2);
-        EXPECT_LE(window->deckHeader(0).getRight(), sphere.getX());
-        EXPECT_GE(window->deckHeader(1).getX(), sphere.getRight());
+        EXPECT_LE(window->deckHeader(0).getBottom(), sphere.getY()) << "the title runs across the deck, over its sphere";
+        EXPECT_GE(window->deckHeader(0).getRight(), window->deckSphere(0).getRight()) << where;
+        EXPECT_LE(window->deckHeader(1).getX(), window->deckSphere(1).getX()) << where;
+        for (int d = 0; d < DeckEngine::decks; ++d)
+        {
+            EXPECT_EQ(window->deckSphere(d).getY(), window->dualStrip(d).getY()) << "level with the lanes, " << where;
+            EXPECT_EQ(window->deckSphere(d).getWidth(), window->deckSphere(d).getHeight()) << "a square, " << where;
+            EXPECT_LE(window->deckSphere(d).getBottom(), window->dualStrip(d).getBottom()) << where;
+        }
         // The column top to bottom (mockup play-mirrored): title, lanes, overview, tempo, hot cues, 3D keys.
         EXPECT_LE(window->deckHeader(0).getBottom(), window->dualStrip(0).getY());
         EXPECT_LE(window->dualStrip(0).getBottom(), window->deckOverview(0).getY());
@@ -502,7 +511,12 @@ TEST_F(TwoDecksFlow, ThePlayPageIsTheDualView)
         {
             const auto& pads = window->hotCuePads(deck);
             for (int pad = 0; pad < HotCues::pads; ++pad)
+            {
                 EXPECT_GE(pads.padArea(pad).getWidth(), 20) << "pad " << pad << " " << where;
+                EXPECT_GE(pads.padArea(pad).getHeight(), 20) << "pad " << pad << " " << where;
+            }
+            EXPECT_EQ(window->shotKeys(deck).getBottom() - pads.getBottom(), window->tempoRow(deck).playKey().getHeight() + 3 * gap)
+                << "BEAT JUMP's place, " << where;
         }
 
         const auto& desk = window->mixerPanel();
@@ -515,6 +529,30 @@ TEST_F(TwoDecksFlow, ThePlayPageIsTheDualView)
             for (auto* b : desk.getChildren())
                 if (a != b && b->isVisible())
                     EXPECT_FALSE(a->getBounds().intersects(b->getBounds())) << a->getName() << "/" << b->getName() << " " << where;
+        }
+    }
+}
+
+// Every part's tile is painted, the polar view's too: a corner of the ground, where no component stands, is the raised
+// tile's and not the frame's.
+TEST_F(TwoDecksFlow, TheWindowPaintsARaisedTileUnderEveryPart)
+{
+    window->tabBar().select(tabs::Tab::play);
+    window->setSize(1440, 900);
+    auto* content = window->getContentComponent();
+    const auto image = content->createComponentSnapshot(content->getLocalBounds());
+    const auto gap = window->tabBar().getY();
+    for (int d = 0; d < DeckEngine::decks; ++d)
+    {
+        const std::vector<juce::Rectangle<int>> inTiles{window->deckSphere(d).getBounds(), window->dualStrip(d).getBounds(),
+                                                        window->deckOverview(d).getBounds()};
+        for (const auto& part : inTiles)
+        {
+            const auto under = image.getPixelAt(part.getCentreX(), part.getBottom() + gap / 2);
+            EXPECT_LT(std::abs(under.getBrightness() - palette::panelBottom.getBrightness()), 0.012f)
+                << under.toString() << " under " << part.toString();
+            const auto over = image.getPixelAt(part.getCentreX(), part.getY() - gap / 2);
+            EXPECT_GT(over.getBrightness(), under.getBrightness() + 0.01f) << "lit from above, " << part.toString();
         }
     }
 }

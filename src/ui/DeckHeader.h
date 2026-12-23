@@ -3,7 +3,10 @@
 #pragma once
 
 #include "DeckLamps.h"
+#include "DualView.h"
+#include "ModeSwitch.h"
 #include "PressEdges.h"
+#include "StripModel.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
@@ -24,6 +27,7 @@ public:
         double seconds = 0.0, lengthSeconds = 0.0;
         bool playing = false;
         std::optional<double> bpm; // none: no grid
+        juce::String tempoChange;  // how far the tempo is off the grid's and whom it follows, beside the title bar's BPM
         std::optional<double> beat; // the playhead in beats; none: no grid (the title bar's bar)
     };
 
@@ -36,9 +40,15 @@ public:
     // page wide (the dual view). Off: side by side across the header's width (the EDIT page).
     void setStacked(bool);
     bool isStacked() const { return stacked; }
-    // The PLAY page's title bar (mockup play-mirrored, 2026-12-09): the letter, the title, then time / length
-    // and the bar in a smaller, dim font; no keys and no tempo (the tempo row has them).
+    // The PLAY page's title across its deck (mockup "Raised", 2026-12-23): the letter, the title, the tempo and its
+    // change, the time over the bar, S|O. No keys (the tempo row has them) and no ground: the window paints its tile.
     void setTitleBar(bool);
+    // Where they stand (dualview::layoutFor's), in the header's own coordinates.
+    void setTitleParts(const dualview::TitleParts&);
+    // S|O, the title bar's: STEMS (off) or ORIGINAL (on). A click asks for the other mode; showMode shows what plays.
+    juce::Button& modeSwitch() { return mode; }
+    void showMode(bool loaded, bool stemsAvailable, StripMode);
+    std::function<void(StripMode)> onMode;
     // Deck B: the letter at the right end, the texts right-aligned.
     void setMirrored(bool);
     bool keysShown() const { return playButton.isVisible(); }
@@ -51,11 +61,13 @@ public:
     juce::String titleText() const { return title.getText(); }
     juce::String timeText() const { return time.getText(); }
     juce::String tempoText() const { return tempo.getText(); }
+    juce::String barShown() const { return bar.getText(); }
     juce::String playText() const { return playButton.getButtonText(); }
     bool keysEnabled() const { return playButton.isEnabled(); }
     const juce::Label& titleLabel() const { return title; }
     const juce::Label& timeLabel() const { return time; }
     const juce::Label& tempoLabel() const { return tempo; }
+    const juce::Label& barLabel() const { return bar; }
 
     // What a click does, callable from a test.
     void pressPlay();
@@ -78,14 +90,17 @@ public:
 
 private:
     const juce::String letter;
-    juce::Label title, time, tempo;
+    juce::Label title, time, tempo, bar;
     juce::TextButton playButton{"PLAY"}, cueButton{"CUE"};
     PressEdges cueEdges{cueButton};
+    ModeSwitch mode;
+    dualview::TitleParts parts;
     bool isSelected = false;
     bool stacked = false;
     bool titleBar = false;
     bool mirrored = false;
     Shown last;
 
-    void layTitleBar(juce::Rectangle<int> area, int height, int gap);
+    void layTitleBar();
+    void alignTexts();
 };

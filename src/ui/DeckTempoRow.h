@@ -45,9 +45,9 @@ public:
     juce::TextButton& loopOutKey() { return loopOut; }
     // PLAY's two tiles (mockup play-tiles, 2026-12-12) instead of the one line: the component spans both (PITCH
     // and PLAY side by side, a gap between), each tile two key columns and four rows of keyWidth x keyHeight with
-    // a gap between and around them. PLAY: SYNC MASTER / CUE / PLAY / LOAD. PITCH: the readout / the pot (one row)
-    // and LOOP / the range and KEY / IN and OUT. Deck A: PITCH at the left, PLAY at the right; deck B (setMirrored) the mirror
-    // image. 0: the line.
+    // a gap between and around them. PLAY: SYNC MASTER / CUE / PLAY / LOAD. PITCH: the pot / the range and KEY / LOOP /
+    // IN and OUT. The readout is the deck's title's (DeckHeader), the tiles' ground the window's. Deck A: PITCH at the
+    // left, PLAY at the right; deck B (setMirrored) the mirror image. 0: the line.
     void setTileGrid(int keyWidth, int keyHeight, int gap);
     // Deck B: PLAY at the left (next to its mixer), the readout at the right end.
     void setMirrored(bool);
@@ -93,13 +93,10 @@ public:
     // A synced deck released: it keeps the tempo it has, the fader takes it (not reported: it plays already).
     void takeRatio(double);
 
-    // The readout's two lines, as painted.
+    // The readout's two lines: painted in the line, the deck's title shows them over the tiles.
     juce::String bpmReadout() const;
     juce::String percentReadout() const;
-    juce::Rectangle<int> readoutArea() const { return readout; }
-    // The pitch column's two tiles (2026-12-12), PITCH over LOOP, split by a thin seam; empty unless tiled.
-    juce::Rectangle<int> pitchBox() const;
-    juce::Rectangle<int> loopBox() const;
+    juce::Rectangle<int> readoutArea() const { return readout; } // empty in tiles
     // The readout's letters: the BPM line's (true) or the percentage's.
     juce::Font readoutFont(bool bpmLine) const;
 

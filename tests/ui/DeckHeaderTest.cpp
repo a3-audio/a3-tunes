@@ -107,7 +107,7 @@ TEST(DeckHeader, TheClockIsMinutesSecondsTenths)
     EXPECT_EQ(DeckHeader::clock(-1.0), "0:00.0");
 }
 
-// In the dual view a header is under half the page wide: the time and the tempo stack, so none of
+// Stacked, a header is for a deck's width, under half the page: the time and the tempo stack, so none of
 // the three texts is cut and the title keeps room. The sizes are the dual view's own, at the laptop's
 // windows and a 24 pixel line.
 TEST(DeckHeader, TheDualViewsHeadersCutNoText)
@@ -193,36 +193,99 @@ TEST(DeckHeader, TheLetterIsInItsDecksColour)
     }
 }
 
-// The PLAY page's title bar (mockup play-mirrored): the letter, the title, then time / length and the bar;
-// PLAY, CUE and the tempo live in the tempo row. Deck B mirrored: its letter at the right end.
-TEST(DeckHeader, TheTitleBarShowsTitleTimeAndBarAndNoKeys)
+namespace
 {
-    DeckHeader a("A"), b("B");
-    b.setMirrored(true);
+// A deck's title bar as the PLAY page lays it out.
+struct TitleBar
+{
+    DeckHeader header;
+    dualview::TitleParts parts;
+
+    TitleBar(int deck, juce::Point<int> page) : header(deck == 0 ? "A" : "B")
+    {
+        const auto area = dualview::layoutFor({0, 0, page.x, page.y}, 24).deck[deck];
+        parts = area.titleParts;
+        for (auto* part : {&parts.letter, &parts.name, &parts.tempo, &parts.time, &parts.modes})
+            *part -= area.title.getPosition();
+        header.setMirrored(deck == 1);
+        header.setTitleBar(true);
+        header.setSize(area.title.getWidth(), area.title.getHeight());
+        header.setTitleParts(parts);
+        DeckHeader::Shown shown;
+        shown.loaded = true;
+        shown.title = "Cirez D - Glow";
+        shown.seconds = 557.9;
+        shown.lengthSeconds = 683.4;
+        shown.bpm = 128.0;
+        shown.tempoChange = "+0.8%";
+        shown.beat = 4.0 * 295 + 3.2; // bar 296, its fourth beat
+        header.show(shown);
+    }
+};
+} // namespace
+
+// The PLAY page's title across the deck (mockup "Raised"): the letter, the title, the tempo and its change, the time over
+// the bar, S|O; PLAY and CUE live in the tempo row. Deck B mirrored. At the laptop's sizes no text is cut.
+TEST(DeckHeader, TheTitleBarShowsTitleTempoTimeBarAndTheSwitchAndNoKeys)
+{
+    for (const auto page : {juce::Point<int>{1366, 742}, juce::Point<int>{1440, 874}, juce::Point<int>{1920, 1054}})
+        for (int deck = 0; deck < dualview::decks; ++deck)
+        {
+            const auto where = juce::String(page.x) + (deck == 0 ? " A" : " B");
+            TitleBar bar(deck, page);
+            auto& header = bar.header;
+            EXPECT_FALSE(header.keysShown()) << "PLAY and CUE: the tempo row's";
+            EXPECT_EQ(header.titleText(), "Cirez D - Glow");
+            EXPECT_EQ(header.tempoText(), "128.0 BPM  +0.8%");
+            EXPECT_EQ(header.timeText(), "9:17.9 / 11:23.4");
+            EXPECT_EQ(header.barShown(), "bar 296.4");
+            EXPECT_EQ(header.letterArea(), bar.parts.letter) << where;
+            EXPECT_EQ(header.titleLabel().getBounds(), bar.parts.name) << where;
+            EXPECT_EQ(header.tempoLabel().getBounds(), bar.parts.tempo) << where;
+            EXPECT_EQ(header.timeLabel().getBounds().getUnion(header.barLabel().getBounds()), bar.parts.time) << where;
+            EXPECT_LE(header.timeLabel().getBottom(), header.barLabel().getY()) << "the bar under the time, " << where;
+            EXPECT_TRUE(header.modeSwitch().isVisible());
+            EXPECT_EQ(header.modeSwitch().getBounds(), bar.parts.modes) << where;
+            for (const auto* label : {&header.titleLabel(), &header.tempoLabel(), &header.timeLabel(), &header.barLabel()})
+            {
+                EXPECT_TRUE(label->isVisible());
+                EXPECT_LE(juce::GlyphArrangement::getStringWidth(label->getFont(), label->getText()), (float)label->getWidth())
+                    << label->getText() << " at " << where;
+            }
+        }
+}
+
+TEST(DeckHeader, WithoutAGridTheTitleBarHasNoBarAndNoBpm)
+{
+    TitleBar bar(0, {1440, 874});
     DeckHeader::Shown shown;
     shown.loaded = true;
-    shown.title = "Cirez D - Glow";
-    shown.seconds = 64.4;
-    shown.lengthSeconds = 557.8;
-    shown.beat = 4.0 * 42 + 3.2; // bar 43, its fourth beat
-    for (auto* header : {&a, &b})
-    {
-        header->setTitleBar(true);
-        header->setSize(1300, 42);
-        header->show(shown);
-        EXPECT_FALSE(header->tempoLabel().isVisible()) << "the tempo is the tempo row's";
-        EXPECT_EQ(header->timeText(), juce::String(juce::CharPointer_UTF8("1:04.4 / 9:17.8 \xc2\xb7 bar 43.4")));
-        EXPECT_TRUE(header->getLocalBounds().contains(header->titleLabel().getBounds()));
-    }
-    EXPECT_FALSE(a.keysShown()) << "PLAY and CUE: the tempo row's";
-    EXPECT_LE(a.letterArea().getRight(), a.titleLabel().getX()) << "A: the letter first";
-    EXPECT_GE(b.letterArea().getX(), b.titleLabel().getRight()) << "B: the letter at the right end";
-    EXPECT_EQ(b.letterArea().getX(), 1300 - a.letterArea().getRight());
+    shown.tempoChange = "+2.0%";
+    bar.header.show(shown);
+    EXPECT_EQ(bar.header.barShown(), "");
+    EXPECT_EQ(bar.header.tempoText(), "-  +2.0%") << "the fader still says how far";
     EXPECT_EQ(DeckHeader::barText(0.0), "bar 1.1");
     EXPECT_EQ(DeckHeader::barText(7.9), "bar 2.4");
-    shown.beat.reset();
-    a.show(shown);
-    EXPECT_EQ(a.timeText(), "1:04.4 / 9:17.8") << "no grid: no bar";
+    bar.header.setTitleBar(false);
+    EXPECT_FALSE(bar.header.modeSwitch().isVisible()) << "EDIT's deck bar has no S|O";
+    EXPECT_FALSE(bar.header.barLabel().isVisible());
+    EXPECT_EQ(bar.header.tempoText(), "-");
+}
+
+// S|O: STEMS or ORIGINAL for its deck; the window decides, the switch shows. A click beside it selects the deck.
+TEST(DeckHeader, TheSwitchTellsTheWindowStemsOrOriginal)
+{
+    TitleBar bar(1, {1440, 874});
+    std::vector<StripMode> heard;
+    bar.header.onMode = [&heard](StripMode mode) { heard.push_back(mode); };
+    bar.header.showMode(true, true, StripMode::stems);
+    EXPECT_FALSE(bar.header.modeSwitch().getToggleState()) << "S";
+    bar.header.modeSwitch().triggerClick();
+    juce::MessageManager::getInstance()->runDispatchLoopUntil(20);
+    EXPECT_EQ(heard, std::vector<StripMode>({StripMode::original}));
+    bar.header.showMode(true, false, StripMode::original);
+    EXPECT_TRUE(bar.header.modeSwitch().getToggleState()) << "O";
+    EXPECT_FALSE(bar.header.modeSwitch().isEnabled()) << "an original-only track has no stems to switch to";
 }
 
 // The selected deck is not framed (the orange outline, the same for A and B, is gone): the header looks the same.

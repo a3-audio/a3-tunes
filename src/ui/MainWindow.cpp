@@ -66,6 +66,7 @@
 #include "ShotStart.h"
 #include "ShotSettings.h"
 #include "SphereBlobs.h"
+#include "Surface.h"
 
 #include <SeparationServer.h>
 #include <a3t/Events.h>
@@ -85,6 +86,7 @@ constexpr int minimumWidth = 900, minimumHeight = 560;
 constexpr int refreshHz = 30;
 constexpr int syncHz = 60;
 constexpr float lineHeightPerFont = 1.7f;  // of the default font's height
+constexpr bool beatJumpPlace = true;        // LIVE's pads leave BEAT JUMP its place; its keys come later
 const char* const deckAnalysisCacheName = "deck-analysis-cache.xml"; // the decks' grids and sections
 constexpr float statusLines = 0.85f;      // the slim status line at the very bottom, in line heights
 constexpr float deckBarBorderOfGap = 0.25f; // EDIT's deck select bar: the selected deck's border, of the key gap
@@ -736,6 +738,7 @@ public:
                 shown.bpm = grid.bpm * player.getSpeed();
             if (track != nullptr)
                 shown.beat = secondsToBeat(track->open.data, shown.seconds);
+            shown.tempoChange = tempoRows[(size_t)d]->percentReadout();
             headers[(size_t)d]->show(shown);
             tempoRows[(size_t)d]->showTransport(shown.loaded, shown.playing);
             const auto lamps = deckCommands.lamps(d, DeckSync::nowSeconds());
@@ -1628,11 +1631,11 @@ public:
         showSelectedTrail();
     }
 
-    // A deck's S|O switch on the mixer (the mode it plays) and the W pot of each of its stems (the stem's live width).
+    // A deck's S|O switch in its title (the mode it plays) and the W pot of each of its stems (the stem's live width).
     void showDeckMixer(int deck)
     {
         const auto track = session.trackOf(deck);
-        mixer.showMode(deck, track != nullptr, track != nullptr && track->hasStems(), session.modeFor(deck));
+        headers[(size_t)deck]->showMode(track != nullptr, track != nullptr && track->hasStems(), session.modeFor(deck));
         showLaneWidths(deck);
     }
 
@@ -1819,24 +1822,31 @@ public:
     // The keyboard's row: the selected deck's.
     ShotKeys& selectedShots() { return *deckShots[(size_t)session.transport().selected()]; }
 
-    // The PLAY page's frames: each deck's in its colour, the library's in the outline's (mockup play-mirrored).
+    // The PLAY page's frames: each deck's in its colour, the library's in the outline's (mockup play-mirrored); in a
+    // deck's the raised tiles its parts stand in.
     void paint(juce::Graphics& g) override
     {
         g.fillAll(palette::background);
         if (!dualPage())
             return paintDeckBar(g);
-        const auto border = (float)dualLayout.border;
-        const auto corner = (float)dualLayout.gap;
-        const auto frame = [&g, border, corner](juce::Rectangle<int> area, juce::Colour colour) {
+        const auto border = (float)dualLayout.border, gap = (float)dualLayout.gap;
+        const auto tileCorner = surface::tileCorner((float)dualLayout.keyHeight, gap);
+        const auto frame = [&g, border](juce::Rectangle<int> area, juce::Colour colour, float corner) {
             const auto inside = area.toFloat().reduced(border * 0.5f);
             g.setColour(palette::frameGround);
             g.fillRoundedRectangle(inside, corner);
             g.setColour(colour);
             g.drawRoundedRectangle(inside, corner, border);
         };
-        frame(dualLayout.deck[0].frame, palette::deckA);
-        frame(dualLayout.deck[1].frame, palette::deckB);
-        frame(dualLayout.library, palette::outline);
+        const auto deckCorner = surface::frameCorner(tileCorner, gap, border);
+        frame(dualLayout.deck[0].frame, palette::deckA, deckCorner);
+        frame(dualLayout.deck[1].frame, palette::deckB, deckCorner);
+        frame(dualLayout.library, palette::outline, gap);
+        for (const auto& deck : dualLayout.deck)
+            for (const auto& tile : {deck.title, deck.lanes, deck.overviewTile, deck.shotTile, deck.hotTile, deck.jumpTile,
+                                     deck.pitchTile, deck.playTile, deck.polar, deck.volume, deck.eq, deck.filter})
+                if (g.clipRegionIntersects(tile)) // a playhead's or a meter's repaint meets a few of them
+                    surface::paintTile(g, tile.toFloat(), tileCorner);
     }
 
     // EDIT's deck select bar: a box a deck, the selected one edged in its colour.
@@ -2004,7 +2014,7 @@ public:
         if (originalOnly.isVisible())
             originalOnly.setBounds(area.removeFromBottom(juce::roundToInt((float)line * originalOnlyLines)));
         // The PLAY page's layout gives the key row on both pages: the tabs, then MAIN, BOOTH, PHONES and MIX.
-        const auto layout = dualview::layoutFor(area, line, deckShare);
+        const auto layout = dualview::layoutFor(area, line, deckShare, beatJumpPlace);
         dualLayout = layout;
         dualArea = area;
         divider.setBounds(layout.divider);
@@ -2082,8 +2092,9 @@ public:
         {
             const auto& deck = layout.deck[d];
             headers[(size_t)d]->setBounds(deck.title);
+            headers[(size_t)d]->setTitleParts(inside(deck.titleParts, deck.title.getPosition()));
             padRows[(size_t)d]->setBounds(deck.hotTile);
-            padRows[(size_t)d]->setTileGrid(layout.keyWidth, layout.keyHeight, layout.gap);
+            padRows[(size_t)d]->setTileGrid(layout.keyWidth, layout.padHeight, layout.gap);
             dualStrips[(size_t)d].setBounds(deck.strip);
             stemLanes[(size_t)d]->setBounds(deck.laneControls);
             overviews[(size_t)d].setBounds(deck.overview);
@@ -2093,7 +2104,7 @@ public:
             tempoRows[(size_t)d]->setTileGrid(layout.keyWidth, layout.keyHeight, layout.gap);
             deckSpheres[(size_t)d]->setBounds(deck.sphere);
             deckBlobs[(size_t)d]->setBounds(deck.sphere);
-            for (const auto& tile : {deck.volume, deck.eq, deck.modes, deck.filter})
+            for (const auto& tile : {deck.volume, deck.eq, deck.filter})
                 desk = desk.isEmpty() ? tile : desk.getUnion(tile);
         }
         mixer.setBounds(desk);
@@ -2101,8 +2112,15 @@ public:
         for (int d = 0; d < DeckEngine::decks; ++d)
         {
             const auto& deck = layout.deck[d];
-            mixer.setTiles(d, {local(deck.volume), local(deck.eq), local(deck.modes), local(deck.filter), layout.keyHeight});
+            mixer.setTiles(d, {local(deck.volume), local(deck.eq), local(deck.filter)});
         }
+    }
+
+    static dualview::TitleParts inside(dualview::TitleParts parts, juce::Point<int> origin)
+    {
+        for (auto* part : {&parts.letter, &parts.name, &parts.tempo, &parts.time, &parts.modes})
+            *part -= origin;
+        return parts;
     }
 
     // What each deck has of its own on the page: on PLAY (with lanes) both decks' stem controls; on EDIT
@@ -3147,7 +3165,7 @@ public:
     std::array<DeckOverview, DeckEngine::decks> overviews;
     LibraryList library;
     // The frames' share of the PLAY page (the divider), for this run.
-    float deckShare = dualview::defaultDeckShare;
+    std::optional<float> deckShare; // where the divider was dragged to; none: where the layout puts it
     OriginalOnlyBar originalOnly;
     TrackPages trackPages; // the editor's STEM, GRID and CUE pages
     juce::ThreadPool lookupPool{1}; // LOOK UP's requests: one at a time, joined at quit
@@ -3253,7 +3271,7 @@ private:
             resized();
         };
         divider.onReset = [this] {
-            deckShare = dualview::defaultDeckShare;
+            deckShare.reset();
             resized();
         };
         library.onOpen = [this](const juce::File& file) { openFile(file); };
@@ -3390,7 +3408,7 @@ private:
             value.elevation = direction.elevation;
             recBlob(phase, value);
         };
-        // The mixer's S|O and each stem's W work on their own deck: chosen first, as a header press does; a stem's W
+        // The title's S|O and each stem's W work on their own deck: chosen first, as a header press does; a stem's W
         // chooses its stem too and sets its live width (2026-12-18: it records no width events any more; a shot's
         // own width is WIDTH's).
         for (int d = 0; d < DeckEngine::decks; ++d)
@@ -3402,10 +3420,11 @@ private:
                 }
                 setLaneWidth(d, stem, width);
             };
-        mixer.onMode = [this](int deck, StripMode mode) {
-            selectDeck(deck);
-            switchMode(mode);
-        };
+        for (int d = 0; d < DeckEngine::decks; ++d)
+            headers[(size_t)d]->onMode = [this, d](StripMode mode) {
+                selectDeck(d);
+                switchMode(mode);
+            };
     }
 
     void timerCallback() override { refreshTransport(); }

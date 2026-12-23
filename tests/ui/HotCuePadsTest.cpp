@@ -167,6 +167,51 @@ TEST(HotCuePads, InATileTheEightPadsFillTwoColumnsOfFourRowsAndThereIsNoDeleteKe
     }
 }
 
+namespace
+{
+HotCues cueAt(int slot, double seconds)
+{
+    a3t::Cue cue;
+    cue.kind = a3t::Cue::Kind::hot;
+    cue.slot = slot;
+    cue.time = seconds;
+    return HotCues({cue});
+}
+} // namespace
+
+// Over BEAT JUMP a pad is 23 px high (computed for the layout's three sizes): letter and time side by side in it. A time
+// that finds no room is left out, never cut: the letter alone names the pad.
+TEST(HotCuePads, ALowPadHasItsTimeBesideItsLetterOrNone)
+{
+    constexpr int padH = 23, gap = 7;
+    for (const auto keyW : {43, 46, 67})
+    {
+        HotCuePads pads("A");
+        pads.setSize(2 * keyW + 3 * gap, 4 * padH + 5 * gap);
+        pads.setTileGrid(keyW, padH, gap);
+        for (const auto seconds : {15.0, 754.0}) // 0:15, 12:34
+        {
+            pads.show(cueAt(7, seconds), true);
+            const auto letter = pads.letterArea(7), time = pads.timeArea(7);
+            EXPECT_EQ(letter.getY(), time.getY()) << "one line, " << keyW;
+            EXPECT_LE(letter.getRight(), time.getX()) << keyW;
+            EXPECT_TRUE(pads.padArea(7).contains(time)) << keyW;
+            EXPECT_TRUE(pads.timeFits(7)) << keyW << ": " << pads.padText(7);
+        }
+    }
+    HotCuePads narrow("A");
+    narrow.setSize(49, 127);
+    narrow.setTileGrid(14, padH, gap);
+    narrow.show(cueAt(7, 754.0), true);
+    EXPECT_FALSE(narrow.timeFits(7));
+    const auto image = narrow.createComponentSnapshot(narrow.getLocalBounds());
+    narrow.show(cueAt(7, 755.0), true);
+    const auto other = narrow.createComponentSnapshot(narrow.getLocalBounds());
+    for (int y = 0; y < image.getHeight(); ++y)
+        for (int x = 0; x < image.getWidth(); ++x)
+            ASSERT_EQ(image.getPixelAt(x, y), other.getPixelAt(x, y)) << "no part of a time is painted";
+}
+
 TEST(HotCuePads, InATileAPressIsAPadAndTheGapIsNothing)
 {
     HotCuePads pads("A");
