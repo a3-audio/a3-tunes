@@ -50,7 +50,7 @@ inline const juce::Colour panelEdge = text.withAlpha(0.07f);
 // Small greys that are drawn, not pressed: the dashes of an empty place, a number's badge, a grip.
 inline const juce::Colour mark{0xff5d6066};
 // A list row's ground, flat and from edge to edge.
-inline const juce::Colour rowHover = key, rowSelected = keyHoverTop;
+inline const juce::Colour rowOdd = background, rowHover = key, rowSelected = keyHoverTop;
 
 // What a lit key says. `lit`: on, and no more than that (QUANTIZE, SHIFT, a stem's S); neutral, since orange is CUE and
 // deck A (decided 2026-12-23).
