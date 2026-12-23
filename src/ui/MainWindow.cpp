@@ -67,6 +67,7 @@
 #include "ShotDefaults.h"
 #include "ShotStart.h"
 #include "ShotSettings.h"
+#include "DeckDome.h"
 #include "SphereBlobs.h"
 #include "Surface.h"
 
@@ -1730,6 +1731,9 @@ public:
             const auto blobs = dualview::blobsFor(inputs[(size_t)d], d);
             deckBlobs[(size_t)d]->setBlobs(blobs);
             deckBlobs[(size_t)d]->setSelected(d, stemOf(d));
+            deckDomes[(size_t)d].show(session.trackOf(d).get(), dualview::directionsFor(inputs[(size_t)d]), stemOf(d),
+                                      session.decks().deck(d).player().getPosition(),
+                                      juce::Time::getMillisecondCounterHiRes() / 1000.0);
             showDeckMixer(d);
         }
         showSelectedTrail();
@@ -3375,8 +3379,11 @@ public:
     bool goodHeld = false;          // the T key is down: the keyboard's repeat does not toggle again
     ShotDefaults shotDefaults;      // what the next new shot gets, while no shot is selected
     editpage::Layout editLayout;    // EDIT's rects as last laid out
-    SphereView sphereA{editorStyle}, sphereB{editorStyle};
+    const EditorStyle domeStyle = domeStyleFromPalette(); // LIVE's own spheres; the editor's stay flat
+    SphereView sphereA{domeStyle}, sphereB{domeStyle};
     std::array<SphereView*, DeckEngine::decks> deckSpheres{&sphereA, &sphereB};
+    std::array<DeckDome, DeckEngine::decks> deckDomes{DeckDome{sphereA, session.decks().mixer(), 0},
+                                                      DeckDome{sphereB, session.decks().mixer(), 1}};
     SphereBlobs blobsA{sphereA, 0}, blobsB{sphereB, 1};
     std::array<SphereBlobs*, DeckEngine::decks> deckBlobs{&blobsA, &blobsB};
     std::array<WaveformStrip, DeckEngine::decks> dualStrips; // the dual view's own, one a deck

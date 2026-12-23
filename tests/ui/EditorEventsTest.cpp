@@ -251,6 +251,54 @@ TEST_F(EditorEvents, TheBlobsFollowTheEventsTheDecksPlay)
         << "deck A's blobs follow deck A";
 }
 
+// LIVE's two spheres are domes: a moving stem has a tail, a jump cuts it, a stem the desk silences is
+// shown so. EDIT's viewers stay flat.
+TEST_F(EditorEvents, LivesSpheresAreDomesAndEditsStayFlat)
+{
+    tiny::Spec spec;
+    spec.seconds = 12.0;
+    spec.title = "Orbit";
+    spec.events = {orbitAt(1, 2.0, 2.0)}; // beats 2..10: 1.5 s .. 5.5 s
+    const auto orbiting = tiny::write(music, "orbit", spec);
+    ASSERT_TRUE(loads(0, fileA));
+    ASSERT_TRUE(loads(1, orbiting));
+    window->tabBar().select(tabs::Tab::play);
+    for (int d = 0; d < 2; ++d)
+        EXPECT_TRUE(window->deckSphere(d).domeShown()) << "deck " << d;
+    for (const auto view : {SphereView::View::top, SphereView::View::side, SphereView::View::tilt})
+        EXPECT_FALSE(window->viewer(view).domeShown());
+
+    player(1).setPosition(1.3); // before the shot starts
+    player(1).play();
+    juce::AudioBuffer<float> buffer(2, blockSize);
+    const auto looks = [&](int count) { // as fast as the clock, so the playhead plays and does not jump
+        for (int i = 0; i < count; ++i)
+        {
+            const auto until = juce::Time::getMillisecondCounterHiRes() + 1000.0 * blockSize * 3 / 44100.0;
+            for (int b = 0; b < 3; ++b)
+                session().decks().getNextAudioBlock(juce::AudioSourceChannelInfo(buffer));
+            window->refreshTransport();
+            while (juce::Time::getMillisecondCounterHiRes() < until)
+                uitest::pumpFor(1);
+        }
+    };
+    looks(40);
+    const auto& sphere = window->deckSphere(1);
+    ASSERT_EQ(sphere.tailsShown().size(), 4u);
+    EXPECT_GT(sphere.tailsShown()[1].size(), 15u) << "the orbiting stem";
+    EXPECT_TRUE(sphere.tailsShown()[0].empty()) << "a stem without an event stands still";
+    EXPECT_FALSE(sphere.mutedShown().at(1));
+
+    session().decks().mixer().stemMute(1, 1).store(true);
+    looks(1);
+    EXPECT_TRUE(sphere.mutedShown().at(1));
+    EXPECT_FALSE(window->deckSphere(0).mutedShown().at(1)) << "deck A's stem still sounds";
+
+    player(1).setPosition(4.5);
+    looks(1);
+    EXPECT_LE(sphere.tailsShown()[1].size(), 3u) << "no line from where the playhead was";
+}
+
 // Pictures when A3TUNES_TEST_PICTURES names a folder; A3TUNES_TEST_SET_A / _B take copies of two
 // real sets (the test changes only the documents in memory, it saves nothing). At 1366x768 and
 // 1920x1080: the EDIT tab after a CROSS press on a chosen stem (the new block selected at the
