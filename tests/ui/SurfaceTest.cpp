@@ -37,6 +37,15 @@ TEST(Surface, AKeysCornerGrowsWithItAndFitsANarrowOne)
     EXPECT_LE(surface::keyCorner({0.0f, 0.0f, 6.0f, 80.0f}), 3.0f);
 }
 
+// A key in a tile in a frame: their round corners run parallel, each as much larger as it lies further out.
+TEST(Surface, ATilesAndAFramesCornersFollowTheKeys)
+{
+    const auto key = surface::keyCorner({0.0f, 0.0f, 100.0f, 38.0f});
+    const auto tile = surface::tileCorner(38.0f, 7.0f);
+    EXPECT_NEAR(tile, key + 7.0f, 0.01f);
+    EXPECT_NEAR(surface::frameCorner(tile, 7.0f, 2.0f), tile + 9.0f, 0.01f);
+}
+
 TEST(Surface, AKeyIsRaised)
 {
     const auto image = keyIn(keyface::State::idle);

@@ -44,6 +44,16 @@ float keyCorner(juce::Rectangle<float> key)
     return std::min(key.getHeight() * cornerShare, std::min(key.getWidth(), key.getHeight()) * 0.5f);
 }
 
+float tileCorner(float keyHeight, float gap)
+{
+    return keyHeight * cornerShare + gap;
+}
+
+float frameCorner(float tile, float gap, float border)
+{
+    return tile + gap + border;
+}
+
 void paintKey(juce::Graphics& g, juce::Rectangle<float> bounds, const keyface::Face& face)
 {
     paintKey(g, bounds, face, keyCorner(bounds));

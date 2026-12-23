@@ -10,6 +10,10 @@ namespace surface
 {
 // A key's corner, a share of its height; never more than half its shorter side.
 float keyCorner(juce::Rectangle<float> key);
+// Round corners inside each other run parallel: a tile's is its keys' and the gap round them, a frame's its tiles' and
+// what lies between.
+float tileCorner(float keyHeight, float gap);
+float frameCorner(float tileCorner, float gap, float border);
 
 // `bounds` holds the key and the hairline seat round it.
 void paintKey(juce::Graphics&, juce::Rectangle<float> bounds, const keyface::Face&);
