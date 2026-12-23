@@ -96,6 +96,30 @@ TEST(EditPage, TheDeckSelectBarComesFirst)
     }
 }
 
+// Each deck's bar ends in two small keys, < and > (previous and next track): inside the bar, side by side, the
+// previous one first, both as high as a key, the header's room left of them.
+TEST(EditPage, EachDeckBarEndsInItsPreviousAndNextKeys)
+{
+    for (const auto size : sizes)
+    {
+        const auto l = editpage::layoutFor(Rect(0, 0, size.width, size.height), line);
+        for (int d = 0; d < editpage::decks; ++d)
+        {
+            const auto prev = l.prevKey[d], next = l.nextKey[d];
+            EXPECT_TRUE(l.deckBar[d].contains(prev)) << size.width;
+            EXPECT_TRUE(l.deckBar[d].contains(next)) << size.width;
+            EXPECT_LT(prev.getRight(), next.getX());
+            EXPECT_EQ(prev.getHeight(), l.keys.height);
+            EXPECT_EQ(next.getHeight(), l.keys.height);
+            EXPECT_EQ(prev.getWidth(), next.getWidth());
+            EXPECT_LT(prev.getWidth(), l.keys.width) << "small keys";
+            EXPECT_GT(prev.getWidth(), 0);
+            EXPECT_LT(next.getRight(), l.deckBar[d].getRight());
+            EXPECT_GT(prev.getX(), l.deckBar[d].getX() + l.deckBar[d].getWidth() / 2) << "at the bar's end";
+        }
+    }
+}
+
 // The lanes run the full width under the deck bar; the three viewers sit side by side under them, as large as each
 // other, with HOTCUES at their right; then the workflow row.
 TEST(EditPage, TheLanesRunTheFullWidthOverTheViewersAndTheHotCues)
