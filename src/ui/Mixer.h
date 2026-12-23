@@ -132,11 +132,11 @@ private:
     std::array<a3::ChannelStrip, channels> zoneStrips; // the dry pairs the zones' decoders encode (StaticPan)
     std::array<a3::DeckStrip, channels> deckStrips;
     std::array<bool, channels> deckStripRan{};
-    std::atomic<int> busChannelsAsked{bformatChannels};
     // MAIN twice, at one level: behind the main zone's decoder, and on the phones' pair (mainOnPhones).
     a3::GainStage mainStage, boothStage, phonesStage, mainOnPhones;
     juce::LinearSmoothedValue<float> mixWeight, cueWeight; // MIX: Core's linear 10 ms send ramps, not a stage
     juce::AudioBuffer<float> moving, steady, movingPre, steadyPre, sum, cue, zoneSum, strip16, weights, loudest;
     std::array<a3::Meters, 3> outputMeters; // by Output
     int blockSize = 0;
+    std::atomic<int> busChannelsAsked{bformatChannels};
 };
