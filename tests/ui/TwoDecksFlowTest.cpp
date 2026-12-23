@@ -13,6 +13,7 @@
 #include "ui/MainWindow.h"
 #include "ui/EventTile.h"
 #include "ui/MixerPanel.h"
+#include "ui/Quantize.h"
 #include "ui/ShotKeys.h"
 #include "ui/StemLanes.h"
 #include "ui/TabBar.h"
@@ -239,7 +240,7 @@ TEST_F(TwoDecksFlow, KeysActOnTheSelectedDeck)
 TEST_F(TwoDecksFlow, TheHeadersCueWorksAsOnACdj)
 {
     ASSERT_TRUE(loads(0, four));
-    player(0).setQuantize(false);
+    window->quantize().setOn(false);
     player(0).setPosition(1.25);
     window->deckHeader(0).pressCue();
     EXPECT_NEAR(player(0).getCuePoint(), 1.25, 1e-3);

@@ -3401,13 +3401,15 @@ private:
 
     void timerCallback() override { refreshTransport(); }
 
-    // QUANTIZE or its step changed: REC records paths on the new step, the panel's SNAP shows it.
+    // QUANTIZE or its step changed: REC records paths on the new step, the panel's SNAP shows it, CUE snaps or not.
     void quantizeChanged() override
     {
         if (rec != nullptr)
             rec->setSnap(quantize.pathSnap());
         if (panel.snapDivision() != quantize.pathSnap())
             panel.chooseSnap(quantize.pathSnap());
+        for (int d = 0; d < DeckEngine::decks; ++d) // CUE's snap is the player's own; a load keeps it
+            session.decks().deck(d).player().setQuantize(quantize.shotsOnBeat());
     }
 
     // Ctrl+S, Ctrl+Z, Ctrl+Shift+Z (and Ctrl+Y, as many editors take it). No Ctrl+R: 3D is armed whenever
