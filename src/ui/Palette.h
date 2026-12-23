@@ -32,6 +32,30 @@ inline const juce::Colour rec{0xffe0566b};
 inline const juce::Colour recIdle{0xff3a1c26};
 inline const juce::Colour recIdleText{0xffffd0d6};
 
+// Letters on a key that deletes: `rec` lightened until it reads on a key's face.
+inline const juce::Colour deleteInk{0xffee8795};
+
+// ---- Surfaces: what is pressed is raised, what is read or typed into is sunken (KeyFace.h, Surface.h) ----
+inline const juce::Colour keyTop = outline; // a raised face runs from here down to `key`
+inline const juce::Colour keyHoverTop{0xff3f4247}, keyHoverBottom{0xff303237};
+inline const juce::Colour keyPressed{0xff4c4f53}; // the bottom of a held face: the gradient turned over
+inline const juce::Colour keyHereTop{0xff54575b}, keyHereBottom = keyHoverTop; // the page or view shown now
+inline const juce::Colour inkBright{0xffffffff}; // on a held key, on "here" and on a selected row
+inline const juce::Colour seat = background;     // the dark ring round every raised part
+inline const juce::Colour edgeLight = text.withAlpha(0.16f);
+inline const juce::Colour well{0xff08090a};
+inline const juce::Colour wellLip = text.withAlpha(0.09f);
+inline const juce::Colour panelTop{0xff212327}, panelBottom{0xff1a1b1e};
+inline const juce::Colour panelEdge = text.withAlpha(0.07f);
+// A list row's ground, flat and from edge to edge.
+inline const juce::Colour rowHover = key, rowSelected = keyHoverTop;
+
+// What a lit key says. `lit`: on, and no more than that (QUANTIZE, SHIFT, a stem's S); neutral, since orange is CUE and
+// deck A (decided 2026-12-23).
+inline const juce::Colour lit = original;
+inline const juce::Colour cue = selected;
+inline const juce::Colour play = section;
+
 // The ground inside the PLAY page's frames (the decks', the library's), a shade above the background.
 inline const juce::Colour frameGround{0xff16171a};
 
