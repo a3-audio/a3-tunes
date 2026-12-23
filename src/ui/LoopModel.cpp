@@ -180,6 +180,19 @@ bool LoopModel::end()
     return true;
 }
 
+bool LoopModel::moveCurrent(double seconds, double lengthSeconds)
+{
+    constexpr double rounding = 1e-5; // less than a frame
+    if (!isRunning || !currentRange)
+        return false;
+    const Range moved{currentRange->in + seconds, currentRange->out + seconds};
+    if (moved.in < -rounding || moved.out > lengthSeconds + rounding)
+        return false;
+    currentRange = Range{std::max(0.0, moved.in), std::min(lengthSeconds, moved.out)};
+    pad = -1;
+    return true;
+}
+
 void LoopModel::clearCurrent()
 {
     currentRange.reset();

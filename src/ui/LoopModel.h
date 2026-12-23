@@ -76,6 +76,9 @@ public:
     bool startPad(int pad);
     // A plain cue was pressed: a running loop ends (it stays current for a reloop).
     bool end();
+    // The running loop `seconds` further (a beat jump takes it along), its length kept. It is a memory loop then: the pad
+    // it came from keeps its loop as saved. False (nothing changed) when none runs or it would leave the track.
+    bool moveCurrent(double seconds, double lengthSeconds);
     // A new track: no current loop, nothing marked.
     void clearCurrent();
     // The running (or current) loop onto a pad that holds none; that pad's loop is current then.

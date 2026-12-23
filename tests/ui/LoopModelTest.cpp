@@ -130,6 +130,25 @@ TEST(LoopModel, APadLoopStartsAndARunningLoopIsStoredOnAnEmptyPad)
     EXPECT_FALSE(live.assignCurrentToPad(5)) << "a pad with a loop is not overwritten";
 }
 
+TEST(LoopModel, MoveCurrentKeepsTheLengthAndLeavesThePadAsSaved)
+{
+    LoopModel loops({loop(2, 4.0, 6.0)});
+    EXPECT_FALSE(loops.moveCurrent(1.0, length)) << "none runs";
+    loops.startPad(2);
+    ASSERT_TRUE(loops.moveCurrent(8.0, length));
+    EXPECT_DOUBLE_EQ(loops.current()->in, 12.0);
+    EXPECT_DOUBLE_EQ(loops.current()->out, 14.0);
+    EXPECT_TRUE(loops.running());
+    EXPECT_EQ(loops.currentPad(), -1);
+    EXPECT_DOUBLE_EQ(loops.rangeOf(2)->in, 4.0);
+    EXPECT_FALSE(loops.dirty()) << "nothing to save";
+    EXPECT_FALSE(loops.moveCurrent(-12.5, length)) << "before the start";
+    EXPECT_FALSE(loops.moveCurrent(length - 13.0, length)) << "past the end";
+    EXPECT_DOUBLE_EQ(loops.current()->in, 12.0) << "refused: as it was";
+    loops.toggle();
+    EXPECT_FALSE(loops.moveCurrent(1.0, length)) << "ended: it stays for the reloop";
+}
+
 TEST(LoopModel, RemovingARunningPadsLoopLeavesItRunningAsAMemoryLoop)
 {
     LoopModel loops({loop(0, 1.0, 2.0)});
