@@ -124,6 +124,7 @@ TEST(StemLanes, AStemHeldBackIsDimmed)
     mixer.stemHeldBack(0, 1).store(true);
     lanes.refresh();
     EXPECT_LT(lanes.pot(1).getAlpha(), 1.0f);
+    EXPECT_LT(lanes.widthPot(1).getAlpha(), 1.0f);
     EXPECT_LT(lanes.muteKey(1).getAlpha(), 1.0f);
     EXPECT_FALSE(lanes.muteKey(1).getToggleState()) << "the DJ's key as it was";
     EXPECT_FLOAT_EQ(lanes.pot(0).getAlpha(), 1.0f);

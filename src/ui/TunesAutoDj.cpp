@@ -163,7 +163,10 @@ void TunesAutoDj::readLoads()
         deck.loadsSeen = done;
         ++deck.generation;
         if (host.trackOn(d) == deck.asked)
+        {
             refusedInARow = 0;
+            host.say("Auto-DJ has " + nameOf(deck.asked) + " ready on " + deckName(d)); // over the load's own reports
+        }
         else if (aTrackWaits() && d != runner.playingDeck())
             deck.djs = true;
     }

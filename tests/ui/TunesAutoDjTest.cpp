@@ -281,6 +281,7 @@ TEST_F(TunesAutoDjTest, UntilTheLoadIsDoneTheOldTrackOfThatDeckIsNotMixedIn)
     window.finish();
     run(3.0);
     EXPECT_EQ(window.deck[B].track, "/b");
+    EXPECT_TRUE(said("has b ready on deck B"));
     EXPECT_TRUE(window.deck[B].view.playing);
 }
 

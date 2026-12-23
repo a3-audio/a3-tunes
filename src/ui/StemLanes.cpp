@@ -188,7 +188,7 @@ void StemLanes::refresh()
         row.mute.setToggleState(mixer.stemMute(deck, s).load(), juce::dontSendNotification);
         row.solo.setToggleState(mixer.stemSolo(deck, s).load(), juce::dontSendNotification);
         const auto alpha = mixer.stemHeldBack(deck, s).load() ? heldBackAlpha : 1.0f;
-        for (auto* part : std::initializer_list<juce::Component*>{&row.pot, &row.mute, &row.solo})
+        for (auto* part : std::initializer_list<juce::Component*>{&row.pot, &row.width, &row.mute, &row.solo})
             part->setAlpha(alpha);
         const auto value = (double)mixer.stemFader(deck, s).load();
         if (row.pot.getValue() != value && !row.pot.isMouseButtonDown())
