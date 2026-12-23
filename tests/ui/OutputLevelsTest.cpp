@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Raphael Eismann
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "ui/DeskMeter.h"
 #include "ui/OutputLevels.h"
 #include "ui/Palette.h"
 #include "UiTestImages.h"
@@ -146,20 +147,42 @@ TEST(OutputLevels, MixStandsRightOfPhonesAndBlendsCueAndMaster)
     EXPECT_TRUE(mix.isEnabled());
 }
 
-// The meters show what plays: a lit main meter, a dark booth meter (an empty well in the panel colour).
+// The meters are the channels', shorter: the same zones, the RMS as the lit segments, the peak as a line over them.
 TEST(OutputLevels, MetersPaintWhatPlays)
 {
     Mixer mixer;
     OutputLevels levels(mixer);
     levels.setSize(OutputLevels::widthFor(54), 54);
+    levels.setAvailable(Output::phones, false);
     OutputLevels::Levels shown{};
-    shown[(size_t)Output::main] = {1.0f, 0.5f};
+    shown[(size_t)Output::main] = {1.0f, 0.1f}; // -20 dB RMS under a peak at full scale
+    shown[(size_t)Output::phones] = {1.0f, 0.5f};
     levels.showLevels(shown);
-    const auto image = levels.createComponentSnapshot(levels.getLocalBounds());
-    const auto main = levels.meterArea(Output::main), booth = levels.meterArea(Output::booth);
-    EXPECT_GT(uitest::pixelsUnlike(image, main, palette::panel), main.getWidth() * main.getHeight() / 4)
-        << "MAIN lit";
-    EXPECT_EQ(uitest::pixelsUnlike(image, booth.reduced(1), palette::panel), 0) << "BOOTH dark";
+    const auto image = levels.createComponentSnapshot(levels.getLocalBounds(), false, 1.0f);
+    const auto segment = [&](Output output, int index) {
+        const auto area = deskdraw::segmentArea(levels.meterArea(output).toFloat(), OutputLevels::meterSegments, index);
+        return image.getPixelAt((int)area.getCentreX(), (int)(area.getY() + 0.5f));
+    };
+    const auto far = [](juce::Colour a, juce::Colour b) {
+        return std::abs(a.getRed() - b.getRed()) + std::abs(a.getGreen() - b.getGreen()) + std::abs(a.getBlue() - b.getBlue());
+    };
+    EXPECT_LT(far(segment(Output::main, 1), palette::meterLow), 60) << "green at the bottom";
+    EXPECT_LT(segment(Output::main, 8).getBrightness(), 0.4f) << "above the RMS: a trace";
+    EXPECT_LT(far(segment(Output::main, 9), palette::meterHot), 120) << "the peak at full scale: red";
+    EXPECT_LT(segment(Output::booth, 1).getBrightness(), 0.4f) << "BOOTH silent";
+    EXPECT_GT(segment(Output::booth, 1).getBrightness(), palette::well.getBrightness() + 0.05f) << "but there";
+    for (int i = 0; i < OutputLevels::meterSegments; ++i)
+        EXPECT_EQ(segment(Output::phones, i), palette::well) << "PHONES does not play: an empty well, " << i;
+}
+
+// Orange is deck A and CUE; the outputs belong to no deck.
+TEST(OutputLevels, ThePotsAreNeutral)
+{
+    Mixer mixer;
+    OutputLevels levels(mixer);
+    for (auto output : outputs)
+        EXPECT_EQ(levels.pot(output).findColour(juce::Slider::rotarySliderFillColourId), palette::lit);
+    EXPECT_EQ(levels.mixPot().findColour(juce::Slider::rotarySliderFillColourId), palette::lit);
 }
 
 // The timer's take reads the Mixer's output meters (peak since the last take, RMS now).

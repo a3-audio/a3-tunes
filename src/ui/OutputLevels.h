@@ -21,13 +21,14 @@ class KnobLook;
 // main, booth and phones, which turn them into Core's stage law (top 0 dB, bottom silence); they start
 // at unity, a double click returns them there. An output that does not play (the Booth while it is off
 // or refused, the phones while the speakers play) keeps its place, greyed. The meters show the Mixer's
-// output meters (a3::Meters: RMS as the bar, the peak as a line over it, red at 0 dBFS), taken by a
+// output meters (a3::Meters: RMS as the lit segments, the peak as a line over them; the channels' zones), taken by a
 // 30 Hz timer with a fall. Sizes are shares of the row's height.
 class OutputLevels : public juce::Component, private juce::Timer
 {
 public:
     using Output = Mixer::Output;
     static constexpr int outputCount = 3;
+    static constexpr int meterSegments = 10; // 6 dB each: the zones' limits stand between two
     using Levels = std::array<Mixer::OutputLevel, outputCount>; // by Output
 
     explicit OutputLevels(Mixer&);

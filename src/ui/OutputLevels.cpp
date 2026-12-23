@@ -3,7 +3,9 @@
 #include "OutputLevels.h"
 
 #include "DeskLook.h"
+#include "DeskMeter.h"
 #include "Palette.h"
+#include "Surface.h"
 
 #include <algorithm>
 #include <vector>
@@ -25,7 +27,6 @@ constexpr float mixPotShare = 0.5f;
 constexpr float mixGapShare = 0.08f;
 constexpr float mixCaptionWidthShare = 0.5f; // "MIX" fits
 constexpr float endGapShare = 0.15f;   // after the last: PHONES does not touch the window's edge
-constexpr float peakLineShare = 0.04f; // the peak's line, of the meter's height
 constexpr float fallPerTick = 0.85f;   // the bars' fall, per timer tick
 constexpr int meterHz = 30;
 
@@ -107,6 +108,7 @@ OutputLevels::OutputLevels(Mixer& desk) : mixer(desk), knobLook(std::make_unique
         group->pot.setLookAndFeel(knobLook.get());
         group->pot.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
         desk::bindToDesk(group->pot, value, name);
+        group->pot.setColour(juce::Slider::rotarySliderFillColourId, palette::lit); // an output belongs to no deck
         group->pot.setTooltip(tip);
         addAndMakeVisible(group->pot);
         group->caption.setName(juce::String(name) + " caption");
@@ -208,21 +210,14 @@ void OutputLevels::paint(juce::Graphics& g)
     {
         const auto& group = *groups[(size_t)output];
         const auto area = group.meter.toFloat();
-        g.setColour(palette::panel);
-        g.fillRect(area);
         if (!group.pot.isEnabled())
-            continue; // greyed: an empty well
-        const auto level = levels[(size_t)output];
-        const auto rmsTop = area.getBottom() - area.getHeight() * desk::meterShare(level.rms);
-        g.setColour(palette::selected);
-        g.fillRect(area.withTop(rmsTop));
-        if (level.peak > 0.0f)
         {
-            const auto line = std::max(1.0f, area.getHeight() * peakLineShare);
-            const auto peakY = area.getBottom() - area.getHeight() * desk::meterShare(level.peak);
-            g.setColour(level.peak >= 1.0f ? palette::rec : palette::text);
-            g.fillRect(area.withTop(std::min(peakY, area.getBottom() - line)).withHeight(line));
+            surface::paintWell(g, area, 0.0f); // greyed: an empty well
+            continue;
         }
+        const auto level = levels[(size_t)output];
+        deskdraw::paintBar(g, area, meterSegments, deskdraw::segmentsLit(level.rms, meterSegments),
+                           deskdraw::segmentsLit(level.peak, meterSegments));
     }
 }
 
