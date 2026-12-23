@@ -146,6 +146,7 @@ const std::array<SettingsPanel::PageInfo, SettingsPanel::pageCount>& SettingsPan
     static const std::array<PageInfo, pageCount> all{{
         {Page::folders, Category::library, "library.folders", "Folders"},
         {Page::discogs, Category::library, "library.discogs", "Discogs"},
+        {Page::decks, Category::play, "play.decks", "Decks"},
         {Page::processing, Category::output, "output.processing", "Processing"},
         {Page::ambisonic, Category::output, "output.ambisonic", "Ambisonic"},
         {Page::layouts, Category::output, "output.layouts", "Speaker layouts"},
@@ -173,6 +174,7 @@ juce::String SettingsPanel::categoryName(Category category)
     switch (category)
     {
         case Category::library: return "LIBRARY";
+        case Category::play: return "PLAY";
         case Category::output: return "OUTPUT";
         case Category::separation: return "SEPARATION";
     }
@@ -342,6 +344,11 @@ SettingsPanel::SettingsPanel(SettingsStore& store, TokenPlace place, ZoneOutputs
     fullButton.onClick = [this] { choosePreviewMode(PreviewMode::full); };
     deckButton.onClick = [this] { choosePreviewMode(PreviewMode::deck); };
 
+    decksChapter.onLoadLock = [this](bool on) { chooseLoadLock(on); };
+    decksChapter.onTimeMode = [this](decktime::Mode mode) { chooseTimeMode(mode); };
+    decksChapter.onLimits = [this](const decktime::Limits& limits) { chooseEndLimits(limits); };
+    addAndMakeVisible(decksChapter);
+
     ambisonicChapter.onOrder = [this](OutputZone zone, int order) { chooseOrder(zone, order); };
     ambisonicChapter.onWeight = [this](OutputZone zone, DecoderWeight weight) { chooseWeight(zone, weight); };
     ambisonicChapter.onStaticPan = [this](StaticPan pan) { chooseStaticPan(pan); };
@@ -445,7 +452,36 @@ void SettingsPanel::showStore()
     previewOnToggle.setToggleState(settings.previewOn, juce::dontSendNotification);
     tooltipsToggle.setToggleState(settings.showTooltips, juce::dontSendNotification);
     (settings.previewMode == PreviewMode::deck ? deckButton : fullButton).setToggleState(true, juce::dontSendNotification);
+    showDecks();
     showSeparation();
+}
+
+void SettingsPanel::showDecks()
+{
+    const auto& settings = store.get();
+    decksChapter.show({settings.loadLock, settings.timeMode, settings.endLimits});
+}
+
+void SettingsPanel::chooseLoadLock(bool on)
+{
+    store.update([on](Settings& s) { s.loadLock = on; });
+    showDecks();
+    say(on ? "Load Lock is on: a playing deck keeps its track" : "Load Lock is off: a load replaces a playing track too");
+}
+
+void SettingsPanel::chooseTimeMode(decktime::Mode mode)
+{
+    store.update([mode](Settings& s) { s.timeMode = mode; });
+    showDecks();
+    say(mode == decktime::Mode::remain ? "The decks show the remaining time large" : "The decks show the elapsed time large");
+}
+
+void SettingsPanel::chooseEndLimits(const decktime::Limits& limits)
+{
+    store.update([&limits](Settings& s) { s.endLimits = limits; });
+    showDecks();
+    const auto at = [](int seconds) { return seconds > 0 ? "at " + juce::String(seconds) + " s" : juce::String("never"); };
+    say("End warning: orange " + at(limits.warningSeconds) + ", blinking " + at(limits.blinkSeconds));
 }
 
 void SettingsPanel::showSeparation()
@@ -1411,6 +1447,10 @@ std::vector<SettingsPanel::Line> SettingsPanel::linesOf(Page page)
             break;
         }
 
+        case Page::decks:
+            all.push_back(rows(decksChapter, DecksChapter::rows));
+            break;
+
         case Page::ambisonic:
             all.push_back(rows(ambisonicChapter, AmbisonicChapter::rows));
             break;
@@ -1474,7 +1514,7 @@ void SettingsPanel::buildTree()
     tree.setColour(juce::TreeView::backgroundColourId, palette::well);
     tree.setTitle("Settings pages");
     treeRoot = std::make_unique<TreeRoot>();
-    for (const auto category : {Category::library, Category::output, Category::separation})
+    for (const auto category : {Category::library, Category::play, Category::output, Category::separation})
     {
         auto header = std::make_unique<TreeNode>(*this, std::nullopt, category);
         headerNodes[(size_t)category] = header.get();

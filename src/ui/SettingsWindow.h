@@ -3,6 +3,7 @@
 #pragma once
 
 #include "AmbisonicChapter.h"
+#include "DecksChapter.h"
 #include "RowHover.h"
 #include "Settings.h"
 #include "SpeakerLayouts.h"
@@ -31,7 +32,7 @@ struct TokenPlace
     std::function<std::unique_ptr<HttpTransport>()> makeDiscogsWeb;
 };
 
-// The Settings window's pages, grouped in three categories (LIBRARY, OUTPUT, SEPARATION) as a tree on the
+// The Settings window's pages, grouped in four categories (LIBRARY, PLAY, OUTPUT, SEPARATION) as a tree on the
 // window's left (SettingsWindow); one page is shown at a time, Folders at first, the last one again when the window
 // opens again, also after a restart. The panel is the page side: the shown page's controls, the others' hidden.
 // What each category's pages hold:
@@ -40,6 +41,7 @@ struct TokenPlace
 //               what is typed), Save / Remove / Test, saved to ~/.config/a3-tunes/discogs.token where
 //               `a3tunes enrich` reads it; never shown, never in settings.json. Test asks Discogs once,
 //               off the message thread.
+//   PLAY        Decks: a DecksChapter: Load Lock, the time a deck shows large, the end warning's two times.
 //   SEPARATION  Server: a one-time notice (licences, privacy, cost; acknowledged once, saved); the provider
 //               (help texts and cost preset); the server address, saved to separation.endpoint
 //               (the file the CLI reads, one rule for http).
@@ -79,15 +81,17 @@ public:
     enum class Category
     {
         library,
+        play,
         output,
         separation
     };
-    static constexpr int categoryCount = 3;
+    static constexpr int categoryCount = 4;
     // The pages, a node each in the tree under their category's header, in this order.
     enum class Page
     {
         folders,
         discogs,
+        decks,
         processing,
         ambisonic,
         layouts,
@@ -99,7 +103,7 @@ public:
         models,
         oldPath
     };
-    static constexpr int pageCount = 12;
+    static constexpr int pageCount = 13;
     struct PageInfo
     {
         Page page;
@@ -110,7 +114,7 @@ public:
     // Every page, in the order of Page (and of the tree).
     static const std::array<PageInfo, pageCount>& pages();
     static Page firstPageOf(Category);
-    static juce::String categoryName(Category); // the header's text: LIBRARY, OUTPUT, SEPARATION
+    static juce::String categoryName(Category); // the header's text: LIBRARY, PLAY, OUTPUT, SEPARATION
 
     // The page shown: the tree's node lit, the page alone on the right, scrolled to its top, and kept for the
     // next opening (settings.json, so also after a restart).
@@ -173,6 +177,11 @@ public:
     void choosePhonesEq(const juce::String& iemName); // empty: none
     void choosePhonesOn(bool);
     bool phonesOnShown() const { return phonesOnToggle.getToggleState(); }
+    // PLAY > Decks: each saved at once; the decks read the settings at their next refresh.
+    void chooseLoadLock(bool);
+    void chooseTimeMode(decktime::Mode);
+    void chooseEndLimits(const decktime::Limits&);
+    DecksChapter& decksPage() { return decksChapter; }
     AmbisonicChapter& ambisonicPage() { return ambisonicChapter; }
     ZoneChapter& zoneChapter(OutputZone zone) { return zone == OutputZone::booth ? boothChapter : mainChapter; }
     // Speaker layouts: which one Edit... and Delete... act on (in layoutChoices()); it plays nowhere by this.
@@ -265,6 +274,7 @@ private:
     void showOutput();
     void showZones();
     void showBlock();
+    void showDecks();
     void applyOutput(const OutputSettings&, const juce::String& what);
     void editZone(OutputZone, const std::function<void(ZoneSettings&)>& edit, const juce::String& what);
     const SpeakerLayout* shownLayout() const; // the one the layout box shows; null when none
@@ -312,7 +322,10 @@ private:
     juce::Label processingHeading{{}, "PROCESSING"}, blockCaption{{}, "Block"}, blockStatusLabel,
         startCaption{{}, "At start"};
     juce::ComboBox blockBox;
-    juce::TimedCallback blockTicker{[this] { showBlock(); }};
+    juce::TimedCallback blockTicker{[this] {
+        showBlock();
+        showDecks(); // a deck's time was tapped: the page follows
+    }};
     juce::ToggleButton previewOnToggle{"3D on"};
     juce::ToggleButton tooltipsToggle{"Show tooltips"};
     juce::Label hintsCaption{{}, "Hints"};
@@ -322,6 +335,7 @@ private:
     juce::ComboBox layoutBox;
     juce::TextButton newLayoutButton{"New..."}, editLayoutButton{"Edit..."}, deleteLayoutButton{"Delete..."};
     std::unique_ptr<LayoutEditorWindow> layoutWindow;
+    DecksChapter decksChapter;
     AmbisonicChapter ambisonicChapter;
     ZoneChapter mainChapter{"MAIN"}, boothChapter{"BOOTH"};
     juce::Label phonesHeading{{}, "PHONES"}, phonesEqCaption{{}, "Headphone curve"}, outputStatusLabel;

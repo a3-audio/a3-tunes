@@ -305,6 +305,25 @@ PlayLayout readPlayLayout(const juce::var& play)
     return playlayout::fromWord(layout.toString()).value_or(PlayLayout::decks);
 }
 
+// Seconds from 0 to the most the page takes; anything else (a hand edit, a newer Tunes') is `otherwise`.
+int readSeconds(const juce::var& value, int otherwise)
+{
+    if (!value.isInt() && !value.isInt64())
+        return otherwise;
+    const auto seconds = (juce::int64)value;
+    return seconds >= 0 && seconds <= decktime::mostWarningSeconds ? (int)seconds : otherwise;
+}
+
+void readDecks(const juce::var& play, Settings& settings)
+{
+    if (const auto& lock = play["loadLock"]; lock.isBool())
+        settings.loadLock = (bool)lock;
+    if (const auto& mode = play["timeMode"]; mode.isString())
+        settings.timeMode = decktime::modeOf(mode.toString()).value_or(decktime::Mode::remain);
+    settings.endLimits.warningSeconds = readSeconds(play["endWarningSeconds"], settings.endLimits.warningSeconds);
+    settings.endLimits.blinkSeconds = readSeconds(play["endBlinkSeconds"], settings.endLimits.blinkSeconds);
+}
+
 // MIX when it is a number from 0 to 1; anything else (a hand edit, a newer Tunes') is MASTER.
 float readPhonesMix(const juce::var& phones)
 {
@@ -414,6 +433,7 @@ std::optional<Settings> settingsFrom(const juce::var& root, juce::String& why)
     readOutput(root["output"], settings);
     settings.audioBlock = readBlock(root["audio"]);
     settings.playLayout = readPlayLayout(root["play"]);
+    readDecks(root["play"], settings);
     settings.phonesMix = readPhonesMix(root["phones"]);
     readTempo(root["tempo"], settings);
     settings.settingsPage = readSettingsPage(root["settingsWindow"]);
@@ -447,6 +467,10 @@ juce::String jsonOf(const Settings& settings)
     root->setProperty("audio", audio.release());
     auto play = std::make_unique<juce::DynamicObject>();
     play->setProperty("layout", playlayout::word(settings.playLayout));
+    play->setProperty("loadLock", settings.loadLock);
+    play->setProperty("timeMode", decktime::word(settings.timeMode));
+    play->setProperty("endWarningSeconds", settings.endLimits.warningSeconds);
+    play->setProperty("endBlinkSeconds", settings.endLimits.blinkSeconds);
     root->setProperty("play", play.release());
     auto phones = std::make_unique<juce::DynamicObject>();
     phones->setProperty("mix", settings.phonesMix);
@@ -472,6 +496,7 @@ bool Settings::operator==(const Settings& other) const
            && checkedCostHint.measured == other.checkedCostHint.measured
            && separationNoticeSeen == other.separationNoticeSeen && output == other.output
            && audioBlock == other.audioBlock && playLayout == other.playLayout
+           && loadLock == other.loadLock && timeMode == other.timeMode && endLimits == other.endLimits
            && phonesMix == other.phonesMix && tempoRange == other.tempoRange && keyLock == other.keyLock
            && libraryColumns == other.libraryColumns && libraryOpen == other.libraryOpen
            && settingsPage == other.settingsPage;

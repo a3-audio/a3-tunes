@@ -25,6 +25,7 @@
 
 #include "AmbisonicOrder.h"
 #include "AudioBlock.h"
+#include "DeckTime.h"
 #include "PlayLayout.h"
 #include "PreviewMode.h"
 #include "StaticPan.h"
@@ -142,6 +143,11 @@ struct Settings
     int audioBlock = audioblock::defaultFrames;
     // The PLAY page's layout at start (PlayLayout.h): DECKS, SPLIT or BROWSE.
     PlayLayout playLayout = PlayLayout::decks;
+    // The Decks page's ("play": {"loadLock", "timeMode", "endWarningSeconds", "endBlinkSeconds"}, 2026-12-23): a playing
+    // deck keeps its track (LoadLock.h), the time a deck shows large and the end warning's seconds (DeckTime.h).
+    bool loadLock = true;
+    decktime::Mode timeMode = decktime::Mode::remain;
+    decktime::Limits endLimits;
     // The phones' MIX at start ("phones": {"mix"}): 0 the cue, 1 Main (MASTER, the phones as they were).
     float phonesMix = 1.0f;
     // The decks' tempo rows at start ("tempo": {"range", "keyLock"}): the fader's range (±8 / ±16 / ±50 %)

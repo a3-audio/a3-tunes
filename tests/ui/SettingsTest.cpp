@@ -740,3 +740,38 @@ TEST(Settings, TheTooltipsAreOnUnlessSwitchedOff)
     EXPECT_TRUE(store.update([](Settings& s) { s.showTooltips = false; }));
     EXPECT_FALSE(loadSettings(file).settings.showTooltips);
 }
+
+TEST(Settings, LoadLockDefaultsOnAndRoundTrips)
+{
+    tiny::TempDir temp;
+    const auto file = settingsFileIn(temp.dir.getChildFile("config"));
+    EXPECT_TRUE(loadSettings(file).settings.loadLock);
+    EXPECT_TRUE(loadKept(file, "{\"version\": 4}").settings.loadLock) << "a file from before it";
+    EXPECT_TRUE(loadKept(file, "{\"version\": 4, \"play\": {\"loadLock\": \"no\"}}").settings.loadLock);
+    EXPECT_FALSE(loadKept(file, "{\"version\": 4, \"play\": {\"loadLock\": false}}").settings.loadLock);
+    Settings settings;
+    settings.loadLock = false;
+    EXPECT_NE(settings, Settings{});
+    juce::String problem;
+    ASSERT_TRUE(saveSettings(file, settings, problem)) << problem;
+    EXPECT_EQ(loadSettings(file).settings, settings);
+}
+
+TEST(Settings, EndWarningDefaultsAre30And10AndTheTimeModeIsRemain)
+{
+    tiny::TempDir temp;
+    const auto file = settingsFileIn(temp.dir.getChildFile("config"));
+    EXPECT_EQ(Settings{}.endLimits, (decktime::Limits{30, 10}));
+    EXPECT_EQ(Settings{}.timeMode, decktime::Mode::remain);
+    const auto kept = loadKept(file, "{\"version\": 4, \"play\": {\"timeMode\": \"sideways\", \"endWarningSeconds\": -3, "
+                                     "\"endBlinkSeconds\": \"soon\"}}").settings;
+    EXPECT_EQ(kept, Settings{}) << "what cannot be meant is the default";
+    EXPECT_EQ(loadKept(file, "{\"version\": 4, \"play\": {\"endWarningSeconds\": 9999}}").settings.endLimits.warningSeconds, 30);
+    Settings settings;
+    settings.timeMode = decktime::Mode::elapsed;
+    settings.endLimits = {45, 0};
+    EXPECT_NE(settings, Settings{});
+    juce::String problem;
+    ASSERT_TRUE(saveSettings(file, settings, problem)) << problem;
+    EXPECT_EQ(loadSettings(file).settings, settings);
+}
