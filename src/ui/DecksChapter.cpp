@@ -11,14 +11,15 @@ namespace
 constexpr float fieldInsetPerRow = 0.0625f; // as the other pages' fields
 constexpr float fieldRows = 2.5f;           // a number field's width, in rows
 constexpr float keyRows = 4.0f;             // REMAIN's and ELAPSED's
-constexpr int timeGroup = 1;
+constexpr float bendKeyRows = 2.5f;         // 2 %, 4 %, 8 %
+constexpr int timeGroup = 1, bendGroup = 2;
 } // namespace
 
 DecksChapter::DecksChapter(float share) : captionShare(share)
 {
     heading.setColour(juce::Label::textColourId, palette::text);
     heading.setFont(juce::FontOptions().withStyle("Bold"));
-    for (auto* dim : {&lockCaption, &timeCaption, &warningCaption, &blinkCaption, &warningNote, &blinkNote})
+    for (auto* dim : {&lockCaption, &timeCaption, &warningCaption, &blinkCaption, &warningNote, &blinkNote, &bendCaption})
         dim->setColour(juce::Label::textColourId, palette::textDim);
     loadLock.setColour(juce::ToggleButton::textColourId, palette::text);
     loadLock.setTooltip("Off: a load replaces the track of a playing deck too. The Auto-DJ is not held back by it");
@@ -46,9 +47,22 @@ DecksChapter::DecksChapter(float share) : captionShare(share)
         field->onReturnKey = [this, field] { commit(*field); };
         field->onFocusLost = [this, field] { commit(*field); };
     }
+    for (size_t size = 0; size < bends.size(); ++size)
+    {
+        const auto percent = pitchbend::percents[size];
+        auto& key = bends[size];
+        key.setButtonText(juce::String(percent) + " %");
+        key.setRadioGroupId(bendGroup);
+        key.setTooltip("How much slower or faster a deck plays while a bend key is held");
+        key.onClick = [this, percent] {
+            if (onBendPercent)
+                onBendPercent(percent);
+        };
+        addAndMakeVisible(key);
+    }
     for (auto* child : std::initializer_list<juce::Component*>{&heading, &lockCaption, &loadLock, &timeCaption, &remain, &elapsed,
                                                                &warningCaption, &warning, &warningNote, &blinkCaption, &blink,
-                                                               &blinkNote})
+                                                               &blinkNote, &bendCaption})
         addAndMakeVisible(child);
     show({});
 }
@@ -58,6 +72,9 @@ void DecksChapter::show(const Shown& now)
     shown = now;
     loadLock.setToggleState(now.loadLock, juce::dontSendNotification);
     (now.timeMode == decktime::Mode::elapsed ? elapsed : remain).setToggleState(true, juce::dontSendNotification);
+    for (size_t size = 0; size < bends.size(); ++size)
+        if (pitchbend::percents[size] == now.bendPercent)
+            bends[size].setToggleState(true, juce::dontSendNotification); // the group's others go out
     showLimits();
 }
 
@@ -109,4 +126,10 @@ void DecksChapter::resized()
     };
     secondsRow(warningCaption, warning, warningNote);
     secondsRow(blinkCaption, blink, blinkNote);
+    auto sizes = rowAfter(bendCaption);
+    for (auto& key : bends)
+    {
+        key.setBounds(sizes.removeFromLeft(juce::roundToInt((float)row * bendKeyRows)));
+        sizes.removeFromLeft(row / 4);
+    }
 }

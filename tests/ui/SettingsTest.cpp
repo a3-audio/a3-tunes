@@ -757,6 +757,24 @@ TEST(Settings, LoadLockDefaultsOnAndRoundTrips)
     EXPECT_EQ(loadSettings(file).settings, settings);
 }
 
+TEST(Settings, TheBendIsFourPercentAndKeepsOnlyItsSizes)
+{
+    tiny::TempDir temp;
+    const auto file = settingsFileIn(temp.dir.getChildFile("config"));
+    EXPECT_EQ(loadKept(file, "{\"version\": 4}").settings.bendPercent, 4) << "a file from before it";
+    for (const auto* odd : {"3", "0", "-4", "4.5", "\"8\""})
+        EXPECT_EQ(loadKept(file, juce::String("{\"version\": 4, \"play\": {\"bendPercent\": ") + odd + "}}").settings.bendPercent, 4)
+            << odd;
+    EXPECT_EQ(loadKept(file, "{\"version\": 4, \"play\": {\"bendPercent\": 2}}").settings.bendPercent, 2);
+    Settings settings;
+    settings.bendPercent = 8;
+    EXPECT_NE(settings, Settings{});
+    juce::String problem;
+    ASSERT_TRUE(saveSettings(file, settings, problem)) << problem;
+    EXPECT_EQ(loadSettings(file).settings, settings);
+    EXPECT_EQ(loadSettings(file).settings.bendPercent, 8);
+}
+
 TEST(Settings, EndWarningDefaultsAre30And10AndTheTimeModeIsRemain)
 {
     tiny::TempDir temp;

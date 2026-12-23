@@ -347,6 +347,7 @@ SettingsPanel::SettingsPanel(SettingsStore& store, TokenPlace place, ZoneOutputs
     decksChapter.onLoadLock = [this](bool on) { chooseLoadLock(on); };
     decksChapter.onTimeMode = [this](decktime::Mode mode) { chooseTimeMode(mode); };
     decksChapter.onLimits = [this](const decktime::Limits& limits) { chooseEndLimits(limits); };
+    decksChapter.onBendPercent = [this](int percent) { chooseBendPercent(percent); };
     addAndMakeVisible(decksChapter);
 
     ambisonicChapter.onOrder = [this](OutputZone zone, int order) { chooseOrder(zone, order); };
@@ -459,7 +460,7 @@ void SettingsPanel::showStore()
 void SettingsPanel::showDecks()
 {
     const auto& settings = store.get();
-    decksChapter.show({settings.loadLock, settings.timeMode, settings.endLimits});
+    decksChapter.show({settings.loadLock, settings.timeMode, settings.endLimits, settings.bendPercent});
 }
 
 void SettingsPanel::chooseLoadLock(bool on)
@@ -482,6 +483,13 @@ void SettingsPanel::chooseEndLimits(const decktime::Limits& limits)
     showDecks();
     const auto at = [](int seconds) { return seconds > 0 ? "at " + juce::String(seconds) + " s" : juce::String("never"); };
     say("End warning: orange " + at(limits.warningSeconds) + ", blinking " + at(limits.blinkSeconds));
+}
+
+void SettingsPanel::chooseBendPercent(int percent)
+{
+    store.update([percent](Settings& s) { s.bendPercent = percent; });
+    showDecks();
+    say("The bend keys bend by " + juce::String(percent) + " %");
 }
 
 void SettingsPanel::showSeparation()
