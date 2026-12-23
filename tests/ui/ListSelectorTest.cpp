@@ -132,6 +132,22 @@ TEST(LibraryList, TheRowUnderTheMouseIsLighterAndASelectedOneStaysAsItIs)
     expectGround(image, l.list.rowBounds(3), listrow::faceOf(false, false, false, true).ground, "a missing one does not answer");
 }
 
+TEST(LibraryList, AMissingRowsStatusIsAsReadableAsTheRestOfTheRow)
+{
+    Library l;
+    const auto image = l.picture();
+    const auto brightest = [&](int column) {
+        const auto cell = l.list.cellBounds(3, column);
+        float best = 0.0f;
+        for (int y = cell.getY(); y < cell.getBottom(); ++y)
+            for (int x = cell.getX(); x < cell.getRight(); ++x)
+                best = std::max(best, image.getPixelAt(x, y).getBrightness());
+        return best;
+    };
+    EXPECT_EQ(l.list.textAt(3, LibraryList::status), "missing");
+    EXPECT_NEAR(brightest(LibraryList::status), brightest(LibraryList::artist), 0.05f);
+}
+
 TEST(LibraryList, ATrackOnADeckTurnsWhiteOnTheSelectedRow)
 {
     Library l;

@@ -1358,7 +1358,8 @@ void LibraryList::paintCell(juce::Graphics& g, int row, int column, int width, i
     const auto line = lineHeight();
     const auto face = faceOfRow(row, selected);
     const auto text = textAt(row, column);
-    const auto dim = rowIsOnADeck(row) || (column == status && text != "ok");
+    // A missing track's row is faint already: its "missing" is not dimmed a second time.
+    const auto dim = !rowIsMissing(rows[(size_t)row]) && (rowIsOnADeck(row) || (column == status && text != "ok"));
     auto left = juce::roundToInt((float)line * cellPaddingShare);
     const auto right = left;
     if (column == title)
