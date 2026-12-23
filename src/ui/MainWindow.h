@@ -30,6 +30,7 @@ struct SettingsPlace
 class DeckHeader;
 class DeckOverview;
 class ShotSettings;
+class DeckSync;
 class DeckTempoRow;
 class EditorSession;
 class EventDocument;
@@ -156,6 +157,8 @@ public:
     // A deck's tempo row (SYNC, MASTER, KEY, range, fader, RESET, BPM) under its event keys on PLAY, DECKS.
     DeckTempoRow& tempoRow(int deck);
     EditorSession& session();
+    // SYNC and MASTER between the decks.
+    const DeckSync& deckSync() const;
     // The editor's logic (its controls hidden: EDIT's bars are its face).
     EventPanel& eventPanel();
     // EDIT's bars: the workflow row's tiles (EVENT with MOVE, UNDO, REDO; START POSITION over LENGTH; the shot's

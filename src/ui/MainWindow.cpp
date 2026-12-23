@@ -47,6 +47,7 @@
 #include "Tags.h"
 #include "TrackPages.h"
 #include "TransportBar.h"
+#include "TunesAutoDj.h"
 #include "WaveformStrip.h"
 #include "DeckOverview.h"
 #include "DualView.h"
@@ -224,7 +225,10 @@ public:
         showLibrary();
         startScan();
         startTimerHz(refreshHz);
-        syncTicker.tick = [this] { deckSync.tick(DeckSync::nowSeconds()); };
+        syncTicker.tick = [this] {
+            deckSync.tick(DeckSync::nowSeconds());
+            autoDj.tick();
+        };
         syncTicker.startTimerHz(syncHz);
     }
 
@@ -260,23 +264,19 @@ public:
     }
 
     bool hasUnsavedEdits() const { return liveUnsaved() || parkedUnsaved() >= 0; }
-    bool liveUnsaved() const
+    bool unsavedOn(int deck) const
     {
-        const auto deck = (size_t)session.transport().selected();
-        return (document != nullptr && document->dirty()) || hotCues[deck].dirty() || loops[deck].dirty()
-               || trackPages.dirty(session.transport().selected());
+        const auto& doc = deck == session.transport().selected() ? document : parked[(size_t)deck].document;
+        return (doc != nullptr && doc->dirty()) || hotCues[(size_t)deck].dirty() || loops[(size_t)deck].dirty()
+               || trackPages.dirty(deck);
     }
+    bool liveUnsaved() const { return unsavedOn(session.transport().selected()); }
     // A deck not shown whose edits are not saved; -1: none.
     int parkedUnsaved() const
     {
         for (int deck = 0; deck < DeckEngine::decks; ++deck)
-        {
-            const auto& doc = parked[(size_t)deck].document;
-            if (deck != session.transport().selected()
-                && ((doc != nullptr && doc->dirty()) || hotCues[(size_t)deck].dirty() || loops[(size_t)deck].dirty()
-                    || trackPages.dirty(deck)))
+            if (deck != session.transport().selected() && unsavedOn(deck))
                 return deck;
-        }
         return -1;
     }
 
@@ -780,28 +780,37 @@ public:
         showNavKeys();
     }
 
+    // The editor of a track new on `deck`, shown or not, and the deck's hot cues and loops from its file; the last
+    // track's go with their edits.
+    ParkedEditor editorFor(int deck, const LoadedTrack& track)
+    {
+        ParkedEditor editor;
+        editor.saveBase = saveBaseOf(track);
+        editor.trackNote = track.sidecar.note;
+        editor.stemCount = track.stemCount();
+        editor.document = std::make_unique<EventDocument>(track.events);
+        hotCues[(size_t)deck] = HotCues(track.open.data.cues);
+        loops[(size_t)deck] = LoopModel(track.open.data.loops);
+        cueloops::adoptLoopStarts(hotCues[(size_t)deck], loops[(size_t)deck]);
+        session.decks().deck(deck).player().clearLoop(); // the last track's loop is not this one's
+        // Every edit, undo and redo of the document reaches the deck's one-shot engine (a REC gesture
+        // at the timer), as the track's events: none of the last track's shots fires on this one.
+        editor.publisher = publisherFor(session.decks().deck(deck), *editor.document);
+        editor.rec = std::make_unique<SphereRec>(*editor.document);
+        editor.rec->setSnap(quantize.pathSnap());
+        return editor;
+    }
+
     // A new document for the track's events; the last one's edits are dropped (saving is plan 6b).
     void showEvents(const LoadedTrack& track)
     {
         listening = false; // the last track's loop went with it
         rec.reset();
         publisher.reset();
-        saveBase = saveBaseOf(track);
-        trackNote = track.sidecar.note;
+        auto editor = editorFor(session.transport().selected(), track);
+        unpark(editor);
         transport.setFoldShown(track.sidecar.state == RigSidecar::State::applied);
         showProblem({});
-        document = std::make_unique<EventDocument>(track.events);
-        const auto selectedDeck = session.transport().selected();
-        hotCues[(size_t)selectedDeck] = HotCues(track.open.data.cues); // the old track's are dropped with its edits
-        loops[(size_t)selectedDeck] = LoopModel(track.open.data.loops);
-        cueloops::adoptLoopStarts(hotCues[(size_t)selectedDeck], loops[(size_t)selectedDeck]);
-        session.decks().deck(selectedDeck).player().clearLoop(); // the last track's loop is not this one's
-        // Every edit, undo and redo of the document reaches the deck's one-shot engine (a REC gesture
-        // at the timer), as the track's events: none of the last track's shots fires on this one.
-        publisher = publisherFor(session.transport().deck(), *document);
-        rec = std::make_unique<SphereRec>(*document);
-        rec->setSnap(quantize.pathSnap());
-        stemCount = track.stemCount();
         const auto& data = track.open.data;
         panel.setDocument(document.get(), beatToSeconds(data, 0.0).has_value());
         panel.setBeatsPerBar(data.analysis.grid ? data.analysis.grid->beatsPerBar : 4);
@@ -809,6 +818,27 @@ public:
         strip.setEvents(document->events());
         trackPages.setTrack(session.transport().selected(), session.track());
         refreshEditor();
+    }
+
+    // A track the Auto-DJ loaded: into the views when its deck is the shown one, else into the deck's parked editor.
+    // Neither the shown deck nor the library's selection moves, and nothing is asked.
+    void loadedByAutoDj(int deck)
+    {
+        const auto track = session.trackOf(deck);
+        if (deck == session.transport().selected())
+            showTrack(track);
+        else
+        {
+            auto& editor = parked[(size_t)deck];
+            editor.rec.reset();
+            editor.publisher.reset(); // before the document it listens to
+            editor = editorFor(deck, *track);
+            trackPages.setTrack(deck, track);
+            enableShots();
+            showHotCues(deck);
+        }
+        refreshTempoRows(); // the new track's 0 % now, not after SYNC set its tempo
+        showHeaders();
     }
 
     // The viewers at the playhead and the selection, after any change of either; on the PLAY tab the dual
@@ -1601,7 +1631,7 @@ public:
                 overviews[(size_t)d].setTrack(track);
                 showHotCues(d);
             }
-            dualStrip.setMode(session.mode());
+            dualStrip.setMode(session.modeFor(d));
             const auto seconds = session.decks().deck(d).player().getPosition();
             dualStrip.setPlayheadSeconds(seconds);
             overviews[(size_t)d].setPlayheadSeconds(seconds);
@@ -1729,6 +1759,7 @@ public:
         showHeaders();
         refreshTempoRows();
         refreshStemLanes();
+        showAutoDj();
         session.decks().releaseRetired();
         if (separation.busy())
             refreshBar(); // the elapsed time
@@ -2153,6 +2184,15 @@ public:
         row.onRange = [this](tempo::Range range) { store.update([range](Settings& s) { s.tempoRange = range; }); };
     }
 
+    // SYNC on or off without a press; off, the deck keeps the tempo it plays and the fader takes it.
+    void setSynced(int deck, bool on)
+    {
+        deckSync.setSynced(deck, on);
+        if (!deckSync.synced(deck))
+            tempoRows[(size_t)deck]->takeRatio(session.decks().deck(deck).player().getSpeed());
+        refreshTempoRows();
+    }
+
     // The readout's grid, a new track at 0 % (decided 2026-12-09), SYNC and MASTER as they stand.
     void refreshTempoRows()
     {
@@ -2307,6 +2347,146 @@ public:
         auto& newSet = trackPages.stemPage().newSetDialog();
         newSet.onStatus = [this](const juce::String& text) { showStatus(text); };
         newSet.onCreated = [this](const juce::File& file, const juce::String& message) { newSetCreated(file, message); };
+    }
+
+    // ---- the Auto-DJ -------------------------------------------------------------------------------------------
+
+    // The window's decks, library and status line as the Auto-DJ plays them.
+    class AutoDjWindow : public AutoDjHost
+    {
+    public:
+        explicit AutoDjWindow(Content& content) : owner(content) {}
+
+        AutoDj::DeckView deckView(int deck) const override
+        {
+            const auto& player = playerOf(deck);
+            const auto grid = player.getBeatGrid();
+            AutoDj::DeckView view;
+            view.loaded = player.isLoaded() && player.isReady();
+            view.playing = player.isPlaying();
+            view.position = player.getPosition();
+            view.length = player.getLength();
+            view.gridBpm = grid.isValid() ? grid.bpm : 0.0;
+            view.firstBeat = grid.firstBeat;
+            view.rate = player.getEffectiveRate();
+            view.looping = player.hasLoop();
+            const auto track = owner.session.trackOf(deck);
+            if (track == nullptr || track->levels == nullptr)
+                return view;
+            view.levels = &track->levels->envelopes;
+            if (const auto& audible = track->levels->audible)
+            {
+                view.audibleStart = audible->start;
+                view.audibleEnd = audible->end;
+            }
+            return view;
+        }
+        std::string trackOn(int deck) const override
+        {
+            const auto track = owner.session.trackOf(deck);
+            return track != nullptr ? track->file.getFullPathName().toStdString() : std::string();
+        }
+        bool playsOriginal(int deck) const override { return owner.session.modeFor(deck) == StripMode::original; }
+        int loadsDone(int deck) const override { return owner.session.decks().deck(deck).loadGeneration(); }
+        bool hasUnsavedEdits(int deck) const override { return owner.unsavedOn(deck); }
+        bool djLoads() const override { return owner.session.loading() && !owner.session.loadingStems(); }
+
+        std::vector<std::string> shownTracks() const override
+        {
+            std::vector<std::string> tracks;
+            for (const auto& file : owner.library.shownStemSets())
+                tracks.push_back(file.getFullPathName().toStdString());
+            return tracks;
+        }
+
+        void load(int deck, const std::string& track) override
+        {
+            loadError.reset();
+            owner.session.openStemsInto(
+                deck, juce::File(juce::String::fromUTF8(track.c_str())), [this, deck] { return !hasUnsavedEdits(deck); },
+                [this, deck](const juce::String& error) {
+                    if (error.isNotEmpty())
+                        loadError = error;
+                    else
+                        owner.loadedByAutoDj(deck);
+                });
+        }
+        void cancelLoad() override { owner.session.cancelStemsLoad(); }
+        bool loadRuns() const override { return owner.session.loadingStems(); }
+        std::optional<juce::String> takeLoadError() override { return std::exchange(loadError, std::nullopt); }
+
+        void holdBack(int deck, int stem, bool silent) override { desk().stemHeldBack(deck, stem).store(silent); }
+        void mute(int deck, int stem) override { desk().stemMute(deck, stem).store(true); }
+        void levelToUnity(int deck) override
+        {
+            desk().channel(deck).volume.store(1.0f); // also where the slider stands at the top already
+            owner.mixer.slider(MixerPanel::Control::volume, deck).setValue(1.0, juce::sendNotificationSync);
+        }
+        void setSynced(int deck, bool on) override { owner.setSynced(deck, on); }
+        void start(int deck, double seconds) override
+        {
+            auto& player = playerOf(deck);
+            DeckTransport::seekPlayerToSeconds(player, seconds);
+            owner.recentreViews(deck);
+            player.play();
+        }
+        void stop(int deck) override { playerOf(deck).pause(); }
+        void say(const juce::String& text) override { owner.showStatus(text); }
+
+    private:
+        StemDeckPlayer& playerOf(int deck) const { return owner.session.decks().deck(deck).player(); }
+        Mixer& desk() { return owner.session.decks().mixer(); }
+
+        Content& owner;
+        std::optional<juce::String> loadError;
+    };
+
+    static juce::String autoDjModeText(AutoDjList::Mode mode)
+    {
+        return mode == AutoDjList::Mode::repeatAll ? "REPEAT ALL" : mode == AutoDjList::Mode::repeatOne ? "REPEAT ONE" : "SHUFFLE";
+    }
+
+    void wireAutoDj()
+    {
+        const auto pickOf = [](const LibraryList::PickedRow& row) {
+            return TunesAutoDj::Pick{row.file.getFullPathName().toStdString(), row.occurrence};
+        };
+        library.onAutoDj = [this, pickOf] {
+            const auto row = library.pickedRow();
+            autoDj.setEnabled(!autoDj.isEnabled(), row ? std::optional<TunesAutoDj::Pick>(pickOf(*row)) : std::nullopt);
+            showAutoDj();
+        };
+        library.onAutoDjMode = [this] {
+            using Mode = AutoDjList::Mode;
+            const auto now = autoDj.mode();
+            autoDj.setMode(now == Mode::repeatAll ? Mode::repeatOne : now == Mode::repeatOne ? Mode::shuffle : Mode::repeatAll);
+            showAutoDj();
+        };
+        library.onPick = [this, pickOf](const LibraryList::PickedRow& row) {
+            autoDj.pick(pickOf(row));
+            showAutoDj();
+        };
+        library.onRowsChanged = [this] { autoDj.listChanged(); };
+        showAutoDj();
+    }
+
+    // The library's keys, its hint line and the NEXT badge.
+    void showAutoDj()
+    {
+        const auto now = autoDj.shown();
+        if (autoDjShown == now)
+            return;
+        autoDjShown = now;
+        LibraryList::AutoDjState state;
+        state.on = now.on;
+        if (now.mixPercent)
+            state.keyText = "MIX " + juce::String(*now.mixPercent) + " %";
+        state.modeText = autoDjModeText(now.mode);
+        state.notice = now.notice;
+        if (!now.next.empty())
+            state.next = juce::File(juce::String::fromUTF8(now.next.c_str()));
+        state.nextOccurrence = now.nextOccurrence;
+        library.showAutoDj(state);
     }
 
     // ---- NEW a3mkv (the STEM page's dialog) -------------------------------------------------------------------
@@ -2995,6 +3175,9 @@ public:
         std::function<void()> tick;
         void timerCallback() override { tick(); }
     } syncTicker;
+    AutoDjWindow autoDjWindow{*this};
+    TunesAutoDj autoDj{autoDjWindow}; // off at every start
+    std::optional<TunesAutoDj::Shown> autoDjShown; // what the library shows of it
     juce::Label status;  // what happens now
     juce::Label problem; // the last thing that went wrong; a file's goes when the next track opens
     juce::String deviceProblem;
@@ -3103,6 +3286,7 @@ private:
         analyzeJob.onFinished = [this](const AnalyzeReport& report) { analysisFinished(report); };
         library.onNewPlaylist = [this] { newPlaylist(); };
         wireLibrary();
+        wireAutoDj();
         outputLevels.onMixChosen = [this](float mix) { store.update([mix](Settings& s) { s.phonesMix = mix; }); };
         library.onAddToPlaylist = [this](int playlist, std::vector<int> tracks) { addToPlaylist(playlist, tracks); };
         transport.onPlayPause = [this] { togglePlay(); };
@@ -3817,6 +4001,11 @@ ShotKeys& MainWindow::shotKeys(int deck)
 EditorSession& MainWindow::session()
 {
     return content->session;
+}
+
+const DeckSync& MainWindow::deckSync() const
+{
+    return content->deckSync;
 }
 
 Quantize& MainWindow::quantize()
