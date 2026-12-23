@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 
 namespace
 {
@@ -645,6 +646,7 @@ void LibraryList::sortBy(int column, bool forwards)
 
 void LibraryList::refreshRows()
 {
+    const auto wereSelected = selectedRows();
     rows.clear();
     if (source == Source::playlist && sourceIndex >= 0 && sourceIndex < (int)playlists.size())
     {
@@ -675,12 +677,58 @@ void LibraryList::refreshRows()
             const auto order = librarycolumns::compare(tracks[(size_t)a.track], tracks[(size_t)b.track], sortColumn);
             return sortForwards ? order < 0 : order > 0;
         });
+    for (auto& row : rows)
+        row.file = tracks[(size_t)row.track].file;
     table.updateContent();
+    selectAgain(wereSelected);
     tree.repaint(); // a tag's mark in the TAGS branch
     tagChips.show(filter, trackTags);
     fitTagPanel();
     showHint();
     repaint();
+}
+
+std::vector<LibraryList::Row> LibraryList::selectedRows() const
+{
+    std::vector<Row> found;
+    const auto selected = table.getSelectedRows();
+    for (int i = 0; i < selected.size(); ++i)
+        if (selected[i] < (int)rows.size())
+            found.push_back(rows[(size_t)selected[i]]);
+    return found;
+}
+
+// The table keeps row numbers; the selection is the DJ's tracks: their rows now, none for one no longer shown. Of a
+// track twice in a playlist it is the same entry, or (the playlist changed) the first row not taken yet.
+void LibraryList::selectAgain(const std::vector<Row>& wereSelected)
+{
+    if (wereSelected.empty())
+        return;
+    std::map<juce::File, std::vector<int>> rowsOfFile;
+    for (const auto& row : wereSelected)
+        rowsOfFile[row.file] = {};
+    for (size_t row = 0; row < rows.size(); ++row)
+        if (const auto found = rowsOfFile.find(rows[row].file); found != rowsOfFile.end())
+            found->second.push_back((int)row);
+
+    std::vector<int> found;
+    for (const auto& was : wereSelected)
+    {
+        auto& candidates = rowsOfFile[was.file];
+        if (candidates.empty())
+            continue;
+        auto chosen = std::find_if(candidates.begin(), candidates.end(),
+                                   [&](int row) { return rows[(size_t)row].entry == was.entry; });
+        if (chosen == candidates.end())
+            chosen = candidates.begin();
+        found.push_back(*chosen);
+        candidates.erase(chosen);
+    }
+    std::sort(found.begin(), found.end()); // neighbours join to one range: a set of thousands of ranges is slow
+    juce::SparseSet<int> selection;
+    for (const auto row : found)
+        selection.addRange({row, row + 1});
+    table.setSelectedRows(selection, juce::sendNotification);
 }
 
 juce::String LibraryList::textAt(int rowIndex, int column) const
@@ -926,6 +974,15 @@ juce::Array<juce::File> LibraryList::selectedFiles() const
         if (row >= 0 && row < (int)rows.size() && !rowIsMissing(rows[(size_t)row]))
             files.addIfNotAlreadyThere(tracks[(size_t)rows[(size_t)row].track].file);
     }
+    return files;
+}
+
+juce::Array<juce::File> LibraryList::shownFiles() const
+{
+    juce::Array<juce::File> files;
+    for (const auto& row : rows)
+        if (!rowIsMissing(row))
+            files.add(tracks[(size_t)row.track].file);
     return files;
 }
 

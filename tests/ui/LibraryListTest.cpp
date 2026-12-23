@@ -8,6 +8,8 @@
 
 #include <gtest/gtest.h>
 
+#include <stdexcept>
+
 namespace
 {
 IndexedTrack track(const juce::String& path, const juce::String& title, const juce::String& artist, double seconds,
@@ -854,4 +856,170 @@ TEST(LibraryList, APlaylistHidesAnEntryWhoseFileIsMissing)
     list.setPlaylists({set});
     list.showPlaylist(0);
     EXPECT_EQ(titles(list), juce::StringArray{"Humanoid"});
+}
+
+// ---- 2026-12-23: the selection stays on its file, not on its row number ---------------------------------------
+
+namespace
+{
+// Shown by path: Alpha, Bravo, Charlie, Delta. Their artists sort the other way round.
+std::vector<IndexedTrack> alphaToDelta()
+{
+    return {track("/lib/a.a3mkv", "Alpha", "Zed", 240.0, "ua"), track("/lib/b.a3mkv", "Bravo", "Yan", 200.0, "ub"),
+            track("/lib/c.a3mkv", "Charlie", "Xia", 180.0, "uc"), track("/lib/d.a3mkv", "Delta", "Wim", 160.0, "ud")};
+}
+
+juce::StringArray selectedTitles(const LibraryList& list)
+{
+    juce::StringArray out;
+    for (const auto& file : list.selectedFiles())
+        for (const auto& t : alphaToDelta())
+            if (t.file == file)
+                out.add(t.info.title);
+    return out;
+}
+
+PlaylistEntry entryOf(const IndexedTrack& t)
+{
+    PlaylistEntry entry;
+    entry.uuid = t.uuid;
+    entry.path = t.file.getFullPathName();
+    return entry;
+}
+
+juce::TableListBox& tableOf(LibraryList& list)
+{
+    for (auto* child : list.getChildren())
+        if (auto* table = dynamic_cast<juce::TableListBox*>(child))
+            return *table;
+    throw std::runtime_error("the list has no table");
+}
+} // namespace
+
+TEST(LibraryList, TheSelectionFollowsItsFileThroughASort)
+{
+    LibraryList list;
+    list.setSize(900, 400);
+    list.setTracks(alphaToDelta());
+    list.selectRow(1);
+    list.sortBy(LibraryList::artist, true);
+    EXPECT_EQ(list.selectedRow(), 2);
+    EXPECT_EQ(selectedTitles(list), juce::StringArray{"Bravo"});
+    list.sortBy(LibraryList::artist, false);
+    EXPECT_EQ(list.selectedRow(), 1);
+    EXPECT_EQ(selectedTitles(list), juce::StringArray{"Bravo"});
+}
+
+TEST(LibraryList, TheSelectionFollowsItsFileThroughASearchAndClearsWhenHidden)
+{
+    LibraryList list;
+    list.setSize(900, 400);
+    list.setTracks(alphaToDelta());
+    list.selectRow(2);
+    list.setSearchText("charlie");
+    EXPECT_EQ(list.selectedRow(), 0);
+    EXPECT_EQ(selectedTitles(list), juce::StringArray{"Charlie"});
+    list.setSearchText("");
+    EXPECT_EQ(list.selectedRow(), 2);
+
+    // Row 0 of the hits exists, but it is another track: nothing is selected, and ANALYZE says so.
+    list.selectRow(0);
+    EXPECT_TRUE(list.analyzeKey().isEnabled());
+    list.setSearchText("delta");
+    ASSERT_EQ(list.rowCount(), 1);
+    EXPECT_EQ(list.selectedRow(), -1);
+    EXPECT_FALSE(list.analyzeKey().isEnabled());
+}
+
+TEST(LibraryList, TheSelectionFollowsItsFileThroughATagFilter)
+{
+    auto tracks = alphaToDelta();
+    tracks[1].myTags = {"Peak"};
+    tracks[3].myTags = {"Peak"};
+    LibraryList list;
+    list.setSize(900, 400);
+    list.setTracks(tracks);
+    list.selectRow(3);
+    list.toggleTag("Peak");
+    ASSERT_EQ(list.rowCount(), 2);
+    EXPECT_EQ(list.selectedRow(), 1);
+    list.clearTags();
+    EXPECT_EQ(list.selectedRow(), 3);
+}
+
+TEST(LibraryList, TheSelectionFollowsItsFileThroughARescan)
+{
+    LibraryList list;
+    list.setSize(900, 400);
+    auto tracks = alphaToDelta();
+    list.setTracks(tracks);
+    list.selectRow(2);
+
+    tracks.insert(tracks.begin(), track("/lib/0.a3mkv", "New", "Vic", 100.0, "u0"));
+    list.setTracks(tracks);
+    EXPECT_EQ(list.selectedRow(), 3);
+    EXPECT_EQ(selectedTitles(list), juce::StringArray{"Charlie"});
+
+    tracks.erase(tracks.begin() + 3); // its file is gone
+    list.setTracks(tracks);
+    EXPECT_EQ(list.selectedRow(), -1);
+}
+
+TEST(LibraryList, SeveralSelectedTracksStaySelectedThroughASort)
+{
+    LibraryList list;
+    list.setSize(900, 400);
+    list.setTracks(alphaToDelta());
+    juce::SparseSet<int> rows;
+    rows.addRange({0, 2});
+    tableOf(list).setSelectedRows(rows);
+    list.sortBy(LibraryList::artist, true);
+    EXPECT_EQ(selectedTitles(list), (juce::StringArray{"Bravo", "Alpha"}));
+}
+
+// A playlist may hold a track twice: one selected row stays one row, the entry it was.
+TEST(LibraryList, ATrackTwiceInAPlaylistKeepsItsOneSelectedEntry)
+{
+    const auto tracks = alphaToDelta();
+    LibraryList list;
+    list.setSize(900, 400);
+    list.setTracks(tracks);
+    Playlist set;
+    set.name = "Set";
+    set.entries = {entryOf(tracks[0]), entryOf(tracks[1]), entryOf(tracks[0]), entryOf(tracks[2])};
+    list.setPlaylists({set});
+    list.showPlaylist(0);
+    list.selectRow(2);
+    list.sortBy(LibraryList::title, false); // Charlie, Bravo, Alpha, Alpha
+    EXPECT_EQ(list.selectedRow(), 3);
+    EXPECT_EQ(tableOf(list).getNumSelectedRows(), 1);
+    list.sortBy(0, true);
+    EXPECT_EQ(list.selectedRow(), 2);
+}
+
+TEST(LibraryList, ShownFilesAreTheRowsInTheirOrder)
+{
+    const auto tracks = alphaToDelta();
+    LibraryList list;
+    list.setSize(900, 400);
+    EXPECT_TRUE(list.shownFiles().isEmpty());
+    list.setTracks(tracks);
+    list.sortBy(LibraryList::artist, true);
+    EXPECT_EQ(list.shownFiles(),
+              (juce::Array<juce::File>{tracks[3].file, tracks[2].file, tracks[1].file, tracks[0].file}));
+    list.setSearchText("bravo");
+    EXPECT_EQ(list.shownFiles(), juce::Array<juce::File>{tracks[1].file});
+    list.setSearchText("");
+
+    // A playlist's track twice is two rows; a missing file is left out, as in selectedFiles.
+    Playlist set;
+    set.name = "Set";
+    set.entries = {entryOf(tracks[0]), entryOf(tracks[1]), entryOf(tracks[0])};
+    list.setPlaylists({set});
+    list.sortBy(0, true);
+    list.showPlaylist(0);
+    EXPECT_EQ(list.shownFiles(), (juce::Array<juce::File>{tracks[0].file, tracks[1].file, tracks[0].file}));
+    list.showAll();
+    list.setTracks(threeTracks());
+    EXPECT_EQ(list.shownFiles(), (juce::Array<juce::File>{juce::File("/lib/a.a3mkv"), juce::File("/lib/sub/c.a3mkv")}));
 }

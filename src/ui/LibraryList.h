@@ -166,6 +166,9 @@ public:
     void pressAnalyze();
     // The selected rows' files, in row order, missing ones left out.
     juce::Array<juce::File> selectedFiles() const;
+    // The shown rows' files, in row order (source, search, filter and sort applied), missing ones left out; a track
+    // twice in a playlist is there twice.
+    juce::Array<juce::File> shownFiles() const;
 
     // The PLAY page's browser: the hint line (and taller rows with setRowScale).
     void setPlayBrowser(bool);
@@ -200,6 +203,7 @@ private:
     {
         int track = -1; // index into tracks (a playlist entry no present track matches is not a row)
         int entry = -1; // index into the shown playlist's entries, else -1
+        juce::File file = {}; // the track's: `tracks` may be new ones when the rows are made again
     };
 
     class SourceItem;
@@ -207,6 +211,8 @@ private:
 
     void show(Source, int index, const juce::File& folder = {});
     void refreshRows();
+    std::vector<Row> selectedRows() const;
+    void selectAgain(const std::vector<Row>& wereSelected);
     void rebuildTree();
     void addFolderItems(juce::TreeViewItem& parent);
     void addTagItems(juce::TreeViewItem& parent);
