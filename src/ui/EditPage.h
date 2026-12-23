@@ -12,7 +12,7 @@
 // Pure, as DualView: no window, no pixel literals. Also the bars' look (paintBox, paintTile, paintCaption, paintSeparator).
 #pragma once
 
-#include <juce_gui_basics/juce_gui_basics.h>
+#include "TunesLook.h"
 
 #include <array>
 
@@ -101,8 +101,8 @@ struct Layout
 // `page`: what the window leaves under its header, less the status line; `lineHeight`: the font's line.
 Layout layoutFor(juce::Rectangle<int> page, int lineHeight);
 
-// A bar's box: the panel's colour, the outline's edge, round corners a share of the key gap.
-void paintBox(juce::Graphics&, juce::Rectangle<int> box, const Keys&, juce::Colour edge);
+// A bar's box: a raised tile (surface::paintTile), its round corners a share of the key gap.
+void paintBox(juce::Graphics&, juce::Rectangle<int> box, const Keys&);
 // A workflow tile's box and its head: the number (or a sign) in a round badge, then the tile's name.
 void paintTile(juce::Graphics&, juce::Rectangle<int> box, const Keys&, const juce::String& badge, const juce::String& name);
 // What a tile leaves its controls: inside the padding, under the head.
@@ -117,12 +117,12 @@ void paintSeparator(juce::Graphics&, juce::Rectangle<int> slot, const Keys&);
 // A key's font in this style: a share of its height, shrunk so `widest` fits its width.
 juce::FontOptions keyFont(const Keys&, const juce::String& widest, int keyWidth);
 
-// The bars' keys: LookAndFeel_V4's, their letters at `letterHeight` (keyFont's), so every word fits its key
+// The bars' keys: TunesLook's, their letters at `letterHeight` (keyFont's), so every word fits its key
 // on one line. A component that holds keys owns one and sets it on them (and back to null before they go).
-class KeyLook : public juce::LookAndFeel_V4
+class KeyLook : public TunesLook
 {
 public:
-    float letterHeight = 0.0f; // 0: V4's own
+    float letterHeight = 0.0f; // 0: JUCE's own size
     juce::Font getTextButtonFont(juce::TextButton&, int buttonHeight) override;
 };
 } // namespace editpage

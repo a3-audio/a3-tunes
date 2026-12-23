@@ -5,6 +5,7 @@
 #include "DeskLook.h"
 #include "DualView.h"
 #include "Palette.h"
+#include "TunesLook.h"
 
 #include <algorithm>
 
@@ -37,15 +38,15 @@ const juce::String syncTip = "SYNC: follow the other deck's tempo and beat (loca
 const juce::String masterTip = "MASTER: the deck a synced deck follows; pressed on the master: off";
 } // namespace
 
-// The keys' letters: LookAndFeel_V4's, or (a row too narrow for them) a size that lets every word fit.
-class DeckTempoRow::KeyLook : public juce::LookAndFeel_V4
+// The keys' letters: JUCE's size, or (a row too narrow for them) a size that lets every word fit.
+class DeckTempoRow::KeyLook : public TunesLook
 {
 public:
     float letterScale = 1.0f;
 
     juce::Font getTextButtonFont(juce::TextButton& key, int buttonHeight) override
     {
-        const auto own = juce::LookAndFeel_V4::getTextButtonFont(key, buttonHeight);
+        const auto own = TunesLook::getTextButtonFont(key, buttonHeight);
         return own.withHeight(own.getHeight() * letterScale);
     }
 };

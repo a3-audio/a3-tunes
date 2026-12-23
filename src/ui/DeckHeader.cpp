@@ -147,8 +147,11 @@ void DeckHeader::paint(juce::Graphics& g)
 {
     const auto bounds = getLocalBounds().toFloat();
     const auto height = bounds.getHeight();
-    g.setColour(palette::panel);
-    g.fillRect(bounds);
+    if (titleBar) // in the deck bar the window's tile shows through
+    {
+        g.setColour(palette::panel);
+        g.fillRect(bounds);
+    }
     g.setColour(letter == "A" ? palette::deckA : palette::deckB); // the deck's colour
     g.setFont(juce::FontOptions().withHeight(height * textShare * 1.3f));
     g.drawText(letter, letterArea().toFloat(), juce::Justification::centred);

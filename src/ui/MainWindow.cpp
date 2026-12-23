@@ -1846,7 +1846,7 @@ public:
         for (int d = 0; d < DeckEngine::decks; ++d)
         {
             const auto box = editLayout.deckBar[d];
-            editpage::paintBox(g, box, editLayout.keys, palette::outline);
+            editpage::paintBox(g, box, editLayout.keys);
             if (d != selected)
                 continue;
             g.setColour(d == 0 ? palette::deckA : palette::deckB);

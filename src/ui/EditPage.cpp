@@ -3,6 +3,7 @@
 #include "EditPage.h"
 
 #include "Palette.h"
+#include "Surface.h"
 
 #include <algorithm>
 
@@ -128,19 +129,14 @@ Layout layoutFor(Rect page, int line)
     return l;
 }
 
-void paintBox(juce::Graphics& g, Rect box, const Keys& keys, juce::Colour edge)
+void paintBox(juce::Graphics& g, Rect box, const Keys& keys)
 {
-    const auto corner = (float)keys.gap * cornerOfGap;
-    const auto area = box.toFloat().reduced(0.5f);
-    g.setColour(palette::panel);
-    g.fillRoundedRectangle(area, corner);
-    g.setColour(edge);
-    g.drawRoundedRectangle(area, corner, 1.0f);
+    surface::paintTile(g, box.toFloat(), (float)keys.gap * cornerOfGap);
 }
 
 void paintTile(juce::Graphics& g, Rect box, const Keys& keys, const juce::String& badge, const juce::String& name)
 {
-    paintBox(g, box, keys, palette::outline);
+    paintBox(g, box, keys);
     auto head = box.reduced(keys.padding).removeFromTop(keys.head);
     const auto side = (float)keys.head * badgeOfHead;
     const auto badgeArea = head.removeFromLeft(keys.head).toFloat().withSizeKeepingCentre(side, side);
@@ -206,7 +202,7 @@ juce::FontOptions keyFont(const Keys& keys, const juce::String& widest, int keyW
 }
 juce::Font KeyLook::getTextButtonFont(juce::TextButton& key, int buttonHeight)
 {
-    const auto own = juce::LookAndFeel_V4::getTextButtonFont(key, buttonHeight);
+    const auto own = TunesLook::getTextButtonFont(key, buttonHeight);
     return letterHeight > 0.0f ? own.withHeight(letterHeight) : own;
 }
 } // namespace editpage

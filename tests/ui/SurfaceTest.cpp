@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Raphael Eismann
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "ui/EditPage.h"
 #include "ui/Palette.h"
 #include "ui/Surface.h"
 
@@ -75,4 +76,14 @@ TEST(Surface, ATileHasAGradientAndAFaintUpperEdge)
                              palette::background);
     EXPECT_GT(brightnessAt(image, 3), brightnessAt(image, height - 4) + 0.01f);
     EXPECT_GT(brightnessAt(image, 1), brightnessAt(image, 3));
+}
+
+TEST(Surface, TheEditPagesTilesAreThisTile)
+{
+    editpage::Keys keys;
+    keys.gap = 6;
+    const auto tile = paint([&](juce::Graphics& g, juce::Rectangle<float> area) { editpage::paintBox(g, area.toNearestInt(), keys); },
+                            palette::background);
+    EXPECT_GT(brightnessAt(tile, 3), brightnessAt(tile, height - 4) + 0.01f) << "a gradient";
+    EXPECT_EQ(tile.getPixelAt(0, height / 2), palette::seat) << "no outline";
 }

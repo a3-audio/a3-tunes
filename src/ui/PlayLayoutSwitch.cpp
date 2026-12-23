@@ -3,6 +3,7 @@
 #include "PlayLayoutSwitch.h"
 
 #include "Palette.h"
+#include "TunesLook.h"
 
 namespace
 {
@@ -28,7 +29,7 @@ void styleKey(juce::TextButton& key)
 } // namespace
 
 // The keys' letters: a share of the key, not JUCE's 16 px at most.
-class PlayLayoutSwitch::KeyLook : public juce::LookAndFeel_V4
+class PlayLayoutSwitch::KeyLook : public TunesLook
 {
 public:
     juce::Font getTextButtonFont(juce::TextButton&, int buttonHeight) override

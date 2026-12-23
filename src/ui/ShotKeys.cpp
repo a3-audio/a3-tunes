@@ -6,6 +6,7 @@
 #include <algorithm>
 
 #include "Palette.h"
+#include "TunesLook.h"
 
 #include <A3tAdapter.h>
 #include <DeckMotion.h>
@@ -45,15 +46,15 @@ juce::String barsNumber(double bars)
 }
 } // namespace
 
-// The keys' letters: LookAndFeel_V4's, or (a deck row too narrow for them) a size that lets every word fit.
-class ShotKeys::KeyLook : public juce::LookAndFeel_V4
+// The keys' letters: JUCE's size, or (a deck row too narrow for them) a size that lets every word fit.
+class ShotKeys::KeyLook : public TunesLook
 {
 public:
     float letterHeight = 0.0f; // 0: V4's own
 
     juce::Font getTextButtonFont(juce::TextButton& key, int buttonHeight) override
     {
-        const auto own = juce::LookAndFeel_V4::getTextButtonFont(key, buttonHeight);
+        const auto own = TunesLook::getTextButtonFont(key, buttonHeight);
         return letterHeight > 0.0f ? own.withHeight(std::min(own.getHeight(), letterHeight)) : own;
     }
 };

@@ -96,8 +96,8 @@ TEST(TabBar, PaintsTheLitKeyApartFromTheOther)
     const auto image = paint(bar);
     const auto lit = faceOf(image, bar.key(Sub::threeD).getBounds());
     const auto other = faceOf(image, bar.key(Tab::play).getBounds());
-    EXPECT_LT(distance(lit, palette::outline), 20) << lit.toDisplayString(false);
-    EXPECT_LT(distance(other, palette::panel), 20) << other.toDisplayString(false);
+    EXPECT_LT(distance(lit, palette::keyHereTop), 20) << lit.toDisplayString(false);
+    EXPECT_LT(distance(other, palette::keyTop), 20) << other.toDisplayString(false);
 }
 
 TEST(TabBar, FitsTheSmallestWindow)

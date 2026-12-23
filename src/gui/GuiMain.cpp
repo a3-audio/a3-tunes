@@ -16,6 +16,7 @@
 #include "ui/ZoneClients.h"
 #include "ui/LibraryIndex.h"
 #include "ui/MainWindow.h"
+#include "ui/TunesLook.h"
 
 #include <Prepare.h>
 
@@ -60,6 +61,7 @@ public:
         if (!options)
             return fail(error);
 
+        look = std::make_unique<TunesLookAsDefault>();
         const auto index = options->index != juce::File() ? options->index : defaultIndexFile();
         // The settings and the token live in the user's home (none: the settings stay in memory).
         const auto environment = processPrepareEnvironment();
@@ -99,9 +101,11 @@ public:
         stopTimer();
         clients.reset(); // they play the window's engine
         window.reset();
+        look.reset(); // no component wears it any more
     }
 
 private:
+    std::unique_ptr<TunesLookAsDefault> look; // before the window: it goes last
     std::unique_ptr<MainWindow> window;
     std::unique_ptr<ZoneClients> clients;
     juce::File screenshot;

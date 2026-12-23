@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
-#include <juce_gui_basics/juce_gui_basics.h>
+#include "TunesLook.h"
 
 #include <atomic>
 
@@ -18,7 +18,7 @@ namespace desk
 // A knob with this property set carries its text in its middle (the stem pots' G and W), a share of its side high.
 inline const juce::Identifier centreText{"centreText"};
 
-class KnobLook : public juce::LookAndFeel_V4
+class KnobLook : public TunesLook
 {
 public:
     void drawRotarySlider(juce::Graphics&, int x, int y, int width, int height, float position, float startAngle,
