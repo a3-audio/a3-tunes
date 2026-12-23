@@ -47,7 +47,9 @@ bool DeckSync::pressSync(int deck)
         return false;
     }
     const auto now = nowSeconds();
-    return follower.engage(deck, stateOf(deck, now), stateOf(1 - deck, now));
+    const auto engaged = follower.engage(deck, stateOf(deck, now), stateOf(1 - deck, now));
+    endFollowersBends();
+    return engaged;
 }
 
 void DeckSync::setSynced(int deck, bool on)
@@ -72,6 +74,7 @@ void DeckSync::trackLoaded(int deck)
 void DeckSync::tick(double now)
 {
     masterState.update(playing()); // a master that stops hands over; the only deck playing leads
+    endFollowersBends();           // before the steps, which read the rates
     for (int d = 0; d < DeckEngine::decks; ++d)
     {
         if (!follower.synced(d))
@@ -93,7 +96,9 @@ void DeckSync::tick(double now)
             player.setSpeed(*action.speed);
         if (action.jumpSeconds)
             player.setPosition(player.getPosition() + *action.jumpSeconds);
-        player.setSyncNudge(action.nudge);
+        // The leader's bend goes along at once, or the pair would drift apart by more than the nudge can hold.
+        const auto leadersBend = other.playing ? engine.deck(1 - d).player().getPitchBend() : 1.0;
+        player.setSyncNudge(action.nudge * leadersBend);
     }
 }
 
@@ -105,9 +110,40 @@ master::Playing DeckSync::playing() const
 void DeckSync::pressMaster(int deck)
 {
     masterState.press(deck, playing());
+    endFollowersBends();
 }
 
 int DeckSync::master() const
 {
     return masterState.master();
+}
+
+// ---- The bend keys --------------------------------------------------------------------------------------------------
+
+void DeckSync::bend(int deck, pitchbend::Direction direction, bool down, int percent)
+{
+    if (follows(deck))
+        return;
+    auto& hold = bends[(size_t)deck];
+    down ? hold.press(direction) : hold.release(direction);
+    engine.deck(deck).player().setPitchBend(hold.factor(percent));
+}
+
+void DeckSync::releaseBends()
+{
+    for (int d = 0; d < DeckEngine::decks; ++d)
+        endBend(d);
+}
+
+void DeckSync::endBend(int deck)
+{
+    bends[(size_t)deck].clear();
+    engine.deck(deck).player().setPitchBend(1.0);
+}
+
+void DeckSync::endFollowersBends()
+{
+    for (int d = 0; d < DeckEngine::decks; ++d)
+        if (bends[(size_t)d].held() && follows(d))
+            endBend(d);
 }

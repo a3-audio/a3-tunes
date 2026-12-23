@@ -4,6 +4,7 @@
 
 #include "DeckEngine.h"
 #include "MasterState.h"
+#include "PitchBend.h"
 #include "SyncFollower.h"
 
 #include <array>
@@ -33,6 +34,13 @@ public:
     void pressMaster(int deck);
     int master() const;
 
+    // A bend key's press and its release: the deck plays `percent` slower or faster while it is held, then its tempo as
+    // before; the phase won stays. A deck that follows cannot bend, and one that becomes a follower ends its bend at
+    // once: SYNC would work against it. The later release then does nothing.
+    void bend(int deck, pitchbend::Direction, bool down, int percent = pitchbend::defaultPercent);
+    // The window lost the keyboard: no release would come any more.
+    void releaseBends();
+
     // A new track on `deck` (a load): SYNC stays on and follows on the new grid, or drops off without one.
     void trackLoaded(int deck);
 
@@ -46,8 +54,11 @@ private:
     syncfollow::Deck stateOf(int deck, double nowSeconds) const;
     master::Playing playing() const;
     void releaseDeck(int deck);
+    void endBend(int deck);
+    void endFollowersBends();
 
     DeckEngine& engine;
     SyncFollower follower;
     MasterState masterState;
+    std::array<pitchbend::Hold, DeckEngine::decks> bends;
 };

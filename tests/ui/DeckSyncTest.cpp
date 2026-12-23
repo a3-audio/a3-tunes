@@ -82,7 +82,22 @@ struct DeckSyncTest : ::testing::Test
         auto gap = (a - std::floor(a)) - (b - std::floor(b));
         return gap - std::round(gap);
     }
+
+    // B `seconds` behind A at the same tempo, both playing.
+    void playApart(double seconds)
+    {
+        load(0, song120);
+        load(1, song120);
+        player(0).setPosition(1.0);
+        player(1).setPosition(1.0 - seconds);
+        player(0).play();
+        player(1).play();
+        play(0.1);
+    }
 };
+
+constexpr auto slower = pitchbend::Direction::slower, faster = pitchbend::Direction::faster;
+constexpr double fiveMs = 0.005 * 120.0 / 60.0; // in beats at 120 BPM
 } // namespace
 
 // B synced to A: B plays A's tempo (120 over its own 126) and falls into A's beat, under key lock (on by
@@ -216,4 +231,179 @@ TEST_F(DeckSyncTest, ASyncedDeckFollowsTheMaster)
     player(0).pause();
     play(0.05);
     EXPECT_EQ(deckSync.master(), 1) << "the master stopped while B plays: B";
+}
+
+// ---- The bend keys ----
+
+TEST_F(DeckSyncTest, ReleaseRestoresTheExactRate)
+{
+    load(0, song120);
+    player(0).setSpeed(1.03);
+    deckSync.bend(0, faster, true);
+    EXPECT_DOUBLE_EQ(player(0).getPitchBend(), 1.04) << "4 % at first";
+    EXPECT_DOUBLE_EQ(player(0).getSpeed(), 1.03) << "the pot's tempo stands";
+    deckSync.bend(0, faster, false);
+    EXPECT_EQ(player(0).getPitchBend(), 1.0) << "exactly";
+    EXPECT_EQ(player(0).getEffectiveRate(), 1.03);
+    deckSync.bend(0, slower, true, 8);
+    EXPECT_DOUBLE_EQ(player(0).getPitchBend(), 0.92) << "the size chosen";
+    deckSync.bend(0, slower, false, 8);
+    EXPECT_EQ(player(0).getPitchBend(), 1.0);
+    EXPECT_EQ(player(1).getPitchBend(), 1.0) << "the other deck untouched";
+}
+
+TEST_F(DeckSyncTest, TheWonPhaseStaysAfterTheRelease)
+{
+    for (const auto keyLock : {false, true})
+    {
+        for (int d = 0; d < DeckEngine::decks; ++d)
+            player(d).setKeyLock(keyLock);
+        playApart(0.030);
+        const auto before = phaseGap();
+        deckSync.bend(1, faster, true);
+        play(0.5);
+        deckSync.bend(1, faster, false);
+        play(0.1);
+        const auto won = phaseGap();
+        EXPECT_NEAR(before - won, 0.5 * 0.04 * 2.0, 0.004) << "4 % of half a second, in beats; key lock " << keyLock;
+        play(5.0);
+        EXPECT_NEAR(phaseGap(), won, 0.002) << "key lock " << keyLock;
+        for (int d = 0; d < DeckEngine::decks; ++d)
+            player(d).pause();
+    }
+}
+
+TEST_F(DeckSyncTest, AFollowerCannotBendASyncedLeaderCan)
+{
+    load(0, song120);
+    load(1, song126);
+    player(0).play();
+    play(0.05); // A leads
+    player(1).play();
+    ASSERT_TRUE(deckSync.pressSync(0));
+    ASSERT_TRUE(deckSync.pressSync(1));
+    play(0.1);
+    ASSERT_EQ(deckSync.follows(1), 0);
+    deckSync.bend(1, faster, true);
+    EXPECT_EQ(player(1).getPitchBend(), 1.0) << "the follower";
+    ASSERT_TRUE(deckSync.synced(0));
+    deckSync.bend(0, faster, true);
+    play(0.1);
+    EXPECT_DOUBLE_EQ(player(0).getPitchBend(), 1.04) << "synced, but it leads";
+}
+
+// SYNC pressed while the key is held: SYNC takes over, and the key's release changes nothing. Near the beat it glides
+// in, far off it jumps once.
+TEST_F(DeckSyncTest, SyncDuringABendEndsIt)
+{
+    struct Case
+    {
+        double apart;
+        unsigned jumps;
+    };
+    for (const auto& c : {Case{0.020, 0}, Case{0.100, 1}})
+    {
+        playApart(c.apart);
+        deckSync.bend(1, slower, true);
+        play(0.1);
+        ASSERT_DOUBLE_EQ(player(1).getPitchBend(), 0.96);
+        const auto seeks = player(1).seeks();
+        ASSERT_TRUE(deckSync.pressSync(1));
+        EXPECT_EQ(player(1).getPitchBend(), 1.0) << "at once, " << c.apart;
+        play(2.5);
+        EXPECT_EQ(player(1).seeks() - seeks, c.jumps) << c.apart;
+        EXPECT_NEAR(phaseGap(), 0.0, fiveMs) << c.apart;
+        const auto rateBefore = player(1).getEffectiveRate();
+        deckSync.bend(1, slower, false);
+        EXPECT_EQ(player(1).getEffectiveRate(), rateBefore) << "the later release, " << c.apart;
+        ASSERT_FALSE(deckSync.pressSync(1));
+        play(0.05);
+        EXPECT_EQ(player(1).getPitchBend(), 1.0) << "and SYNC off again brings no bend back, " << c.apart;
+        for (int d = 0; d < DeckEngine::decks; ++d)
+            player(d).pause();
+    }
+}
+
+TEST_F(DeckSyncTest, TheAutoDjsFollowAndAMasterChangeEndTheNewFollowersBend)
+{
+    load(0, song120);
+    load(1, song126);
+    player(0).play();
+    player(1).play();
+    deckSync.bend(1, faster, true);
+    deckSync.setSynced(1, true);
+    play(0.02);
+    EXPECT_EQ(player(1).getPitchBend(), 1.0) << "the Auto-DJ";
+
+    ASSERT_TRUE(deckSync.pressSync(0));
+    deckSync.pressMaster(0);
+    play(0.02);
+    ASSERT_FALSE(deckSync.follows(0));
+    deckSync.bend(0, slower, true);
+    ASSERT_DOUBLE_EQ(player(0).getPitchBend(), 0.96);
+    deckSync.pressMaster(1);
+    play(0.02);
+    ASSERT_EQ(deckSync.follows(0), 1);
+    EXPECT_EQ(player(0).getPitchBend(), 1.0) << "B is the master now";
+
+    // The master stops: the other deck leads without a press.
+    deckSync.bend(1, faster, true);
+    ASSERT_DOUBLE_EQ(player(1).getPitchBend(), 1.04);
+    player(1).pause();
+    play(0.02);
+    ASSERT_EQ(deckSync.follows(1), 0);
+    EXPECT_EQ(player(1).getPitchBend(), 1.0) << "the master stopped";
+}
+
+TEST_F(DeckSyncTest, TheFollowerGoesWithTheLeadersBend)
+{
+    for (const auto percent : {4, 8})
+    {
+        load(0, song120);
+        load(1, song126);
+        player(0).setPosition(1.0);
+        player(1).setPosition(1.0);
+        player(0).play();
+        player(1).play();
+        deckSync.setSynced(1, true);
+        play(1.5);
+        ASSERT_NEAR(phaseGap(), 0.0, fiveMs);
+        const auto seeks = player(1).seeks();
+        const auto speed = player(1).getSpeed();
+        deckSync.bend(0, faster, true, percent);
+        play(3.0);
+        EXPECT_EQ(player(1).seeks(), seeks) << "no correcting jump, " << percent;
+        EXPECT_NEAR(phaseGap(), 0.0, fiveMs) << percent;
+        EXPECT_NEAR(player(1).getEffectiveRate() / speed, 1.0 + percent / 100.0, 0.005) << percent;
+        EXPECT_EQ(player(1).getSpeed(), speed) << "its tempo stands, " << percent;
+        deckSync.bend(0, faster, false, percent);
+        play(0.5);
+        EXPECT_EQ(player(1).seeks(), seeks) << percent;
+        EXPECT_NEAR(player(1).getEffectiveRate() / speed, 1.0, 0.005) << percent;
+        for (int d = 0; d < DeckEngine::decks; ++d)
+            player(d).pause();
+    }
+}
+
+TEST_F(DeckSyncTest, AStandingLeadersBendMovesNobody)
+{
+    load(0, song120);
+    load(1, song126);
+    deckSync.pressMaster(0);
+    ASSERT_TRUE(deckSync.pressSync(1));
+    deckSync.bend(0, faster, true);
+    play(0.05);
+    ASSERT_EQ(deckSync.follows(1), 0);
+    EXPECT_EQ(player(1).getEffectiveRate(), player(1).getSpeed());
+}
+
+TEST_F(DeckSyncTest, TheKeyboardLostReleasesEveryBend)
+{
+    load(0, song120);
+    load(1, song126);
+    deckSync.bend(0, slower, true);
+    deckSync.bend(1, faster, true);
+    deckSync.releaseBends();
+    for (int d = 0; d < DeckEngine::decks; ++d)
+        EXPECT_EQ(player(d).getPitchBend(), 1.0) << d;
 }
