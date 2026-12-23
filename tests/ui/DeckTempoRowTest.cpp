@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Raphael Eismann
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/DeckTempoRow.h"
+#include "ui/DeskLook.h"
 #include "ui/DualView.h"
 #include "ui/Palette.h"
 #include "UiTestImages.h"
@@ -36,6 +37,12 @@ struct TempoRow : ::testing::Test
     }
 };
 } // namespace
+
+// 0 % is the pot's middle: its arc shows only how far the tempo is off.
+TEST_F(TempoRow, TheTempoPotIsBipolar)
+{
+    EXPECT_TRUE((bool)row.fader().getProperties()[desk::bipolar]);
+}
 
 // One line (mockup play-mirrored, 2026-12-09), from the mixer outwards: PLAY, CUE, SYNC, MASTER, KEY, the
 // range, the pitch pot and the readout. Deck A's mixer is at its right, so A reads right to left; deck B is

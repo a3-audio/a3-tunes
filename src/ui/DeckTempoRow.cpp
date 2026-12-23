@@ -162,6 +162,7 @@ DeckTempoRow::DeckTempoRow(int deckIndex)
     tempoFader.setValue(0.0, juce::dontSendNotification);
     tempoFader.setDoubleClickReturnValue(true, 0.0);
     tempoFader.setTooltip("Tempo of deck " + letter + ": clockwise faster (double click: 0 %)");
+    tempoFader.getProperties().set(desk::bipolar, true);
     tempoFader.setColour(juce::Slider::rotarySliderOutlineColourId, palette::outline);
     tempoFader.setColour(juce::Slider::rotarySliderFillColourId, deckColour(deck));
     tempoFader.setColour(juce::Slider::thumbColourId, palette::text);

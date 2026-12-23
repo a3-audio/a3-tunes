@@ -68,7 +68,8 @@ TEST(Palette, EveryInkIsReadableOnItsGround)
                           {"lit MUTE", palette::background, palette::rec},
                           {"selected row", palette::inkBright, palette::rowSelected},
                           {"hint in a well", palette::textDim, palette::well},
-                          {"caption on a tile", palette::textDim, palette::panelTop}};
+                          {"caption on a tile", palette::textDim, palette::panelTop},
+                          {"a meter's number", palette::original, palette::panelTop}};
     for (const auto& p : pairs)
         EXPECT_GE(contrast(p.ink, p.ground), 4.5) << p.what;
 }

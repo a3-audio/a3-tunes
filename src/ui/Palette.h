@@ -61,6 +61,18 @@ inline const juce::Colour play = section;
 // LISTEN EVENT while it loops: its own green, lighter.
 inline const juce::Colour listening{0xff6bd09d};
 
+// ---- The desk: knobs, the fader and the meters (DeskLook.h, DeskMeter.h) ----
+// A knob under the mouse; held, the same two turned over.
+inline const juce::Colour knobHoverTop = keyPressed, knobHoverBottom{0xff2b2d31};
+// The meter's zones bottom up, as the a3-desk's LEDs.
+inline const juce::Colour meterLow{0xff5fd47a}, meterMid{0xffe6d23a}, meterHigh{0xfff09a3a}, meterHot{0xffe5483f};
+inline const juce::Colour clipLit{0xffff5a50}, clipDark = recIdle;
+inline const juce::Colour faderSlot{0xff050506}; // also the seat round the cap
+// The fader's cap, brushed metal top to bottom: band, groove, band, and a groove that falls into shadow.
+inline const juce::Colour capTop{0xffa3a198}, capBand{0xff9d9b92}, capGroove{0xff5f5d57}, capGrooveEnd{0xff98968d},
+    capFall{0xff75736b}, capFoot{0xff403e3a};
+inline const juce::Colour capLineSeat{0xff1b1a18}; // the dark round the line in the deck's colour
+
 // The ground inside the PLAY page's frames (the decks', the library's), a shade above the background.
 inline const juce::Colour frameGround{0xff16171a};
 
