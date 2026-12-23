@@ -72,7 +72,7 @@ void styleKey(juce::TextButton& key, const juce::String& name, const juce::Strin
     key.setConnectedEdges(juce::Button::ConnectedOnLeft | juce::Button::ConnectedOnRight);
     key.setColour(juce::TextButton::buttonColourId, palette::panel);
     key.setColour(juce::TextButton::buttonOnColourId, on);
-    key.setColour(juce::TextButton::textColourOffId, palette::textDim);
+    key.setColour(juce::TextButton::textColourOffId, palette::text);
     key.setColour(juce::TextButton::textColourOnId, palette::background);
 }
 } // namespace
@@ -130,7 +130,7 @@ StemLanes::StemLanes(Mixer& desk, int deckIndex)
         styleKey(row->solo, stemName + " solo",
                  "Solo stem " + juce::String(s + 1) + " of deck " + deckName
                      + ": while a stem of a deck is soloed, its other stems are silent (a muted stem stays muted)",
-                 palette::section);
+                 palette::lit);
         auto* soloed = &mixer.stemSolo(deck, s);
         row->solo.onClick = [key = &row->solo, soloed] { soloed->store(key->getToggleState()); };
         addAndMakeVisible(row->solo);

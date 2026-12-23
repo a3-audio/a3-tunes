@@ -78,7 +78,7 @@ TagsPage::TagsPage() : tilesContent(std::make_unique<Tiles>(*this))
                 self->onEditTags();
         });
     };
-    clearAllButton.setColour(juce::TextButton::textColourOffId, palette::rec);
+    clearAllButton.setColour(juce::TextButton::textColourOffId, palette::deleteInk);
     clearAllButton.setTooltip("Clear every tag of this track (the free text stays)");
     clearAllButton.onClick = [this] {
         juce::Component::SafePointer<TagsPage> self(this);

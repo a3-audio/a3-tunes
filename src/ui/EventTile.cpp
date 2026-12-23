@@ -92,7 +92,7 @@ EventTile::EventTile()
         addAndMakeVisible(key);
     }
     newButton.setToggleState(true, juce::dontSendNotification); // always lit: the tile's call to act
-    deleteButton.setColour(juce::TextButton::textColourOffId, palette::rec);
+    deleteButton.setColour(juce::TextButton::textColourOffId, palette::deleteInk);
     show({});
 }
 

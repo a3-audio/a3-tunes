@@ -30,7 +30,7 @@ void styleKey(juce::TextButton& key)
 {
     key.setColour(juce::TextButton::buttonColourId, palette::panel);
     key.setColour(juce::TextButton::buttonOnColourId, palette::outline);
-    key.setColour(juce::TextButton::textColourOffId, palette::textDim);
+    key.setColour(juce::TextButton::textColourOffId, palette::text);
     key.setColour(juce::TextButton::textColourOnId, palette::text);
     key.setColour(juce::ComboBox::outlineColourId, palette::outline);
 }

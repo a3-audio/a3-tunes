@@ -20,8 +20,8 @@ QuantizeKeys::QuantizeKeys(Quantize& model) : quantize(model)
     quantizeKey.setTooltip("QUANTIZE: on, shots, added events and hot cues land on the beat and recorded paths on "
                            "the step beside it; off, everything lands where the playhead is");
     quantizeKey.setColour(juce::TextButton::buttonColourId, palette::key);
-    quantizeKey.setColour(juce::TextButton::buttonOnColourId, palette::selected);
-    quantizeKey.setColour(juce::TextButton::textColourOffId, palette::textDim);
+    quantizeKey.setColour(juce::TextButton::buttonOnColourId, palette::lit);
+    quantizeKey.setColour(juce::TextButton::textColourOffId, palette::text);
     quantizeKey.setColour(juce::TextButton::textColourOnId, palette::background);
     quantizeKey.onClick = [this] { quantize.toggle(); };
     addAndMakeVisible(quantizeKey);

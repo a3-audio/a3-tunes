@@ -141,8 +141,8 @@ TagEditor::TagEditor()
     style(doneButton, palette::selected, palette::background);
     style(newGroupKey, palette::selected, palette::background);
     style(addAllButton, palette::original, palette::background);
-    style(deleteGroupKey, palette::recIdle, palette::rec);
-    style(deleteTagKey, palette::recIdle, palette::rec);
+    style(deleteGroupKey, palette::key, palette::deleteInk);
+    style(deleteTagKey, palette::key, palette::deleteInk);
     newGroupKey.setTooltip("A new group of tags (e.g. Energy, Language, Venue)");
     undoButton.setTooltip("Takes back the last change, the tracks' tags included, until you leave this page");
 
