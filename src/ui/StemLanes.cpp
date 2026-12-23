@@ -13,6 +13,7 @@ namespace
 {
 // Shares of a lane's row (no pixel sizes).
 constexpr float insetShare = 0.06f;   // around the parts, of the row's smaller side
+constexpr float heldBackAlpha = 0.4f; // the controls of a stem the Auto-DJ holds back
 } // namespace
 
 namespace stemlanes
@@ -186,6 +187,9 @@ void StemLanes::refresh()
         auto& row = *rows[(size_t)s];
         row.mute.setToggleState(mixer.stemMute(deck, s).load(), juce::dontSendNotification);
         row.solo.setToggleState(mixer.stemSolo(deck, s).load(), juce::dontSendNotification);
+        const auto alpha = mixer.stemHeldBack(deck, s).load() ? heldBackAlpha : 1.0f;
+        for (auto* part : std::initializer_list<juce::Component*>{&row.pot, &row.mute, &row.solo})
+            part->setAlpha(alpha);
         const auto value = (double)mixer.stemFader(deck, s).load();
         if (row.pot.getValue() != value && !row.pot.isMouseButtonDown())
             row.pot.setValue(value, juce::dontSendNotification);

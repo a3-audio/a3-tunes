@@ -60,7 +60,10 @@ public:
     // Solo (the lanes' S): while any stem of a deck is soloed, that deck's other stems are silent; the
     // other deck is not touched. A soloed stem that is muted stays muted.
     std::atomic<bool>& stemSolo(int deck, int stem) { return solos[(size_t)deck][(size_t)stem]; }
-    // What the player mutes: the stem's mute, or a solo on its deck that is not its own.
+    // The Auto-DJ's gate: a stem it holds back is silent whatever its keys say. The DJ's keys never write it and it
+    // never writes theirs.
+    std::atomic<bool>& stemHeldBack(int deck, int stem) { return heldBack[(size_t)deck][(size_t)stem]; }
+    // What the player mutes: the stem held back, its mute, or a solo on its deck that is not its own.
     bool stemSilenced(int deck, int stem) const;
     // The fader as the player's linear stem gain: Core's stage law, 0 dB at the top, silence at 0.
     float stemGain(int deck, int stem) const;
@@ -128,6 +131,7 @@ private:
     std::array<std::array<std::atomic<float>, stems>, channels> faders;
     std::array<std::array<std::atomic<bool>, stems>, channels> mutes{};
     std::array<std::array<std::atomic<bool>, stems>, channels> solos{};
+    std::array<std::array<std::atomic<bool>, stems>, channels> heldBack{};
     std::array<a3::ChannelStrip, channels> stereoStrips;
     std::array<a3::ChannelStrip, channels> zoneStrips; // the dry pairs the zones' decoders encode (StaticPan)
     std::array<a3::DeckStrip, channels> deckStrips;

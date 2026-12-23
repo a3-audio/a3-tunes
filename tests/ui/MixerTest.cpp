@@ -364,6 +364,24 @@ TEST_F(MixerTest, ASoloSilencesTheOtherStemsOfItsDeckOnly)
     EXPECT_EQ(silenced(0), Flags({false, false, true, false})) << "no solo left: only the mute";
 }
 
+// The Auto-DJ's gate is a stage of its own: over the DJ's keys, and never written into them.
+TEST_F(MixerTest, AStemHeldBackIsSilentAndLeavesTheDjsKeysAlone)
+{
+    EXPECT_FALSE(mixer.stemHeldBack(1, 2).load()) << "every gate open at start";
+    mixer.stemHeldBack(1, 2).store(true);
+    EXPECT_TRUE(mixer.stemSilenced(1, 2));
+    EXPECT_FALSE(mixer.stemSilenced(1, 1));
+    EXPECT_FALSE(mixer.stemSilenced(0, 2)) << "the other deck is not touched";
+    EXPECT_FALSE(mixer.stemMute(1, 2).load());
+    mixer.stemSolo(1, 2).store(true);
+    EXPECT_TRUE(mixer.stemSilenced(1, 2)) << "a solo does not open it";
+    EXPECT_TRUE(mixer.stemSilenced(1, 1)) << "the solo works as ever";
+    mixer.stemSolo(1, 2).store(false);
+    mixer.stemMute(1, 2).store(true);
+    mixer.stemHeldBack(1, 2).store(false);
+    EXPECT_TRUE(mixer.stemSilenced(1, 2)) << "the DJ's mute holds when the gate opens";
+}
+
 TEST_F(MixerTest, MetersReadThePlayingChannelOnly)
 {
     mixPairs(mixer, noise(2, 11), silence(2));

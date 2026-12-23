@@ -59,6 +59,8 @@ float Mixer::stemGain(int deck, int stem) const
 bool Mixer::stemSilenced(int deck, int stem) const
 {
     const auto& soloed = solos[(size_t)deck];
+    if (heldBack[(size_t)deck][(size_t)stem].load(std::memory_order_relaxed))
+        return true;
     if (mutes[(size_t)deck][(size_t)stem].load(std::memory_order_relaxed))
         return true;
     const bool anySolo = std::any_of(soloed.begin(), soloed.end(),

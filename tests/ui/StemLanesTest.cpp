@@ -116,6 +116,22 @@ TEST(StemLanes, ARefreshShowsWhatTheDeskHolds)
     EXPECT_FLOAT_EQ((float)lanes.pot(0).getValue(), 0.6f);
 }
 
+// Nothing in the desk is silent without a sign: a stem the Auto-DJ holds back has its row dimmed.
+TEST(StemLanes, AStemHeldBackIsDimmed)
+{
+    Mixer mixer;
+    StemLanes lanes(mixer, 0);
+    mixer.stemHeldBack(0, 1).store(true);
+    lanes.refresh();
+    EXPECT_LT(lanes.pot(1).getAlpha(), 1.0f);
+    EXPECT_LT(lanes.muteKey(1).getAlpha(), 1.0f);
+    EXPECT_FALSE(lanes.muteKey(1).getToggleState()) << "the DJ's key as it was";
+    EXPECT_FLOAT_EQ(lanes.pot(0).getAlpha(), 1.0f);
+    mixer.stemHeldBack(0, 1).store(false);
+    lanes.refresh();
+    EXPECT_FLOAT_EQ(lanes.pot(1).getAlpha(), 1.0f);
+}
+
 // The controls stand beside the lanes they act on.
 TEST(StemLanes, EachRowStandsBesideItsLane)
 {
