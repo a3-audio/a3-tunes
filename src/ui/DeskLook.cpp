@@ -16,28 +16,36 @@ void KnobLook::drawRotarySlider(juce::Graphics& g, int x, int y, int width, int 
     const auto bounds = juce::Rectangle<int>(x, y, width, height).toFloat();
     const auto side = std::min(bounds.getWidth(), bounds.getHeight());
     const auto radius = side * (0.5f - insetShare);
-    const auto thickness = side * arcShare;
-    const auto arcRadius = radius - thickness * 0.5f;
+    const auto stroke = radius * ringShare;
+    const auto arcRadius = radius - stroke * 0.5f;
     const auto centre = bounds.getCentre();
     const auto angle = startAngle + position * (endAngle - startAngle);
+    const juce::PathStrokeType ring(stroke, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
 
     juce::Path track;
     track.addCentredArc(centre.x, centre.y, arcRadius, arcRadius, 0.0f, startAngle, endAngle, true);
     g.setColour(slider.findColour(juce::Slider::rotarySliderOutlineColourId));
-    g.strokePath(track, juce::PathStrokeType(thickness, juce::PathStrokeType::curved, juce::PathStrokeType::butt));
-    if (slider.isEnabled())
-    {
-        juce::Path value;
-        value.addCentredArc(centre.x, centre.y, arcRadius, arcRadius, 0.0f, startAngle, angle, true);
-        g.setColour(slider.findColour(juce::Slider::rotarySliderFillColourId));
-        g.strokePath(value, juce::PathStrokeType(thickness, juce::PathStrokeType::curved, juce::PathStrokeType::butt));
-    }
-    const auto thumb = thickness * 2.0f;
-    const juce::Point<float> thumbAt(centre.x + arcRadius * std::cos(angle - juce::MathConstants<float>::halfPi),
-                                     centre.y + arcRadius * std::sin(angle - juce::MathConstants<float>::halfPi));
-    g.setColour(slider.isEnabled() ? slider.findColour(juce::Slider::thumbColourId) : palette::textDim);
-    g.fillEllipse(juce::Rectangle<float>(thumb, thumb).withCentre(thumbAt));
+    g.strokePath(track, ring);
+    juce::Path value;
+    value.addCentredArc(centre.x, centre.y, arcRadius, arcRadius, 0.0f, startAngle, angle, true);
+    const auto fill = slider.findColour(juce::Slider::rotarySliderFillColourId);
+    g.setColour(slider.isEnabled() ? fill : fill.withAlpha(disabledArcAlpha));
+    g.strokePath(value, ring);
+
+    const auto bodyRadius = radius - stroke * bodyGapShare;
+    g.setGradientFill(juce::ColourGradient(palette::knobBodyTop, centre.x, centre.y - bodyRadius, palette::knobBodyBottom,
+                                           centre.x, centre.y + bodyRadius, false));
+    g.fillEllipse(juce::Rectangle<float>(bodyRadius * 2.0f, bodyRadius * 2.0f).withCentre(centre));
+
     const auto text = slider.getProperties()[centreText].toString();
+    // A letter in the middle leaves the pointer only the outer part of its length, so the two do not touch.
+    const auto pointerFrom = text.isEmpty() ? pointerFromShare : pointerFromWithTextShare;
+    const auto pointerWidth = bodyRadius * pointerWidthShare;
+    juce::Path pointer;
+    pointer.addRoundedRectangle(-pointerWidth * 0.5f, -bodyRadius * pointerToShare, pointerWidth,
+                                bodyRadius * (pointerToShare - pointerFrom), pointerWidth * 0.5f);
+    g.setColour(slider.findColour(juce::Slider::thumbColourId));
+    g.fillPath(pointer, juce::AffineTransform::rotation(angle).translated(centre));
     if (text.isEmpty())
         return;
     g.setColour(slider.isEnabled() ? palette::text : palette::textDim);

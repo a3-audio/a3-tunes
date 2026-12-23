@@ -119,6 +119,16 @@ TEST(DeskKnob, ADisabledKnobIsTheSameKnobWithAFainterArc)
     EXPECT_LT(arc(dim), arc(lit) / 8) << "the accent is dimmed";
 }
 
+TEST(DeskKnob, ThePointerOfALetteredKnobStaysOffTheLetter)
+{
+    Knob knob(120, 0.5);
+    knob.slider.getProperties().set(desk::centreText, "G");
+    const auto image = knob.picture();
+    // Straight up: the plain pointer would run from 13 to 30 px above the middle; with a letter only the outer part stays.
+    EXPECT_LT(image.getPixelAt(60, 40).getBrightness(), 0.5f) << "nothing between the letter and the tick";
+    EXPECT_GT(image.getPixelAt(60, 33).getBrightness(), 0.7f) << "the tick on the outer part";
+}
+
 TEST(DeskKnob, ACentreTextKnobStillDrawsItsLetter)
 {
     for (const int side : {25, 40, 120})
