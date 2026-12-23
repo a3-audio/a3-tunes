@@ -316,7 +316,6 @@ TEST_F(TwoDecksFlow, PicturesWhenAsked)
     auto& desk = window->mixerPanel();
     desk.slider(MixerPanel::Control::eqLow, 1).setValue(0.15, juce::sendNotificationSync);
     desk.slider(MixerPanel::Control::eqHigh, 0).setValue(0.7, juce::sendNotificationSync);
-    desk.filterKey(0).triggerClick();
     desk.slider(MixerPanel::Control::filter, 0).setValue(0.3, juce::sendNotificationSync);
     window->stemLanes(1).pot(1).setValue(0.4, juce::sendNotificationSync); // the stem controls are in the lanes now
     window->stemLanes(0).muteKey(3).triggerClick();

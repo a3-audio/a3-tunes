@@ -17,7 +17,8 @@
 // from a3-library (DeckStrip on a deck's B-format; ChannelStrip at 3D 0 on a stereo pair, the same
 // TRIM -> EQ -> DJ filter -> VOLUME laws), Core's stage itself for MAIN, BOOTH and PHONES (a3::GainStage:
 // PurestGain and exact silence at 0) and its law for the stem faders.
-// No DSP of Tunes' own: that is the point (plan, anti-goal).
+// No DSP of Tunes' own: that is the point (plan, anti-goal). One law differs from Core's desk: the DJ
+// filter is one knob (a3::FilterLaw::bipolar), left low-pass, centre off, right high-pass.
 //
 // One way through, all three outputs at once (DeckEngine), every block:
 // - the phones: each deck's stereo pair (its plain sum and its binaural render, crossfaded by its 3D)

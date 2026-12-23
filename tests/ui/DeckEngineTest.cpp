@@ -708,14 +708,14 @@ TEST_F(DeckEngineTest, BlockTimeWithTwoDecks)
     {
         auto engine = std::make_unique<DeckEngine>();
         engine->prepareToPlay(frames, rate);
-        // Slice 4: both channels off their defaults, the DJ filter on (it always runs, on or off).
+        // Slice 4: both channels off their defaults, the DJ filter on.
         for (int d = 0; d < DeckEngine::decks; ++d)
         {
             auto& channel = engine->mixer().channel(d);
             channel.eqLow.store(0.3f);
             channel.eqHigh.store(0.7f);
             channel.volume.store(0.9f);
-            channel.filterOn.store(1.0f);
+            engine->mixer().filter(d).frequency.store(0.8f);
         }
         if (way != Way::phonesOnly)
         {

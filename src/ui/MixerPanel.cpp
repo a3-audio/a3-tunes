@@ -17,7 +17,7 @@ namespace
 // Shares of what they hang on (no pixel sizes).
 constexpr float gapShare = 0.02f;         // of the panel's width
 constexpr float labelShare = 0.05f;       // of the panel's height: the deck letter, the captions
-constexpr float knobRowsShare = 0.5f;     // of a channel's height: GAIN, HI, MID, LOW, FILTER and its keys
+constexpr float knobRowsShare = 0.5f;     // of a channel's height: GAIN, HI, MID, LOW, FILTER
 constexpr float captionWidthShare = 0.4f; // of a knob's row: its caption, left of the knob
 constexpr float meterWidthShare = 0.15f;  // of a channel's width
 constexpr float fallPerTick = 0.85f;      // the meters' fall, per timer tick
@@ -41,16 +41,6 @@ const char* controlName(MixerPanel::Control control)
 constexpr MixerPanel::Control knobs[] = {MixerPanel::Control::gain, MixerPanel::Control::eqHigh, MixerPanel::Control::eqMid,
                                          MixerPanel::Control::eqLow, MixerPanel::Control::filter};
 
-void styleKey(juce::TextButton& key, const juce::String& name, juce::Colour on)
-{
-    key.setName(name);
-    key.setClickingTogglesState(true);
-    key.setColour(juce::TextButton::buttonColourId, palette::panel);
-    key.setColour(juce::TextButton::buttonOnColourId, on);
-    key.setColour(juce::TextButton::textColourOffId, palette::textDim);
-    key.setColour(juce::TextButton::textColourOnId, palette::background);
-}
-
 void styleCaption(juce::Label& label, const juce::String& text)
 {
     label.setName(text);
@@ -65,7 +55,6 @@ struct MixerPanel::Strip
 {
     std::array<juce::Slider, 6> controls; // by Control
     std::array<juce::Label, 5> captions;  // the knobs' (all but VOLUME), by Control
-    juce::TextButton filterOn{"FX"}, filterMode{"HP"};
     juce::Label letter;
     juce::Rectangle<int> meter;
     juce::Rectangle<int> faderSlot; // the tiled volume's travel: its ticks and slot
@@ -129,26 +118,7 @@ MixerPanel::MixerPanel(Mixer& desk)
             label.setJustificationType(juce::Justification::centredRight);
             addAndMakeVisible(label);
         }
-        styleKey(strip->filterOn, deckName + " filter on", palette::selected);
-        strip->filterOn.setToggleState(channel.filterOn.load() >= 0.5f, juce::dontSendNotification);
-        strip->filterOn.setTooltip("The DJ filter of deck " + deckName + " on or off");
-        strip->filterOn.onClick = [s = strip.get(), &channel] { channel.filterOn.store(s->filterOn.getToggleState() ? 1.0f : 0.0f); };
-        addAndMakeVisible(strip->filterOn);
-
-        styleKey(strip->filterMode, deckName + " filter mode", palette::panel);
-        strip->filterMode.setColour(juce::TextButton::textColourOnId, palette::text);
-        strip->filterMode.setTooltip("High-pass (HP) or low-pass (LP)");
-        auto& filter = mixer.filter(d);
-        const auto showMode = [s = strip.get(), &filter] {
-            s->filterMode.setButtonText(filter.mode.load() == 1 ? "HP" : "LP");
-        };
-        strip->filterMode.setClickingTogglesState(false);
-        strip->filterMode.onClick = [showMode, &filter] {
-            filter.mode.store(filter.mode.load() == 1 ? 0 : 1);
-            showMode();
-        };
-        showMode();
-        addAndMakeVisible(strip->filterMode);
+        strip->control(Control::filter).setTooltip(deckName + " FILTER: left low-pass, middle off, right high-pass. Double click: off");
 
         styleCaption(strip->letter, deckName);
         strip->letter.setColour(juce::Label::textColourId, palette::text);
@@ -201,8 +171,6 @@ void MixerPanel::clearTiles()
 }
 
 juce::Slider& MixerPanel::slider(Control control, int deck) { return strips[(size_t)deck]->control(control); }
-juce::Button& MixerPanel::filterKey(int deck) { return strips[(size_t)deck]->filterOn; }
-juce::Button& MixerPanel::filterModeKey(int deck) { return strips[(size_t)deck]->filterMode; }
 const juce::Label* MixerPanel::caption(Control control, int deck) const
 {
     return control == Control::volume ? nullptr : &strips[(size_t)deck]->captions[(size_t)control];
@@ -281,10 +249,9 @@ void MixerPanel::resized()
         auto column = area.removeFromLeft(channelWidth).reduced(gap);
         area.removeFromLeft(gap);
         strip->letter.setBounds(column.removeFromTop(labelHeight));
-        // GAIN, HI, MID, LOW, FILTER one under the other, each with its caption at the left; then the
-        // filter's two keys.
+        // GAIN, HI, MID, LOW, FILTER one under the other, each with its caption at the left.
         auto knobArea = column.removeFromTop(juce::roundToInt((float)column.getHeight() * knobRowsShare));
-        const auto row = knobArea.getHeight() / ((int)std::size(knobs) + 1);
+        const auto row = knobArea.getHeight() / (int)std::size(knobs);
         const auto captionWidth = juce::roundToInt((float)knobArea.getWidth() * captionWidthShare);
         const auto knobSide = std::min(row, knobArea.getWidth() - captionWidth);
         for (auto control : knobs)
@@ -293,9 +260,6 @@ void MixerPanel::resized()
             strip->captions[(size_t)control].setBounds(line.removeFromLeft(captionWidth).reduced(gap / 2, 0));
             strip->control(control).setBounds(line.withSizeKeepingCentre(knobSide, knobSide));
         }
-        auto keys = knobArea.removeFromTop(row).reduced(0, gap / 2);
-        strip->filterOn.setBounds(keys.removeFromLeft(keys.getWidth() / 2).reduced(gap / 2, 0));
-        strip->filterMode.setBounds(keys.reduced(gap / 2, 0));
 
         // VOLUME with its meter at the channel's right (the stem faders are in the lanes now).
         auto volume = column;
@@ -309,9 +273,9 @@ namespace
 {
 // The tiles' insides, after the mockup (a 92 wide volume tile): the gap round a tile's contents, of a
 // tile's width; the caption's line and a pot's side, of the EQ tile's width; the volume's caption and its
-// foot, of the tile's height; the meter's well, of the volume tile's width; a key's height, of its tile's width.
+// foot, of the tile's height; the meter's well, of the volume tile's width.
 constexpr float tileInset = 8.0f / 92.0f, captionOfWidth = 0.22f, potOfWidth = 0.6f, volumeCaption = 34.0f / 600.0f,
-                wellOfWidth = 44.0f / 92.0f, keyOfWidth = 30.0f / 92.0f;
+                wellOfWidth = 44.0f / 92.0f;
 
 // A pot with its caption under it, centred in `area`.
 void layPot(juce::Slider& pot, juce::Label& caption, juce::Rectangle<int> area, int side, int captionHeight)
@@ -344,16 +308,11 @@ void MixerPanel::layTiles(Strip& strip, const Tiles& t)
     for (const auto control : column)
         layPot(strip.control(control), strip.captions[(size_t)control], eq.removeFromTop(rowHeight), side, captionHeight);
 
-    // The S|O switch, FILTER with FX and HP at the bottom.
+    // The S|O switch, FILTER at its tile's top.
     const auto outerInset = std::max(1, juce::roundToInt((float)t.filter.getWidth() * tileInset));
     const auto outerSide = std::max(4, juce::roundToInt((float)t.filter.getWidth() * potOfWidth));
     strip.mode->setBounds(t.modes.reduced(outerInset, 0));
     auto filter = t.filter.reduced(outerInset);
-    const auto keyHeight = t.keyHeight > 0 ? t.keyHeight : std::max(8, juce::roundToInt((float)t.filter.getWidth() * keyOfWidth));
-    strip.filterMode.setBounds(filter.removeFromBottom(keyHeight));
-    filter.removeFromBottom(outerInset);
-    strip.filterOn.setBounds(filter.removeFromBottom(keyHeight));
-    filter.removeFromBottom(outerInset);
     const auto filterSide = std::max(4, std::min(filter.getHeight() - captionHeight, outerSide));
     layPot(strip.control(Control::filter), strip.captions[(size_t)Control::filter],
            filter.withHeight(std::min(filter.getHeight(), filterSide + captionHeight)), filterSide, captionHeight);

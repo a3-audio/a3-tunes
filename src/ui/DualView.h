@@ -41,7 +41,7 @@ constexpr float middleShare = 0.29f, laneControlsShare = 0.13f, volumeTileShare 
 // dragged; the frames keep at least a line a stem lane under their fixed rows, the library its strip and a
 // few rows (decided 2026-12-09: the divider stops there, no pane collapses).
 constexpr float defaultDeckShare = 0.64f, minLaneLines = 4.0f, minLibraryLines = 5.0f;
-// The filter tile keeps this many lines (its pot over FX and HP).
+// The filter tile keeps this many lines (its pot and the caption).
 constexpr float minFilterLines = 3.0f;
 
 // One deck's frame and what it holds, in the page's coordinates.
@@ -62,7 +62,7 @@ struct Deck
     juce::Rectangle<int> sphere;       // square, centred in the polar tile
     juce::Rectangle<int> volume;       // the mixer's inner tile: the volume fader over one wide meter
     juce::Rectangle<int> eq;           // GAIN, HI, MID, LOW
-    juce::Rectangle<int> filter;       // FILTER over FX and HP, under the S|O tile
+    juce::Rectangle<int> filter;       // FILTER, under the S|O tile
 };
 
 struct Layout

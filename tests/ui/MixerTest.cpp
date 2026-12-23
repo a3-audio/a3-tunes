@@ -233,7 +233,7 @@ TEST_F(MixerTest, StartsFlatAndAtUnity)
         EXPECT_EQ(c.eqHigh.load(), 0.5f);
         EXPECT_EQ(c.eqMid.load(), 0.5f);
         EXPECT_EQ(c.eqLow.load(), 0.5f);
-        EXPECT_EQ(c.filterOn.load(), 0.0f);
+        EXPECT_EQ(mixer.filter(d).frequency.load(), 0.5f) << "the FILTER knob's centre: off";
         for (int s = 0; s < Mixer::stems; ++s)
         {
             EXPECT_EQ(mixer.stemFader(d, s).load(), 1.0f);
@@ -690,6 +690,60 @@ TEST_F(MixerTest, AZoneIsSilentOnlyAtRestAtZero)
     EXPECT_FALSE(mixer.zoneSilent(Output::booth)) << "raised: the path runs again, gliding up from silence";
 }
 
+// One FILTER knob a channel, on every way out: left takes the highs, right the lows, the other channel stays.
+TEST_F(MixerTest, TheFilterKnobIsLowPassLeftAndHighPassRight)
+{
+    const auto sine = [](int channels, double hz) {
+        Planes planes = silence(channels);
+        for (auto& plane : planes)
+            for (int i = 0; i < frames; ++i)
+                plane[(size_t)i] = 0.25f * (float)std::sin(juce::MathConstants<double>::twoPi * hz * i / rate);
+        return planes;
+    };
+    const auto levelsDb = [&](double hz, float knobA, float knobB) {
+        Mixer desk;
+        desk.prepare(rate, block);
+        desk.filter(0).frequency.store(knobA);
+        desk.filter(1).frequency.store(knobB);
+        const auto pair = sine(2, hz), bus = sine(Mixer::bformatChannels, hz);
+        const auto run = mixAll(desk, pair, silence(2), bus, silence(Mixer::bformatChannels), pair, silence(2));
+        const auto db = [&](const std::vector<float>& out) {
+            return 10.0 * std::log10(energy(out, frames / 2) / energy(pair[0], frames / 2));
+        };
+        return std::array<double, 3>{db(run.phones[0]), db(run.bus[0]), db(run.plain[0])};
+    };
+    for (size_t way = 0; way < 3; ++way) // the phones, the zones' bus, the dry pair
+    {
+        EXPECT_LT(levelsDb(5000.0, 0.2f, 0.5f)[way], -20.0) << way;
+        EXPECT_NEAR(levelsDb(60.0, 0.2f, 0.5f)[way], 0.0, 1.0) << way;
+        EXPECT_LT(levelsDb(60.0, 0.8f, 0.5f)[way], -20.0) << way;
+        EXPECT_NEAR(levelsDb(5000.0, 0.8f, 0.5f)[way], 0.0, 1.0) << way;
+        EXPECT_NEAR(levelsDb(5000.0, 0.5f, 0.0f)[way], 0.0, 0.2) << "B's knob is B's, " << way;
+    }
+}
+
+// Back in the centre a channel is bit for bit the one whose knob never moved.
+TEST_F(MixerTest, TheFilterInTheCentreIsBitExact)
+{
+    Mixer untouched;
+    untouched.prepare(rate, block);
+    const auto pair = noise(2, 51), bus = noise(Mixer::bformatChannels, 52), none2 = silence(2),
+               none16 = silence(Mixer::bformatChannels);
+    const auto play = [&](Mixer& desk) { return mixAll(desk, pair, none2, bus, none16, pair, none2); };
+    for (const float knob : {0.1f, 0.9f})
+    {
+        mixer.filter(0).frequency.store(knob);
+        EXPECT_NE(play(mixer).phones, play(untouched).phones) << "it filters, " << knob;
+        mixer.filter(0).frequency.store(0.5f);
+        play(mixer);
+        play(untouched);
+        const auto back = play(mixer), never = play(untouched);
+        EXPECT_EQ(back.phones, never.phones) << knob;
+        EXPECT_EQ(back.bus, never.bus) << knob;
+        EXPECT_EQ(back.plain, never.plain) << knob;
+    }
+}
+
 TEST_F(MixerTest, NoAllocationWhileMixing)
 {
     const auto a = noise(2, 12), b = noise(2, 13);
@@ -697,7 +751,7 @@ TEST_F(MixerTest, NoAllocationWhileMixing)
     Planes phonesOut = silence(2), plain = silence(2), bus = silence(Mixer::bformatChannels), ports = silence(7);
     const auto pa = at(a, 0), pb = at(b, 0), p16 = at(b16, 0);
     auto pp = at(phonesOut, 0), ppl = at(plain, 0), pbus = at(bus, 0), pports = at(ports, 0);
-    mixer.channel(0).filterOn.store(1.0f);
+    mixer.filter(0).frequency.store(0.2f);
     int allocated = 0;
     {
         alloccount::Scope counting;
@@ -708,6 +762,7 @@ TEST_F(MixerTest, NoAllocationWhileMixing)
             mixer.zoneStage(Mixer::Output::main, pports.data(), 7, block);
             mixer.zoneStage(Mixer::Output::booth, pports.data(), 7, block);
             mixer.meterSilence(Mixer::Output::booth, block);
+            mixer.filter(0).frequency.store(i % 3 == 0 ? 0.2f : i % 3 == 1 ? 0.5f : 0.8f); // sides, centre and back
         }
         allocated = alloccount::allocations.load();
     }
@@ -721,7 +776,7 @@ TEST_F(MixerTest, CostPerBlock)
     for (int d = 0; d < Mixer::channels; ++d)
     {
         setOffDefaults(mixer.channel(d));
-        mixer.channel(d).filterOn.store(1.0f);
+        mixer.filter(d).frequency.store(0.8f);
     }
     const auto a = noise(2, 15), b = noise(2, 16);
     const auto b16 = noise(Mixer::bformatChannels, 17);

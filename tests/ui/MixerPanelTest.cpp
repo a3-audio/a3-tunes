@@ -5,7 +5,6 @@
 #include "ui/DualView.h"
 #include "ui/MixerPanel.h"
 #include "ui/Palette.h"
-#include "MessagePump.h"
 #include "UiTestImages.h"
 
 #include <gtest/gtest.h>
@@ -28,7 +27,7 @@ TEST(MixerPanel, ShowsTheDesksValues)
     EXPECT_DOUBLE_EQ(panel.slider(Control::volume, 0).getValue(), 1.0);
     EXPECT_DOUBLE_EQ(panel.slider(Control::eqMid, 0).getValue(), 0.5);
     EXPECT_FLOAT_EQ((float)panel.slider(Control::eqLow, 1).getValue(), 0.25f);
-    EXPECT_FALSE(panel.filterKey(0).getToggleState());
+    EXPECT_DOUBLE_EQ(panel.slider(Control::filter, 0).getValue(), 0.5) << "the centre: off";
 }
 
 // Every control writes its value, 0..1 as on the wire, into the desk.
@@ -48,14 +47,25 @@ TEST(MixerPanel, ControlsWriteTheDesk)
     EXPECT_FLOAT_EQ(mixer.channel(0).eqLow.load(), 0.0f);
     EXPECT_FLOAT_EQ(mixer.filter(1).frequency.load(), 0.8f);
     EXPECT_FLOAT_EQ(mixer.channel(0).volume.load(), 0.3f);
+    EXPECT_FLOAT_EQ(mixer.filter(0).frequency.load(), 0.5f) << "the other channel's filter stays off";
+}
 
-    panel.filterKey(1).triggerClick(); // a click is posted: the message loop delivers it
-    uitest::pumpFor(20);
-    EXPECT_EQ(mixer.channel(1).filterOn.load(), 1.0f);
-    EXPECT_EQ(mixer.channel(0).filterOn.load(), 0.0f) << "the other channel's filter stays off";
-    panel.filterModeKey(1).triggerClick();
-    uitest::pumpFor(20);
-    EXPECT_EQ(mixer.filter(1).mode.load(), 0) << "high-pass by default, a press: low-pass";
+// One knob is the whole filter: no key for on/off, none for high or low pass.
+TEST(MixerPanel, OneFilterPotNoFxNoHp)
+{
+    Mixer mixer;
+    MixerPanel panel(mixer);
+    for (auto* child : panel.getChildren())
+        if (auto* key = dynamic_cast<juce::TextButton*>(child))
+            for (const auto* gone : {"FX", "HP", "LP"})
+                EXPECT_NE(key->getButtonText(), gone);
+    for (int d = 0; d < Mixer::channels; ++d)
+    {
+        auto& pot = panel.slider(Control::filter, d);
+        EXPECT_TRUE(pot.isDoubleClickReturnEnabled());
+        EXPECT_DOUBLE_EQ(pot.getDoubleClickReturnValue(), 0.5) << "a double click is off";
+        EXPECT_TRUE(pot.getTooltip().contains("low-pass") && pot.getTooltip().contains("high-pass")) << pot.getTooltip();
+    }
 }
 
 // A double click returns a control to its start value (EQ flat, the rest at unity).
@@ -95,14 +105,14 @@ TEST(MixerPanel, HoldsTheChannelsOnlyNoMasterColumn)
         EXPECT_FALSE(child->getName().startsWith("MAIN")) << child->getName();
         EXPECT_FALSE(child->getName().startsWith("BOOTH")) << child->getName();
     }
-    EXPECT_EQ(panel.getNumChildComponents(), 2 * (6 + 5 + 2 + 1 + 1)) << "and per channel the S|O switch (no WIDTH, no LOAD: a pot per stem, LOAD in the PLAY tile)";
+    EXPECT_EQ(panel.getNumChildComponents(), 2 * (6 + 5 + 1 + 1)) << "and per channel the S|O switch (no WIDTH, no LOAD: a pot per stem, LOAD in the PLAY tile)";
     const auto a = panel.slider(Control::volume, 0).getBounds(), b = panel.slider(Control::volume, 1).getBounds();
     EXPECT_GT(panel.meterArea(1).getRight(), panel.getWidth() * 9 / 10) << "deck B reaches the panel's right edge";
     EXPECT_NEAR(a.getWidth(), b.getWidth(), 1);
 }
 
 // The stem faders and their mute keys left the desk for the decks' lanes (StemLanes): a channel is GAIN,
-// HI / MID / LOW, FILTER with ON and HP/LP, VOLUME and its meter.
+// HI / MID / LOW, FILTER, VOLUME and its meter.
 TEST(MixerPanel, TheStemFadersAndMutesLeftForTheLanes)
 {
     Mixer mixer;
@@ -123,7 +133,7 @@ TEST(MixerPanel, LayoutHasNoOverlap)
     {
         panel.setSize(size.x, size.y);
         const auto children = panel.getChildren();
-        EXPECT_GE(children.size(), 2 * (6 + 5 + 2 + 1)) << "both channels";
+        EXPECT_GE(children.size(), 2 * (6 + 5 + 1)) << "both channels";
         for (auto* a : children)
         {
             if (!a->isVisible())
@@ -242,7 +252,7 @@ struct Tiled
 } // namespace
 
 // Each deck's channel in its three tiles (mockup play-mirrored): volume and the meter; GAIN, HI, MID, LOW
-// one under the other; the S|O switch and FILTER with FX and HP at its bottom.
+// one under the other; the S|O switch and FILTER.
 TEST(MixerPanel, TiledEachControlStandsInItsTile)
 {
     Tiled t;
@@ -268,11 +278,7 @@ TEST(MixerPanel, TiledEachControlStandsInItsTile)
         EXPECT_TRUE(t.tile(d, &dualview::Deck::modes).contains(t.panel.modeSwitch(d).getBounds())) << d;
         const auto filter = t.tile(d, &dualview::Deck::filter);
         EXPECT_TRUE(filter.contains(t.panel.slider(Control::filter, d).getBounds())) << d;
-        const auto fx = t.panel.filterKey(d).getBounds(), hp = t.panel.filterModeKey(d).getBounds();
-        EXPECT_TRUE(filter.contains(fx) && filter.contains(hp)) << d;
-        EXPECT_LT(fx.getBottom(), hp.getY() + 1) << "FX over HP, " << d;
-        EXPECT_LE(filter.getBottom() - hp.getBottom(), filter.getWidth() / 5) << "at the tile's bottom, " << d;
-        EXPECT_GT(fx.getY(), t.panel.slider(Control::filter, d).getBottom()) << d;
+        EXPECT_TRUE(filter.contains(t.panel.caption(Control::filter, d)->getBounds())) << d;
     }
 }
 
@@ -316,14 +322,40 @@ TEST(MixerPanel, TiledTheSwitchTellsTheWindowStemsOrOriginal)
     EXPECT_FALSE(t.panel.modeSwitch(0).isEnabled()) << "an original-only track has no stems to switch to";
 }
 
+namespace
+{
+juce::Image filterPicture(Tiled& t, int deck, double knob)
+{
+    auto& pot = t.panel.slider(Control::filter, deck);
+    pot.setValue(knob, juce::sendNotificationSync);
+    return t.panel.createComponentSnapshot(pot.getBounds(), false, 1.0f);
+}
 
-// FX and HP are keys of the layout's one key height, like the keys of the PLAY page's tiles.
-TEST(MixerPanel, FxAndHpHaveTheLayoutsKeyHeight)
+int pixelsApart(const juce::Image& a, const juce::Image& b)
+{
+    int count = 0;
+    for (int y = 0; y < a.getHeight(); ++y)
+        for (int x = 0; x < a.getWidth(); ++x)
+            count += a.getPixelAt(x, y) != b.getPixelAt(x, y) ? 1 : 0;
+    return count;
+}
+} // namespace
+
+// The knob paints where it stands: low-pass, off and high-pass look different, with FILTER written under it.
+TEST(MixerPanel, TheFilterPotPaintsLowPassOffAndHighPass)
 {
     Tiled t;
     for (int d = 0; d < dualview::decks; ++d)
     {
-        EXPECT_EQ(t.panel.filterKey(d).getHeight(), t.layout.keyHeight) << "FX, " << d;
-        EXPECT_EQ(t.panel.filterModeKey(d).getHeight(), t.layout.keyHeight) << "HP, " << d;
+        const auto low = filterPicture(t, d, 0.1), off = filterPicture(t, d, 0.5), high = filterPicture(t, d, 0.9);
+        const auto moved = low.getWidth(); // at least the pointer's worth
+        ASSERT_GT(moved, 0);
+        EXPECT_GT(uitest::distinctColours(off), 8) << d;
+        EXPECT_GT(pixelsApart(low, off), moved) << d;
+        EXPECT_GT(pixelsApart(off, high), moved) << d;
+        const auto* caption = t.panel.caption(Control::filter, d);
+        EXPECT_EQ(caption->getText(), "FILTER");
+        const auto written = t.panel.createComponentSnapshot(caption->getBounds(), false, 1.0f);
+        EXPECT_GT(uitest::distinctColours(written), 3) << "the caption, " << d;
     }
 }

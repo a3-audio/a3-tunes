@@ -214,7 +214,7 @@ TEST(DualView, EveryTileKeepsItsRoomAt1366x768)
     EXPECT_GE(a.sphere.getWidth(), 4 * line) << "big enough for four blobs";
     EXPECT_GE(a.eq.getHeight(), 4 * line) << "four pots and their captions";
     EXPECT_GE(a.modes.getHeight(), line) << "the S|O switch and its letters";
-    EXPECT_GE(a.filter.getHeight(), juce::roundToInt(dualview::minFilterLines * line)) << "the FILTER pot over FX and HP";
+    EXPECT_GE(a.filter.getHeight(), juce::roundToInt(dualview::minFilterLines * line)) << "the FILTER pot and its caption";
     EXPECT_GE(a.laneControls.getWidth(), line * 3 / 2) << "a pot, M and S";
     EXPECT_GE(l.library.getHeight(), 5 * line) << "its strip and a few rows";
 }

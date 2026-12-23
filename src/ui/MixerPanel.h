@@ -13,8 +13,8 @@
 #include <optional>
 #include <vector>
 
-// The desk on screen (Mixer.h): a channel per deck -- GAIN, HI / MID / LO, the DJ filter (its
-// frequency, ON and HP/LP), VOLUME and a meter. The stems' faders and mutes are in the decks' lanes
+// The desk on screen (Mixer.h): a channel per deck -- GAIN, HI / MID / LO, the DJ filter (one
+// knob: left low-pass, centre off, right high-pass), VOLUME and a meter. The stems' faders and mutes are in the decks' lanes
 // (StemLanes). MAIN, BOOTH
 // and PHONES are not here: they are pots in the header row (OutputLevels). Laid out after StemDeck's
 // mixer (knobs over faders, meters beside the fader), in Tunes' palette. Every control is 0..1 as on
@@ -22,7 +22,7 @@
 // rest at unity). The meters show the peaks a timer takes from the Mixer, with a fall.
 // On the PLAY page (setTiles, mockup play-mirrored 2026-12-09) a channel stands in its deck's tiles, inner to
 // outer: VOLUME as the a3-desk draws it (one wide segment meter, the slot and the cap over it); GAIN, HI,
-// MID, LOW; the S|O switch and FILTER with FX and HP at its bottom. Between the tiles the frame shows.
+// MID, LOW; the S|O switch and FILTER. Between the tiles the frame shows.
 namespace desk
 {
 class KnobLook;
@@ -51,8 +51,6 @@ public:
     ~MixerPanel() override;
 
     juce::Slider& slider(Control, int deck);
-    juce::Button& filterKey(int deck);
-    juce::Button& filterModeKey(int deck);
     // A knob's caption (GAIN, HI, MID, LOW, FILTER); null for VOLUME, which is a fader.
     const juce::Label* caption(Control, int deck) const;
 
@@ -67,7 +65,7 @@ public:
     struct Tiles
     {
         juce::Rectangle<int> volume, eq, modes, filter;
-        int keyHeight = 0; // the layout's one key height (FX, HP); 0: a share of the tile's width
+        int keyHeight = 0; // the layout's one key height; no key stands in these tiles at present
     };
     void setTiles(int deck, const Tiles&);
     void clearTiles();

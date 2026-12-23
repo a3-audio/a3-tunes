@@ -45,6 +45,7 @@ Mixer::Mixer()
             fader.store(1.0f);
     for (size_t d = 0; d < controls.size(); ++d)
     {
+        filters[d].law.store((int)a3::FilterLaw::bipolar); // one FILTER knob, off in the centre; Core's desk has HP/LP keys
         stereoStrips[d].setSharedFilter(&filters[d]);
         zoneStrips[d].setSharedFilter(&filters[d]);
         deckStrips[d].setSharedFilter(&filters[d]);
@@ -118,7 +119,7 @@ void Mixer::runStrip(a3::ChannelStrip& strip, int deck, const float* const* pair
     const auto& from = controls[(size_t)deck];
     auto& to = strip.controls();
     for (auto [target, source] : {std::pair{&to.gain, &from.gain}, {&to.volume, &from.volume}, {&to.eqHigh, &from.eqHigh},
-                                  {&to.eqMid, &from.eqMid}, {&to.eqLow, &from.eqLow}, {&to.filterOn, &from.filterOn}})
+                                  {&to.eqMid, &from.eqMid}, {&to.eqLow, &from.eqLow}})
         target->store(source->load(std::memory_order_relaxed), std::memory_order_relaxed);
     to.threeD.store(0.0f, std::memory_order_relaxed);
     a3::StripBuffers out{{moving.getWritePointer(0), moving.getWritePointer(1)},
