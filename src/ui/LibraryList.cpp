@@ -6,7 +6,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <initializer_list>
 #include <map>
+#include <utility>
 
 namespace
 {
@@ -34,6 +36,10 @@ constexpr float filterTextLines = 0.75f;   // the active filter
 constexpr float clearKeyLines = 3.6f;      // CLEAR's width
 constexpr float analyzeKeyLines = 4.2f;    // ANALYZE's width, as a view key's
 constexpr float refreshKeyLines = 4.2f;     // REFRESH's width, as ANALYZE's
+constexpr float autoDjKeyLines = 4.6f;      // AUTO-DJ's
+constexpr float autoDjModeLines = 6.0f;     // its mode's: REPEAT ALL
+constexpr float nextBadgePerSide = 3.0f;    // the NEXT badge's width, of its height
+constexpr float leastSearchLines = 5.0f;    // the search in a narrow strip: the keys keep their width
 constexpr float keyboardLines = 7.5f;       // the rename's keyboard, over the table's foot
 constexpr float groupDotShare = 0.3f;       // a tag group's dot, of a line
 const juce::String defaultHint = "double-click a row, drag it onto a deck, or press LOAD under a deck";
@@ -211,6 +217,26 @@ LibraryList::LibraryList()
             onRefresh();
     };
     addAndMakeVisible(refreshButton);
+    autoDjButton.setWantsKeyboardFocus(false);
+    autoDjButton.setColour(juce::TextButton::buttonColourId, palette::key);
+    autoDjButton.setColour(juce::TextButton::buttonOnColourId, palette::section);
+    autoDjButton.setColour(juce::TextButton::textColourOnId, palette::background);
+    autoDjButton.setTooltip("Auto-DJ: mixes from track to track down the list as it is shown, stem by stem; "
+                            "a row you click plays next");
+    autoDjButton.onClick = [this] {
+        if (onAutoDj)
+            onAutoDj();
+    };
+    addAndMakeVisible(autoDjButton);
+    autoDjModeButton.setWantsKeyboardFocus(false);
+    autoDjModeButton.setColour(juce::TextButton::buttonColourId, palette::key);
+    autoDjModeButton.setTooltip("How the Auto-DJ goes on: REPEAT ALL, the list and again from the top; REPEAT ONE, the "
+                                "same track again; SHUFFLE, every track once in an order of its own");
+    autoDjModeButton.onClick = [this] {
+        if (onAutoDjMode)
+            onAutoDjMode();
+    };
+    addAndMakeVisible(autoDjModeButton);
 
     nameField.setColour(juce::TextEditor::backgroundColourId, palette::panel);
     nameField.setColour(juce::TextEditor::textColourId, palette::text);
@@ -339,9 +365,94 @@ void LibraryList::showHint()
         return;
     }
     const auto filtered = filter.active() && shownView != View::tags;
-    hint.setText(filtered ? "Tags: " + filterText() + "  (" + countText() + ")" : defaultHint, juce::dontSendNotification);
+    const auto tagsText = "Tags: " + filterText() + "  (" + countText() + ")";
+    if (autoDj.on)
+    {
+        hint.setText(autoDjHint() + (filtered ? "  |  " + tagsText : juce::String()), juce::dontSendNotification);
+        hint.setColour(juce::Label::textColourId, autoDj.notice.isNotEmpty() ? palette::selected : palette::section);
+        hint.setVisible(true);
+        return;
+    }
+    hint.setText(filtered ? tagsText : defaultHint, juce::dontSendNotification);
     hint.setColour(juce::Label::textColourId, filtered ? palette::selected : palette::textDim);
     hint.setVisible(playBrowser || filtered);
+}
+
+// ---- the Auto-DJ ------------------------------------------------------------------------------------------------
+
+// Why it waits, else what comes next; a track outside the shown rows (the DJ loaded it) by its file's name.
+juce::String LibraryList::autoDjHint() const
+{
+    if (autoDj.notice.isNotEmpty())
+        return autoDj.notice;
+    if (autoDj.next == juce::File())
+        return "Next: no track in the list";
+    if (nextRow < 0)
+        return "Next: " + autoDj.next.getFileNameWithoutExtension();
+    const auto artistText = textAt(nextRow, artist);
+    return "Next: " + (artistText.isNotEmpty() ? artistText + " - " : juce::String()) + textAt(nextRow, title);
+}
+
+void LibraryList::showAutoDj(const AutoDjState& now)
+{
+    autoDj = now;
+    autoDjButton.setButtonText(now.keyText);
+    autoDjButton.setToggleState(now.on, juce::dontSendNotification);
+    autoDjModeButton.setButtonText(now.modeText);
+    findNextRow();
+    showHint();
+    table.repaint();
+}
+
+void LibraryList::findNextRow()
+{
+    nextRow = -1;
+    if (!autoDj.on || autoDj.next == juce::File())
+        return;
+    int before = 0;
+    for (size_t row = 0; row < rows.size() && nextRow < 0; ++row)
+        if (rows[row].file == autoDj.next && before++ == autoDj.nextOccurrence)
+            nextRow = (int)row;
+}
+
+bool LibraryList::isNextRow(int row) const
+{
+    return row >= 0 && row == nextRow;
+}
+
+juce::Array<juce::File> LibraryList::shownStemSets() const
+{
+    juce::Array<juce::File> files;
+    for (const auto& row : rows)
+        if (const auto& info = tracks[(size_t)row.track].info; !rowIsMissing(row) && info.fiveTrack && info.status == a3t::Status::ok)
+            files.add(row.file);
+    return files;
+}
+
+std::optional<LibraryList::PickedRow> LibraryList::pickedRow() const
+{
+    const auto chosen = selectedRows();
+    if (chosen.size() != 1)
+        return std::nullopt;
+    PickedRow picked{chosen.front().file, 0};
+    for (int row = 0; row < table.getSelectedRow(); ++row)
+        picked.occurrence += rows[(size_t)row].file == picked.file;
+    return picked;
+}
+
+void LibraryList::tellPick()
+{
+    if (selectingItself || !onPick)
+        return;
+    if (const auto picked = pickedRow())
+        onPick(*picked);
+}
+
+// A click on the row that is selected already is a pick too.
+void LibraryList::cellClicked(int, int, const juce::MouseEvent& event)
+{
+    if (!event.mods.isPopupMenu())
+        tellPick();
 }
 
 void LibraryList::setRoots(const juce::Array<juce::File>& newRoots)
@@ -624,7 +735,10 @@ void LibraryList::show(Source newSource, int index, const juce::File& folder)
     source = newSource;
     sourceIndex = index;
     shownFolder = folder;
-    table.deselectAllRows();
+    {
+        const juce::ScopedValueSetter<bool> notTheDj(selectingItself, true);
+        table.deselectAllRows();
+    }
     refreshRows();
 }
 
@@ -679,13 +793,19 @@ void LibraryList::refreshRows()
         });
     for (auto& row : rows)
         row.file = tracks[(size_t)row.track].file;
-    table.updateContent();
-    selectAgain(wereSelected);
+    findNextRow();
+    {
+        const juce::ScopedValueSetter<bool> notTheDj(selectingItself, true);
+        table.updateContent();
+        selectAgain(wereSelected);
+    }
     tree.repaint(); // a tag's mark in the TAGS branch
     tagChips.show(filter, trackTags);
     fitTagPanel();
     showHint();
     repaint();
+    if (onRowsChanged)
+        onRowsChanged();
 }
 
 std::vector<LibraryList::Row> LibraryList::selectedRows() const
@@ -885,6 +1005,7 @@ bool LibraryList::selectFile(const juce::File& file)
     for (size_t row = 0; row < rows.size(); ++row)
         if (rows[row].track >= 0 && tracks[(size_t)rows[row].track].file == file)
         {
+            const juce::ScopedValueSetter<bool> notTheDj(selectingItself, true);
             table.selectRow((int)row);
             return true;
         }
@@ -996,6 +1117,7 @@ void LibraryList::pressAnalyze()
 void LibraryList::selectedRowsChanged(int)
 {
     analyzeButton.setEnabled(!selectedFiles().isEmpty());
+    tellPick();
 }
 
 const IndexedTrack* LibraryList::trackOfRow(int row) const
@@ -1031,6 +1153,32 @@ juce::Rectangle<int> LibraryList::badgeSlot(int height, int line)
     const auto padding = juce::roundToInt((float)line * cellPaddingShare);
     const auto side = juce::roundToInt((float)line * badgeShare);
     return {padding, (height - side) / 2, juce::roundToInt((float)side * badgeWidthPerSide), side};
+}
+
+// NEXT stands right of the decks' badge, which the track may have too (it waits on the other deck).
+juce::Rectangle<int> LibraryList::nextBadgeSlot(int height, int line)
+{
+    const auto deckBadge = badgeSlot(height, line);
+    return deckBadge.withX(deckBadge.getRight() + deckBadge.getX())
+        .withWidth(juce::roundToInt((float)deckBadge.getHeight() * nextBadgePerSide));
+}
+
+juce::Rectangle<int> LibraryList::nextBadgeArea(int row) const
+{
+    const auto cell = cellBounds(row, title);
+    if (cell.isEmpty() || !isNextRow(row))
+        return {};
+    return nextBadgeSlot(cell.getHeight(), lineHeight()).translated(cell.getX(), cell.getY());
+}
+
+void LibraryList::paintNextBadge(juce::Graphics& g, juce::Rectangle<int> slot)
+{
+    const auto box = slot.toFloat();
+    g.setColour(palette::section);
+    g.fillRoundedRectangle(box, box.getHeight() * badgeCornerShare);
+    g.setColour(palette::background);
+    g.setFont(juce::FontOptions(box.getHeight() * badgeTextShare, juce::Font::bold));
+    g.drawText("NEXT", box, juce::Justification::centred);
 }
 
 void LibraryList::setPlayBrowser(bool on)
@@ -1129,13 +1277,19 @@ void LibraryList::resized()
         row.removeFromLeft(gap);
     }
     row.removeFromLeft(gap);
-    searchField.setBounds(row.removeFromLeft(std::min(row.getWidth(), juce::roundToInt((float)lineHeight * searchLines))));
+    // ANALYZE wherever the list is: the PLAY browser is where the library is used (2026-12-20). The keys take their
+    // width before the search and the hint: a narrow window shortens those.
+    for (const auto& [key, lines] : std::initializer_list<std::pair<juce::TextButton*, float>>{
+             {&analyzeButton, analyzeKeyLines}, {&refreshButton, refreshKeyLines},
+             {&autoDjModeButton, autoDjModeLines}, {&autoDjButton, autoDjKeyLines}})
+    {
+        key->setBounds(row.removeFromRight(juce::roundToInt((float)lineHeight * lines)));
+        row.removeFromRight(gap);
+    }
+    const auto searchWidth = juce::jlimit(juce::roundToInt((float)lineHeight * leastSearchLines),
+                                          juce::roundToInt((float)lineHeight * searchLines), row.getWidth() / 2);
+    searchField.setBounds(row.removeFromLeft(std::min(row.getWidth(), searchWidth)));
     row.removeFromLeft(gap);
-    // ANALYZE wherever the list is: the PLAY browser is where the library is used (2026-12-20).
-    analyzeButton.setBounds(row.removeFromRight(juce::roundToInt((float)lineHeight * analyzeKeyLines)));
-    row.removeFromRight(gap);
-    refreshButton.setBounds(row.removeFromRight(juce::roundToInt((float)lineHeight * refreshKeyLines)));
-    row.removeFromRight(gap);
     showHint();
     hint.setFont(juce::FontOptions((float)lineHeight * textShare));
     hint.setBounds(row);
@@ -1207,6 +1361,12 @@ void LibraryList::paintCell(juce::Graphics& g, int row, int column, int width, i
         const auto slot = badgeSlot(height, line);
         paintBadge(g, slot, badgeAt(row));
         left = slot.getRight() + right;
+        if (isNextRow(row))
+        {
+            const auto next = nextBadgeSlot(height, line);
+            paintNextBadge(g, next);
+            left = next.getRight() + right;
+        }
     }
     g.setColour(dim ? palette::textDim : palette::text);
     g.setFont(juce::FontOptions((float)line * textShare));

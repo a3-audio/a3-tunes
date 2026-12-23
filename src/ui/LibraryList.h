@@ -14,6 +14,7 @@
 #include <array>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <vector>
 
 // The library as rekordbox and Traktor show one: a tree of sources on the left (All tracks, the
@@ -170,6 +171,39 @@ public:
     // twice in a playlist is there twice.
     juce::Array<juce::File> shownFiles() const;
 
+    // The shown rows' files a deck can mix by stems (a readable set with all of them), in row order: what the Auto-DJ
+    // plays. A row the DJ picked is counted among the rows of its file.
+    juce::Array<juce::File> shownStemSets() const;
+    struct PickedRow
+    {
+        juce::File file;
+        int occurrence = 0; // which of the shown rows with this file, from the top
+    };
+    // The one selected row; none without one, or with several.
+    std::optional<PickedRow> pickedRow() const;
+    // The DJ chose one row (a click, the arrow keys); never told of a selection the list or the window makes itself.
+    std::function<void(const PickedRow&)> onPick;
+    // The shown rows are new ones, or in another order.
+    std::function<void()> onRowsChanged;
+
+    // AUTO-DJ and its play mode, in the strip left of REFRESH; what they do is the window's.
+    juce::TextButton& autoDjKey() { return autoDjButton; }
+    juce::TextButton& autoDjModeKey() { return autoDjModeButton; }
+    std::function<void()> onAutoDj, onAutoDjMode;
+    struct AutoDjState
+    {
+        bool on = false;
+        juce::String keyText{"AUTO-DJ"}; // or how far the mix is
+        juce::String modeText;
+        juce::String notice; // why it does not go on: in the hint line, before the next track
+        juce::File next;     // none: no file
+        int nextOccurrence = 0;
+    };
+    void showAutoDj(const AutoDjState&);
+    // The next track's row, with the NEXT badge in its title's cell.
+    bool isNextRow(int row) const;
+    juce::Rectangle<int> nextBadgeArea(int row) const;
+
     // The PLAY page's browser: the hint line (and taller rows with setRowScale).
     void setPlayBrowser(bool);
     bool isPlayBrowser() const { return playBrowser; }
@@ -234,6 +268,10 @@ private:
     const IndexedTrack* trackOfRow(int row) const;
     std::vector<int> trackIndicesOf(const juce::var& description) const;
     static juce::Rectangle<int> badgeSlot(int height, int line);
+    static juce::Rectangle<int> nextBadgeSlot(int height, int line);
+    static void paintNextBadge(juce::Graphics&, juce::Rectangle<int> slot);
+    juce::String autoDjHint() const;
+    void tellPick();
     static void paintBadge(juce::Graphics&, juce::Rectangle<int> slot, const juce::String& badge);
     bool passesTags(const Row&) const;
     // True when the groups changed (the TAGS branch is made again).
@@ -248,6 +286,7 @@ private:
     void paintCell(juce::Graphics&, int row, int column, int width, int height, bool selected) override;
     void sortOrderChanged(int column, bool forwards) override;
     void cellDoubleClicked(int row, int column, const juce::MouseEvent&) override;
+    void cellClicked(int row, int column, const juce::MouseEvent&) override;
     void selectedRowsChanged(int lastRowSelected) override;
     void returnKeyPressed(int lastRowSelected) override;
     juce::var getDragSourceDescription(const juce::SparseSet<int>& rows) override;
@@ -290,6 +329,11 @@ private:
     juce::TextButton clearButton{"CLEAR"};
     juce::TextButton analyzeButton{"ANALYZE"};
     juce::TextButton refreshButton{"REFRESH"};
+    juce::TextButton autoDjButton{"AUTO-DJ"}, autoDjModeButton;
+    AutoDjState autoDj;
+    int nextRow = -1;          // autoDj.next's row now
+    bool selectingItself = false; // the selection moves without the DJ
+    void findNextRow();
     juce::TextEditor nameField;
     OnScreenKeyboard keyboardPanel;
 

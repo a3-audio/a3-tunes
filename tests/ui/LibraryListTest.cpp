@@ -1023,3 +1023,155 @@ TEST(LibraryList, ShownFilesAreTheRowsInTheirOrder)
     list.setTracks(threeTracks());
     EXPECT_EQ(list.shownFiles(), (juce::Array<juce::File>{juce::File("/lib/a.a3mkv"), juce::File("/lib/sub/c.a3mkv")}));
 }
+
+// ---- the Auto-DJ in the strip and the rows ------------------------------------------------------------------------
+
+namespace
+{
+struct AutoDjInTheList : ::testing::Test
+{
+    LibraryList list;
+    std::vector<LibraryList::PickedRow> picks;
+    int rowsChanges = 0;
+
+    AutoDjInTheList()
+    {
+        list.setSize(1600, 400);
+        auto tracks = threeTracks();
+        tracks[1].missing = false;
+        for (auto& t : tracks)
+            t.info.fiveTrack = true;
+        list.setTracks(tracks);
+        list.onPick = [this](const LibraryList::PickedRow& picked) { picks.push_back(picked); };
+        list.onRowsChanged = [this] { ++rowsChanges; };
+    }
+
+    LibraryList::AutoDjState on(const juce::File& next, int occurrence = 0)
+    {
+        LibraryList::AutoDjState state;
+        state.on = true;
+        state.modeText = "REPEAT ALL";
+        state.next = next;
+        state.nextOccurrence = occurrence;
+        return state;
+    }
+    int greens(juce::Rectangle<int> area)
+    {
+        const auto image = list.createComponentSnapshot(list.getLocalBounds());
+        int count = 0;
+        for (int y = area.getY(); y < area.getBottom(); ++y)
+            for (int x = area.getX(); x < area.getRight(); ++x)
+                count += image.getPixelAt(x, y) == palette::section;
+        return count;
+    }
+};
+} // namespace
+
+TEST_F(AutoDjInTheList, TheKeysStandInTheStripBesideRefresh)
+{
+    list.showAutoDj(on({}));
+    for (const auto width : {900, 1366, 1920})
+    {
+        list.setSize(width, 400);
+        const juce::Component* const keys[] = {&list.searchBox(), &list.autoDjKey(), &list.autoDjModeKey(), &list.refreshKey(),
+                                               &list.analyzeKey()};
+        for (int k = 0; k + 1 < 5; ++k)
+            EXPECT_LT(keys[k]->getRight(), keys[k + 1]->getX()) << k << " at " << width;
+        for (const auto* key : keys)
+            EXPECT_TRUE(list.stripArea().contains(key->getBounds()));
+        EXPECT_EQ(list.autoDjKey().getHeight(), list.refreshKey().getHeight());
+        EXPECT_GT(list.searchBox().getWidth(), list.autoDjKey().getWidth() / 2) << width;
+        EXPECT_GT(list.refreshKey().getWidth(), 0) << width;
+    }
+}
+
+TEST_F(AutoDjInTheList, TheKeysShowTheStateAndAskTheWindow)
+{
+    int presses = 0, modes = 0;
+    list.onAutoDj = [&] { ++presses; };
+    list.onAutoDjMode = [&] { ++modes; };
+    list.autoDjKey().onClick();
+    list.autoDjModeKey().onClick();
+    EXPECT_EQ(presses, 1);
+    EXPECT_EQ(modes, 1);
+    EXPECT_FALSE(list.autoDjKey().getToggleState()) << "lit by the window's word, not by the press";
+    auto state = on({});
+    state.keyText = "MIX 40 %";
+    list.showAutoDj(state);
+    EXPECT_TRUE(list.autoDjKey().getToggleState());
+    EXPECT_EQ(list.autoDjKey().getButtonText(), "MIX 40 %");
+    EXPECT_EQ(list.autoDjModeKey().getButtonText(), "REPEAT ALL");
+}
+
+TEST_F(AutoDjInTheList, TheNextTracksRowHasTheBadgeAndTheHintNamesIt)
+{
+    list.showAutoDj(on(juce::File("/lib/sub/c.a3mkv")));
+    ASSERT_TRUE(list.isNextRow(2));
+    EXPECT_EQ(list.hintText(), "Next: ENVY - Damaio");
+    const auto badge = list.nextBadgeArea(2);
+    EXPECT_GT(greens(badge), badge.getWidth() * badge.getHeight() / 3);
+    EXPECT_FALSE(badge.intersects(list.badgeArea(2))) << "the deck's letter has its own place";
+    EXPECT_TRUE(list.nextBadgeArea(1).isEmpty());
+
+    list.sortBy(LibraryList::title, true); // Damaio, Gone, Humanoid
+    EXPECT_TRUE(list.isNextRow(0)) << "it goes with its row";
+    list.setSearchText("bec");
+    EXPECT_FALSE(list.isNextRow(0));
+    EXPECT_EQ(list.hintText(), "Next: c") << "not shown: the file's name";
+
+    auto waits = on(juce::File("/lib/a.a3mkv"));
+    waits.notice = "Auto-DJ waits for deck B: unsaved edits";
+    list.showAutoDj(waits);
+    EXPECT_EQ(list.hintText(), waits.notice);
+    list.showAutoDj({});
+    EXPECT_FALSE(list.isNextRow(0));
+    EXPECT_FALSE(list.hintText().contains("Next"));
+}
+
+TEST_F(AutoDjInTheList, APickIsTheDjsRowAndNothingElse)
+{
+    list.selectRow(1);
+    ASSERT_EQ(picks.size(), 1u);
+    EXPECT_EQ(picks[0].file, juce::File("/lib/b.a3mkv"));
+    picks.clear();
+    list.sortBy(LibraryList::title, true);
+    list.setSearchText("n");
+    list.setSearchText({});
+    EXPECT_TRUE(list.selectFile(juce::File("/lib/a.a3mkv")));
+    list.setView(LibraryList::View::playlist);
+    list.setView(LibraryList::View::browse);
+    EXPECT_EQ(picks.size(), 0u) << "a refresh, the window's own selection, another source";
+}
+
+TEST_F(AutoDjInTheList, ATrackTwiceInAPlaylistIsPickedByItsRow)
+{
+    Playlist set;
+    set.name = "Set";
+    PlaylistEntry a, c;
+    a.uuid = "ua";
+    c.uuid = "uc";
+    set.entries = {a, c, a};
+    list.setPlaylists({set});
+    list.showPlaylist(0);
+    ASSERT_EQ(list.rowCount(), 3);
+    list.selectRow(2);
+    ASSERT_FALSE(picks.empty());
+    EXPECT_EQ(picks.back().occurrence, 1);
+    list.showAutoDj(on(juce::File("/lib/a.a3mkv"), 1));
+    EXPECT_FALSE(list.isNextRow(0));
+    EXPECT_TRUE(list.isNextRow(2));
+    EXPECT_EQ(list.shownStemSets().size(), 3);
+}
+
+TEST_F(AutoDjInTheList, TheShownSetsAreThoseWithStemsAndEveryChangeIsTold)
+{
+    auto tracks = threeTracks(); // b is missing
+    tracks[0].info.fiveTrack = true;
+    tracks[1].info.fiveTrack = true;
+    list.setTracks(tracks); // c has no stems
+    EXPECT_EQ(list.shownStemSets(), juce::Array<juce::File>{juce::File("/lib/a.a3mkv")});
+    const auto before = rowsChanges;
+    list.setSearchText("x");
+    EXPECT_GT(rowsChanges, before);
+    EXPECT_TRUE(list.shownStemSets().isEmpty());
+}
