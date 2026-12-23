@@ -17,12 +17,17 @@
 // 4 (2026-12-09): "weight", "main" and "booth" ({"layout", "sub", "crossover"}) and "phonesEq"; the keys
 // before it ("kind", "layout", "ports", "booth" as a flag, "boothLayout", "boothChannel") are read once,
 // the layouts taken over, and not written again. The PLAY page's layout ("play": {"layout"}), the phones' MIX ("phones": {"mix"}) and the
-// tempo rows' range and KEY ("tempo": {"range", "keyLock"}) came the same way.
+// tempo rows' range and KEY ("tempo": {"range", "keyLock"}) came the same way. Each zone's "weight" and "order" and
+// "phonesOrder" (2026-12-23): a zone without a weight takes the one "weight" MAIN and BOOTH shared before, which is
+// read and no longer written; without an order it is 3, as everything was. "staticPan" came with
+// them: a file without it is "sides" (before, everything still was at the front).
 #pragma once
 
+#include "AmbisonicOrder.h"
 #include "AudioBlock.h"
 #include "PlayLayout.h"
 #include "PreviewMode.h"
+#include "StaticPan.h"
 #include "TempoModel.h"
 
 #include <SeparationCost.h>
@@ -61,8 +66,8 @@ struct KnownModelSet
 };
 constexpr int maxKnownModelSets = 64;
 
-// IEM SimpleDecoder's weighting (its "weights" parameter: 0 basic, 1 maxrE, 2 inphase), one for MAIN and
-// BOOTH together. The shipped layouts store in-phase.
+// IEM SimpleDecoder's weighting (its "weights" parameter: 0 basic, 1 maxrE, 2 inphase), one per zone. The
+// shipped layouts store in-phase.
 enum class DecoderWeight
 {
     basic,   // no weighting: the sharpest image, the strongest side lobes
@@ -78,10 +83,13 @@ struct ZoneSettings
     bool sub = true;          // the layout's sub plays where it has one; off: no sub port, the tops full range
     float crossoverHz = 0.0f; // the sub's low pass and the tops' high pass, 20..300 Hz; 0: the layout's own
     bool on = true;           // off: no decoder, no ports; the zone is silent (last: the older aggregate lists stay valid)
+    int order = ambisonic::highestOrder; // the ambisonic order it is decoded at (AmbisonicOrder.h)
+    DecoderWeight weight = DecoderWeight::inPhase;
 
     bool operator==(const ZoneSettings& other) const
     {
-        return on == other.on && layout == other.layout && sub == other.sub && crossoverHz == other.crossoverHz;
+        return on == other.on && layout == other.layout && sub == other.sub && crossoverHz == other.crossoverHz
+               && order == other.order && weight == other.weight;
     }
     bool operator!=(const ZoneSettings& other) const { return !(*this == other); }
 };
@@ -93,14 +101,15 @@ constexpr float lowestCrossoverHz = 20.0f, highestCrossoverHz = 300.0f;
 // (the 2026-12-09 rework took the old switch, port mapping and Booth channels out).
 struct OutputSettings
 {
-    DecoderWeight weight = DecoderWeight::inPhase;
     ZoneSettings main, booth;
     bool phonesOn = true;  // off: the phones have no ports
     juce::String phonesEq; // IEM's name of the headphone curve (HeadphoneEq.h); empty: none
+    int phonesOrder = ambisonic::highestOrder; // the order of the phones' binaural decoder
+    StaticPan staticPan = StaticPan::sides;    // what no event moves, on MAIN and BOOTH
 
     bool operator==(const OutputSettings& other) const
     {
-        return weight == other.weight && main == other.main && booth == other.booth && phonesOn == other.phonesOn
+        return phonesOrder == other.phonesOrder && staticPan == other.staticPan && main == other.main && booth == other.booth && phonesOn == other.phonesOn
                && phonesEq == other.phonesEq;
     }
     bool operator!=(const OutputSettings& other) const { return !(*this == other); }

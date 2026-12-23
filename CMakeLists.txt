@@ -186,6 +186,7 @@ if(A3TUNES_GUI)
     target_sources(a3tunes-ui PRIVATE src/ui/WidthTile.cpp src/ui/WidthPair.cpp)
     target_sources(a3tunes-ui PRIVATE src/ui/ShotStart.cpp)
     target_sources(a3tunes-ui PRIVATE src/ui/InvertedCopy.cpp)
+    target_sources(a3tunes-ui PRIVATE src/ui/AmbisonicChapter.cpp)
     target_sources(a3tunes-ui PRIVATE src/ui/DropPlan.cpp)
     target_sources(a3tunes-ui PRIVATE src/ui/NewA3mkvJob.cpp src/ui/NewA3mkvDialog.cpp)
     # a3-analysis: the event editing core (EventDocument, PathRecorder, SphereRec) and the editor's panel

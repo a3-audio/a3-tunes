@@ -11,7 +11,10 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cmath>
+#include <iostream>
 #include <iterator>
+#include <optional>
 #include <vector>
 
 namespace
@@ -179,7 +182,7 @@ TEST(SpeakerDecoder, TheFrontEncoderIsAStemAtItsHomePose)
             left[(size_t)i] = 0.3f * (2.0f * random.nextFloat() - 1.0f);
             right[(size_t)i] = 0.3f * (2.0f * random.nextFloat() - 1.0f);
         }
-        speakers->encodeFront(left.data(), right.data(), block);
+        speakers->encodeStatic(left.data(), right.data(), block);
         io.clear();
         io.copyFrom(0, 0, left.data(), block);
         io.copyFrom(1, 0, right.data(), block);
@@ -189,6 +192,177 @@ TEST(SpeakerDecoder, TheFrontEncoderIsAStemAtItsHomePose)
                 ASSERT_EQ(speakers->bus().getSample(c, i), io.getSample(c, i) * spatial::trim)
                     << "block " << b << ", channel " << c << ", frame " << i;
     }
+}
+
+namespace
+{
+std::unique_ptr<SpeakerDecoder> panned(StaticPan pan, int order = 3, const juce::String& layout = "default-4.1", bool sub = true,
+                                       std::optional<int> weights = std::nullopt)
+{
+    ZoneTuning tuning;
+    tuning.staticPan = pan;
+    tuning.order = order;
+    tuning.sub = sub;
+    tuning.weights = weights;
+    juce::String error;
+    auto speakers = SpeakerDecoder::load(speakerfix::layoutFixture(layout), error, tuning);
+    EXPECT_NE(speakers, nullptr) << error;
+    if (speakers != nullptr)
+        speakers->prepare(rate, block);
+    return speakers;
+}
+
+// Pink noise (Kellet's three-pole filter) of a fixed seed.
+std::vector<float> pinkNoise(int count, int seed)
+{
+    juce::Random random(seed);
+    std::vector<float> pink((size_t)count);
+    float a = 0.0f, b = 0.0f, c = 0.0f;
+    for (auto& sample : pink)
+    {
+        const auto white = 2.0f * random.nextFloat() - 1.0f;
+        a = 0.99765f * a + white * 0.0990460f;
+        b = 0.96300f * b + white * 0.2965164f;
+        c = 0.57000f * c + white * 1.0526913f;
+        sample = 0.05f * (a + b + c + white * 0.1848f);
+    }
+    return pink;
+}
+
+// The pair through the static pan and the decoder: each output's energy.
+std::vector<double> playedEnergies(SpeakerDecoder& speakers, const std::vector<float>& left, const std::vector<float>& right)
+{
+    std::vector<double> energies((size_t)speakers.outputs(), 0.0);
+    juce::AudioBuffer<float> out(speakers.outputs(), block);
+    for (int at = 0; at + block <= (int)left.size(); at += block)
+    {
+        speakers.encodeStatic(left.data() + at, right.data() + at, block);
+        speakers.decode(block);
+        speakers.writeTo(out, 0, block);
+        for (int p = 0; p < speakers.outputs(); ++p)
+            for (int i = 0; i < block; ++i)
+                energies[(size_t)p] += (double)out.getSample(p, i) * out.getSample(p, i);
+    }
+    return energies;
+}
+
+double sumOf(const std::vector<double>& values)
+{
+    double sum = 0.0;
+    for (const auto v : values)
+        sum += v;
+    return sum;
+}
+} // namespace
+
+// MONO is W alone, from left plus right; SIDES is W and Y, from sum and difference, left positive as IEM's encoder
+// has a source at +90 degrees; every other channel is exactly 0, whatever the bus held before.
+TEST(SpeakerDecoder, MonoFillsWAndSidesFillsWAndY)
+{
+    std::vector<float> left(block), right(block);
+    juce::Random random(79);
+    for (int i = 0; i < block; ++i)
+    {
+        left[(size_t)i] = random.nextFloat() - 0.5f;
+        right[(size_t)i] = random.nextFloat() - 0.5f;
+    }
+    for (const auto pan : {StaticPan::mono, StaticPan::sides})
+    {
+        const auto speakers = panned(pan);
+        ASSERT_NE(speakers, nullptr);
+        const auto gain = speakers->staticGain() * spatial::trim;
+        for (int c = 0; c < SpeakerDecoder::busChannels; ++c)
+            juce::FloatVectorOperations::fill(speakers->bus().getWritePointer(c), 9.0f, block);
+        speakers->encodeStatic(left.data(), right.data(), block);
+        for (int i = 0; i < block; ++i)
+        {
+            const auto l = left[(size_t)i], r = right[(size_t)i];
+            ASSERT_NEAR(speakers->bus().getSample(0, i), gain * (l + r), 1e-6f);
+            ASSERT_NEAR(speakers->bus().getSample(1, i), pan == StaticPan::sides ? gain * (l - r) : 0.0f, 1e-6f);
+            for (int c = pan == StaticPan::sides ? 2 : 1; c < SpeakerDecoder::busChannels; ++c)
+                ASSERT_EQ(speakers->bus().getSample(c, i), 0.0f) << "channel " << c;
+        }
+    }
+
+    // The sign, from IEM itself: a wave from the left.
+    auto encoder = a3::IemNode::create(a3::IemKind::stereoEncoder, 2, SpeakerDecoder::busChannels);
+    encoder->setStereoPose({90.0f, 0.0f, 0.0f, 0.0f});
+    encoder->prepare(rate, block);
+    juce::AudioBuffer<float> io(SpeakerDecoder::busChannels, block);
+    io.clear();
+    juce::FloatVectorOperations::fill(io.getWritePointer(0), 1.0f, block);
+    encoder->process(io);
+    EXPECT_NEAR(io.getSample(0, block - 1), 1.0f, 1e-5f);
+    EXPECT_NEAR(io.getSample(1, block - 1), 1.0f, 1e-5f) << "Y is positive to the left";
+    EXPECT_NEAR(io.getSample(3, block - 1), 0.0f, 1e-5f);
+
+    const auto sides = panned(StaticPan::sides);
+    const std::vector<float> one(block, 0.5f), none(block, 0.0f);
+    sides->encodeStatic(one.data(), none.data(), block);
+    EXPECT_GT(sides->bus().getSample(1, 0), 0.0f);
+    sides->encodeStatic(none.data(), one.data(), block);
+    EXPECT_LT(sides->bus().getSample(1, 0), 0.0f);
+}
+
+// A mono signal has the same power over the tops in all three, at every order and weight: the gain is the layout's
+// own (staticGain), printed. The sub plays W only, so MONO and SIDES raise it by that gain against FRONT.
+TEST(SpeakerDecoder, AMonoSignalIsAsLoudInEveryStaticPan)
+{
+    const auto pink = pinkNoise((int)rate, 80);
+    for (const auto* layout : {"default-4.1", "booth-6.1"})
+        for (int order : {3, 2, 1})
+            for (int weights : {0, 1, 2})
+            {
+                const auto front = panned(StaticPan::front, order, layout, false, weights);
+                const auto reference = sumOf(playedEnergies(*front, pink, pink));
+                ASSERT_GT(reference, 0.0);
+                for (const auto pan : {StaticPan::mono, StaticPan::sides})
+                {
+                    const auto speakers = panned(pan, order, layout, false, weights);
+                    EXPECT_NEAR(10.0 * std::log10(sumOf(playedEnergies(*speakers, pink, pink)) / reference), 0.0, 0.01)
+                        << layout << ", order " << order << ", weights " << weights;
+                    if (pan == StaticPan::mono)
+                        std::cout << layout << " order " << order << " weights " << weights << ": static gain "
+                                  << speakers->staticGain() << " (" << 20.0 * std::log10(speakers->staticGain()) << " dB)"
+                                  << std::endl;
+                }
+            }
+
+    // With its sub: the tops alike, the sub up by the gain.
+    const auto front = panned(StaticPan::front), mono = panned(StaticPan::mono);
+    const auto a = playedEnergies(*front, pink, pink), b = playedEnergies(*mono, pink, pink);
+    EXPECT_NEAR(10.0 * std::log10((sumOf(b) - b[0]) / (sumOf(a) - a[0])), 0.0, 0.01);
+    EXPECT_NEAR(10.0 * std::log10(b[0] / a[0]), 20.0 * std::log10(mono->staticGain()), 0.01);
+}
+
+// On the square of four: MONO is the same on every box; under SIDES the left ones carry the left, the right ones the
+// right, front and back alike.
+TEST(SpeakerDecoder, SidesPlaysLeftOnTheLeftBoxesAndMonoOnAllAlike)
+{
+    std::vector<a3::Loudspeaker> tops;
+    for (const auto& speaker : speakerfix::loudspeakersOf("default-4.1"))
+        if (!speaker.imaginary)
+            tops.push_back(speaker);
+    const auto pink = pinkNoise((int)rate / 4, 81);
+    const std::vector<float> silent(pink.size(), 0.0f);
+    const auto mono = playedEnergies(*panned(StaticPan::mono, 3, "default-4.1", false), pink, silent);
+    const auto left = playedEnergies(*panned(StaticPan::sides, 3, "default-4.1", false), pink, silent);
+    const auto right = playedEnergies(*panned(StaticPan::sides, 3, "default-4.1", false), silent, pink);
+    ASSERT_EQ(tops.size(), 4u);
+    ASSERT_EQ(mono.size(), 4u);
+    std::vector<double> near, far;
+    for (size_t p = 0; p < tops.size(); ++p)
+    {
+        std::cout << "azimuth " << tops[p].azimuth << ": mono " << mono[p] << ", left only " << left[p] << ", right only " << right[p]
+                  << std::endl;
+        EXPECT_NEAR(10.0 * std::log10(mono[p] / mono[0]), 0.0, 0.5);
+        const bool onTheLeft = std::sin(juce::degreesToRadians(tops[p].azimuth)) > 0.0f;
+        EXPECT_GT(onTheLeft ? left[p] : right[p], 2.0 * (onTheLeft ? right[p] : left[p])) << "output " << p + 1;
+        (onTheLeft ? near : far).push_back(left[p]);
+    }
+    ASSERT_EQ(near.size(), 2u);
+    EXPECT_NEAR(10.0 * std::log10(near[0] / near[1]), 0.0, 0.5) << "front and back alike";
+    EXPECT_NEAR(10.0 * std::log10(far[0] / far[1]), 0.0, 0.5);
 }
 
 // The Booth's decoder is the Core's: a variant's booth zone (booth.decoder.json and booth.parameters.json),
@@ -255,7 +429,7 @@ TEST(SpeakerDecoder, WritePortsToFillsItsChannelsAndLeavesTheRest)
 // SimpleDecoder's weights, the sub off (swMode 0, the layout read again without it), the crossover on the
 // sub's low pass and the tops' high pass.
 juce::AudioBuffer<float> coreDecodesTuned(const juce::File& layout, const juce::AudioBuffer<float>& in, int channels,
-                                          int weights, bool sub, float crossoverHz)
+                                          int weights, bool sub, float crossoverHz, int order = 3)
 {
     juce::String error;
     auto design = a3::loadZone(layout, "main", error);
@@ -263,6 +437,7 @@ juce::AudioBuffer<float> coreDecodesTuned(const juce::File& layout, const juce::
     auto parameters = design->parameters.clone();
     auto* values = parameters.getDynamicObject();
     values->setProperty("weights", weights);
+    values->setProperty("inputOrderSetting", a3::iemOrderSetting(order));
     if (!sub)
         values->setProperty("swMode", 0);
     values->setProperty("lowPassFrequency", crossoverHz);
@@ -297,6 +472,72 @@ TEST(SpeakerDecoder, ATunedZoneIsTheCoresDecodeWithThoseParameters)
     const ZoneTuning basicWithoutSub{0, false, 150.0f};
     expectSameSamples(tunesDecodes(layout, in, 8, false, basicWithoutSub), coreDecodesTuned(layout, in, 8, 0, false, 150.0f),
                       4);
+}
+
+// A zone's order: the Core's decoder at that order, sample for sample, and it reads only the order's channels: what
+// the bus carries past them (another output's order) is not heard.
+TEST(SpeakerDecoder, AZoneDecodesAtItsOrderAndReadsOnlyThoseChannels)
+{
+    const auto layout = speakerfix::layoutFixture("default-4.1");
+    const auto in = knownBformat();
+    for (int order : {2, 1})
+    {
+        const ZoneTuning tuning{1, true, 90.0f, order};
+        const auto heard = tunesDecodes(layout, in, 8, false, tuning);
+        expectSameSamples(heard, coreDecodesTuned(layout, in, 8, 1, true, 90.0f, order), 5);
+        auto cut = in;
+        for (int c = ambisonic::channelsOf(order); c < SpeakerDecoder::busChannels; ++c)
+            cut.clear(c, 0, frames);
+        expectSameSamples(heard, tunesDecodes(layout, cut, 8, false, tuning), 5);
+        // The order alone, the layout's own weight and crossover kept.
+        expectSameSamples(tunesDecodes(layout, in, 8, false, ZoneTuning{std::nullopt, true, 0.0f, order}),
+                          coreDecodesTuned(layout, in, 8, 2, true, 150.0f, order), 5);
+
+        juce::String error;
+        const auto speakers = SpeakerDecoder::load(layout, error, tuning);
+        ASSERT_NE(speakers, nullptr) << error;
+        EXPECT_EQ(speakers->order(), order);
+        EXPECT_EQ(speakers->channelsRead(), order == 2 ? 9 : 4);
+    }
+}
+
+TEST(SpeakerDecoder, AnOrderIemsBusDoesNotCarryIsRefused)
+{
+    for (int order : {0, 4})
+    {
+        juce::String error;
+        EXPECT_EQ(SpeakerDecoder::load(speakerfix::layoutFixture("default-4.1"), error, ZoneTuning{std::nullopt, true, 0.0f, order}), nullptr);
+        EXPECT_TRUE(error.contains("order")) << error;
+    }
+}
+
+// The front encoder at the zone's order: order 3's first channels bit for bit, silence past them.
+TEST(SpeakerDecoder, TheFrontIsEncodedAtTheZonesOrder)
+{
+    const auto encoded = [](int order) {
+        juce::String error;
+        auto speakers = SpeakerDecoder::load(speakerfix::layoutFixture("default-4.1"), error, ZoneTuning{std::nullopt, true, 0.0f, order});
+        EXPECT_NE(speakers, nullptr) << error;
+        speakers->prepare(rate, block);
+        std::vector<float> left(block), right(block);
+        juce::Random random(78);
+        for (int i = 0; i < block; ++i)
+        {
+            left[(size_t)i] = 0.3f * (2.0f * random.nextFloat() - 1.0f);
+            right[(size_t)i] = 0.3f * (2.0f * random.nextFloat() - 1.0f);
+        }
+        speakers->encodeStatic(left.data(), right.data(), block);
+        return juce::AudioBuffer<float>(speakers->bus());
+    };
+    const auto three = encoded(3);
+    for (int order : {2, 1})
+    {
+        const auto lower = encoded(order);
+        for (int c = 0; c < SpeakerDecoder::busChannels; ++c)
+            for (int i = 0; i < block; ++i)
+                ASSERT_EQ(lower.getSample(c, i), c < ambisonic::channelsOf(order) ? three.getSample(c, i) : 0.0f)
+                    << "order " << order << ", channel " << c << ", frame " << i;
+    }
 }
 
 TEST(SpeakerDecoder, WithoutTheSubTheZoneHasNoSubPort)

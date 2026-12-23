@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "AmbisonicOrder.h"
+#include "StaticPan.h"
+
 #include <ZoneDecoder.h>
 
 #include <juce_audio_basics/juce_audio_basics.h>
@@ -9,22 +12,28 @@
 #include <memory>
 #include <optional>
 
-// How Settings tunes a zone's decoder (OUTPUT: the decoder weight, the zone's sub and crossover): edits of
+// How Settings tunes a zone's decoder (OUTPUT: the zone's order and decoder weight, its sub and crossover): edits of
 // the layout's SimpleDecoder parameters before IEM reads them. The default leaves the layout as it is.
 struct ZoneTuning
 {
     std::optional<int> weights; // IEM's "weights": 0 basic, 1 maxrE, 2 inphase; none: the layout's own
     bool sub = true;            // off: swMode 0, the layout read without its sub (no sub port)
     float crossoverHz = 0.0f;   // the sub's low pass and the tops' high pass; 0: the layout's own
+    // The order IEM decodes the layout's order-3 matrix at: its first (order+1)^2 channels, with that order's
+    // weights and level correction (AmbisonicOrderTest).
+    int order = ambisonic::highestOrder;
+    // Where the stereo pair plays (StaticPan.h). Settings always says; the bare default is what a stem at its
+    // home pose does.
+    StaticPan staticPan = StaticPan::front;
 };
 
 // One speaker layout's main zone, decoded the way a3-core decodes it: a3::ZoneDecoder (IEM's
 // SimpleDecoder with the layout's AllRAD matrix and sub crossover), its ports (sub, then tops) on
-// the first channels of the output, 1:1. Beside it the front encoder: what plays on speakers for
-// the original and with 3D off is the stereo sum encoded at the front, width 60, with the deck's
-// bus trim (as a stem at its home pose), through the same decoder.
+// the first channels of the output, 1:1. Beside it the static pan: what plays on speakers for
+// the original, with 3D off and while no event moves a stem is the stereo sum, encoded by the tuning's
+// StaticPan with the deck's bus trim, through the same decoder.
 //
-// Threads: load and prepare on the message thread (they allocate); bus, encodeFront, decode and
+// Threads: load and prepare on the message thread (they allocate); bus, encodeStatic, decode and
 // writeTo on the audio thread, count <= the prepared block; none of them allocates.
 class SpeakerDecoder
 {
@@ -63,10 +72,19 @@ public:
     // The zone of the layout's files it decodes: "main" or "booth".
     const juce::String& zoneName() const { return zoneRead; }
 
-    // The 16-channel 3rd-order SN3D bus the next decode reads; the caller fills it, or encodeFront does.
+    // The order it decodes, and how many of the bus's channels that reads, from the first; the others are ignored.
+    int order() const { return decodedOrder; }
+    int channelsRead() const { return ambisonic::channelsOf(decodedOrder); }
+
+    // The 16-channel 3rd-order SN3D bus the next decode reads; the caller fills it, or encodeStatic does.
     juce::AudioBuffer<float>& bus() { return busBuffer; }
-    // The stereo pair at the front, width 60, times the bus trim, into the bus (replacing it).
-    void encodeFront(const float* left, const float* right, int count);
+    StaticPan staticPan() const { return pan; }
+    // What W (and Y) are multiplied by under MONO and SIDES, so that a mono signal (left = right) has the power
+    // over the tops that it has at the front: from this decoder's own matrix. 1 for FRONT.
+    float staticGain() const { return levelMatch; }
+    // The stereo pair by the static pan, times the bus trim, into the bus (replacing it): MONO fills channel 0,
+    // SIDES 0 and 1, FRONT the decoder's order; every other channel is 0.
+    void encodeStatic(const float* left, const float* right, int count);
     // The bus through the zone, then its ports onto out's channels 0..outputs()-1 from `startSample`;
     // out's other channels there are cleared. A port out has no channel for is not written.
     void decode(int count);
@@ -82,10 +100,13 @@ private:
                                                 const juce::String& portZone, const ZoneTuning&, juce::String& error);
 
     std::unique_ptr<a3::ZoneDecoder> zone;
-    std::unique_ptr<a3::IemNode> front;
+    std::unique_ptr<a3::IemNode> front; // null unless the pan is FRONT
     juce::StringArray names, ports;
     juce::File where;
     juce::String zoneRead;
     juce::AudioBuffer<float> busBuffer;
     int blockSize = 0;
+    int decodedOrder = ambisonic::highestOrder;
+    StaticPan pan = StaticPan::front;
+    float levelMatch = 1.0f;
 };

@@ -162,6 +162,7 @@ void Mixer::blendCue(float* const* phonesOut, int numSamples)
 // that did not run the last block starts clean: what it held from then is gone.
 void Mixer::sumDeckStrips(const std::array<const float* const*, channels>& bformat, float* const* bus, int numSamples)
 {
+    const int carried = busChannelsAsked.load(std::memory_order_relaxed);
     for (int ch = 0; ch < bformatChannels; ++ch)
         std::fill(bus[ch], bus[ch] + numSamples, 0.0f);
     for (int d = 0; d < channels; ++d)
@@ -170,11 +171,12 @@ void Mixer::sumDeckStrips(const std::array<const float* const*, channels>& bform
         if (!deckStripRan[(size_t)d])
             strip.reset();
         deckStripRan[(size_t)d] = true;
+        strip.setActiveChannels(carried);
         a3::DeckTaps taps{};
-        for (int ch = 0; ch < bformatChannels; ++ch)
+        for (int ch = 0; ch < carried; ++ch)
             taps.postVolume[ch] = strip16.getWritePointer(ch);
         strip.process(bformat[(size_t)d], taps, numSamples, controls[(size_t)d]);
-        for (int ch = 0; ch < bformatChannels; ++ch)
+        for (int ch = 0; ch < carried; ++ch)
             addInto(bus[ch], strip16.getReadPointer(ch), numSamples);
     }
 }

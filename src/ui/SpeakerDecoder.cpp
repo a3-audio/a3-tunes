@@ -6,6 +6,7 @@
 
 #include <SpatialLaw.h>
 
+#include <cmath>
 #include <stdexcept>
 
 namespace
@@ -72,12 +73,13 @@ std::optional<a3::ZoneDesign> tuned(a3::ZoneDesign design, const ZoneTuning& tun
                                     juce::String& error)
 {
     const bool dropSub = !tuning.sub && design.layout.hasSub();
-    if (!tuning.weights && !dropSub && tuning.crossoverHz <= 0.0f)
+    if (!tuning.weights && !dropSub && tuning.crossoverHz <= 0.0f && tuning.order == ambisonic::highestOrder)
         return design;
     auto parameters = design.parameters.clone();
     auto* values = parameters.getDynamicObject();
     if (values == nullptr)
         return design;
+    values->setProperty("inputOrderSetting", a3::iemOrderSetting(tuning.order));
     if (tuning.weights)
         values->setProperty("weights", *tuning.weights);
     if (dropSub)
@@ -97,12 +99,83 @@ std::optional<a3::ZoneDesign> tuned(a3::ZoneDesign design, const ZoneTuning& tun
     }
     return a3::ZoneDesign{std::move(*layout), parameters};
 }
+
+std::unique_ptr<a3::IemNode> frontEncoder(int order, juce::String& error)
+{
+    auto encoder = a3::IemNode::create(a3::IemKind::stereoEncoder, 2, SpeakerDecoder::busChannels);
+    if (encoder == nullptr)
+    {
+        error = "IEM refused the StereoEncoder for the front";
+        return nullptr;
+    }
+    if (const auto set = encoder->setParameter("orderSetting", a3::iemOrderSetting(order)); set.failed())
+    {
+        error = set.getErrorMessage();
+        return nullptr;
+    }
+    return encoder;
+}
+
+void prepareFront(a3::IemNode& encoder, double sampleRate, int blockSize)
+{
+    // Before prepare: IEM's warm-up block settles the encoder's smoothing on the pose.
+    encoder.setStereoPose(frontPose);
+    encoder.prepare(sampleRate, blockSize);
+}
+
+// How much louder over the tops a mono signal is at the front than as W alone, as an amplitude. It depends on the
+// layout, the weights and the order, so it is asked of the decoder: without its sub (and so without filters), one
+// frame with W alone and one with the front encoder's channels. The square root of the powers' ratio.
+float frontOverOmni(const a3::ZoneDesign& design, const juce::String& zoneFiles, int order, juce::String& error)
+{
+    constexpr double probeRate = 44100.0;
+    constexpr int probeBlock = 8192; // longer than the 0.1 s IEM's overall gain glides after prepare
+    constexpr int omniFrame = probeBlock - 2, frontFrame = probeBlock - 1;
+    auto encoder = frontEncoder(order, error);
+    if (encoder == nullptr)
+        return 1.0f;
+    prepareFront(*encoder, probeRate, probeBlock);
+    juce::AudioBuffer<float> pair(SpeakerDecoder::busChannels, probeBlock);
+    pair.clear();
+    for (int side = 0; side < 2; ++side)
+        juce::FloatVectorOperations::fill(pair.getWritePointer(side), 1.0f, probeBlock);
+    encoder->process(pair);
+
+    ZoneTuning topsOnly;
+    topsOnly.sub = false;
+    topsOnly.order = order;
+    const auto tops = tuned(design, topsOnly, zoneFiles, error);
+    if (!tops)
+        return 1.0f;
+    a3::ZoneDecoder zone(*tops, zoneFiles);
+    zone.prepare(probeRate, probeBlock);
+    juce::AudioBuffer<float> bus(SpeakerDecoder::busChannels, probeBlock);
+    bus.clear();
+    bus.setSample(0, omniFrame, 2.0f); // W of left = right = 1
+    for (int c = 0; c < SpeakerDecoder::busChannels; ++c)
+        bus.setSample(c, frontFrame, pair.getSample(c, probeBlock - 1));
+    zone.process(bus, probeBlock);
+    double omni = 0.0, atFront = 0.0;
+    for (int p = 0; p < zone.ports(); ++p)
+    {
+        const auto* port = zone.port(p);
+        omni += (double)port[omniFrame] * port[omniFrame];
+        atFront += (double)port[frontFrame] * port[frontFrame];
+    }
+    return omni > 0.0 && atFront > 0.0 ? (float)std::sqrt(atFront / omni) : 1.0f;
+}
 } // namespace
 
 std::unique_ptr<SpeakerDecoder> SpeakerDecoder::load(const juce::File& directory, const juce::String& zoneFiles,
                                                      const juce::String& portZone, const ZoneTuning& tuning,
                                                      juce::String& error)
 {
+    if (!ambisonic::offered(tuning.order))
+    {
+        error = "there is no ambisonic order " + juce::String(tuning.order) + " here";
+        return nullptr;
+    }
+    error.clear();
     const auto read = a3::loadZone(directory, zoneFiles, error);
     if (!read)
         return nullptr;
@@ -113,18 +186,20 @@ std::unique_ptr<SpeakerDecoder> SpeakerDecoder::load(const juce::File& directory
     try
     {
         decoder->zone = std::make_unique<a3::ZoneDecoder>(*design, zoneFiles);
+        if (tuning.staticPan == StaticPan::front)
+            decoder->front = frontEncoder(tuning.order, error);
+        else
+            decoder->levelMatch = frontOverOmni(*design, zoneFiles, tuning.order, error);
     }
     catch (const std::runtime_error& refused)
     {
         error = refused.what();
         return nullptr;
     }
-    decoder->front = a3::IemNode::create(a3::IemKind::stereoEncoder, 2, busChannels);
-    if (decoder->front == nullptr)
-    {
-        error = "IEM refused the StereoEncoder for the front";
+    if (error.isNotEmpty())
         return nullptr;
-    }
+    decoder->pan = tuning.staticPan;
+    decoder->decodedOrder = tuning.order;
     for (const auto& channel : a3::zoneChannels(design->layout))
         decoder->names.add(channel.name);
     for (const auto& port : a3::zonePortNames(portZone.toStdString(), design->layout))
@@ -146,21 +221,38 @@ void SpeakerDecoder::prepare(double sampleRate, int newBlockSize)
     if (newBlockSize <= 0 || !(sampleRate > 0.0))
         return;
     zone->prepare(sampleRate, newBlockSize);
-    // Before prepare: IEM's warm-up block settles the encoder's smoothing on the pose.
-    front->setStereoPose(frontPose);
-    front->prepare(sampleRate, newBlockSize);
+    if (front != nullptr)
+        prepareFront(*front, sampleRate, newBlockSize);
     busBuffer.setSize(busChannels, newBlockSize);
     busBuffer.clear();
     blockSize = newBlockSize;
 }
 
-void SpeakerDecoder::encodeFront(const float* left, const float* right, int count)
+void SpeakerDecoder::encodeStatic(const float* left, const float* right, int count)
 {
+    using Vector = juce::FloatVectorOperations;
+    if (front == nullptr)
+    {
+        const auto gain = spatial::trim * levelMatch;
+        auto* w = busBuffer.getWritePointer(0);
+        Vector::copyWithMultiply(w, left, gain, count);
+        Vector::addWithMultiply(w, right, gain, count);
+        const bool sides = pan == StaticPan::sides;
+        if (sides)
+        {
+            auto* y = busBuffer.getWritePointer(1);
+            Vector::copyWithMultiply(y, left, gain, count);
+            Vector::addWithMultiply(y, right, -gain, count);
+        }
+        for (int c = sides ? 2 : 1; c < busChannels; ++c)
+            Vector::clear(busBuffer.getWritePointer(c), count);
+        return;
+    }
     juce::FloatVectorOperations::copy(busBuffer.getWritePointer(0), left, count);
     juce::FloatVectorOperations::copy(busBuffer.getWritePointer(1), right, count);
     juce::AudioBuffer<float> chunk(busBuffer.getArrayOfWritePointers(), busChannels, count);
     front->process(chunk);
-    for (int c = 0; c < busChannels; ++c)
+    for (int c = 0; c < channelsRead(); ++c)
         juce::FloatVectorOperations::multiply(busBuffer.getWritePointer(c), spatial::trim, count);
 }
 

@@ -46,14 +46,17 @@ TEST(Settings, AMissingFileIsTheDefaults)
     EXPECT_EQ(loaded.settings.models, "space4");
     EXPECT_TRUE(loaded.settings.libraryRoots.isEmpty());
     EXPECT_FALSE(loaded.settings.rootsImported);
-    EXPECT_EQ(loaded.settings.output.weight, DecoderWeight::inPhase) << "what the shipped layouts store";
     for (const auto* zone : {&loaded.settings.output.main, &loaded.settings.output.booth})
     {
         EXPECT_EQ(zone->layout, juce::File()) << "none: the default layout";
         EXPECT_TRUE(zone->sub) << "the layout's sub plays where it has one";
         EXPECT_EQ(zone->crossoverHz, 0.0f) << "the layout's own crossover";
+        EXPECT_EQ(zone->weight, DecoderWeight::inPhase) << "what the shipped layouts store";
+        EXPECT_EQ(zone->order, 3) << "what the layouts are designed for";
     }
     EXPECT_TRUE(loaded.settings.output.phonesEq.isEmpty()) << "no headphone curve";
+    EXPECT_EQ(loaded.settings.output.phonesOrder, 3);
+    EXPECT_EQ(loaded.settings.output.staticPan, StaticPan::sides);
     EXPECT_EQ(loaded.settings.audioBlock, 128) << "the block measured inside the budget with two decks";
 }
 
@@ -94,9 +97,14 @@ TEST(Settings, ARoundTripKeepsEveryField)
     settings.knownSets = {{"space4", 3, true, "scnet_xl_ihf: none stated"}, {"sw4", 1, false, "bs_roformer_sw: unclear"}};
     settings.checkedCostHint = {0.25, true};
     settings.separationNoticeSeen = true;
-    settings.output.weight = DecoderWeight::maxRe;
     settings.output.main = {juce::File("/home/u/.config/a3/engine/spatial/room"), false, 95.0f};
     settings.output.booth = {juce::File("/home/u/.config/a3-tunes/layouts/Booth pair"), true, 120.0f};
+    settings.output.main.weight = DecoderWeight::maxRe;
+    settings.output.main.order = 2;
+    settings.output.booth.weight = DecoderWeight::basic;
+    settings.output.booth.order = 1;
+    settings.output.phonesOrder = 2;
+    settings.output.staticPan = StaticPan::mono;
     settings.output.phonesEq = "Sennheiser-HD650";
     settings.audioBlock = 256;
     settings.settingsPage = "separation.models";
@@ -114,7 +122,12 @@ TEST(Settings, ARoundTripKeepsEveryField)
         [](Settings& c) { c.knownSets[0].licences = "other"; },
         [](Settings& c) { c.checkedCostHint.measured = false; },
         [](Settings& c) { c.separationNoticeSeen = false; },
-        [](Settings& c) { c.output.weight = DecoderWeight::basic; },
+        [](Settings& c) { c.output.main.weight = DecoderWeight::basic; },
+        [](Settings& c) { c.output.main.order = 3; },
+        [](Settings& c) { c.output.booth.weight = DecoderWeight::inPhase; },
+        [](Settings& c) { c.output.booth.order = 2; },
+        [](Settings& c) { c.output.phonesOrder = 1; },
+        [](Settings& c) { c.output.staticPan = StaticPan::front; },
         [](Settings& c) { c.output.main.layout = juce::File("/usr/share/a3-engine/spatial"); },
         [](Settings& c) { c.output.main.sub = true; },
         [](Settings& c) { c.output.main.crossoverHz = 80.0f; },
@@ -347,17 +360,17 @@ TEST(Settings, TheOldOutputIsTakenOverOnceAndItsKeysDropped)
     EXPECT_EQ(loaded.settings.output.main.layout, juce::File("/l/room"));
     EXPECT_EQ(loaded.settings.output.booth.layout, juce::File("/l/pair"));
     EXPECT_TRUE(loaded.settings.output.main.sub);
-    EXPECT_EQ(loaded.settings.output.weight, DecoderWeight::inPhase);
+    EXPECT_EQ(loaded.settings.output.main.weight, DecoderWeight::inPhase);
 
     SettingsStore store(file);
-    ASSERT_TRUE(store.update([](Settings& s) { s.output.weight = DecoderWeight::basic; })) << store.problem();
+    ASSERT_TRUE(store.update([](Settings& s) { s.output.main.weight = DecoderWeight::basic; })) << store.problem();
     const auto output = juce::JSON::parse(file.loadFileAsString())["output"];
     for (const auto* old : {"kind", "layout", "ports", "booth", "boothLayout", "boothChannel"})
         EXPECT_FALSE(output.hasProperty(old) && !output[old].isObject()) << old << " is dropped";
     const auto again = loadSettings(file).settings;
     EXPECT_EQ(again.output.main.layout, juce::File("/l/room"));
     EXPECT_EQ(again.output.booth.layout, juce::File("/l/pair"));
-    EXPECT_EQ(again.output.weight, DecoderWeight::basic);
+    EXPECT_EQ(again.output.main.weight, DecoderWeight::basic);
 }
 
 // A file with both (a hand edit) reads the new keys: the old ones are only a way in.
@@ -383,7 +396,7 @@ TEST(Settings, UnknownOutputValuesFallBackFieldByField)
                                        "\"phonesEq\": \"Koss-PortaPro\"}}");
     EXPECT_TRUE(loaded.writable) << loaded.problem;
     EXPECT_FALSE(loaded.settings.previewOn);
-    EXPECT_EQ(loaded.settings.output.weight, DecoderWeight::inPhase);
+    EXPECT_EQ(loaded.settings.output.main.weight, DecoderWeight::inPhase);
     EXPECT_EQ(loaded.settings.output.main.layout, juce::File());
     EXPECT_TRUE(loaded.settings.output.main.sub);
     EXPECT_EQ(loaded.settings.output.main.crossoverHz, 0.0f) << "IEM's crossover is 20 to 300 Hz";
@@ -392,16 +405,80 @@ TEST(Settings, UnknownOutputValuesFallBackFieldByField)
     EXPECT_EQ(loaded.settings.output.booth.crossoverHz, 0.0f);
     EXPECT_TRUE(loaded.settings.output.phonesEq.isEmpty()) << "a curve IEM does not have is none";
 
-    for (const auto& [word, weight] : {std::pair{"basic", DecoderWeight::basic}, {"maxrE", DecoderWeight::maxRe},
-                                        {"inPhase", DecoderWeight::inPhase}})
-        EXPECT_EQ(loadKept(file, juce::String("{\"version\": 4, \"output\": {\"weight\": \"") + word + "\"}}").settings.output.weight,
-                  weight)
-            << word;
     const auto good = loadKept(file, "{\"version\": 4, \"output\": {\"main\": {\"crossover\": 300}, \"booth\": {\"crossover\": 20}, "
                                      "\"phonesEq\": \"AKG-K141MK2\"}}");
     EXPECT_EQ(good.settings.output.main.crossoverHz, 300.0f);
     EXPECT_EQ(good.settings.output.booth.crossoverHz, 20.0f);
     EXPECT_EQ(good.settings.output.phonesEq, "AKG-K141MK2");
+}
+
+// Before each zone had a weight and an order of its own, MAIN and BOOTH shared one "weight" and everything was
+// order 3: such a file keeps sounding as it did. The next save writes the zones' own and drops the shared one.
+TEST(Settings, AFileWithTheSharedWeightKeepsItForBothZonesAtOrderThree)
+{
+    tiny::TempDir temp;
+    const auto file = settingsFileIn(temp.dir.getChildFile("config"));
+    for (const auto& [word, weight] : {std::pair{"basic", DecoderWeight::basic}, {"maxrE", DecoderWeight::maxRe},
+                                        {"inPhase", DecoderWeight::inPhase}})
+    {
+        const auto loaded = loadKept(file, juce::String("{\"version\": 4, \"output\": {\"weight\": \"") + word
+                                               + "\", \"main\": {\"crossover\": 90}, \"phonesOn\": true}}");
+        EXPECT_EQ(loaded.settings.output.main.weight, weight) << word;
+        EXPECT_EQ(loaded.settings.output.booth.weight, weight) << word << ", with no \"booth\" in the file";
+        EXPECT_EQ(loaded.settings.output.main.order, 3);
+        EXPECT_EQ(loaded.settings.output.booth.order, 3);
+        EXPECT_EQ(loaded.settings.output.phonesOrder, 3);
+        EXPECT_FLOAT_EQ(loaded.settings.output.main.crossoverHz, 90.0f);
+    }
+
+    loadKept(file, "{\"version\": 4, \"output\": {\"weight\": \"maxrE\", \"main\": {}, \"booth\": {}}}");
+    SettingsStore store(file);
+    ASSERT_TRUE(store.update([](Settings& s) { s.output.booth.order = 1; })) << store.problem();
+    EXPECT_FALSE(juce::JSON::parse(file.loadFileAsString())["output"].hasProperty("weight"));
+    const auto again = loadSettings(file).settings;
+    EXPECT_EQ(again.output.main.weight, DecoderWeight::maxRe);
+    EXPECT_EQ(again.output.booth.weight, DecoderWeight::maxRe);
+    EXPECT_EQ(again.output.booth.order, 1);
+    EXPECT_EQ(again.output.main.order, 3);
+}
+
+TEST(Settings, TheStaticPanIsReadByItsWordAndIsSidesOtherwise)
+{
+    tiny::TempDir temp;
+    const auto file = settingsFileIn(temp.dir.getChildFile("config"));
+    const auto read = [&](const juce::String& entry) {
+        return loadKept(file, "{\"version\": 4, \"output\": {" + entry + "\"phonesOn\": false}}").settings.output;
+    };
+    EXPECT_EQ(read("\"staticPan\": \"mono\", ").staticPan, StaticPan::mono);
+    EXPECT_EQ(read("\"staticPan\": \"front\", ").staticPan, StaticPan::front);
+    EXPECT_EQ(read("\"staticPan\": \"sides\", ").staticPan, StaticPan::sides);
+    for (const auto* other : {"", "\"staticPan\": \"cross\", ", "\"staticPan\": 1, "})
+    {
+        EXPECT_EQ(read(other).staticPan, StaticPan::sides) << other;
+        EXPECT_FALSE(read(other).phonesOn) << "the rest is read";
+    }
+}
+
+// A zone's own weight wins over the shared one; an order that is not 1, 2 or 3 is 3, by itself.
+TEST(Settings, AZonesOwnWeightWinsAndAnUnknownOrderIsThree)
+{
+    tiny::TempDir temp;
+    const auto file = settingsFileIn(temp.dir.getChildFile("config"));
+    const auto loaded = loadKept(file, "{\"version\": 4, \"output\": {\"weight\": \"maxrE\", \"main\": {\"weight\": \"basic\", "
+                                       "\"order\": 2}, \"booth\": {\"weight\": \"loud\", \"order\": 1}, \"phonesOrder\": 2}}");
+    EXPECT_EQ(loaded.settings.output.main.weight, DecoderWeight::basic);
+    EXPECT_EQ(loaded.settings.output.main.order, 2);
+    EXPECT_EQ(loaded.settings.output.booth.weight, DecoderWeight::maxRe) << "an unknown word: the shared one";
+    EXPECT_EQ(loaded.settings.output.booth.order, 1);
+    EXPECT_EQ(loaded.settings.output.phonesOrder, 2);
+    for (const auto* order : {"0", "4", "-1", "2.5", "\"2\"", "true", "{}"})
+    {
+        const auto bad = loadKept(file, juce::String("{\"version\": 4, \"output\": {\"main\": {\"order\": ") + order
+                                            + ", \"sub\": false}, \"phonesOrder\": " + order + "}}");
+        EXPECT_EQ(bad.settings.output.main.order, 3) << order;
+        EXPECT_EQ(bad.settings.output.phonesOrder, 3) << order;
+        EXPECT_FALSE(bad.settings.output.main.sub) << "the rest is read";
+    }
 }
 
 TEST(Settings, TheNoticeFlagPersistsAndNeverResetsItself)

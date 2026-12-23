@@ -31,7 +31,8 @@ int iemWeights(DecoderWeight weight)
 
 bool sameTuning(const ZoneTuning& a, const ZoneTuning& b)
 {
-    return a.weights == b.weights && a.sub == b.sub && a.crossoverHz == b.crossoverHz;
+    return a.weights == b.weights && a.sub == b.sub && a.crossoverHz == b.crossoverHz && a.order == b.order
+           && a.staticPan == b.staticPan;
 }
 
 // The layout as listed (its name), or one made of the folder when the walk did not find it (a saved
@@ -51,7 +52,7 @@ SpeakerLayout listed(const juce::File& directory, const std::vector<SpeakerLayou
 ZoneTuning tuningOf(const OutputSettings& settings, OutputZone zone)
 {
     const auto& own = zone == OutputZone::booth ? settings.booth : settings.main;
-    return ZoneTuning{iemWeights(settings.weight), own.sub, own.crossoverHz};
+    return ZoneTuning{iemWeights(own.weight), own.sub, own.crossoverHz, own.order, settings.staticPan};
 }
 
 ZoneOutputs::ZoneOutputs(ZoneSink* engine, LayoutPlaces where) : sink(engine), places(std::move(where)) {}
@@ -162,6 +163,18 @@ bool ZoneOutputs::applyZone(OutputZone which, const OutputSettings& settings, co
     return openClient(which, decoder->portNames(), why);
 }
 
+// From the decoders that play, not the settings: a zone whose new layout could not be read plays on at the
+// order it had.
+void ZoneOutputs::applyOrders(int phonesOrder)
+{
+    int highest = phonesOn ? phonesOrder : ambisonic::lowestOrder;
+    for (auto which : {OutputZone::main, OutputZone::booth})
+        if (const auto& decoder = zone(which).decoder)
+            highest = std::max({highest, decoder->order(), orderNeeded(decoder->staticPan())});
+    encodedOrder = highest;
+    sink->setOrders(encodedOrder, std::min(phonesOrder, encodedOrder));
+}
+
 bool ZoneOutputs::apply(const OutputSettings& settings)
 {
     const auto found = layouts();
@@ -184,6 +197,7 @@ bool ZoneOutputs::apply(const OutputSettings& settings)
     }
     else
         ok = openClient(OutputZone::phones, phonesPortNames(), why) && ok;
+    applyOrders(settings.phonesOrder);
     lastProblem = why.joinIntoString(" ");
     if (onChange)
         onChange();

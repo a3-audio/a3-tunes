@@ -126,7 +126,7 @@ struct SpeakerPreview : ::testing::Test
         {
             b.clear();
             plain.getNextAudioBlock(juce::AudioSourceChannelInfo(&b, 0, blockSize));
-            decoder->encodeFront(b.getReadPointer(0), b.getReadPointer(1), blockSize);
+            decoder->encodeStatic(b.getReadPointer(0), b.getReadPointer(1), blockSize);
             decoder->decode(blockSize);
             decoder->writeTo(b, 0, blockSize);
             for (int c = 0; c < deviceChannels; ++c)

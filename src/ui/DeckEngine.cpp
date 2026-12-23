@@ -104,6 +104,18 @@ void DeckEngine::setZone(OutputZone zone, std::shared_ptr<SpeakerDecoder> decode
     std::atomic_store(&zoneSlot(zone), std::move(decoder));
 }
 
+void DeckEngine::setOrders(int bus, int phones)
+{
+    for (auto& host : hosts)
+        if (auto* spatialEngine = host->spatialPorts().deckSpatial())
+        {
+            spatialEngine->setOrder(bus);
+            spatialEngine->setPhonesOrder(phones);
+        }
+    desk.setBusChannels(ambisonic::channelsOf(bus));
+    busOrder.store(bus);
+}
+
 int DeckEngine::zoneOutputs(OutputZone zone) const
 {
     if (zone == OutputZone::phones)
@@ -237,16 +249,17 @@ void DeckEngine::splitDry(int count)
 // Each deck's B-format at its 3D weight, in place.
 void DeckEngine::weighBformat(int count)
 {
+    const auto carried = ambisonic::channelsOf(busOrder.load(std::memory_order_relaxed));
     for (int d = 0; d < decks; ++d)
     {
         const auto* w = weight[(size_t)d].getReadPointer(0);
-        for (int c = 0; c < SpeakerDecoder::busChannels; ++c)
+        for (int c = 0; c < carried; ++c)
             juce::FloatVectorOperations::multiply(spatial[(size_t)d].getWritePointer(bformatAt + c), w, count);
     }
 }
 
 // The zones' sums before MAIN (zoneBus, zonePlain) through the zone's decoder, as a3-core's zone decodes
-// its bus: the dry pair encoded at the front, the B-format added; then its ports onto out at the zone's
+// its bus: the dry pair by its static pan, the B-format added; then its ports onto out at the zone's
 // place, MAIN or BOOTH behind the decoder (Core's EngineZone), metered there. No decoder, or its level at
 // rest at 0: the zone is silent and its meter falls.
 void DeckEngine::decodeZone(OutputZone zone, juce::AudioBuffer<float>& out, int startSample, int count)
@@ -255,9 +268,9 @@ void DeckEngine::decodeZone(OutputZone zone, juce::AudioBuffer<float>& out, int 
     // A stereo caller (narrower than the zones' layout) hears the phones only.
     if (decoder == nullptr || desk.zoneSilent(meterOf(zone)) || out.getNumChannels() < zonelayout::channels)
         return desk.meterSilence(meterOf(zone), count);
-    decoder->encodeFront(zonePlain.getReadPointer(0), zonePlain.getReadPointer(1), count);
+    decoder->encodeStatic(zonePlain.getReadPointer(0), zonePlain.getReadPointer(1), count);
     auto& bus = decoder->bus();
-    for (int c = 0; c < SpeakerDecoder::busChannels; ++c)
+    for (int c = 0; c < decoder->channelsRead(); ++c)
         bus.addFrom(c, 0, zoneBus, c, 0, count);
     decoder->decode(count);
     const int first = zonelayout::first(zone);

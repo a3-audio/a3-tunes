@@ -370,9 +370,9 @@ TEST(SettingsWindow, TheFieldsKeepTheHeightOfTheButtonsAtAnyWindowSize)
                 }
         }
         // Discogs token; provider, address, server token, model set, cost mode, price; Modal token id and
-        // secret; block, decoder weight, speaker layouts, headphone curve (MAIN's and BOOTH's boxes are their
+        // secret; block, speaker layouts, headphone curve (the boxes of Ambisonic, MAIN and BOOTH are their
         // chapters')
-        EXPECT_EQ(fields, 13);
+        EXPECT_EQ(fields, 12);
     }
 }
 
@@ -782,8 +782,8 @@ TEST(SettingsWindow, EachZoneChoosesItsLayoutPlaysItAndSavesIt)
 }
 
 // Subwoofer off: the zone's client has no sub port and the choice is saved; Crossover is greyed while no sub
-// plays, and a crossover of its own is saved in Hz; the weight is one for both zones.
-TEST(SettingsWindow, SubCrossoverAndWeightAreAppliedAndSaved)
+// plays, and a crossover of its own is saved in Hz.
+TEST(SettingsWindow, SubAndCrossoverAreAppliedAndSaved)
 {
     Home h;
     h.installLayouts();
@@ -812,14 +812,111 @@ TEST(SettingsWindow, SubCrossoverAndWeightAreAppliedAndSaved)
     EXPECT_FALSE(main.crossoverIsTheLayouts());
     main.chooseCrossover(150.0f);
     EXPECT_FLOAT_EQ(h.saved().output.main.crossoverHz, 0.0f) << "the layout's own again: it follows the layout";
+}
 
-    EXPECT_EQ(panel.weightChoices(), juce::StringArray({"basic", "max-rE", "in-phase"}));
-    EXPECT_EQ(panel.shownWeight(), DecoderWeight::inPhase);
-    EXPECT_TRUE(panel.weightText().startsWith("in-phase:")) << panel.weightText();
-    panel.chooseWeight(DecoderWeight::maxRe);
-    EXPECT_EQ(h.saved().output.weight, DecoderWeight::maxRe);
-    EXPECT_EQ(panel.shownWeight(), DecoderWeight::maxRe);
-    EXPECT_TRUE(panel.weightText().startsWith("max-rE:")) << panel.weightText();
+// Ambisonic: an order for each output and a weight for each zone, applied and saved; the bus follows the highest
+// order of the outputs that are on.
+TEST(SettingsWindow, OrdersAndWeightsAreAppliedAndSavedPerOutput)
+{
+    Home h;
+    h.installLayouts();
+    MainWindow window({}, h.index, h.place());
+    speakerfix::FakeZonePorts ports;
+    window.attachOutputs(ports.hooks());
+    window.openSettings();
+    auto& panel = *window.settingsPanel();
+    panel.showPage(SettingsPanel::Page::ambisonic);
+    auto& page = panel.ambisonicPage();
+    EXPECT_TRUE(page.selectable());
+    for (const auto zone : {OutputZone::main, OutputZone::booth, OutputZone::phones})
+    {
+        EXPECT_EQ(page.orderChoices(zone),
+                  juce::StringArray({"1st order (4 channels)", "2nd order (9 channels)", "3rd order (16 channels)"}));
+        EXPECT_EQ(page.shownOrder(zone), 3);
+    }
+    for (const auto zone : {OutputZone::main, OutputZone::booth})
+    {
+        EXPECT_EQ(page.weightChoices(zone), juce::StringArray({"basic", "max-rE", "in-phase"}));
+        EXPECT_EQ(page.shownWeight(zone), DecoderWeight::inPhase);
+    }
+    EXPECT_TRUE(page.weightChoices(OutputZone::phones).isEmpty()) << "IEM's binaural decoder has no weights";
+    EXPECT_TRUE(page.busText().startsWith("3rd order (16 channels)")) << page.busText();
+    EXPECT_TRUE(page.text().contains("in-phase:"));
+    EXPECT_FALSE(page.text().contains("max-rE:"));
+
+    page.chooseWeight(OutputZone::main, DecoderWeight::maxRe);
+    EXPECT_EQ(h.saved().output.main.weight, DecoderWeight::maxRe);
+    EXPECT_EQ(h.saved().output.booth.weight, DecoderWeight::inPhase) << "BOOTH keeps its own";
+    EXPECT_EQ(page.shownWeight(OutputZone::main), DecoderWeight::maxRe);
+    EXPECT_EQ(page.shownWeight(OutputZone::booth), DecoderWeight::inPhase);
+    EXPECT_TRUE(page.text().contains("max-rE:") && page.text().contains("in-phase:")) << page.text();
+    EXPECT_EQ(panel.note(), "MAIN decoder weight: max-rE");
+
+    page.chooseOrder(OutputZone::booth, 2);
+    page.chooseOrder(OutputZone::phones, 1);
+    EXPECT_TRUE(page.busText().startsWith("3rd order")) << "MAIN is still at 3: " << page.busText();
+    page.chooseOrder(OutputZone::main, 1);
+    EXPECT_EQ(h.saved().output.main.order, 1);
+    EXPECT_EQ(h.saved().output.booth.order, 2);
+    EXPECT_EQ(h.saved().output.phonesOrder, 1);
+    EXPECT_EQ(page.shownOrder(OutputZone::phones), 1);
+    EXPECT_TRUE(page.busText().startsWith("2nd order (9 channels)")) << page.busText();
+    for (int deck = 0; deck < 2; ++deck)
+    {
+        const auto* spatial = window.session().decks().deck(deck).spatialPorts().deckSpatial();
+        ASSERT_NE(spatial, nullptr);
+        EXPECT_EQ(spatial->order(), 2) << "the decks are encoded at the bus's order";
+        EXPECT_EQ(spatial->phonesOrder(), 1);
+    }
+    panel.zoneChapter(OutputZone::booth).chooseOn(false);
+    EXPECT_TRUE(page.busText().startsWith("1st order (4 channels)")) << "BOOTH is off: " << page.busText();
+
+    EXPECT_EQ(page.shownStaticPan(), StaticPan::sides) << "the default";
+    for (const auto pan : {StaticPan::mono, StaticPan::front, StaticPan::sides})
+    {
+        page.chooseStaticPan(pan);
+        EXPECT_EQ(h.saved().output.staticPan, pan);
+        EXPECT_EQ(page.shownStaticPan(), pan);
+        EXPECT_TRUE(page.staticPanText().contains(pan == StaticPan::mono    ? "all speakers"
+                                                  : pan == StaticPan::front ? "front"
+                                                                            : "left on"))
+            << page.staticPanText();
+        EXPECT_EQ(panel.note(), "Static Pan: " + AmbisonicChapter::panName(pan));
+    }
+
+    page.chooseOrder(OutputZone::main, 4);
+    EXPECT_EQ(h.saved().output.main.order, 1) << "not offered";
+}
+
+// The boxes themselves, as a user turns them.
+TEST(SettingsWindow, TheAmbisonicBoxesChoose)
+{
+    Home h;
+    h.installLayouts();
+    MainWindow window({}, h.index, h.place());
+    speakerfix::FakeZonePorts ports;
+    window.attachOutputs(ports.hooks());
+    window.openSettings();
+    auto& page = window.settingsPanel()->ambisonicPage();
+    std::vector<juce::ComboBox*> boxes;
+    for (auto* child : page.getChildren())
+        if (auto* box = dynamic_cast<juce::ComboBox*>(child))
+            boxes.push_back(box);
+    ASSERT_EQ(boxes.size(), 5u) << "MAIN's, BOOTH's and PHONES' order, MAIN's and BOOTH's weight";
+    boxes[0]->setSelectedId(2, juce::sendNotificationSync);
+    EXPECT_EQ(h.saved().output.main.order, 2);
+    boxes[1]->setSelectedId(1, juce::sendNotificationSync);
+    EXPECT_EQ(h.saved().output.booth.order, 1);
+    boxes[2]->setSelectedId(2, juce::sendNotificationSync);
+    EXPECT_EQ(h.saved().output.phonesOrder, 2);
+    boxes[3]->setSelectedId(1, juce::sendNotificationSync);
+    EXPECT_EQ(h.saved().output.main.weight, DecoderWeight::basic);
+    boxes[4]->setSelectedId(2, juce::sendNotificationSync);
+    EXPECT_EQ(h.saved().output.booth.weight, DecoderWeight::maxRe);
+    for (auto* child : page.getChildren())
+        if (auto* button = dynamic_cast<juce::TextButton*>(child); button != nullptr && button->getButtonText() == "MONO")
+            button->onClick();
+    EXPECT_EQ(h.saved().output.staticPan, StaticPan::mono);
 }
 
 // PHONES: None and IEM's 23 curves; a curve is saved by IEM's name and reaches the engine.
@@ -1126,7 +1223,7 @@ TEST(SettingsWindow, OutputPicturesWhenAsked)
         for (const auto size : {juce::Point<int>{1366, 768}, juce::Point<int>{1920, 1080}})
         {
             content->setSize(size.x, size.y);
-            for (const auto page : {SettingsPanel::Page::processing, SettingsPanel::Page::layouts, SettingsPanel::Page::main,
+            for (const auto page : {SettingsPanel::Page::processing, SettingsPanel::Page::ambisonic, SettingsPanel::Page::layouts, SettingsPanel::Page::main,
                                     SettingsPanel::Page::booth, SettingsPanel::Page::phones})
             {
                 panel.showPage(page);
@@ -1143,7 +1240,9 @@ TEST(SettingsWindow, OutputPicturesWhenAsked)
         booth.chooseLayout(2);
         booth.chooseSub(false);
         panel.zoneChapter(OutputZone::main).chooseCrossover(90.0f);
-        panel.chooseWeight(DecoderWeight::maxRe);
+        panel.chooseWeight(OutputZone::booth, DecoderWeight::maxRe);
+        panel.chooseOrder(OutputZone::booth, 2);
+        panel.chooseOrder(OutputZone::phones, 1);
         panel.choosePhonesEq(headphoneeq::models()[5].iemName);
     }, {});
     shoot("no-jack", [](SettingsPanel&) {}, "Cannot connect to server socket");
@@ -1374,7 +1473,7 @@ TEST(SettingsWindow, TheSettingsAreATreeOfPagesLeftAndOnePageRight)
         const char* heading;
         std::vector<Page> pages;
     } groups[] = {{Category::library, "LIBRARY", {Page::folders, Page::discogs}},
-                  {Category::output, "OUTPUT", {Page::processing, Page::layouts, Page::main, Page::booth, Page::phones}},
+                  {Category::output, "OUTPUT", {Page::processing, Page::ambisonic, Page::layouts, Page::main, Page::booth, Page::phones}},
                   {Category::separation, "SEPARATION", {Page::server, Page::serverToken, Page::models, Page::oldPath}}};
     int group = 0;
     for (const auto& g : groups)
@@ -1402,7 +1501,8 @@ TEST(SettingsWindow, TheSettingsAreATreeOfPagesLeftAndOnePageRight)
         const char* notShown;
     } expected[] = {{Page::folders, "Add folder...", "Test token"},
                     {Page::discogs, "Test token", "Add folder..."},
-                    {Page::processing, "Decoder weight", "Headphone curve"},
+                    {Page::processing, "At start", "Decoder weight"},
+                    {Page::ambisonic, "Decoder weight", "Headphone curve"},
                     {Page::layouts, "Edit...", "Decoder weight"},
                     {Page::main, "Crossover", "Edit..."},
                     {Page::booth, "Crossover", "Decoder weight"},
@@ -1436,7 +1536,7 @@ TEST(SettingsWindow, TheSettingsAreATreeOfPagesLeftAndOnePageRight)
     }
     EXPECT_LT(heights[Page::discogs], heights[Page::server]) << "a page is as tall as itself";
     EXPECT_FALSE(allText(panel).contains("PLAYBACK")) << "no PLAYBACK page any more";
-    for (const auto page : {Page::processing, Page::layouts, Page::main, Page::booth, Page::phones})
+    for (const auto page : {Page::processing, Page::ambisonic, Page::layouts, Page::main, Page::booth, Page::phones})
     {
         panel.showPage(page);
         EXPECT_TRUE(shownText(panel).contains("Playing:")) << "what plays is said under every OUTPUT page";

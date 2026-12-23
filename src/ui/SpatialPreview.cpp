@@ -212,7 +212,7 @@ void SpatialPreview::renderSpeakers(SpeakerDecoder& decoder, const Stems& in, Pl
         const bool frontOnly = settled && weight.getCurrentValue() == 0.0f;
         auto& bus = decoder.bus();
         if (!deckOnly)
-            decoder.encodeFront(out.getReadPointer(0, at), out.getReadPointer(1, at), count);
+            decoder.encodeStatic(out.getReadPointer(0, at), out.getReadPointer(1, at), count);
         if (!frontOnly)
         {
             DeckSpatial::Outputs outputs;

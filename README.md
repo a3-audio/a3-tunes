@@ -389,8 +389,8 @@ first channels of the audio device instead, one output per channel, sub first, a
 The layouts are A3 Core's (`/usr/share/a3-engine/spatial` and the
 ones saved on its SPEAKERS page, `~/.config/a3/engine/spatial/<name>/`) and A3 Tunes' own in
 `~/.config/a3-tunes/layouts/<name>/`, in the same files (`main.decoder.json`, `main.parameters.json`,
-optionally `variant.json` with a `name`). On speakers the decks' B-format is added and decoded once; the original and the 3D-off sum play as the
-stereo pair at the front, 60 degrees wide, through the same decoder. Phones or speakers, not both at once. A layout plays on all its
+optionally `variant.json` with a `name`). On speakers the decks' B-format is added and decoded once; the original, the 3D-off sum and what no event
+moves play by Settings' Static Pan (sides, mono or front), through the same decoder. Phones or speakers, not both at once. A layout plays on all its
 outputs or not at all: a device with fewer channels, a layout that cannot be read or a machine without
 layouts is said in plain words in Settings and the phones play on. The transport shows PHONES or
 SPEAKERS.

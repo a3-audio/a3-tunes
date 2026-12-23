@@ -83,8 +83,10 @@ public:
     };
 
     void prepare(double sampleRate, int maxBlock);
+    // How many of the bus's 16 channels the decks fill, from the first (their order's); the rest are 0.
+    void setBusChannels(int count) { busChannelsAsked.store(count); }
     // What both zones' decoders read: the decks' sum before MAIN, as the bus (16 channels) and the dry pair
-    // the decoder encodes at the front.
+    // the decoder encodes by its static pan.
     struct ZoneBus
     {
         float* const* bus;
@@ -127,9 +129,10 @@ private:
     std::array<std::array<std::atomic<bool>, stems>, channels> mutes{};
     std::array<std::array<std::atomic<bool>, stems>, channels> solos{};
     std::array<a3::ChannelStrip, channels> stereoStrips;
-    std::array<a3::ChannelStrip, channels> zoneStrips; // the dry pairs the zones' decoders encode at the front
+    std::array<a3::ChannelStrip, channels> zoneStrips; // the dry pairs the zones' decoders encode (StaticPan)
     std::array<a3::DeckStrip, channels> deckStrips;
     std::array<bool, channels> deckStripRan{};
+    std::atomic<int> busChannelsAsked{bformatChannels};
     // MAIN twice, at one level: behind the main zone's decoder, and on the phones' pair (mainOnPhones).
     a3::GainStage mainStage, boothStage, phonesStage, mainOnPhones;
     juce::LinearSmoothedValue<float> mixWeight, cueWeight; // MIX: Core's linear 10 ms send ramps, not a stage

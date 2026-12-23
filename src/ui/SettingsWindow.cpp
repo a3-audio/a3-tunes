@@ -38,7 +38,6 @@ constexpr int checkRows = 2;
 constexpr int licenceRows = 4;
 constexpr int costRows = 2;
 constexpr int outputStatusRows = 5;
-constexpr int weightRows = 2;
 constexpr int blockStatusRows = 2;
 constexpr int blockTicksHz = 2; // the block's line follows the device
 // The tree of pages (VLC's settings): a fifth of the window's width; a node a fingertip high, above the page's keys.
@@ -117,27 +116,6 @@ const juce::String noLayoutsText =
     "No speaker layouts on this machine: MAIN and BOOTH are silent. Speakers need a layout of A3 Core's (installed "
     "with a3-core, or saved on its SPEAKERS page) or one of A3 Tunes' own; New... designs one. The phones play.";
 
-struct WeightChoice
-{
-    DecoderWeight weight;
-    const char* name;
-    const char* line;
-};
-constexpr std::array<WeightChoice, 3> weights{{
-    {DecoderWeight::basic, "basic", "basic: the sharpest image, the strongest side lobes; for a listener in the sweet spot."},
-    {DecoderWeight::maxRe, "max-rE", "max-rE: the energy tighter toward the source; smoother across a room."},
-    {DecoderWeight::inPhase, "in-phase",
-     "in-phase: no speaker plays against the source; the widest image, the safest for a crowd (A3 Core's layouts)."},
-}};
-
-int weightId(DecoderWeight weight)
-{
-    for (size_t i = 0; i < weights.size(); ++i)
-        if (weights[i].weight == weight)
-            return (int)i + 1;
-    return 0;
-}
-
 constexpr int noCurveId = 1; // the curve box's first item; model i is i + 2
 } // namespace
 
@@ -174,6 +152,7 @@ const std::array<SettingsPanel::PageInfo, SettingsPanel::pageCount>& SettingsPan
         {Page::folders, Category::library, "library.folders", "Folders"},
         {Page::discogs, Category::library, "library.discogs", "Discogs"},
         {Page::processing, Category::output, "output.processing", "Processing"},
+        {Page::ambisonic, Category::output, "output.ambisonic", "Ambisonic"},
         {Page::layouts, Category::output, "output.layouts", "Speaker layouts"},
         {Page::main, Category::output, "output.main", "MAIN"},
         {Page::booth, Category::output, "output.booth", "BOOTH"},
@@ -269,13 +248,13 @@ SettingsPanel::SettingsPanel(SettingsStore& store, TokenPlace place, ZoneOutputs
         addAndMakeVisible(heading);
     }
     for (auto* caption : {&discogsCaption, &idCaption, &secretCaption, &modelsCaption, &noteLabel, &providerCaption,
-                          &endpointCaption, &separationTokenCaption, &costCaption, &weightCaption, &startCaption, &hintsCaption,
+                          &endpointCaption, &separationTokenCaption, &costCaption, &startCaption, &hintsCaption,
                           &phonesEqCaption})
     {
         styleCaption(*caption);
         addAndMakeVisible(caption);
     }
-    for (auto* wrapped : {&privacyLabel, &licenceLabel, &costLabel, &weightLabel})
+    for (auto* wrapped : {&privacyLabel, &licenceLabel, &costLabel})
     {
         styleWrapped(*wrapped, palette::textDim);
         addAndMakeVisible(wrapped);
@@ -373,15 +352,10 @@ SettingsPanel::SettingsPanel(SettingsStore& store, TokenPlace place, ZoneOutputs
     fullButton.onClick = [this] { choosePreviewMode(PreviewMode::full); };
     deckButton.onClick = [this] { choosePreviewMode(PreviewMode::deck); };
 
-    for (const auto& choice : weights)
-        weightBox.addItem(choice.name, weightId(choice.weight));
-    weightBox.setTooltip("IEM's decoder weights, one for MAIN and BOOTH; a layout's own weight is replaced by it");
-    weightBox.onChange = [this] {
-        const auto index = weightBox.getSelectedId() - 1;
-        if (juce::isPositiveAndBelow(index, (int)weights.size()))
-            chooseWeight(weights[(size_t)index].weight);
-    };
-    addAndMakeVisible(weightBox);
+    ambisonicChapter.onOrder = [this](OutputZone zone, int order) { chooseOrder(zone, order); };
+    ambisonicChapter.onWeight = [this](OutputZone zone, DecoderWeight weight) { chooseWeight(zone, weight); };
+    ambisonicChapter.onStaticPan = [this](StaticPan pan) { chooseStaticPan(pan); };
+    addAndMakeVisible(ambisonicChapter);
 
     for (auto zone : {OutputZone::main, OutputZone::booth})
     {
@@ -891,9 +865,7 @@ void SettingsPanel::showOutput()
     editLayoutButton.setEnabled(layoutEditable());
     deleteLayoutButton.setEnabled(layoutDeletable());
 
-    weightBox.setSelectedId(weightId(chosen.weight), juce::dontSendNotification);
-    weightBox.setEnabled(available);
-    weightLabel.setText(weightText(), juce::dontSendNotification);
+    ambisonicChapter.show(chosen, available ? output->busOrder() : ambisonic::highestOrder, available);
 
     phonesEqBox.setSelectedId(noCurveId, juce::dontSendNotification);
     const auto& models = headphoneeq::models();
@@ -926,7 +898,7 @@ void SettingsPanel::showZones()
         const auto layout = available ? output->layoutFor(zone, chosen) : juce::File();
         ZoneSettings defaults = settings;
         defaults.layout = juce::File();
-        const auto defaultLayout = available ? output->layoutFor(zone, OutputSettings{chosen.weight, defaults, defaults, {}})
+        const auto defaultLayout = available ? output->layoutFor(zone, OutputSettings{defaults, defaults})
                                              : juce::File();
         juce::String defaultName;
         for (const auto& found : shownLayouts)
@@ -964,14 +936,33 @@ void SettingsPanel::editZone(OutputZone zone, const std::function<void(ZoneSetti
     applyOutput(next, (zone == OutputZone::booth ? "BOOTH " : "MAIN ") + what);
 }
 
-void SettingsPanel::chooseWeight(DecoderWeight weight)
+void SettingsPanel::chooseOrder(OutputZone zone, int order)
+{
+    if (!ambisonic::offered(order))
+        return say("There is no ambisonic order " + juce::String(order) + " here");
+    if (zone != OutputZone::phones)
+        return editZone(zone, [order](ZoneSettings& z) { z.order = order; }, ambisonic::orderName(order));
+    if (output == nullptr)
+        return say("The outputs cannot be chosen here");
+    auto next = store.get().output;
+    next.phonesOrder = order;
+    applyOutput(next, "PHONES " + ambisonic::orderName(order));
+}
+
+void SettingsPanel::chooseWeight(OutputZone zone, DecoderWeight weight)
+{
+    if (zone == OutputZone::phones)
+        return say("The phones' binaural decoder has no weight");
+    editZone(zone, [weight](ZoneSettings& z) { z.weight = weight; }, "decoder weight: " + AmbisonicChapter::weightName(weight));
+}
+
+void SettingsPanel::chooseStaticPan(StaticPan pan)
 {
     if (output == nullptr)
         return say("The outputs cannot be chosen here");
     auto next = store.get().output;
-    next.weight = weight;
-    const auto id = weightId(weight);
-    applyOutput(next, juce::String("Decoder weight: ") + (id > 0 ? weights[(size_t)id - 1].name : "?"));
+    next.staticPan = pan;
+    applyOutput(next, "Static Pan: " + AmbisonicChapter::panName(pan));
 }
 
 void SettingsPanel::choosePhonesOn(bool on)
@@ -992,26 +983,6 @@ void SettingsPanel::choosePhonesEq(const juce::String& iemName)
     auto next = store.get().output;
     next.phonesEq = iemName;
     applyOutput(next, "Headphone curve: " + headphoneeq::shownName(iemName));
-}
-
-juce::StringArray SettingsPanel::weightChoices() const
-{
-    juce::StringArray choices;
-    for (int i = 0; i < weightBox.getNumItems(); ++i)
-        choices.add(weightBox.getItemText(i));
-    return choices;
-}
-
-DecoderWeight SettingsPanel::shownWeight() const
-{
-    const auto index = weightBox.getSelectedId() - 1;
-    return juce::isPositiveAndBelow(index, (int)weights.size()) ? weights[(size_t)index].weight : store.get().output.weight;
-}
-
-juce::String SettingsPanel::weightText() const
-{
-    const auto id = weightId(shownWeight());
-    return id > 0 ? juce::String(weights[(size_t)id - 1].line) : juce::String();
 }
 
 juce::StringArray SettingsPanel::phonesEqChoices() const
@@ -1441,10 +1412,6 @@ std::vector<SettingsPanel::Line> SettingsPanel::linesOf(Page page)
                 blockBox.setBounds(r.removeFromLeft(r.getWidth() * 2 / 3).reduced(0, fieldInset));
             }));
             all.push_back(rows(blockStatusLabel, blockStatusRows));
-            all.push_back(captioned(weightCaption, [this, fieldInset](juce::Rectangle<int> r) {
-                weightBox.setBounds(r.removeFromLeft(r.getWidth() * 2 / 3).reduced(0, fieldInset));
-            }));
-            all.push_back(rows(weightLabel, weightRows));
             const auto modeButtons = buttonsIn({&fullButton, &deckButton});
             all.push_back(captioned(startCaption, [this, modeButtons](juce::Rectangle<int> r) {
                 previewOnToggle.setBounds(r.removeFromLeft(r.getWidth() / 3));
@@ -1453,6 +1420,10 @@ std::vector<SettingsPanel::Line> SettingsPanel::linesOf(Page page)
             all.push_back(captioned(hintsCaption, [this](juce::Rectangle<int> r) { tooltipsToggle.setBounds(r.removeFromLeft(r.getWidth() * 2 / 3)); }));
             break;
         }
+
+        case Page::ambisonic:
+            all.push_back(rows(ambisonicChapter, AmbisonicChapter::rows));
+            break;
 
         case Page::layouts:
             all.push_back(one(layoutsHeading));

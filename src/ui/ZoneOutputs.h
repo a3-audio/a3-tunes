@@ -22,10 +22,10 @@ struct ZonePorts
 
 // MAIN, BOOTH and PHONES from the settings, all three at once (OUTPUT, 2026-12-09). MAIN and BOOTH decode a
 // speaker layout each (SpeakerDecoder: MAIN its main zone, BOOTH its booth zone where it has one, as a3-core
-// decodes them), tuned as Settings says (the one decoder weight, each zone's sub and crossover); the phones
+// decodes them), tuned as Settings says (each zone's order, decoder weight, sub and crossover); the phones
 // are the binaural pair with its headphone curve. Each zone plays on a JACK client of its own whose ports
 // are the decoder's (main_sub, main_top_1 ...; booth_sub ...; phones_L, phones_R); their routing is
-// PipeWire's, Tunes links nothing.
+// PipeWire's, Tunes links nothing. The decks are encoded at the highest order of the outputs that play.
 //
 // A zone without a saved layout takes the default: MAIN the first layout found that can be read (the shipped
 // one on a machine with A3 Core), BOOTH MAIN's (as a3-core defaults its booth to the main variant). A layout
@@ -58,6 +58,9 @@ public:
     // The ports of the zone's decoder (the phones': phones_L, phones_R).
     juce::StringArray portsOf(OutputZone) const;
     bool clientOpen(OutputZone) const;
+    // The order the decks are encoded at: the highest that an output that
+    // plays or its static pan asks for (3 before the first apply).
+    int busOrder() const { return encodedOrder; }
     // What the last apply or reload could not do, one sentence per zone; empty when all is well.
     const juce::String& problem() const { return lastProblem; }
     // "MAIN: Default 4.1, 5 ports; BOOTH: Default 4.1, 5 ports; PHONES: 2 ports, none"
@@ -84,6 +87,7 @@ private:
     bool openClient(OutputZone, const juce::StringArray& wanted, juce::StringArray& why);
     bool isOn(OutputZone which) const { return which == OutputZone::phones ? phonesOn : speakersOn[(size_t)which]; }
     juce::File defaultLayout(const std::vector<SpeakerLayout>&) const;
+    void applyOrders(int phonesOrder);
 
     ZoneSink* sink;
     LayoutPlaces places;
@@ -92,8 +96,9 @@ private:
     juce::String phonesCurve;
     bool phonesOn = true;
     std::array<bool, 2> speakersOn{true, true}; // MAIN, BOOTH as the last apply had them
+    int encodedOrder = ambisonic::highestOrder;
     juce::String lastProblem;
 };
 
-// Settings' tuning of a zone for its decoder: the one weight, the zone's sub and crossover.
+// Settings' tuning of a zone for its decoder: its order, weight, sub and crossover.
 ZoneTuning tuningOf(const OutputSettings&, OutputZone);

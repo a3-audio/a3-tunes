@@ -169,12 +169,39 @@ juce::String weightWord(DecoderWeight weight)
     return "inPhase";
 }
 
-DecoderWeight readWeight(const juce::var& value)
+DecoderWeight readWeight(const juce::var& value, DecoderWeight otherwise)
 {
     for (auto weight : {DecoderWeight::basic, DecoderWeight::maxRe, DecoderWeight::inPhase})
         if (value.isString() && value.toString() == weightWord(weight))
             return weight;
-    return DecoderWeight::inPhase;
+    return otherwise;
+}
+
+// One of the orders offered; anything else (a hand edit, a file from before the orders) is 3.
+int readOrder(const juce::var& value)
+{
+    if (!value.isInt() && !value.isInt64())
+        return ambisonic::highestOrder;
+    return ambisonic::offered((int)value) ? (int)value : ambisonic::highestOrder;
+}
+
+juce::String panWord(StaticPan pan)
+{
+    switch (pan)
+    {
+        case StaticPan::mono: return "mono";
+        case StaticPan::front: return "front";
+        case StaticPan::sides: break;
+    }
+    return "sides";
+}
+
+StaticPan readPan(const juce::var& value)
+{
+    for (auto pan : {StaticPan::mono, StaticPan::front})
+        if (value.isString() && value.toString() == panWord(pan))
+            return pan;
+    return StaticPan::sides;
 }
 
 // A folder named by an absolute path; anything else is none.
@@ -192,7 +219,7 @@ float readCrossover(const juce::var& value)
     return hz ? (float)*hz : 0.0f;
 }
 
-ZoneSettings readZone(const juce::var& zone)
+ZoneSettings readZone(const juce::var& zone, DecoderWeight sharedWeight)
 {
     ZoneSettings settings;
     if (const auto& on = zone["on"]; on.isBool())
@@ -201,6 +228,8 @@ ZoneSettings readZone(const juce::var& zone)
     if (const auto& sub = zone["sub"]; sub.isBool())
         settings.sub = (bool)sub;
     settings.crossoverHz = readCrossover(zone["crossover"]);
+    settings.order = readOrder(zone["order"]);
+    settings.weight = readWeight(zone["weight"], sharedWeight);
     return settings;
 }
 
@@ -219,13 +248,17 @@ void readOutput(const juce::var& output, Settings& settings)
         return;
     auto& read = settings.output;
     readOldOutput(output, read);
+    // The one weight of both zones, from before each had its own.
+    const auto sharedWeight = readWeight(output["weight"], ZoneSettings{}.weight);
+    read.main.weight = read.booth.weight = sharedWeight;
     if (output["main"].isObject())
-        read.main = readZone(output["main"]);
+        read.main = readZone(output["main"], sharedWeight);
     if (output["booth"].isObject())
-        read.booth = readZone(output["booth"]);
+        read.booth = readZone(output["booth"], sharedWeight);
     if (const auto& phonesOn = output["phonesOn"]; phonesOn.isBool())
         read.phonesOn = (bool)phonesOn;
-    read.weight = readWeight(output["weight"]);
+    read.phonesOrder = readOrder(output["phonesOrder"]);
+    read.staticPan = readPan(output["staticPan"]);
     const auto eq = output["phonesEq"].toString();
     read.phonesEq = headphoneeq::known(eq) ? eq : juce::String();
 }
@@ -237,16 +270,19 @@ juce::var zoneJson(const ZoneSettings& zone)
     object->setProperty("layout", zone.layout == juce::File() ? juce::String() : zone.layout.getFullPathName());
     object->setProperty("sub", zone.sub);
     object->setProperty("crossover", zone.crossoverHz);
+    object->setProperty("order", zone.order);
+    object->setProperty("weight", weightWord(zone.weight));
     return juce::var(object.release());
 }
 
 juce::var outputJson(const OutputSettings& output)
 {
     auto object = std::make_unique<juce::DynamicObject>();
-    object->setProperty("weight", weightWord(output.weight));
     object->setProperty("main", zoneJson(output.main));
     object->setProperty("booth", zoneJson(output.booth));
     object->setProperty("phonesOn", output.phonesOn);
+    object->setProperty("phonesOrder", output.phonesOrder);
+    object->setProperty("staticPan", panWord(output.staticPan));
     object->setProperty("phonesEq", output.phonesEq.isEmpty() ? juce::String("off") : output.phonesEq);
     return juce::var(object.release());
 }

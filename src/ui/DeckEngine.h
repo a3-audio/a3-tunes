@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "AmbisonicOrder.h"
 #include "Mixer.h"
 #include "PhonesEq.h"
 #include "ZoneLayout.h"
@@ -28,7 +29,7 @@ class SpeakerDecoder;
 // headphone curve, PhonesEq). A zone without a decoder is silent; while MAIN or BOOTH stands at 0 its
 // decoder rests.
 // A deck with 3D off, or one playing an original (no stems), is heard as its plain stereo sum: on the
-// phones as it is, on the speakers encoded at the front (width 60); a switch crossfades over 10 ms. FULL
+// phones as it is, on the speakers by the decoder's static pan (StaticPan.h); a switch crossfades over 10 ms. FULL
 // (setEnvelopeHeld) holds every stem fully 3D; DECK lets them rest in the bed until a shot lifts them, as
 // StemDeck plays.
 //
@@ -77,6 +78,9 @@ public:
     // The phones' headphone curve (IEM's name; empty: none). False for a curve IEM has no data for.
     bool setPhonesEq(const juce::String& iemName) override { return phonesEq.setCurve(iemName); }
     const juce::String& phonesCurve() const { return phonesEq.curve(); }
+    // The order both decks are encoded at (the bus carries its first (order+1)^2 channels, the rest 0) and the
+    // phones' own. From the next block on; a block of the phones while their filters are built is silent.
+    void setOrders(int bus, int phones) override;
     // Blocks the zone's decoder ran since it was set (it rests while its level stands at 0); for tests.
     int zoneDecodes(OutputZone zone) const { return decodeCounts[zone == OutputZone::booth ? 1 : 0].load(); }
     // Frees the decoders, and the decks' played-out sets, the audio thread no longer holds.
@@ -121,6 +125,7 @@ private:
     std::array<std::shared_ptr<SpeakerDecoder>, 2> zones; // MAIN, BOOTH; std::atomic_load / std::atomic_store only
     std::vector<std::shared_ptr<SpeakerDecoder>> retired;
     std::array<std::atomic<int>, 2> decodeCounts{};
+    std::atomic<int> busOrder{ambisonic::highestOrder};
     PhonesEq phonesEq;
 
     double sampleRate = 44100.0;

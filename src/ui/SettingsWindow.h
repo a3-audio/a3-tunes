@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "AmbisonicChapter.h"
 #include "Settings.h"
 #include "SpeakerLayouts.h"
 #include "ZoneChapter.h"
@@ -45,12 +46,14 @@ struct TokenPlace
 //               never in settings.json; Check connection (the server's info, asked off the message thread).
 //               Models and cost: the model set with its licences; the cost estimate from the cost model.
 //               Old path: while prepare's old path (--separator-tool) exists, the Modal token for it.
-//   OUTPUT      five pages (plan 2026-12-09: chapters); every choice is applied to the outputs at once
+//   OUTPUT      six pages (plan 2026-12-09: chapters); every choice is applied to the outputs at once
 //               (ZoneOutputs) and saved; what plays and what could not is said under each of them in plain words.
 //               Processing: the audio block, 64 / 128 / 256 / 512 frames, applied the way A3 Core's
 //                 engine sets it on PipeWire (AudioBlock.h), saved once applied, the line under it what
-//                 the graph runs; the decoder weight (basic / max-rE / in-phase, one for both zones);
-//                 At start: 3D on, FULL | DECK (the transport keys stay; these are defaults).
+//                 the graph runs; At start: 3D on, FULL | DECK (the transport keys stay; these are defaults).
+//               Ambisonic: an AmbisonicChapter: what encoders and decoders must agree on: the order of
+//                 MAIN, BOOTH and PHONES (1 to 3), MAIN's and BOOTH's decoder weight (basic / max-rE /
+//                 in-phase), Static Pan (SIDES, MONO, FRONT: what no 3D event moves), and to read the bus that makes, SN3D and ACN.
 //               Speaker layouts: one box and New... / Edit... / Delete...: IEM's AllRADecoder editor in a
 //                 window of its own (LayoutEditor.h), a layout saved among Tunes' own; A3 Core's are only
 //                 ever a start, never written, never deleted; a layout a zone plays is not deleted.
@@ -85,6 +88,7 @@ public:
         folders,
         discogs,
         processing,
+        ambisonic,
         layouts,
         main,
         booth,
@@ -94,7 +98,7 @@ public:
         models,
         oldPath
     };
-    static constexpr int pageCount = 11;
+    static constexpr int pageCount = 12;
     struct PageInfo
     {
         Page page;
@@ -159,10 +163,13 @@ public:
     juce::String discogsFieldText() const;
     bool discogsFieldHides() const;
     // OUTPUT: each applied to the outputs at once and saved.
-    void chooseWeight(DecoderWeight);
+    void chooseOrder(OutputZone, int order);          // 1 to 3
+    void chooseWeight(OutputZone, DecoderWeight); // MAIN or BOOTH
+    void chooseStaticPan(StaticPan);
     void choosePhonesEq(const juce::String& iemName); // empty: none
     void choosePhonesOn(bool);
     bool phonesOnShown() const { return phonesOnToggle.getToggleState(); }
+    AmbisonicChapter& ambisonicPage() { return ambisonicChapter; }
     ZoneChapter& zoneChapter(OutputZone zone) { return zone == OutputZone::booth ? boothChapter : mainChapter; }
     // Speaker layouts: which one Edit... and Delete... act on (in layoutChoices()); it plays nowhere by this.
     void chooseLayout(int index);
@@ -214,9 +221,6 @@ public:
     bool priceFieldEnabled() const;
     juce::StringArray layoutChoices() const;
     juce::String outputStatus() const;
-    juce::StringArray weightChoices() const;
-    DecoderWeight shownWeight() const;
-    juce::String weightText() const; // the one line on what the shown weight does
     juce::StringArray phonesEqChoices() const;
     juce::String shownPhonesEq() const; // IEM's name; empty: none
     bool previewOnShown() const;
@@ -301,8 +305,8 @@ private:
     ZoneOutputs* output = nullptr;
     BlockControl* block = nullptr;
     juce::Label processingHeading{{}, "PROCESSING"}, blockCaption{{}, "Block"}, blockStatusLabel,
-        weightCaption{{}, "Decoder weight"}, weightLabel, startCaption{{}, "At start"};
-    juce::ComboBox blockBox, weightBox;
+        startCaption{{}, "At start"};
+    juce::ComboBox blockBox;
     juce::TimedCallback blockTicker{[this] { showBlock(); }};
     juce::ToggleButton previewOnToggle{"3D on"};
     juce::ToggleButton tooltipsToggle{"Show tooltips"};
@@ -313,6 +317,7 @@ private:
     juce::ComboBox layoutBox;
     juce::TextButton newLayoutButton{"New..."}, editLayoutButton{"Edit..."}, deleteLayoutButton{"Delete..."};
     std::unique_ptr<LayoutEditorWindow> layoutWindow;
+    AmbisonicChapter ambisonicChapter;
     ZoneChapter mainChapter{"MAIN"}, boothChapter{"BOOTH"};
     juce::Label phonesHeading{{}, "PHONES"}, phonesEqCaption{{}, "Headphone curve"}, outputStatusLabel;
     juce::ToggleButton phonesOnToggle{"On"};

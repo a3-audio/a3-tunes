@@ -127,18 +127,20 @@ struct DeckEngineTest : ::testing::Test
 
     static constexpr int halfSecond = (int)(rate / 2) / block;
 
-    static std::shared_ptr<SpeakerDecoder> mainDecoder(const juce::String& fixture)
+    static std::shared_ptr<SpeakerDecoder> mainDecoder(const juce::String& fixture, int order = 3)
     {
         juce::String error;
-        std::shared_ptr<SpeakerDecoder> decoder = SpeakerDecoder::load(speakerfix::layoutFixture(fixture), error);
+        std::shared_ptr<SpeakerDecoder> decoder =
+            SpeakerDecoder::load(speakerfix::layoutFixture(fixture), error, ZoneTuning{std::nullopt, true, 0.0f, order});
         EXPECT_NE(decoder, nullptr) << error;
         return decoder;
     }
 
-    static std::shared_ptr<SpeakerDecoder> boothDecoder(const juce::String& fixture)
+    static std::shared_ptr<SpeakerDecoder> boothDecoder(const juce::String& fixture, int order = 3)
     {
         juce::String error;
-        std::shared_ptr<SpeakerDecoder> decoder = SpeakerDecoder::loadBooth(speakerfix::layoutFixture(fixture), error);
+        std::shared_ptr<SpeakerDecoder> decoder =
+            SpeakerDecoder::loadBooth(speakerfix::layoutFixture(fixture), error, ZoneTuning{std::nullopt, true, 0.0f, order});
         EXPECT_NE(decoder, nullptr) << error;
         return decoder;
     }
@@ -475,6 +477,86 @@ TEST_F(DeckEngineTest, TheBoothDecodesItsOwnLayoutAtItsOwnPlace)
     const auto phonesAt = (size_t)zonelayout::first(OutputZone::phones);
     for (size_t side = 0; side < 2; ++side)
         EXPECT_EQ(both[phonesAt + side], phones[phonesAt + side]) << "the phones as without the zones";
+}
+
+// Each zone at an order of its own on one bus: MAIN 3 beside BOOTH 2 plays what MAIN plays when everything is 3 and
+// what BOOTH plays when everything is 2, sample for sample; so does everything at 1, and the phones by their own.
+TEST_F(DeckEngineTest, EachOutputPlaysAtItsOwnOrder)
+{
+    const auto play = [this](int main, int booth, int phones) {
+        auto engine = engineWith(true, true, true, true);
+        engine->setZone(OutputZone::main, mainDecoder("default-4.1", main));
+        engine->setZone(OutputZone::booth, boothDecoder("booth-6.1", booth));
+        engine->setOrders(std::max({main, booth, phones}), phones);
+        return renderAll(*engine, halfSecond);
+    };
+    const auto boothAt = (size_t)zonelayout::first(OutputZone::booth), phonesAt = (size_t)zonelayout::first(OutputZone::phones);
+    const auto three = play(3, 3, 3), two = play(2, 2, 2), one = play(1, 1, 1), mixed = play(3, 2, 1);
+    for (size_t p = 0; p < 5; ++p)
+    {
+        EXPECT_GT(energy(mixed[p]), 1e-6);
+        EXPECT_EQ(mixed[p], three[p]) << "MAIN at 3 beside a BOOTH at 2, output " << p + 1;
+        if (p > 0) // the sub plays W, the same at every order
+            EXPECT_GT(largestDifference(two[p], three[p]), 1e-4f) << "another order is another decode, output " << p + 1;
+    }
+    for (size_t p = 0; p < 7; ++p)
+    {
+        EXPECT_GT(energy(mixed[boothAt + p]), 1e-6);
+        EXPECT_EQ(mixed[boothAt + p], two[boothAt + p]) << "BOOTH at 2 on a bus of 3, output " << p + 1;
+    }
+    for (size_t side = 0; side < 2; ++side)
+    {
+        EXPECT_GT(energy(one[phonesAt + side]), 1e-4);
+        EXPECT_EQ(mixed[phonesAt + side], one[phonesAt + side]) << "the phones at 1 on a bus of 3";
+        EXPECT_GT(largestDifference(one[phonesAt + side], three[phonesAt + side]), 1e-3f);
+    }
+}
+
+// The orders changed while both decks play allocate nothing on the audio thread afterwards.
+TEST_F(DeckEngineTest, NoAllocationAfterTheOrdersChange)
+{
+    auto engine = engineWith(true, true, true, true);
+    engine->setZone(OutputZone::main, mainDecoder("default-4.1"));
+    juce::AudioBuffer<float> buffer(zonelayout::channels, block);
+    for (int b = 0; b < 16; ++b)
+        engine->getNextAudioBlock(juce::AudioSourceChannelInfo(buffer));
+    for (const auto& [bus, phones] : {std::pair{3, 1}, {2, 2}, {1, 1}, {3, 3}})
+    {
+        engine->setZone(OutputZone::main, mainDecoder("default-4.1", bus));
+        engine->setOrders(bus, phones);
+        int allocated = 0, freed = 0;
+        {
+            alloccount::Scope counting;
+            for (int b = 0; b < 64; ++b)
+                engine->getNextAudioBlock(juce::AudioSourceChannelInfo(buffer));
+            allocated = alloccount::allocations.load();
+            freed = alloccount::deallocations.load();
+        }
+        EXPECT_EQ(allocated, 0) << "bus " << bus << ", phones " << phones;
+        EXPECT_EQ(freed, 0) << "bus " << bus << ", phones " << phones;
+    }
+}
+
+// What a lower order saves, printed: both decks playing on all three outputs, everything at one order.
+TEST_F(DeckEngineTest, BlockTimeByOrder)
+{
+    for (int order : {3, 2, 1})
+    {
+        auto engine = engineWith(true, true, true, true);
+        engine->setZone(OutputZone::main, mainDecoder("default-4.1", order));
+        engine->setZone(OutputZone::booth, boothDecoder("default-4.1", order));
+        engine->setOrders(order, order);
+        juce::AudioBuffer<float> buffer(zonelayout::channels, block);
+        for (int b = 0; b < 64; ++b)
+            engine->getNextAudioBlock(juce::AudioSourceChannelInfo(buffer));
+        const int blocks = 2 * (int)rate / block;
+        const auto start = std::chrono::steady_clock::now();
+        for (int b = 0; b < blocks; ++b)
+            engine->getNextAudioBlock(juce::AudioSourceChannelInfo(buffer));
+        const auto mean = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count() / blocks;
+        std::cout << "[ timing   ] order " << order << ": mean " << mean << " us a block of " << block << std::endl;
+        EXPECT_LT(mean, 1e6 * block / rate) << "two decks keep up on average";
+    }
 }
 
 // MAIN never reaches BOOTH (it takes the mix before MAIN, as in Core); BOOTH never reaches MAIN or the

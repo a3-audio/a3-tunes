@@ -30,6 +30,12 @@ struct FakeSink : ZoneSink
         curve = iemName;
         return true;
     }
+    int bus = 0, phones = 0; // the orders as last handed
+    void setOrders(int busOrder, int phonesOrder) override
+    {
+        bus = busOrder;
+        phones = phonesOrder;
+    }
     SpeakerDecoder* of(OutputZone zone) { return zones[zone].get(); }
 };
 
@@ -111,11 +117,77 @@ TEST_F(ZoneOutputsTest, ATuningIsANewDecoderOnTheSamePorts)
     ASSERT_TRUE(outputs.apply(OutputSettings{}));
     const auto* before = sink.of(OutputZone::main);
     OutputSettings settings;
-    settings.weight = DecoderWeight::basic;
+    settings.main.weight = DecoderWeight::basic;
+    const auto* booth = sink.of(OutputZone::booth);
     ASSERT_TRUE(outputs.apply(settings));
     EXPECT_NE(sink.of(OutputZone::main), before);
-    EXPECT_NE(sink.of(OutputZone::booth), nullptr);
+    EXPECT_EQ(sink.of(OutputZone::booth), booth) << "a weight of MAIN's alone";
+    before = sink.of(OutputZone::main);
+    settings.main.order = 2;
+    ASSERT_TRUE(outputs.apply(settings));
+    EXPECT_NE(sink.of(OutputZone::main), before);
+    EXPECT_EQ(sink.of(OutputZone::main)->order(), 2);
+    EXPECT_EQ(sink.of(OutputZone::booth), booth);
     EXPECT_EQ(ports.opensOf(OutputZone::main), 1);
+}
+
+// The decks are encoded at the highest order of the outputs that play; the phones have one of their own.
+TEST_F(ZoneOutputsTest, TheBusHasTheHighestOrderOfTheOutputsThatPlay)
+{
+    ZoneOutputs outputs(&sink, places);
+    outputs.attachPorts(ports.hooks());
+    const auto applied = [&](int main, int booth, int phones, bool mainOn = true, bool phonesOn = true) {
+        OutputSettings settings;
+        settings.main.order = main;
+        settings.main.on = mainOn;
+        settings.booth.order = booth;
+        settings.phonesOrder = phones;
+        settings.phonesOn = phonesOn;
+        EXPECT_TRUE(outputs.apply(settings)) << outputs.problem();
+        EXPECT_EQ(outputs.busOrder(), sink.bus);
+        return std::pair{sink.bus, sink.phones};
+    };
+    EXPECT_EQ(applied(3, 3, 3), std::pair(3, 3));
+    EXPECT_EQ(applied(2, 1, 1), std::pair(2, 1));
+    EXPECT_EQ(applied(1, 2, 1), std::pair(2, 1));
+    EXPECT_EQ(applied(1, 1, 3), std::pair(3, 3)) << "the phones count as well";
+    EXPECT_EQ(applied(3, 1, 2, false), std::pair(2, 2)) << "MAIN is off";
+    EXPECT_EQ(applied(1, 1, 3, true, false), std::pair(1, 1)) << "the phones are off: they read what there is";
+    EXPECT_EQ(applied(1, 1, 1), std::pair(1, 1));
+}
+
+// The static pan is one for both zones' decoders, sides by default; FRONT asks the bus for the third order.
+TEST_F(ZoneOutputsTest, TheStaticPanReachesBothDecodersAndTheBus)
+{
+    ZoneOutputs outputs(&sink, places);
+    outputs.attachPorts(ports.hooks());
+    OutputSettings settings;
+    settings.main.order = settings.booth.order = settings.phonesOrder = 1;
+    for (const auto& [pan, order] : {std::pair{StaticPan::sides, 1}, {StaticPan::mono, 1}, {StaticPan::front, 3}})
+    {
+        settings.staticPan = pan;
+        ASSERT_TRUE(outputs.apply(settings)) << outputs.problem();
+        EXPECT_EQ(sink.of(OutputZone::main)->staticPan(), pan);
+        EXPECT_EQ(sink.of(OutputZone::booth)->staticPan(), pan);
+        EXPECT_EQ(sink.bus, order);
+    }
+    EXPECT_EQ(tuningOf(OutputSettings{}, OutputZone::main).staticPan, StaticPan::sides);
+}
+
+// A zone that plays on because its new layout cannot be read plays on at the order it had: the bus keeps it.
+TEST_F(ZoneOutputsTest, AZoneThatPlaysOnKeepsItsOrderOnTheBus)
+{
+    ZoneOutputs outputs(&sink, places);
+    outputs.attachPorts(ports.hooks());
+    ASSERT_TRUE(outputs.apply(OutputSettings{}));
+    OutputSettings settings;
+    settings.main.layout = temp.dir.getChildFile("gone");
+    settings.main.order = settings.phonesOrder = settings.booth.order = 1;
+    settings.booth.layout = places.coreInstalled;
+    EXPECT_FALSE(outputs.apply(settings));
+    EXPECT_EQ(sink.of(OutputZone::main)->order(), 3);
+    EXPECT_EQ(sink.bus, 3);
+    EXPECT_EQ(sink.phones, 1);
 }
 
 TEST_F(ZoneOutputsTest, ThePhonesCurveGoesToTheSink)
