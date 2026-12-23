@@ -1442,13 +1442,11 @@ public:
     void setUpNavKeys()
     {
         static const char* const texts[] = {"<", ">"};
-        static const char* const tips[] = {"Previous track in the library", "Next track in the library"};
         for (int d = 0; d < DeckEngine::decks; ++d)
             for (int step = 0; step < 2; ++step)
             {
                 auto& key = navKeys[(size_t)d][(size_t)step];
                 key.setButtonText(texts[step]);
-                key.setTooltip(tips[step]);
                 key.setWantsKeyboardFocus(false);
                 key.setColour(juce::TextButton::buttonColourId, palette::section);
                 key.setColour(juce::TextButton::textColourOffId, palette::background);
@@ -1473,22 +1471,46 @@ public:
         return libraryneighbour::around(libraryOrder, loaded != nullptr ? loaded->file : juce::File());
     }
 
+    // A deck that plays while the Auto-DJ is on: < and > mix to the track beside it in the Auto-DJ's list, as StemDeck's do;
+    // nothing is loaded over it. The waiting deck's go on loading by hand: that track is the next one then.
+    bool mixesToNeighbour(int deck) const { return autoDj.isEnabled() && deckCommands.playing(deck); }
+
     void loadNeighbour(int deck, bool previous)
     {
+        if (mixesToNeighbour(deck))
+        {
+            if (deck == autoDj.playingDeck())
+                autoDj.mixTo(besideOf(previous));
+            return showAutoDj();
+        }
         const auto n = neighboursOf(deck);
         const auto& wanted = previous ? n.previous : n.next;
         if (wanted)
             openFileInto(deck, *wanted);
     }
 
-    // A key is off at its end of the library (no wrap).
+    static TunesAutoDj::Beside besideOf(bool previous)
+    {
+        return previous ? TunesAutoDj::Beside::previous : TunesAutoDj::Beside::next;
+    }
+
+    // A key is off at its end of the library (no wrap); the Auto-DJ's list goes round.
     void showNavKeys()
     {
+        static const char* const loads[] = {"Previous track in the library", "Next track in the library"};
+        static const char* const mixes[] = {"Auto-DJ: mix to the previous track in its list now",
+                                            "Auto-DJ: mix to the next track in its list now"};
         for (int d = 0; d < DeckEngine::decks; ++d)
         {
             const auto n = neighboursOf(d);
-            navKeys[(size_t)d][0].setEnabled(n.previous.has_value());
-            navKeys[(size_t)d][1].setEnabled(n.next.has_value());
+            const auto mixing = mixesToNeighbour(d);
+            for (const auto previous : {true, false})
+            {
+                auto& key = navKeys[(size_t)d][previous ? 0 : 1];
+                key.setEnabled(mixing ? d == autoDj.playingDeck() && autoDj.canMixTo(besideOf(previous))
+                                      : (previous ? n.previous : n.next).has_value());
+                key.setTooltip((mixing ? mixes : loads)[previous ? 0 : 1]);
+            }
         }
     }
 
@@ -1751,7 +1773,7 @@ public:
             return commandKey(key);
         if (key.getModifiers().isAltDown())
             return hotCueKey(key);
-        if (cueKey(key))
+        if (cueKey(key) || mixNowKey(key))
             return true;
         if (readOnly())
         {
@@ -1792,6 +1814,18 @@ public:
             return true; // the keyboard's repeat
         cueKeyDeck = session.transport().selected();
         deckCommands.cue(cueKeyDeck, true);
+        return true;
+    }
+
+    // M: MIX NOW, on every page. Not while typing. Pressed again while it waits it changes nothing: so may the
+    // keyboard's repeat.
+    bool mixNowKey(const juce::KeyPress& key)
+    {
+        const auto isM = juce::CharacterFunctions::toUpperCase(key.getTextCharacter()) == 'M' && !key.getModifiers().isShiftDown();
+        const auto typing = dynamic_cast<juce::TextEditor*>(juce::Component::getCurrentlyFocusedComponent()) != nullptr;
+        if (!isM || typing)
+            return false;
+        mixNow();
         return true;
     }
 
@@ -2481,6 +2515,7 @@ public:
             autoDj.setMode(now == Mode::repeatAll ? Mode::repeatOne : now == Mode::repeatOne ? Mode::shuffle : Mode::repeatAll);
             showAutoDj();
         };
+        library.onMixNow = [this] { mixNow(); };
         library.onPick = [this, pickOf](const LibraryList::PickedRow& row) {
             autoDj.pick(pickOf(row));
             showAutoDj();
@@ -2489,8 +2524,22 @@ public:
         showAutoDj();
     }
 
+    void mixNow()
+    {
+        autoDj.mixNow();
+        showAutoDj();
+    }
+
     // The library's keys, its hint line and the NEXT badge.
     void showAutoDj()
+    {
+        showAutoDjState();
+        // On the playing deck's beat: the other deck's keys blink on it.
+        const auto playing = autoDj.playingDeck();
+        library.showMixNowBeat(deckCommands.lamps(1 - playing, DeckSync::nowSeconds()).beatOn);
+    }
+
+    void showAutoDjState()
     {
         const auto now = autoDj.shown();
         if (autoDjShown == now)
@@ -2505,6 +2554,8 @@ public:
         if (!now.next.empty())
             state.next = juce::File(juce::String::fromUTF8(now.next.c_str()));
         state.nextOccurrence = now.nextOccurrence;
+        state.canMixNow = now.canMixNow;
+        state.mixNowArmed = now.mixNowArmed;
         library.showAutoDj(state);
     }
 
@@ -4067,6 +4118,11 @@ void MainWindow::pressLoopOut(int deck)
 void MainWindow::pressLoop(int deck)
 {
     content->pressLoop(deck);
+}
+
+juce::TextButton& MainWindow::neighbourKey(int deck, bool previous)
+{
+    return content->navKeys[(size_t)deck][previous ? 0 : 1];
 }
 
 DeckHeader& MainWindow::deckHeader(int deck)

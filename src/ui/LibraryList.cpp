@@ -40,8 +40,9 @@ constexpr float analyzeKeyLines = 4.2f;    // ANALYZE's width, as a view key's
 constexpr float refreshKeyLines = 4.2f;     // REFRESH's width, as ANALYZE's
 constexpr float autoDjKeyLines = 4.6f;      // AUTO-DJ's
 constexpr float autoDjModeLines = 6.0f;     // its mode's: REPEAT ALL
+constexpr float mixNowKeyLines = 4.6f;      // MIX NOW's, as AUTO-DJ's
 constexpr float nextBadgePerSide = 3.0f;    // the NEXT badge's width, of its height
-constexpr float leastSearchLines = 5.0f;    // the search in a narrow strip: the keys keep their width
+constexpr float leastSearchLines = 5.0f;    // the search in a narrow strip
 constexpr float keyboardLines = 7.5f;       // the rename's keyboard, over the table's foot
 constexpr float groupDotShare = 0.3f;       // a tag group's dot, of a line
 const juce::String defaultHint = "double-click a row, drag it onto a deck, or press LOAD under a deck";
@@ -244,6 +245,17 @@ LibraryList::LibraryList()
             onAutoDjMode();
     };
     addAndMakeVisible(autoDjModeButton);
+    mixNowButton.setWantsKeyboardFocus(false);
+    mixNowButton.setColour(juce::TextButton::buttonColourId, palette::key);
+    mixNowButton.setColour(juce::TextButton::buttonOnColourId, palette::section);
+    mixNowButton.setColour(juce::TextButton::textColourOnId, palette::background);
+    mixNowButton.setTooltip("Auto-DJ: mix the next track in now, from the next downbeat, not at this one's end (M)");
+    mixNowButton.setEnabled(false);
+    mixNowButton.onClick = [this] {
+        if (onMixNow)
+            onMixNow();
+    };
+    addAndMakeVisible(mixNowButton);
 
     nameField.getProperties().set(TunesLook::inList, true);
     nameField.onReturnKey = [this] { confirmRename(); };
@@ -403,9 +415,17 @@ void LibraryList::showAutoDj(const AutoDjState& now)
     autoDjButton.setButtonText(now.keyText);
     autoDjButton.setToggleState(now.on, juce::dontSendNotification);
     autoDjModeButton.setButtonText(now.modeText);
+    mixNowButton.setEnabled(now.canMixNow);
+    mixNowButton.setToggleState(now.mixNowArmed, juce::dontSendNotification);
     findNextRow();
     showHint();
     table.repaint();
+}
+
+void LibraryList::showMixNowBeat(bool beatOn)
+{
+    if (mixNowButton.getProperties().set(TunesLook::blinkDark, autoDj.mixNowArmed && !beatOn))
+        mixNowButton.repaint();
 }
 
 void LibraryList::findNextRow()
@@ -1268,19 +1288,27 @@ void LibraryList::resized()
     const auto gap = juce::roundToInt((float)lineHeight * stripGapShare);
     strip = area.removeFromTop(juce::roundToInt((float)lineHeight * stripLines));
     auto row = strip.reduced(gap / 2);
+    // ANALYZE wherever the list is: the PLAY browser is where the library is used (2026-12-20). The keys take their
+    // width before the search and the hint: a narrow window shortens those, down to the least search; from there on
+    // the keys too.
+    const std::initializer_list<std::pair<juce::TextButton*, float>> rightKeys{
+        {&analyzeButton, analyzeKeyLines}, {&refreshButton, refreshKeyLines}, {&autoDjModeButton, autoDjModeLines},
+        {&autoDjButton, autoDjKeyLines}, {&mixNowButton, mixNowKeyLines}};
+    auto keyLines = viewKeyLines * (float)viewKeys.size();
+    for (const auto& key : rightKeys)
+        keyLines += key.second;
+    const auto gaps = gap * (int)(viewKeys.size() + rightKeys.size() + 2);
+    const auto forKeys = (float)(row.getWidth() - gaps) - (float)lineHeight * leastSearchLines;
+    const auto keyLine = std::min((float)lineHeight, forKeys / keyLines);
     for (auto& key : viewKeys)
     {
-        key.setBounds(row.removeFromLeft(juce::roundToInt((float)lineHeight * viewKeyLines)));
+        key.setBounds(row.removeFromLeft(juce::roundToInt(keyLine * viewKeyLines)));
         row.removeFromLeft(gap);
     }
     row.removeFromLeft(gap);
-    // ANALYZE wherever the list is: the PLAY browser is where the library is used (2026-12-20). The keys take their
-    // width before the search and the hint: a narrow window shortens those.
-    for (const auto& [key, lines] : std::initializer_list<std::pair<juce::TextButton*, float>>{
-             {&analyzeButton, analyzeKeyLines}, {&refreshButton, refreshKeyLines},
-             {&autoDjModeButton, autoDjModeLines}, {&autoDjButton, autoDjKeyLines}})
+    for (const auto& [key, lines] : rightKeys)
     {
-        key->setBounds(row.removeFromRight(juce::roundToInt((float)lineHeight * lines)));
+        key->setBounds(row.removeFromRight(juce::roundToInt(keyLine * lines)));
         row.removeFromRight(gap);
     }
     const auto searchWidth = juce::jlimit(juce::roundToInt((float)lineHeight * leastSearchLines),

@@ -7,6 +7,7 @@
 #include "ui/LibraryList.h"
 #include "ui/MainWindow.h"
 #include "ui/MixerPanel.h"
+#include "ui/TunesLook.h"
 #include "DeckPlay.h"
 #include "MessagePump.h"
 #include "TinyA3mkv.h"
@@ -28,7 +29,7 @@ struct AutoDjFlow : ::testing::Test
     std::array<juce::File, 4> songs;
     std::unique_ptr<MainWindow> window;
 
-    AutoDjFlow()
+    explicit AutoDjFlow(double seconds = 12.0)
     {
         music.createDirectory();
         const char* const titles[] = {"One", "Two", "Three", "Vier"};
@@ -36,7 +37,7 @@ struct AutoDjFlow : ::testing::Test
         {
             tiny::Spec spec;
             spec.title = titles[s];
-            spec.seconds = 12.0;
+            spec.seconds = seconds;
             songs[s] = tiny::write(music, juce::String((int)s + 1) + " " + titles[s], spec);
         }
         window = std::make_unique<MainWindow>(music, temp.dir.getChildFile("library.json"),
@@ -95,6 +96,22 @@ struct AutoDjFlow : ::testing::Test
         ASSERT_TRUE(library().autoDjKey().getToggleState());
     }
     bool bothPlay() { return player(0).isPlaying() && player(1).isPlaying(); }
+};
+
+// Long enough that a mix of its own accord comes later than one asked for: 40 s, it would begin at about 20 s.
+struct AutoDjMixNow : AutoDjFlow
+{
+    static constexpr double wellBeforeItsTime = 8.0;
+    AutoDjMixNow() : AutoDjFlow(40.0) {}
+
+    void startAndLetTheNextWait()
+    {
+        startOnA();
+        ASSERT_TRUE(playUntil([&] { return holds(1, 1) && player(1).isReady() && !session().loading(); }));
+        window->refreshTransport();
+        ASSERT_FALSE(bothPlay());
+    }
+    int loadsOf(int deck) { return session().decks().deck(deck).loadGeneration(); }
 };
 } // namespace
 
@@ -252,4 +269,73 @@ TEST_F(AutoDjFlow, APreviewOnThePausedDeckIsStillAPause)
     playUntil([&] { return player(0).getPosition() > from + 0.5; });
     EXPECT_TRUE(held()) << library().hintText();
     window->deckHeader(0).onCue(false);
+}
+
+TEST_F(AutoDjMixNow, TheKeyMixesTheWaitingTrackNow)
+{
+    EXPECT_FALSE(library().mixNowKey().isEnabled());
+    startAndLetTheNextWait();
+    ASSERT_TRUE(library().mixNowKey().isEnabled());
+    const auto loads = loadsOf(1);
+    library().mixNowKey().onClick();
+    EXPECT_TRUE(library().mixNowKey().getToggleState()) << "armed at once";
+    ASSERT_TRUE(playUntil([&] { return bothPlay(); }));
+    EXPECT_LT(player(0).getPosition(), wellBeforeItsTime);
+    EXPECT_TRUE(holds(1, 1));
+    EXPECT_EQ(loadsOf(1), loads);
+    window->refreshTransport();
+    EXPECT_TRUE(library().autoDjKey().getButtonText().startsWith("MIX"));
+    EXPECT_FALSE(library().mixNowKey().isEnabled());
+    EXPECT_FALSE(library().mixNowKey().getToggleState());
+}
+
+TEST_F(AutoDjMixNow, MOnTheKeyboardIsTheKey)
+{
+    const juce::KeyPress m('m', juce::ModifierKeys(), 'm');
+    window->keyPressedInContent(m); // off: nothing
+    startAndLetTheNextWait();
+    EXPECT_TRUE(window->keyPressedInContent(m));
+    EXPECT_TRUE(library().mixNowKey().getToggleState());
+    ASSERT_TRUE(playUntil([&] { return bothPlay(); }));
+    EXPECT_LT(player(0).getPosition(), wellBeforeItsTime);
+}
+
+TEST_F(AutoDjMixNow, InALoopItBlinksAndWaits)
+{
+    startAndLetTheNextWait();
+    player(0).restoreLoop(player(0).getPosition(), player(0).getPosition() + 2.0);
+    library().mixNowKey().onClick();
+    bool lit = false, dark = false;
+    ASSERT_TRUE(playUntil([&] {
+        const auto isDark = (bool)library().mixNowKey().getProperties()[TunesLook::blinkDark];
+        (isDark ? dark : lit) = true;
+        return lit && dark && library().hintText() == "Auto-DJ mixes after the loop on deck A";
+    })) << library().hintText();
+    EXPECT_FALSE(player(1).isPlaying());
+    player(0).clearLoop();
+    ASSERT_TRUE(playUntil([&] { return bothPlay(); }));
+}
+
+// EDIT's < and > on the deck the Auto-DJ plays: mixed to, not loaded over it.
+TEST_F(AutoDjMixNow, PreviousOnThePlayingDeckMixesToThatTrack)
+{
+    startAndLetTheNextWait();
+    auto& previous = window->neighbourKey(0, true);
+    ASSERT_TRUE(previous.isEnabled()) << "the list goes round, the library's first track or not";
+    EXPECT_TRUE(previous.getTooltip().contains("Auto-DJ"));
+    EXPECT_FALSE(window->neighbourKey(1, true).getTooltip().contains("Auto-DJ")) << "the waiting deck's load as ever";
+    previous.onClick();
+    ASSERT_TRUE(playUntil([&] { return bothPlay(); }));
+    EXPECT_LT(player(0).getPosition(), wellBeforeItsTime * 2.0); // a load comes first
+    EXPECT_TRUE(holds(0, 0)) << "still the playing track";
+    EXPECT_TRUE(holds(1, 3)) << "above the first: the last";
+    window->refreshTransport();
+    for (int d = 0; d < DeckEngine::decks; ++d)
+        for (const auto back : {true, false})
+            EXPECT_FALSE(window->neighbourKey(d, back).isEnabled()) << "nothing loaded over a deck of the mix";
+    library().autoDjKey().onClick();
+    window->refreshTransport();
+    EXPECT_FALSE(window->neighbourKey(0, true).isEnabled()) << "the library's first track again";
+    EXPECT_TRUE(window->neighbourKey(0, false).isEnabled());
+    EXPECT_FALSE(window->neighbourKey(0, false).getTooltip().contains("Auto-DJ"));
 }

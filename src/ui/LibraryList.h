@@ -188,10 +188,11 @@ public:
     // The shown rows are new ones, or in another order.
     std::function<void()> onRowsChanged;
 
-    // AUTO-DJ and its play mode, in the strip left of REFRESH; what they do is the window's.
+    // MIX NOW, AUTO-DJ and its play mode, in the strip left of REFRESH; what they do is the window's.
     juce::TextButton& autoDjKey() { return autoDjButton; }
     juce::TextButton& autoDjModeKey() { return autoDjModeButton; }
-    std::function<void()> onAutoDj, onAutoDjMode;
+    juce::TextButton& mixNowKey() { return mixNowButton; }
+    std::function<void()> onAutoDj, onAutoDjMode, onMixNow;
     struct AutoDjState
     {
         bool on = false;
@@ -200,8 +201,11 @@ public:
         juce::String notice; // why it does not go on: in the hint line, before the next track
         juce::File next;     // none: no file
         int nextOccurrence = 0;
+        bool canMixNow = false, mixNowArmed = false;
     };
     void showAutoDj(const AutoDjState&);
+    // The lit half of the beat an armed MIX NOW blinks on; asked for at every refresh.
+    void showMixNowBeat(bool beatOn);
     // The next track's row, with the NEXT badge in its title's cell.
     bool isNextRow(int row) const;
     juce::Rectangle<int> nextBadgeArea(int row) const;
@@ -338,7 +342,7 @@ private:
     juce::TextButton clearButton{"CLEAR"};
     juce::TextButton analyzeButton{"ANALYZE"};
     juce::TextButton refreshButton{"REFRESH"};
-    juce::TextButton autoDjButton{"AUTO-DJ"}, autoDjModeButton;
+    juce::TextButton autoDjButton{"AUTO-DJ"}, autoDjModeButton, mixNowButton{"MIX NOW"};
     AutoDjState autoDj;
     int nextRow = -1;          // autoDj.next's row now
     bool selectingItself = false; // the selection moves without the DJ

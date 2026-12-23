@@ -185,6 +185,8 @@ public:
     // The shown track's events being edited; null without a track.
     EventDocument* document();
     DeckHeader& deckHeader(int deck);
+    // EDIT's < and > in the deck's bar.
+    juce::TextButton& neighbourKey(int deck, bool previous);
     // A deck's hot cue pads (A-H, DELETE) and the cues behind them, shown deck or not.
     HotCuePads& hotCuePads(int deck);
     ShiftKey& shiftKey();

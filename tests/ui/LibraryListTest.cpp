@@ -1073,9 +1073,9 @@ TEST_F(AutoDjInTheList, TheKeysStandInTheStripBesideRefresh)
     for (const auto width : {900, 1366, 1920})
     {
         list.setSize(width, 400);
-        const juce::Component* const keys[] = {&list.searchBox(), &list.autoDjKey(), &list.autoDjModeKey(), &list.refreshKey(),
-                                               &list.analyzeKey()};
-        for (int k = 0; k + 1 < 5; ++k)
+        const juce::Component* const keys[] = {&list.viewKey(LibraryList::View::tags), &list.searchBox(), &list.mixNowKey(),
+                                               &list.autoDjKey(), &list.autoDjModeKey(), &list.refreshKey(), &list.analyzeKey()};
+        for (int k = 0; k + 1 < (int)std::size(keys); ++k)
             EXPECT_LT(keys[k]->getRight(), keys[k + 1]->getX()) << k << " at " << width;
         for (const auto* key : keys)
             EXPECT_TRUE(list.stripArea().contains(key->getBounds()));
@@ -1101,6 +1101,46 @@ TEST_F(AutoDjInTheList, TheKeysShowTheStateAndAskTheWindow)
     EXPECT_TRUE(list.autoDjKey().getToggleState());
     EXPECT_EQ(list.autoDjKey().getButtonText(), "MIX 40 %");
     EXPECT_EQ(list.autoDjModeKey().getButtonText(), "REPEAT ALL");
+}
+
+// MIX NOW: greyed unless the window says it can; armed, it blinks in AUTO-DJ's green on the beat it is given.
+TEST_F(AutoDjInTheList, MixNowKeyFollowsTheStateAndPaints)
+{
+    const auto greens = [this](juce::Rectangle<int> area) {
+        const auto image = list.createComponentSnapshot(area);
+        int count = 0;
+        for (int y = 0; y < image.getHeight(); ++y)
+            for (int x = 0; x < image.getWidth(); ++x)
+                count += image.getPixelAt(x, y).getGreen() > image.getPixelAt(x, y).getRed() + 60;
+        return count;
+    };
+    auto& key = list.mixNowKey();
+    int presses = 0;
+    list.onMixNow = [&] { ++presses; };
+    key.onClick();
+    EXPECT_EQ(presses, 1);
+    EXPECT_EQ(key.getButtonText(), "MIX NOW");
+    EXPECT_FALSE(key.isEnabled());
+    for (const auto width : {900, 1366, 1920})
+    {
+        list.setSize(width, 400);
+        auto state = on({});
+        state.canMixNow = true;
+        list.showAutoDj(state);
+        EXPECT_TRUE(key.isEnabled());
+        const auto greenKey = key.getWidth() * key.getHeight() / 3;
+        EXPECT_LT(greens(key.getBounds()), greenKey) << width;
+        state.mixNowArmed = true;
+        list.showAutoDj(state);
+        list.showMixNowBeat(true);
+        EXPECT_GT(greens(key.getBounds()), greenKey) << width;
+        list.showMixNowBeat(false);
+        EXPECT_LT(greens(key.getBounds()), greenKey) << width;
+        state.mixNowArmed = state.canMixNow = false;
+        list.showAutoDj(state);
+        EXPECT_FALSE(key.isEnabled());
+        EXPECT_FALSE(key.getToggleState());
+    }
 }
 
 TEST_F(AutoDjInTheList, TheNextTracksRowHasTheBadgeAndTheHintNamesIt)
