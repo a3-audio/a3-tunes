@@ -20,7 +20,7 @@
 class AmbisonicChapter : public juce::Component
 {
 public:
-    static constexpr int textRows = 5;
+    static constexpr int textRows = 4;
     static constexpr int panTextRows = 2;
     static constexpr int rows = 9 + textRows + panTextRows; // and heading, column names, three outputs, pan, three bus lines
 

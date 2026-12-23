@@ -95,7 +95,8 @@ AmbisonicChapter::AmbisonicChapter(float share) : captionShare(share)
         auto& button = panButtons[(size_t)choice.pan];
         button.setButtonText(choice.name);
         button.setRadioGroupId(panGroup);
-        button.setClickingTogglesState(false);
+        button.setColour(juce::TextButton::buttonOnColourId, palette::selected);
+        button.setColour(juce::TextButton::textColourOnId, palette::background);
         button.setTooltip(choice.line);
         button.onClick = [this, pan = choice.pan] { chooseStaticPan(pan); };
         addAndMakeVisible(button);
