@@ -1982,6 +1982,7 @@ TEST(SettingsWindow, DecksPagePaintsAndSaves)
     EXPECT_EQ(decks.warningField().getText(), "30");
     EXPECT_EQ(decks.blinkField().getText(), "10");
     EXPECT_TRUE(decks.bendKey(1).getToggleState()) << "4 %";
+    EXPECT_TRUE(decks.jumpKey(4).getToggleState()) << "16 beats";
 
     const auto image = decks.createComponentSnapshot(decks.getLocalBounds(), false, 1.0f);
     std::vector<juce::Component*> parts;
@@ -2012,7 +2013,13 @@ TEST(SettingsWindow, DecksPagePaintsAndSaves)
     EXPECT_EQ(h.saved().bendPercent, 8);
     EXPECT_TRUE(decks.bendKey(2).getToggleState());
     EXPECT_FALSE(decks.bendKey(1).getToggleState()) << "one size at a time";
-    EXPECT_TRUE(decks.elapsedKey().getToggleState()) << "its own group";
+    ASSERT_TRUE(decks.jumpKey(2).onClick != nullptr);
+    decks.jumpKey(2).onClick();
+    EXPECT_EQ(h.saved().jumpBeats, 4);
+    EXPECT_TRUE(decks.jumpKey(2).getToggleState());
+    EXPECT_FALSE(decks.jumpKey(4).getToggleState());
+    EXPECT_TRUE(decks.bendKey(2).getToggleState()) << "each row its own group";
+    EXPECT_TRUE(decks.elapsedKey().getToggleState()) << "each row its own group";
 
     decks.enterSeconds(decks.warningField(), "");
     EXPECT_EQ(decks.warningField().getText(), "45") << "nothing typed: as it was";

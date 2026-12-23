@@ -324,6 +324,8 @@ void readDecks(const juce::var& play, Settings& settings)
     settings.endLimits.blinkSeconds = readSeconds(play["endBlinkSeconds"], settings.endLimits.blinkSeconds);
     if (const auto& bend = play["bendPercent"]; bend.isInt() && pitchbend::isSize((int)bend))
         settings.bendPercent = (int)bend;
+    if (const auto& jump = play["jumpBeats"]; jump.isInt() && beatjump::isSize((int)jump))
+        settings.jumpBeats = (int)jump;
 }
 
 // MIX when it is a number from 0 to 1; anything else (a hand edit, a newer Tunes') is MASTER.
@@ -474,6 +476,7 @@ juce::String jsonOf(const Settings& settings)
     play->setProperty("endWarningSeconds", settings.endLimits.warningSeconds);
     play->setProperty("endBlinkSeconds", settings.endLimits.blinkSeconds);
     play->setProperty("bendPercent", settings.bendPercent);
+    play->setProperty("jumpBeats", settings.jumpBeats);
     root->setProperty("play", play.release());
     auto phones = std::make_unique<juce::DynamicObject>();
     phones->setProperty("mix", settings.phonesMix);
@@ -500,7 +503,7 @@ bool Settings::operator==(const Settings& other) const
            && separationNoticeSeen == other.separationNoticeSeen && output == other.output
            && audioBlock == other.audioBlock && playLayout == other.playLayout
            && loadLock == other.loadLock && timeMode == other.timeMode && endLimits == other.endLimits
-           && bendPercent == other.bendPercent
+           && bendPercent == other.bendPercent && jumpBeats == other.jumpBeats
            && phonesMix == other.phonesMix && tempoRange == other.tempoRange && keyLock == other.keyLock
            && libraryColumns == other.libraryColumns && libraryOpen == other.libraryOpen
            && settingsPage == other.settingsPage;

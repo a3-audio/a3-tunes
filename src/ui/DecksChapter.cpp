@@ -12,14 +12,16 @@ constexpr float fieldInsetPerRow = 0.0625f; // as the other pages' fields
 constexpr float fieldRows = 2.5f;           // a number field's width, in rows
 constexpr float keyRows = 4.0f;             // REMAIN's and ELAPSED's
 constexpr float bendKeyRows = 2.5f;         // 2 %, 4 %, 8 %
-constexpr int timeGroup = 1, bendGroup = 2;
+constexpr float jumpKeyRows = 1.5f;         // 1 to 32
+constexpr int timeGroup = 1, bendGroup = 2, jumpGroup = 3;
 } // namespace
 
 DecksChapter::DecksChapter(float share) : captionShare(share)
 {
     heading.setColour(juce::Label::textColourId, palette::text);
     heading.setFont(juce::FontOptions().withStyle("Bold"));
-    for (auto* dim : {&lockCaption, &timeCaption, &warningCaption, &blinkCaption, &warningNote, &blinkNote, &bendCaption})
+    for (auto* dim : {&lockCaption, &timeCaption, &warningCaption, &blinkCaption, &warningNote, &blinkNote, &bendCaption,
+                      &jumpCaption})
         dim->setColour(juce::Label::textColourId, palette::textDim);
     loadLock.setColour(juce::ToggleButton::textColourId, palette::text);
     loadLock.setTooltip("Off: a load replaces the track of a playing deck too. The Auto-DJ is not held back by it");
@@ -60,9 +62,22 @@ DecksChapter::DecksChapter(float share) : captionShare(share)
         };
         addAndMakeVisible(key);
     }
+    for (size_t size = 0; size < jumps.size(); ++size)
+    {
+        const auto beats = beatjump::sizes[size];
+        auto& key = jumps[size];
+        key.setButtonText(juce::String(beats));
+        key.setRadioGroupId(jumpGroup);
+        key.setTooltip("How many beats BEAT JUMP goes, on both decks; a tap on the size under the hot cue pads steps it too");
+        key.onClick = [this, beats] {
+            if (onJumpBeats)
+                onJumpBeats(beats);
+        };
+        addAndMakeVisible(key);
+    }
     for (auto* child : std::initializer_list<juce::Component*>{&heading, &lockCaption, &loadLock, &timeCaption, &remain, &elapsed,
                                                                &warningCaption, &warning, &warningNote, &blinkCaption, &blink,
-                                                               &blinkNote, &bendCaption})
+                                                               &blinkNote, &bendCaption, &jumpCaption})
         addAndMakeVisible(child);
     show({});
 }
@@ -75,6 +90,9 @@ void DecksChapter::show(const Shown& now)
     for (size_t size = 0; size < bends.size(); ++size)
         if (pitchbend::percents[size] == now.bendPercent)
             bends[size].setToggleState(true, juce::dontSendNotification); // the group's others go out
+    for (size_t size = 0; size < jumps.size(); ++size)
+        if (beatjump::sizes[size] == now.jumpBeats)
+            jumps[size].setToggleState(true, juce::dontSendNotification);
     showLimits();
 }
 
@@ -126,10 +144,14 @@ void DecksChapter::resized()
     };
     secondsRow(warningCaption, warning, warningNote);
     secondsRow(blinkCaption, blink, blinkNote);
-    auto sizes = rowAfter(bendCaption);
-    for (auto& key : bends)
-    {
-        key.setBounds(sizes.removeFromLeft(juce::roundToInt((float)row * bendKeyRows)));
-        sizes.removeFromLeft(row / 4);
-    }
+    const auto keyRow = [&](juce::Label& caption, auto& keysOfRow, float widthRows) {
+        auto line = rowAfter(caption);
+        for (auto& key : keysOfRow)
+        {
+            key.setBounds(line.removeFromLeft(juce::roundToInt((float)row * widthRows)));
+            line.removeFromLeft(row / 4);
+        }
+    };
+    keyRow(bendCaption, bends, bendKeyRows);
+    keyRow(jumpCaption, jumps, jumpKeyRows);
 }

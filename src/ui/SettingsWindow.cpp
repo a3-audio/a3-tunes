@@ -348,6 +348,7 @@ SettingsPanel::SettingsPanel(SettingsStore& store, TokenPlace place, ZoneOutputs
     decksChapter.onTimeMode = [this](decktime::Mode mode) { chooseTimeMode(mode); };
     decksChapter.onLimits = [this](const decktime::Limits& limits) { chooseEndLimits(limits); };
     decksChapter.onBendPercent = [this](int percent) { chooseBendPercent(percent); };
+    decksChapter.onJumpBeats = [this](int beats) { chooseJumpBeats(beats); };
     addAndMakeVisible(decksChapter);
 
     ambisonicChapter.onOrder = [this](OutputZone zone, int order) { chooseOrder(zone, order); };
@@ -460,7 +461,7 @@ void SettingsPanel::showStore()
 void SettingsPanel::showDecks()
 {
     const auto& settings = store.get();
-    decksChapter.show({settings.loadLock, settings.timeMode, settings.endLimits, settings.bendPercent});
+    decksChapter.show({settings.loadLock, settings.timeMode, settings.endLimits, settings.bendPercent, settings.jumpBeats});
 }
 
 void SettingsPanel::chooseLoadLock(bool on)
@@ -490,6 +491,13 @@ void SettingsPanel::chooseBendPercent(int percent)
     store.update([percent](Settings& s) { s.bendPercent = percent; });
     showDecks();
     say("The bend keys bend by " + juce::String(percent) + " %");
+}
+
+void SettingsPanel::chooseJumpBeats(int beats)
+{
+    store.update([beats](Settings& s) { s.jumpBeats = beats; });
+    showDecks();
+    say("BEAT JUMP goes " + juce::String(beats) + (beats == 1 ? " beat" : " beats"));
 }
 
 void SettingsPanel::showSeparation()

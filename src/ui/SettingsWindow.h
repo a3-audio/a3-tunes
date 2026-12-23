@@ -182,6 +182,7 @@ public:
     void chooseTimeMode(decktime::Mode);
     void chooseEndLimits(const decktime::Limits&);
     void chooseBendPercent(int);
+    void chooseJumpBeats(int);
     DecksChapter& decksPage() { return decksChapter; }
     AmbisonicChapter& ambisonicPage() { return ambisonicChapter; }
     ZoneChapter& zoneChapter(OutputZone zone) { return zone == OutputZone::booth ? boothChapter : mainChapter; }
