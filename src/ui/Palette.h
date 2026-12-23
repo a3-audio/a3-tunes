@@ -45,6 +45,7 @@ inline const juce::Colour seat = background;     // the dark ring round every ra
 inline const juce::Colour edgeLight = text.withAlpha(0.16f);
 inline const juce::Colour well{0xff08090a};
 inline const juce::Colour wellLip = text.withAlpha(0.09f);
+inline const juce::Colour focusLine = original; // round the field that is typed into
 inline const juce::Colour panelTop{0xff212327}, panelBottom{0xff1a1b1e};
 inline const juce::Colour panelEdge = text.withAlpha(0.07f);
 // Small greys that are drawn, not pressed: the dashes of an empty place, a number's badge, a grip.

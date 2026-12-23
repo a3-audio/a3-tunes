@@ -46,6 +46,7 @@ TunesLook::TunesLook()
     setColour(juce::TextButton::buttonOnColourId, palette::lit);
     setColour(juce::TextButton::textColourOffId, palette::text);
     setColour(juce::TextButton::textColourOnId, palette::background);
+    setControlColours();
 }
 
 void TunesLook::drawButtonBackground(juce::Graphics& g, juce::Button& button, const juce::Colour& ground, bool over, bool down)

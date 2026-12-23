@@ -4,7 +4,8 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
-// The look of the whole app, set as JUCE's default (TunesLookAsDefault): every TextButton is a raised key.
+// The look of the whole app, set as JUCE's default (TunesLookAsDefault): every TextButton is a raised key, so are a combo
+// box, a scrollbar's thumb and a table's header; a text field is a well; a menu's rows wear the lists' selector (ListRow.h).
 // An owner says what its key means, never how it looks: `buttonOnColourId` is the colour it lights up in, or a dark
 // grey for "you are here"; a `buttonColourId` with a colour in it is a key that is always lit (LISTEN, DONE).
 // Looks for one kind of control (the knobs', the keys' letter sizes) derive from it, so they keep its keys.
@@ -18,6 +19,31 @@ public:
 
     void drawButtonBackground(juce::Graphics&, juce::Button&, const juce::Colour& ground, bool over, bool down) override;
     void drawButtonText(juce::Graphics&, juce::TextButton&, bool over, bool down) override;
+
+    // ---- TunesLookControls.cpp ----
+    void fillTextEditorBackground(juce::Graphics&, int width, int height, juce::TextEditor&) override;
+    void drawTextEditorOutline(juce::Graphics&, int width, int height, juce::TextEditor&) override;
+    // What goes over a field: a line while it is typed into, a veil while it is disabled.
+    static void paintFieldState(juce::Graphics&, juce::Rectangle<float> field, bool typing, bool enabled);
+
+    void drawComboBox(juce::Graphics&, int width, int height, bool down, int, int, int, int, juce::ComboBox&) override;
+    juce::Label* createComboBoxTextBox(juce::ComboBox&) override;
+
+    void drawPopupMenuBackgroundWithOptions(juce::Graphics&, int width, int height, const juce::PopupMenu::Options&) override;
+    void drawPopupMenuItemWithOptions(juce::Graphics&, const juce::Rectangle<int>& area, bool highlighted,
+                                      const juce::PopupMenu::Item&, const juce::PopupMenu::Options&) override;
+    int getPopupMenuBorderSizeWithOptions(const juce::PopupMenu::Options&) override { return 0; } // rows reach the edges
+    void preparePopupMenuWindow(juce::Component&) override;
+
+    void drawScrollbar(juce::Graphics&, juce::ScrollBar&, int x, int y, int width, int height, bool vertical, int thumbStart,
+                       int thumbSize, bool over, bool down) override;
+    void drawTableHeaderBackground(juce::Graphics&, juce::TableHeaderComponent&) override;
+    void drawTableHeaderColumn(juce::Graphics&, juce::TableHeaderComponent&, const juce::String& name, int id, int width,
+                               int height, bool over, bool down, int flags) override;
+    void drawTooltip(juce::Graphics&, const juce::String& text, int width, int height) override;
+
+private:
+    void setControlColours();
 };
 
 // TunesLook as the default look while it lives. It outlives every component: a window goes before it.
