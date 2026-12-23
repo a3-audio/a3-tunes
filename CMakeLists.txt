@@ -236,7 +236,7 @@ if(A3TUNES_GUI)
     target_sources(a3tunes-gui-tests PRIVATE tests/ui/ShotStartTest.cpp)
     target_sources(a3tunes-gui-tests PRIVATE tests/ui/InvertedCopyTest.cpp)
     target_sources(a3tunes-gui-tests PRIVATE tests/ui/DropPlanTest.cpp tests/ui/GuiDropFolderTest.cpp)
-    target_sources(a3tunes-gui-tests PRIVATE tests/ui/NewA3mkvDialogTest.cpp)
+    target_sources(a3tunes-gui-tests PRIVATE tests/ui/NewA3mkvDialogTest.cpp tests/ui/DeskKnobTest.cpp)
     # PrivateJackServer.h (a private jackd for the JACK client's tests) from a3-library's tests, last,
     # so none of its other headers stands in for one of ours.
     target_include_directories(a3tunes-gui-tests PRIVATE tests/ui tests)
