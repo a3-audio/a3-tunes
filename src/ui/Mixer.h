@@ -64,6 +64,9 @@ public:
     // The Auto-DJ's gate: a stem it holds back is silent whatever its keys say. The DJ's keys never write it and it
     // never writes theirs.
     std::atomic<bool>& stemHeldBack(int deck, int stem) { return heldBack[(size_t)deck][(size_t)stem]; }
+    // The channel's headphone key: on, the channel is on the cue side of MIX, before its VOLUME. Off at the start, on no
+    // channel: the cue side is silent, as on a DJ mixer. Heard in the phones only.
+    std::atomic<bool>& channelCue(int deck) { return cued[(size_t)deck]; }
     // What the player mutes: the stem held back, its mute, or a solo on its deck that is not its own.
     bool stemSilenced(int deck, int stem) const;
     // The fader as the player's linear stem gain: Core's stage law, 0 dB at the top, silence at 0.
@@ -71,8 +74,8 @@ public:
 
     std::atomic<float> main{1.0f}, booth{1.0f}, phones{1.0f}; // 0..1, Core's stage law
     // MIX (the header's pot right of PHONES): the phones between the cue (0) and the Main mix (1) by
-    // Core's law (a3::laws::cueWeight / mixWeight), before PHONES. Tunes has no cue keys: the cue is
-    // both decks before VOLUME. At 1, where it starts, the phones are Main at PHONES, as they were.
+    // Core's law (a3::laws::cueWeight / mixWeight), before PHONES. The cue is the channels whose headphone
+    // key is lit (channelCue), before VOLUME. At 1, where it starts, the phones are Main at PHONES.
     std::atomic<float> phonesMix{1.0f};
 
     enum class Output
@@ -120,6 +123,7 @@ public:
 private:
     void runStrip(a3::ChannelStrip&, int deck, const float* const* pair, juce::AudioBuffer<float>& into, int numSamples,
                   juce::AudioBuffer<float>* cueInto = nullptr);
+    void addCue(int deck, juce::AudioBuffer<float>& into, int numSamples);
     void blendCue(float* const* phonesOut, int numSamples);
     void sumDeckStrips(const std::array<const float* const*, channels>& bformat, float* const* bus, int numSamples);
     void mixPhonesPair(const std::array<const float* const*, channels>& pairs, float* const* phonesOut, int numSamples);
@@ -133,6 +137,7 @@ private:
     std::array<std::array<std::atomic<bool>, stems>, channels> mutes{};
     std::array<std::array<std::atomic<bool>, stems>, channels> solos{};
     std::array<std::array<std::atomic<bool>, stems>, channels> heldBack{};
+    std::array<std::atomic<bool>, channels> cued{};
     std::array<a3::ChannelStrip, channels> stereoStrips;
     std::array<a3::ChannelStrip, channels> zoneStrips; // the dry pairs the zones' decoders encode (StaticPan)
     std::array<a3::DeckStrip, channels> deckStrips;
@@ -140,6 +145,7 @@ private:
     // MAIN twice, at one level: behind the main zone's decoder, and on the phones' pair (mainOnPhones).
     a3::GainStage mainStage, boothStage, phonesStage, mainOnPhones;
     juce::LinearSmoothedValue<float> mixWeight, cueWeight; // MIX: Core's linear 10 ms send ramps, not a stage
+    std::array<juce::LinearSmoothedValue<float>, channels> cueGates; // the headphone keys, the same ramps
     juce::AudioBuffer<float> moving, steady, movingPre, steadyPre, sum, cue, zoneSum, strip16, weights, loudest;
     std::array<a3::Meters, 3> outputMeters; // by Output
     int blockSize = 0;

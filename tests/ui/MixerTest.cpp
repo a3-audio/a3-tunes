@@ -119,6 +119,22 @@ Planes stagedZone(Mixer& mixer, Mixer::Output zone, const Planes& a, const Plane
     return out;
 }
 
+void cueBoth(Mixer& mixer)
+{
+    for (int d = 0; d < Mixer::channels; ++d)
+        mixer.channelCue(d).store(true);
+}
+
+// The phones with MIX at CUE and the desk set before it starts, so nothing glides.
+Planes onTheCueSide(const std::function<void(Mixer&)>& set, const Planes& a, const Planes& b)
+{
+    Mixer mixer;
+    mixer.phonesMix.store(0.0f);
+    set(mixer);
+    mixer.prepare(rate, block);
+    return mixPairs(mixer, a, b).phones;
+}
+
 // What a3-library's analog strip makes of a pair with these controls at 3D 0: moving + steady.
 Planes libraryChannel(const a3::StripControls& controls, const Planes& in)
 {
@@ -428,8 +444,8 @@ TEST_F(MixerTest, PhonesIsTheHeadphonePairsLevelAfterMain)
 }
 
 // MIX (the header's pot right of PHONES) blends the phones between the cue (0) and the Main mix (1) by
-// Core's law (a3::laws::cueWeight / mixWeight). Tunes has no cue keys: the cue is both decks before
-// VOLUME. At 1, where it starts, the phones are Main at PHONES bit for bit, as they were.
+// Core's law (a3::laws::cueWeight / mixWeight). The cue is the channels whose headphone key is lit, before
+// VOLUME. At 1, where it starts, the phones are Main at PHONES bit for bit, whatever is lit.
 TEST_F(MixerTest, MixBlendsThePhonesBetweenTheCueAndMainByCoresLaw)
 {
     EXPECT_EQ(mixer.phonesMix.load(), 1.0f) << "the phones as they were: Main";
@@ -438,6 +454,7 @@ TEST_F(MixerTest, MixBlendsThePhonesBetweenTheCueAndMainByCoresLaw)
     plain.prepare(rate, block);
     const auto asBefore = mixPairs(plain, a, b);
     mixer.phonesMix.store(1.0f);
+    cueBoth(mixer);
     const auto atOne = mixPairs(mixer, a, b);
     for (int side = 0; side < 2; ++side)
         EXPECT_EQ(atOne.phones[(size_t)side], asBefore.phones[(size_t)side]);
@@ -449,6 +466,8 @@ TEST_F(MixerTest, MixBlendsThePhonesBetweenTheCueAndMainByCoresLaw)
         m.channel(0).volume.store(0.0f);
         m.channel(1).volume.store(0.0f);
         m.phonesMix.store(mix);
+        cueBoth(m);
+        m.prepare(rate, block);
         return mixPairs(m, a, b);
     };
     Mixer reference; // the cue at full: the same decks with VOLUME at unity
@@ -465,6 +484,126 @@ TEST_F(MixerTest, MixBlendsThePhonesBetweenTheCueAndMainByCoresLaw)
                     20.0 * std::log10(a3::laws::cueWeight(0.5)), 0.05) << "0.5: Core's equal-power point";
         for (int i = settled; i < frames; ++i)
             ASSERT_EQ(master.phones[(size_t)side][(size_t)i], 0.0f) << "1: Main alone, and Main is silent";
+    }
+}
+
+TEST_F(MixerTest, NoChannelIsCuedAtTheStart)
+{
+    for (int d = 0; d < Mixer::channels; ++d)
+        EXPECT_FALSE(mixer.channelCue(d).load()) << d;
+}
+
+// MIX at CUE with A's key lit: A alone, as its strip leaves it before VOLUME; B is not in it, not by a bit.
+TEST_F(MixerTest, OnlyTheCuedChannelReachesTheCueSide)
+{
+    const auto a = noise(2, 40), b = noise(2, 41);
+    for (const int cued : {0, 1})
+    {
+        const auto phones = onTheCueSide([cued](Mixer& m) { m.channelCue(cued).store(true); }, a, b);
+        const auto alone = onTheCueSide([cued](Mixer& m) { m.channelCue(cued).store(true); }, cued == 0 ? a : silence(2),
+                                        cued == 1 ? b : silence(2));
+        EXPECT_EQ(phones, alone) << "deck " << cued;
+        const auto expected = libraryChannel(mixer.channel(cued), cued == 0 ? a : b); // VOLUME at its top: 1
+        for (size_t side = 0; side < 2; ++side)
+            for (size_t i = 0; i < (size_t)frames; ++i)
+                ASSERT_NEAR(phones[side][i], expected[side][i], 1e-5f) << "deck " << cued << ", " << i;
+    }
+}
+
+TEST_F(MixerTest, BothChannelsCuedAreTheirSum)
+{
+    const auto a = noise(2, 42), b = noise(2, 43);
+    const auto lit = [](int deck) { return [deck](Mixer& m) { m.channelCue(deck).store(true); }; };
+    const auto both = onTheCueSide(cueBoth, a, b), onlyA = onTheCueSide(lit(0), a, b), onlyB = onTheCueSide(lit(1), a, b);
+    ASSERT_GT(energy(both[0]), 1e-3);
+    for (size_t side = 0; side < 2; ++side)
+        for (size_t i = 0; i < (size_t)frames; ++i)
+            ASSERT_NEAR(both[side][i], onlyA[side][i] + onlyB[side][i], 1e-6f) << i;
+}
+
+TEST_F(MixerTest, NoChannelCuedIsSilentOnTheCueSide)
+{
+    const auto a = noise(2, 44), b = noise(2, 45);
+    const auto never = onTheCueSide([](Mixer&) {}, a, b);
+    for (const auto& side : never)
+        for (const auto x : side)
+            ASSERT_EQ(x, 0.0f);
+
+    mixer.phonesMix.store(0.0f);
+    cueBoth(mixer);
+    mixer.prepare(rate, block);
+    ASSERT_GT(energy(mixPairs(mixer, a, b).phones[0]), 1e-3);
+    for (int d = 0; d < Mixer::channels; ++d)
+        mixer.channelCue(d).store(false);
+    const auto switchedOff = mixPairs(mixer, a, b).phones;
+    for (const auto& side : switchedOff)
+        for (int i = block * 8; i < frames; ++i) // after the 10 ms glide
+            ASSERT_EQ(side[(size_t)i], 0.0f) << i;
+}
+
+TEST_F(MixerTest, CueIgnoresTheVolumeFader)
+{
+    const auto a = noise(2, 46), none = silence(2);
+    const auto up = onTheCueSide([](Mixer& m) { m.channelCue(0).store(true); }, a, none);
+    const auto down = onTheCueSide(
+        [](Mixer& m) {
+            m.channelCue(0).store(true);
+            m.channel(0).volume.store(0.0f);
+        },
+        a, none);
+    ASSERT_GT(energy(down[0]), 1e-3);
+    EXPECT_EQ(down, up);
+}
+
+// The speakers never hear the key: the zones' bus and dry pair, and the phones at MASTER, are the same blocks while it
+// goes on and off.
+TEST_F(MixerTest, CueLeavesMainAndBoothBitIdentical)
+{
+    const auto a = noise(2, 47), b = noise(2, 48), a16 = noise(Mixer::bformatChannels, 49), b16 = noise(Mixer::bformatChannels, 50);
+    Mixer untouched;
+    untouched.prepare(rate, block);
+    const auto expected = mixAll(untouched, a, b, a16, b16, a, b);
+    ::Run run; // not gtest's Test::Run
+    for (int at0 = 0; at0 < frames; at0 += block)
+    {
+        if ((at0 / block) % 20 == 0)
+            for (int d = 0; d < Mixer::channels; ++d)
+                mixer.channelCue(d).store(!mixer.channelCue(d).load());
+        const auto pa = at(a, at0), pb = at(b, at0), pa16 = at(a16, at0), pb16 = at(b16, at0);
+        auto phones = at(run.phones, at0), bus = at(run.bus, at0), plain = at(run.plain, at0);
+        mixer.mixOutputs({pa.data(), pb.data()}, phones.data(), {pa16.data(), pb16.data()}, {pa.data(), pb.data()},
+                         {bus.data(), plain.data()}, block);
+    }
+    EXPECT_EQ(run.bus, expected.bus);
+    EXPECT_EQ(run.plain, expected.plain);
+    EXPECT_EQ(run.phones, expected.phones) << "MIX at MASTER";
+}
+
+// On a steady signal the key's switch is a 10 ms ramp, both ways: it takes that long, and no sample moves further than
+// the ramp's own step.
+TEST_F(MixerTest, CueKeyGlides)
+{
+    constexpr float level = 0.5f;
+    const Planes steady(2, std::vector<float>((size_t)frames, level));
+    mixer.phonesMix.store(0.0f);
+    mixer.prepare(rate, block);
+    mixPairs(mixer, steady, silence(2)); // past every other ramp and the EQ's settling
+    const int ramp = (int)(rate * 0.01);
+    for (const bool on : {true, false})
+    {
+        mixer.channelCue(0).store(on);
+        const auto out = mixPairs(mixer, steady, silence(2)).phones[0];
+        const auto from = on ? 0.0f : out[0], to = out.back();
+        const auto way = std::abs(to - from);
+        ASSERT_GT(way, 0.1f) << (on ? "on" : "off");
+        int moving = 0;
+        for (size_t i = 1; i < out.size(); ++i)
+        {
+            const auto step = std::abs(out[i] - out[i - 1]);
+            ASSERT_LE(step, way / (float)ramp * 1.05f) << (on ? "on, " : "off, ") << i;
+            moving += step > way / (float)ramp * 0.5f ? 1 : 0;
+        }
+        EXPECT_NEAR(moving, ramp, 3) << (on ? "on" : "off");
     }
 }
 
@@ -752,6 +891,8 @@ TEST_F(MixerTest, NoAllocationWhileMixing)
     const auto pa = at(a, 0), pb = at(b, 0), p16 = at(b16, 0);
     auto pp = at(phonesOut, 0), ppl = at(plain, 0), pbus = at(bus, 0), pports = at(ports, 0);
     mixer.filter(0).frequency.store(0.2f);
+    mixer.phonesMix.store(0.5f);
+    cueBoth(mixer);
     int allocated = 0;
     {
         alloccount::Scope counting;
@@ -763,6 +904,7 @@ TEST_F(MixerTest, NoAllocationWhileMixing)
             mixer.zoneStage(Mixer::Output::booth, pports.data(), 7, block);
             mixer.meterSilence(Mixer::Output::booth, block);
             mixer.filter(0).frequency.store(i % 3 == 0 ? 0.2f : i % 3 == 1 ? 0.5f : 0.8f); // sides, centre and back
+            mixer.channelCue(i % 2).store(i % 4 < 2); // the headphone keys, on and off
         }
         allocated = alloccount::allocations.load();
     }

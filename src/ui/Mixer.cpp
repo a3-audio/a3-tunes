@@ -9,7 +9,7 @@
 
 namespace
 {
-constexpr double weightRampSeconds = 0.01; // MIX's two weights glide as Core's sends do (10 ms)
+constexpr double weightRampSeconds = 0.01; // MIX's two weights and the headphone keys glide as Core's sends do (10 ms)
 
 // Plain sums, scaled by a gain curve: the planes the strips leave are summed per deck.
 void addInto(float* target, const float* source, int numSamples)
@@ -93,6 +93,11 @@ void Mixer::prepare(double sampleRate, int maxBlock)
         weight->reset(sampleRate, weightRampSeconds);
     mixWeight.setCurrentAndTargetValue((float)a3::laws::mixWeight(phonesMix.load()));
     cueWeight.setCurrentAndTargetValue((float)a3::laws::cueWeight(phonesMix.load()));
+    for (size_t d = 0; d < cueGates.size(); ++d)
+    {
+        cueGates[d].reset(sampleRate, weightRampSeconds);
+        cueGates[d].setCurrentAndTargetValue(cued[d].load() ? 1.0f : 0.0f);
+    }
     for (auto* stage : {&mainStage, &boothStage, &phonesStage, &mainOnPhones})
         stage->prepare(sampleRate);
     setStages();
@@ -135,11 +140,24 @@ void Mixer::runStrip(a3::ChannelStrip& strip, int deck, const float* const* pair
     {
         addInto(into.getWritePointer(side), moving.getReadPointer(side), numSamples);
         addInto(into.getWritePointer(side), steady.getReadPointer(side), numSamples);
-        if (cueInto == nullptr)
-            continue;
-        addInto(cueInto->getWritePointer(side), movingPre.getReadPointer(side), numSamples);
-        addInto(cueInto->getWritePointer(side), steadyPre.getReadPointer(side), numSamples);
     }
+    if (cueInto != nullptr)
+        addCue(deck, *cueInto, numSamples);
+}
+
+// What the strip left before VOLUME, onto the cue side as far as the channel's headphone key is open: nothing at all
+// while it is off, the plain sum while it is on.
+void Mixer::addCue(int deck, juce::AudioBuffer<float>& into, int numSamples)
+{
+    auto& gate = cueGates[(size_t)deck];
+    gate.setTargetValue(cued[(size_t)deck].load(std::memory_order_relaxed) ? 1.0f : 0.0f);
+    if (!gate.isSmoothing() && gate.getTargetValue() == 0.0f)
+        return;
+    float* open = weights.getWritePointer(0); // free until blendCue
+    weightCurve(gate, gate.getTargetValue(), open, numSamples);
+    for (int side = 0; side < 2; ++side)
+        for (const auto* pre : {&movingPre, &steadyPre})
+            juce::FloatVectorOperations::addWithMultiply(into.getWritePointer(side), pre->getReadPointer(side), open, numSamples);
 }
 
 // MIX on the phones' pair (Main after MAIN, in place): Main at its weight plus the cue at its, Core's
