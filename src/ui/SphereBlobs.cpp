@@ -83,6 +83,13 @@ juce::Rectangle<int> SphereBlobs::legendArea(int deck) const
 
 void SphereBlobs::paint(juce::Graphics& g)
 {
+    if (ownDeck < 0 || !sphere.domeShown())
+        paintBlobs(g);
+    paintLegend(g);
+}
+
+void SphereBlobs::paintBlobs(juce::Graphics& g) const
+{
     const auto dot = sphereRadius() * dotShare;
     for (size_t i = 0; i < blobs.size(); ++i)
     {
@@ -122,6 +129,10 @@ void SphereBlobs::paint(juce::Graphics& g)
         g.setColour(deckColour(ownDeck));
         g.drawEllipse(rim.reduced(stroke / 2.0f), stroke);
     }
+}
+
+void SphereBlobs::paintLegend(juce::Graphics& g) const
+{
     for (int deck = 0; deck < dualview::decks; ++deck)
     {
         const auto area = legendArea(deck);

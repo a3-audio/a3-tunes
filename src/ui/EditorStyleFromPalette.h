@@ -22,6 +22,16 @@ inline EditorStyle editorStyleFromPalette()
     style.recIdleText = palette::recIdleText;
     for (int stem = 0; stem < (int)style.stems.size(); ++stem)
         style.stems[(size_t)stem] = palette::stem(stem);
+    style.well = palette::well;
     style.scale = 1.0f;
+    return style;
+}
+
+// LIVE's spheres are watched, not edited: the dome, its selected stem ringed in light (orange is CUE and deck A there).
+inline EditorStyle domeStyleFromPalette()
+{
+    auto style = editorStyleFromPalette();
+    style.sphereLook = SphereLook::dome;
+    style.selected = palette::text;
     return style;
 }

@@ -20,4 +20,17 @@ TEST(EditorStyleFromPalette, EveryColourIsThePalettes)
     for (int stem = 0; stem < 8; ++stem)
         EXPECT_EQ(style.stem(stem), palette::stem(stem)) << "stem " << stem;
     EXPECT_EQ(style.scale, 1.0f);
+    EXPECT_EQ(style.well, palette::well);
+    EXPECT_EQ(style.sphereLook, SphereLook::flat) << "the EDIT page edits on the flat disc";
+}
+
+TEST(EditorStyleFromPalette, TheDomeIsThePalettesWithALightSelection)
+{
+    const auto style = domeStyleFromPalette();
+    EXPECT_EQ(style.sphereLook, SphereLook::dome);
+    EXPECT_EQ(style.selected, palette::text);
+    EXPECT_NE(style.selected, palette::deckA) << "a ring in A's orange would name a deck";
+    EXPECT_EQ(style.well, palette::well);
+    for (int stem = 0; stem < 4; ++stem)
+        EXPECT_EQ(style.stem(stem), palette::stem(stem)) << "stem " << stem;
 }

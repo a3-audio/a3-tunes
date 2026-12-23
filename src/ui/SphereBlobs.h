@@ -12,8 +12,9 @@ class SphereView;
 // The sphere draws the dots (their stem colour, depth ordering); this draws on top of them, in the
 // sphere's own geometry (SphereView::pointOf), a ring in the deck's colour round each (A and B
 // apart; only on a sphere both decks share, a deck's own sphere has its rim instead), the stem's stereo pair as a line with its two ends (the panning), a ring in the selection
-// colour round the stem the editor and the shot keys act on, and a legend of the two decks. It takes
-// no mouse: the sphere under it keeps it.
+// colour round the stem the editor and the shot keys act on, and a legend of the two decks. Over a deck's
+// own dome only the letter is left: the dome draws its stems itself (DeckDome feeds it) and the deck's frame
+// has its colour. It takes no mouse: the sphere under it keeps it.
 class SphereBlobs : public juce::Component
 {
 public:
@@ -43,6 +44,8 @@ public:
 
 private:
     float sphereRadius() const;
+    void paintBlobs(juce::Graphics&) const;
+    void paintLegend(juce::Graphics&) const;
 
     const SphereView& sphere;
     std::vector<dualview::Blob> blobs;

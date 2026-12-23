@@ -159,6 +159,31 @@ TEST(SphereBlobs, ADecksOwnSphereWearsItsColourAndLetter)
     EXPECT_EQ(Stage::near(image, rim, SphereBlobs::deckColour(0)), 0);
 }
 
+// The dome draws its stems itself (their arcs, the ring round the selected one), and the frame and the letter name
+// the deck: the overlay adds the letter and nothing else.
+TEST(SphereBlobs, OnTheDomeOnlyTheLetterIsLaidOver)
+{
+    const auto style = domeStyleFromPalette();
+    SphereView sphere{style};
+    SphereBlobs blobs{sphere, 1};
+    sphere.setTabsShown(false);
+    sphere.setBounds(0, 0, 400, 400);
+    blobs.setBounds(0, 0, 400, 400);
+    blobs.setBlobs({{1, 2, {-90.0f, 50.0f, 60.0f}}, {1, 1, {90.0f, 0.0f, 60.0f}}});
+    blobs.setSelected(1, 1);
+    EXPECT_EQ(blobs.blobCount(), 2) << "it still knows them";
+    EXPECT_EQ(blobs.selectedBlob(), 1);
+    const auto image = blobs.createComponentSnapshot(blobs.getLocalBounds(), false, 1.0f);
+    const juce::Image::BitmapData pixels(image, juce::Image::BitmapData::readOnly);
+    int inside = 0, outside = 0;
+    for (int y = 0; y < image.getHeight(); ++y)
+        for (int x = 0; x < image.getWidth(); ++x)
+            if (pixels.getPixelColour(x, y).getAlpha() > 0)
+                (blobs.legendArea(1).contains(x, y) ? inside : outside) += 1;
+    EXPECT_GT(inside, 20) << "the letter B";
+    EXPECT_EQ(outside, 0) << "no rim, no dots, no ring";
+}
+
 // On a deck's own sphere the rim says whose blobs they are: the blobs carry no deck ring, so the
 // selection's orange ring is the only one (deck A is orange too).
 TEST(SphereBlobs, OnADecksOwnSphereOnlyTheSelectedBlobIsRinged)
