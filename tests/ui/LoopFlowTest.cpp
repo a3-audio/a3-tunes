@@ -244,6 +244,183 @@ TEST_F(LoopFlow, ThePitchTilesKeysDriveTheLoopAndShowIt)
     EXPECT_FALSE(window->tempoRow(1).loopKey().isEnabled()) << "deck B is empty";
 }
 
+// SHIFT and LOOP: a loop of the size's beats where the playhead is, nothing jumps. Again, the loop ends.
+TEST_F(LoopFlow, ABeatLoopStartsAtThePlayheadWithoutAJump)
+{
+    ASSERT_TRUE(loads(0, plain));
+    window->quantize().setOn(true);
+    auto& row = window->tempoRow(0);
+    player(0).setPosition(1.05); // 120 BPM from 0.5 s: the nearest beat is 1.0
+    const auto seeks = player(0).seeks();
+    window->shiftKey().state().toggle();
+    window->refreshTransport();
+    EXPECT_EQ(row.loopKey().getButtonText(), "BEATS");
+    row.loopKey().onClick();
+    ASSERT_TRUE(player(0).hasLoop());
+    EXPECT_NEAR(player(0).getLoop().getStart(), 1.0, 1e-4);
+    EXPECT_NEAR(player(0).getLoop().getEnd(), 3.0, 1e-4) << "4 beats";
+    EXPECT_NEAR(player(0).getPosition(), 1.05, 1e-3);
+    EXPECT_EQ(player(0).seeks(), seeks);
+    EXPECT_FALSE(window->shiftKey().state().latched()) << "one press uses SHIFT up";
+    EXPECT_EQ(row.loopKey().getButtonText(), "LOOP");
+    EXPECT_TRUE(row.loopKey().getToggleState());
+    EXPECT_TRUE(row.loopSizeKey().getToggleState()) << "as long as the size says";
+    EXPECT_FALSE(window->hasUnsavedEdits()) << "a memory loop is not saved";
+    EXPECT_TRUE(window->status().contains("1 BAR")) << window->status();
+}
+
+TEST_F(LoopFlow, WithoutQuantizeABeatLoopStartsExactlyAtThePlayhead)
+{
+    ASSERT_TRUE(loads(0, plain));
+    window->quantize().setOn(false);
+    player(0).setPosition(1.05);
+    window->beatLoop(0);
+    ASSERT_TRUE(player(0).hasLoop());
+    EXPECT_NEAR(player(0).getLoop().getStart(), 1.05, 1e-3);
+    EXPECT_NEAR(player(0).getLoop().getEnd(), 3.05, 1e-3);
+}
+
+// The nearest beat may lie ahead: the deck plays into the loop.
+TEST_F(LoopFlow, ABeatLoopFromJustBeforeTheBeatIsPlayedInto)
+{
+    ASSERT_TRUE(loads(0, plain));
+    window->quantize().setOn(true);
+    player(0).setPosition(1.9);
+    player(0).play();
+    window->beatLoop(0);
+    ASSERT_TRUE(player(0).hasLoop());
+    EXPECT_NEAR(player(0).getLoop().getStart(), 2.0, 1e-4);
+    EXPECT_NEAR(player(0).getPosition(), 1.9, 1e-3) << "no jump";
+    const auto wraps = player(0).loopWraps();
+    blocks(blocksFor(2.4));
+    EXPECT_EQ(player(0).loopWraps(), wraps + 1);
+    EXPECT_NEAR(player(0).getPosition(), 2.3, 0.02);
+}
+
+TEST_F(LoopFlow, TheSameLengthAgainEndsTheLoopAndAnotherResizesIt)
+{
+    ASSERT_TRUE(loads(0, plain));
+    window->quantize().setOn(true);
+    player(0).setPosition(1.0);
+    window->beatLoop(0);
+    ASSERT_TRUE(player(0).hasLoop());
+    auto& row = window->tempoRow(0);
+    row.loopSizeKey().onClick(); // 8
+    EXPECT_EQ(row.loopSizeKey().getButtonText(), "8");
+    EXPECT_EQ(window->tempoRow(1).loopSizeKey().getButtonText(), "8") << "both decks";
+    EXPECT_NEAR(player(0).getLoop().getEnd(), 3.0, 1e-4) << "the size is the next loop's";
+    EXPECT_FALSE(row.loopSizeKey().getToggleState());
+    player(0).setPosition(2.5);
+    window->beatLoop(0);
+    EXPECT_NEAR(player(0).getLoop().getStart(), 1.0, 1e-4) << "from its in";
+    EXPECT_NEAR(player(0).getLoop().getEnd(), 5.0, 1e-4);
+    EXPECT_NEAR(player(0).getPosition(), 2.5, 1e-3);
+    window->beatLoop(0);
+    EXPECT_FALSE(player(0).hasLoop());
+    EXPECT_FALSE(window->loops(0).running());
+    EXPECT_NEAR(player(0).getPosition(), 2.5, 1e-3) << "the playhead goes on";
+}
+
+TEST_F(LoopFlow, ABeatLoopPastTheTracksEndIsRefused)
+{
+    ASSERT_TRUE(loads(0, plain));
+    player(0).setPosition(5.0);
+    window->beatLoop(0);
+    EXPECT_FALSE(player(0).hasLoop());
+    EXPECT_TRUE(window->status().contains("end")) << window->status();
+}
+
+TEST_F(LoopFlow, ShiftInAndOutHalveAndDoubleTheRunningLoopWithoutAJump)
+{
+    ASSERT_TRUE(loads(0, looped));
+    window->hotCuePads(0).pressPad(1); // 0.75 to 1.75: two beats
+    player(0).pause();
+    player(0).setPosition(1.0);
+    const auto seeks = player(0).seeks();
+    auto& row = window->tempoRow(0);
+    const auto shifted = [&](juce::TextButton& key) {
+        window->shiftKey().state().toggle();
+        key.onClick();
+        EXPECT_FALSE(window->shiftKey().state().latched());
+    };
+    shifted(row.loopInKey());
+    EXPECT_NEAR(player(0).getLoop().getEnd(), 1.25, 1e-3);
+    EXPECT_FALSE(window->loops(0).markedIn()) << "SHIFT + IN marks no start";
+    shifted(row.loopOutKey());
+    shifted(row.loopOutKey());
+    EXPECT_NEAR(player(0).getLoop().getEnd(), 2.75, 1e-3);
+    EXPECT_NEAR(player(0).getLoop().getStart(), 0.75, 1e-3);
+    EXPECT_NEAR(player(0).getPosition(), 1.0, 1e-3);
+    EXPECT_EQ(player(0).seeks(), seeks);
+    EXPECT_DOUBLE_EQ(window->loops(0).rangeOf(1)->out, 1.75) << "the pad's loop as saved";
+    EXPECT_FALSE(window->hasUnsavedEdits());
+    for (int i = 0; i < 6; ++i)
+        window->scaleLoop(0, 0.5);
+    EXPECT_NEAR(player(0).getLoop().getLength(), 0.125, 1e-3) << "a quarter beat is the shortest";
+    EXPECT_TRUE(window->status().contains("1/4 BEAT")) << window->status();
+    window->hotCuePads(0).pressPad(1);
+    EXPECT_NEAR(player(0).getLoop().getEnd(), 1.75, 1e-3) << "the pad starts its own";
+}
+
+TEST_F(LoopFlow, HalvingWithNoLoopSaysSo)
+{
+    ASSERT_TRUE(loads(0, plain));
+    window->scaleLoop(0, 0.5);
+    EXPECT_FALSE(player(0).hasLoop());
+    EXPECT_TRUE(window->status().contains("no loop runs")) << window->status();
+}
+
+// A playhead behind the shortened loop's end is folded into it by whole loops; no event of the way fires.
+TEST_F(LoopFlow, HalvingARunningLoopFiresNoEventTwice)
+{
+    ASSERT_TRUE(loads(0, looped));
+    window->quantize().setOn(true);
+    player(0).setPosition(1.0); // on the shot at 1.0
+    window->beatLoop(0);        // 1.0 to 3.0
+    player(0).play();
+    blocks(blocksFor(1.6)); // to 2.6: 0.6 behind the half's end
+    const auto& motion = session().decks().deck(0).spatialPorts().motion();
+    ASSERT_TRUE(motion.progress(0)) << "it fired";
+    const auto before = motion.progress(0)->first;
+    window->scaleLoop(0, 0.5);
+    EXPECT_NEAR(player(0).getPosition(), 1.6, 0.02) << "its place in the beat";
+    blocks(blocksFor(0.2));
+    ASSERT_TRUE(motion.progress(0));
+    EXPECT_GE(motion.progress(0)->first, before) << "not started again";
+    blocks(blocksFor(0.4)); // over the seam at 2.0
+    EXPECT_LE(motion.progress(0)->first, 2) << "the next pass starts it";
+}
+
+// The keyboard: L the beat loop, Alt with - and + half and double, for the selected deck; held, once.
+TEST_F(LoopFlow, TheKeyboardLoopsHalvesAndDoubles)
+{
+    ASSERT_TRUE(loads(0, plain));
+    ASSERT_TRUE(loads(1, plain));
+    window->selectDeck(1);
+    player(1).setPosition(1.0);
+    const auto key = [](int code, juce::juce_wchar character, int modifiers = 0) {
+        return juce::KeyPress(code, juce::ModifierKeys(modifiers), character);
+    };
+    const auto press = [&](const juce::KeyPress& pressed) {
+        EXPECT_TRUE(window->keyPressedInContent(pressed));
+        window->keysReleasedInContent();
+    };
+    constexpr auto alt = juce::ModifierKeys::altModifier;
+    press(key('L', 'l'));
+    ASSERT_TRUE(player(1).hasLoop());
+    EXPECT_FALSE(player(0).hasLoop());
+    press(key('-', '-', alt));
+    EXPECT_NEAR(player(1).getLoop().getLength(), 1.0, 1e-3);
+    press(key('+', '+', alt));
+    EXPECT_NEAR(player(1).getLoop().getLength(), 2.0, 1e-3);
+    press(key('=', '=', alt)); // where + needs Shift
+    EXPECT_NEAR(player(1).getLoop().getLength(), 4.0, 1e-3);
+    press(key(juce::KeyPress::numberPadSubtract, 0, alt));
+    EXPECT_NEAR(player(1).getLoop().getLength(), 2.0, 1e-3);
+    press(key('L', 'l'));
+    EXPECT_FALSE(player(1).hasLoop()) << "the same length again ends it";
+}
+
 // The deck's strips draw its loops: the pad's in its colour, the running one marked; none before the loop exists.
 TEST_F(LoopFlow, TheStripsShowThePadLoopsAndTheRunningOne)
 {
@@ -326,6 +503,10 @@ TEST_F(LoopFlow, PicturesWhenAsked)
         window->hotCuePads(0).pressPad(3); // stores the running loop on D
         window->refreshTransport();
         picture("loops-live-" + tag + ".png");
+        window->shiftKey().state().toggle();
+        window->refreshTransport();
+        picture("loops-live-shift-" + tag + ".png");
+        window->shiftKey().state().toggle();
         window->tabBar().select(tabs::Sub::cue);
         auto& page = window->trackPages().cuePage();
         page.select(0);

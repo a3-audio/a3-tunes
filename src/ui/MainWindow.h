@@ -203,6 +203,9 @@ public:
     void pressLoopIn(int deck);
     void pressLoopOut(int deck);
     void pressLoop(int deck);
+    // SHIFT and LOOP: a loop of the size's beats where the playhead is; ÷2 and ×2 of the running loop (SHIFT and IN, OUT).
+    void beatLoop(int deck);
+    void scaleLoop(int deck, double factor);
 
     // What the 30 Hz timer does: playhead, position text, Play/Pause.
     void refreshTransport();

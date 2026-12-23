@@ -221,7 +221,9 @@ TEST_F(BeatJumpFlow, AJumpMovesTheRunningLoop)
 {
     window->hotCuePads(0).pressPad(1); // beats 8 to 12
     player(0).setPosition(secondsOf(10.0));
+    const auto seeks = player(0).seeks();
     forward(0);
+    EXPECT_EQ(player(0).seeks(), seeks + 1) << "one jump, the loop's bounds without one";
     ASSERT_TRUE(player(0).hasLoop());
     EXPECT_NEAR(player(0).getLoop().getStart(), secondsOf(24.0), 1e-3);
     EXPECT_NEAR(player(0).getLoop().getEnd(), secondsOf(28.0), 1e-3);

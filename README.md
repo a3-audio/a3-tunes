@@ -311,6 +311,12 @@ takes its follower along. BEAT JUMP, the keys under the hot cue pads, moves the 
 forward: always whole beats from where it is, so the beat and SYNC hold; a tap on the number changes the size (16 at
 first, one size for both decks, also on Settings > PLAY > Decks), Alt+Left and Alt+Right do it for the selected deck. A
 running loop goes along; a jump that would leave the track does nothing, and without a beat grid the keys are greyed.
+Loops: IN and OUT set one, LOOP ends it and starts the last one again. SHIFT is the three keys' second layer: LOOP is
+BEATS, a loop of as many beats as the number beside it says (1 to 16, a tap steps it, 4 at first, one size for both
+decks), from the playhead (from the nearest beat with QUANTIZE) without a jump. While a loop runs it gets that length;
+it has it already: it ends. IN is ÷2 and OUT is ×2 of the running loop, from its start, down to a quarter beat. A loop
+saved on a pad stays on the pad as it was. SYNC holds through a loop of a half or a quarter beat: only the place in the
+half or quarter counts then. The selected deck's on the keyboard: L, Alt and -, Alt and +.
 PLAY is green and blinks while the deck stands; CUE is
 orange, steady on the cue, blinking away from it, dark while playing. They blink on the beat: the other deck's
 while it plays, else the track's own tempo. Each deck keeps its own events document while the

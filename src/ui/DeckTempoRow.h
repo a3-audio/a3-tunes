@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "BeatLoop.h"
 #include "DeckLamps.h"
 #include "PitchBend.h"
 #include "PressEdges.h"
@@ -44,13 +45,15 @@ public:
     juce::TextButton& loopKey() { return loop; }
     juce::TextButton& loopInKey() { return loopIn; }
     juce::TextButton& loopOutKey() { return loopOut; }
+    // The beat loop's size in beats beside LOOP: a tap steps it, as BEAT JUMP's.
+    juce::TextButton& loopSizeKey() { return loopSize; }
     // The bend keys, a tile's: − and + left and right of the pot, on both decks (2026-12-23). They act while held.
     juce::TextButton& slowerKey() { return slower; }
     juce::TextButton& fasterKey() { return faster; }
     // PLAY's two tiles (mockup play-tiles, 2026-12-12) instead of the one line: the component spans both (PITCH
     // and PLAY side by side, a gap between), each tile two key columns and four rows of keyWidth x keyHeight with
     // a gap between and around them. PLAY: SYNC MASTER / CUE / PLAY / LOAD. PITCH: −, the pot, + / the range and KEY /
-    // LOOP / IN and OUT. The readout is the deck's title's (DeckHeader), the tiles' ground the window's. Deck A: PITCH at the
+    // LOOP and the beat loop's size / IN and OUT. The readout is the deck's title's (DeckHeader), the tiles' ground the window's. Deck A: PITCH at the
     // left, PLAY at the right; deck B (setMirrored) the mirror image. 0: the line.
     void setTileGrid(int keyWidth, int keyHeight, int gap);
     // Deck B: PLAY at the left (next to its mixer), the readout at the right end.
@@ -61,13 +64,18 @@ public:
     juce::Slider& fader() { return tempoFader; }
 
     // What the loop keys show: LOOP lit while a loop runs and dimmed while there is none to end or start, IN lit
-    // while a start is marked; all three dimmed while the deck is empty.
+    // while a start is marked; all three dimmed while the deck is empty. `shift`: the keys show and do their other job,
+    // the beat loop, ÷2 and ×2, and are dimmed where there is nothing for it to do.
     struct LoopShown
     {
         bool loaded = false;
         bool running = false;
         bool inMarked = false;
         bool hasLoop = false;
+        bool grid = false;
+        bool shift = false;
+        int beats = beatloop::defaultBeats; // the beat loop's size
+        bool sized = false;                 // the running loop is that long
     };
     void showLoop(const LoopShown&);
 
@@ -118,6 +126,7 @@ public:
     std::function<void()> onLoad;
     // LOOP, IN, OUT: what they do to the deck is the window's.
     std::function<void()> onLoop, onLoopIn, onLoopOut;
+    std::function<void(int beats)> onLoopSize;
 
     void paint(juce::Graphics&) override;
     void resized() override;
@@ -142,11 +151,12 @@ private:
     std::optional<double> gridBpm;
     SyncShown shown;
     bool hasTrack = false;
+    int loopBeats = beatloop::defaultBeats;
     bool mirrored = false;
     std::unique_ptr<KeyLook> keyLook; // before the keys that use it: it goes last
     std::unique_ptr<desk::KnobLook> potLook;
     juce::TextButton play{"PLAY"}, cue{"CUE"}, sync{"SYNC"}, master{"MASTER"}, keyLock{"KEY"}, range, reset{"RESET"},
-        load{"LOAD"}, loop{"LOOP"}, loopIn{"IN"}, loopOut{"OUT"},
+        load{"LOAD"}, loop{"LOOP"}, loopIn{"IN"}, loopOut{"OUT"}, loopSize,
         slower{juce::String::fromUTF8("\xe2\x88\x92")}, faster{"+"};
     PressEdges cueEdges{cue}, slowerEdges{slower}, fasterEdges{faster};
     int tileKeyWidth = 0, tileKeyHeight = 0, tileGap = 0; // 0: the line

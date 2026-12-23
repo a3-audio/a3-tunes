@@ -56,7 +56,7 @@ DeckTempoRow::DeckTempoRow(int deckIndex)
     : deck(deckIndex), keyLook(std::make_unique<KeyLook>()), potLook(std::make_unique<desk::KnobLook>())
 {
     const auto letter = deckLetter(deck);
-    for (auto* key : {&play, &cue, &sync, &master, &keyLock, &range, &reset, &load, &loop, &loopIn, &loopOut, &slower, &faster})
+    for (auto* key : {&play, &cue, &sync, &master, &keyLock, &range, &reset, &load, &loop, &loopIn, &loopOut, &loopSize, &slower, &faster})
     {
         key->setWantsKeyboardFocus(false);
         key->setLookAndFeel(keyLook.get());
@@ -90,12 +90,19 @@ DeckTempoRow::DeckTempoRow(int deckIndex)
     loop.setName(letter + " LOOP");
     loopIn.setName(letter + " LOOP IN");
     loopOut.setName(letter + " LOOP OUT");
-    loop.setTooltip("LOOP: ends the running loop; with none running, starts the last loop again from its start");
-    loopIn.setTooltip("IN: the loop's start at the playhead (on the beat with QUANTIZE)");
-    loopOut.setTooltip("OUT: the loop's end at the playhead; the loop plays from IN");
+    loop.setTooltip("LOOP: ends the running loop; with none running, starts the last loop again from its start. SHIFT and LOOP (L "
+                    "on the selected deck): a loop of the beats beside it where the playhead is; the same length again ends it");
+    loopIn.setTooltip("IN: the loop's start at the playhead (on the beat with QUANTIZE). SHIFT and IN (Alt and -): the running "
+                      "loop half as long");
+    loopOut.setTooltip("OUT: the loop's end at the playhead; the loop plays from IN. SHIFT and OUT (Alt and +): the running loop "
+                       "twice as long");
+    loopSize.setName(letter + " LOOP beats");
+    loopSize.setTooltip("The beats of SHIFT and LOOP, for both decks: a tap steps through 1, 2, 4, 8, 16");
+    loopSize.getProperties().set(TunesLook::sign, true); // digits as large as BEAT JUMP's
+    loopSize.setColour(juce::TextButton::buttonOnColourId, deckColour(deck));
     loop.setColour(juce::TextButton::buttonOnColourId, deckColour(deck));
     loopIn.setColour(juce::TextButton::buttonOnColourId, palette::section);
-    for (auto* key : {&loop, &loopIn, &loopOut})
+    for (auto* key : {&loop, &loopIn, &loopOut, &loopSize})
     {
         key->setVisible(false);
         key->setEnabled(false);
@@ -112,6 +119,11 @@ DeckTempoRow::DeckTempoRow(int deckIndex)
         if (onLoopOut)
             onLoopOut();
     };
+    loopSize.onClick = [this] {
+        if (onLoopSize)
+            onLoopSize(beatloop::nextSize(loopBeats));
+    };
+    showLoop({});
     slower.setName(letter + " slower");
     faster.setName(letter + " faster");
     for (auto* key : {&slower, &faster})
@@ -191,7 +203,7 @@ DeckTempoRow::DeckTempoRow(int deckIndex)
 
 DeckTempoRow::~DeckTempoRow()
 {
-    for (auto* key : {&play, &cue, &sync, &master, &keyLock, &range, &reset, &load, &loop, &loopIn, &loopOut, &slower, &faster})
+    for (auto* key : {&play, &cue, &sync, &master, &keyLock, &range, &reset, &load, &loop, &loopIn, &loopOut, &loopSize, &slower, &faster})
         key->setLookAndFeel(nullptr);
     tempoFader.setLookAndFeel(nullptr);
 }
@@ -210,7 +222,7 @@ void DeckTempoRow::setTileGrid(int keyWidth, int keyHeight, int gap)
     tileKeyWidth = keyWidth;
     tileKeyHeight = keyHeight;
     tileGap = gap;
-    for (auto* key : {&load, &loop, &loopIn, &loopOut, &slower, &faster})
+    for (auto* key : {&load, &loop, &loopIn, &loopOut, &loopSize, &slower, &faster})
         key->setVisible(tiled());
     resized();
     repaint();
@@ -243,11 +255,20 @@ void DeckTempoRow::showLamps(const DeckLamps& lamps)
 
 void DeckTempoRow::showLoop(const LoopShown& now)
 {
-    loop.setEnabled(now.loaded && (now.running || now.hasLoop));
-    loop.setToggleState(now.loaded && now.running, juce::dontSendNotification);
-    loopIn.setEnabled(now.loaded);
-    loopIn.setToggleState(now.loaded && now.inMarked, juce::dontSendNotification);
-    loopOut.setEnabled(now.loaded);
+    static const auto half = juce::String::fromUTF8("\xc3\xb7") + "2", twice = juce::String::fromUTF8("\xc3\x97") + "2";
+    const auto running = now.loaded && now.running, beats = now.loaded && now.grid;
+    loop.setButtonText(now.shift ? "BEATS" : "LOOP");
+    loopIn.setButtonText(now.shift ? half : "IN");
+    loopOut.setButtonText(now.shift ? twice : "OUT");
+    loop.setEnabled(now.shift ? beats : now.loaded && (now.running || now.hasLoop));
+    loop.setToggleState(running, juce::dontSendNotification);
+    loopIn.setEnabled(now.shift ? running : now.loaded);
+    loopIn.setToggleState(now.loaded && now.inMarked && !now.shift, juce::dontSendNotification);
+    loopOut.setEnabled(now.shift ? running : now.loaded);
+    loopBeats = now.beats;
+    loopSize.setButtonText(juce::String(now.beats));
+    loopSize.setEnabled(beats);
+    loopSize.setToggleState(running && now.sized, juce::dontSendNotification);
 }
 
 void DeckTempoRow::startTrack()
@@ -402,7 +423,8 @@ void DeckTempoRow::layoutTiles()
     play.setBounds(cell(playTile, 0, 2, 2));
     load.setBounds(cell(playTile, 0, 3, 2));
     // PITCH and LOOP are one tile (2026-12-23): the pot in the middle of its row between the bend keys, the range
-    // and KEY, LOOP across both columns, IN and OUT.
+    // and KEY, LOOP and the beat loop's size, IN and OUT. The lengths are one key to step, no row of their own: a fifth
+    // row would take the height from the pads beside it.
     const auto potCell = cell(pitchTile, 0, 0, 2);
     const auto side = std::min(potCell.getWidth(), potCell.getHeight());
     tempoFader.setBounds(potCell.withSizeKeepingCentre(side, side));
@@ -411,7 +433,8 @@ void DeckTempoRow::layoutTiles()
     readout = {};
     range.setBounds(cell(pitchTile, 0, 1));
     keyLock.setBounds(cell(pitchTile, 1, 1));
-    loop.setBounds(cell(pitchTile, 0, 2, 2));
+    loop.setBounds(cell(pitchTile, 0, 2));
+    loopSize.setBounds(cell(pitchTile, 1, 2));
     loopIn.setBounds(cell(pitchTile, 0, 3));
     loopOut.setBounds(cell(pitchTile, 1, 3));
     // The letters: the widest key word (MASTER, PAUSE, a range) must fit one key's width.

@@ -79,6 +79,7 @@
 
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <limits>
 #include <set>
 #include <thread>
@@ -601,6 +602,12 @@ public:
         refreshTransport();
     }
 
+    // SHIFT as the keys show it: the header's latch or the keyboard's.
+    bool shiftOn()
+    {
+        return shiftKey.state().latched() || juce::ModifierKeys::currentModifiers.isShiftDown();
+    }
+
     // A deck whose loops can be played: loaded, with stems.
     bool loopable(int deck) const
     {
@@ -614,9 +621,9 @@ public:
         return grid.isValid() ? hotcues::Grid{grid.bpm, grid.firstBeat} : hotcues::Grid{};
     }
 
-    // The deck's loop model into its player, by restoreLoop only: the model has quantised it already, and the
-    // player's own QUANTIZE (setLoop's) could put it elsewhere. `fromIn`: the playhead goes to the loop's in (a
-    // start, a reloop); else it stays where it is when it lies inside the loop (an edit of the running loop).
+    // The deck's loop model into its player, never by setLoop: the model has quantised it already, and the player's
+    // own QUANTIZE could put it elsewhere. `fromIn`: the playhead goes to the loop's in (a start, a reloop); else (an
+    // edit of the running loop) only when it lies before it, and it keeps its place in the beat.
     void putLoopIntoPlayer(int deck, bool fromIn)
     {
         auto& player = session.decks().deck(deck).player();
@@ -628,10 +635,17 @@ public:
             return;
         }
         const auto range = *model.current();
-        const auto at = player.getPosition();
-        player.restoreLoop(range.in, range.out);
-        if (!fromIn && at >= range.in && at < range.out)
-            player.setPosition(at);
+        if (fromIn || player.getPosition() < range.in)
+            player.restoreLoop(range.in, range.out);
+        else
+            player.resizeLoop(range.in, range.out);
+    }
+
+    // The model's loop as the player's, the playhead where it is: before the loop it plays into it.
+    void loopInPlace(int deck)
+    {
+        if (const auto range = loops[(size_t)deck].current())
+            session.decks().deck(deck).player().resizeLoop(range->in, range->out);
     }
 
     // BEAT JUMP: the playhead of `deck`, playing or not, by the size's whole beats; a running loop goes along.
@@ -651,12 +665,16 @@ public:
         if (!shift)
             return showStatus("No BEAT JUMP: " + juce::String(place.loop ? "the loop" : "it") + " would go "
                               + (direction == beatjump::Direction::back ? "before the track's start" : "past the track's end"));
-        if (model.moveCurrent(*shift, place.length))
-        {
-            putLoopIntoPlayer(deck, true);
-            showLoops(deck);
-        }
+        // The loop first going forward, the playhead first going back: in between it is never behind the loop's end, where
+        // the audio thread would fold it.
+        const auto loopMoved = model.moveCurrent(*shift, place.length);
+        if (loopMoved && *shift > 0.0)
+            loopInPlace(deck);
         DeckTransport::seekPlayerToSeconds(player, std::max(0.0, place.position + *shift));
+        if (loopMoved && *shift < 0.0)
+            loopInPlace(deck);
+        if (loopMoved)
+            showLoops(deck);
         recentreViews(deck);
         refreshTransport();
     }
@@ -709,6 +727,77 @@ public:
         showLoops(deck);
     }
 
+    // The beat loop: the size's beats from the playhead (the grid's nearest beat with QUANTIZE), nothing jumps. While a
+    // loop runs that one gets the length, from its in; it has it already: it ends.
+    void beatLoop(int deck)
+    {
+        if (!loopable(deck))
+            return;
+        auto& player = session.decks().deck(deck).player();
+        const auto grid = gridOf(player);
+        if (grid.bpm <= 0.0)
+            return showStatus("A loop in beats needs a track with a beat grid");
+        if (deck == session.transport().selected())
+            stopListening();
+        auto& model = loops[(size_t)deck];
+        const auto beats = store.get().loopBeats;
+        if (isLoopSize(model.runningBeats(grid), beats))
+            return pressLoop(deck);
+        if (model.running())
+            return loopResized(deck, model.setCurrentBeats(beats, grid, player.getLength()));
+        const auto at = hotcues::cueTime(player.getPosition(), grid, quantize.shotsOnBeat());
+        loopResized(deck, model.startBeats(at, beats, grid, player.getLength()) ? LoopModel::Resize::done
+                                                                                 : LoopModel::Resize::pastEnd);
+    }
+
+    // ÷2 and ×2 of the running loop, from its in.
+    void scaleLoop(int deck, double factor)
+    {
+        if (!loopable(deck))
+            return;
+        if (deck == session.transport().selected())
+            stopListening();
+        const auto& player = session.decks().deck(deck).player();
+        loopResized(deck, loops[(size_t)deck].scaleCurrent(factor, gridOf(player), player.getLength()));
+    }
+
+    void loopResized(int deck, LoopModel::Resize result)
+    {
+        const auto& model = loops[(size_t)deck];
+        switch (result)
+        {
+            case LoopModel::Resize::none: return showStatus("Half or double: no loop runs");
+            case LoopModel::Resize::tooShort: return showStatus("A loop is at least 1/4 BEAT long");
+            case LoopModel::Resize::pastEnd: return showStatus("Not looped: it would go past the track's end");
+            case LoopModel::Resize::done: break;
+        }
+        loopInPlace(deck);
+        showStatus("Loop " + loopLengthText(deck, *model.current()) + " from " + DeckHeader::clock(model.current()->in));
+        showLoops(deck);
+    }
+
+    static bool isLoopSize(std::optional<double> beats, int size)
+    {
+        constexpr double tolerance = 1e-3; // beats: a loop from a file is rounded
+        return beats && std::abs(*beats - size) < tolerance;
+    }
+
+    void setLoopBeats(int beats)
+    {
+        store.update([beats](Settings& s) { s.loopBeats = beats; });
+        showHeaders();
+    }
+
+    // The tile's LOOP, IN and OUT: with SHIFT the beat loop, half and double.
+    void loopKeyPressed(int deck, void (Content::*plain)(int), const std::function<void()>& shifted)
+    {
+        if (shiftKey.state().take(juce::ModifierKeys::currentModifiers.isShiftDown()))
+            shifted();
+        else
+            (this->*plain)(deck);
+        showLoopKeys(deck);
+    }
+
     juce::String loopLengthText(int deck, LoopModel::Range range)
     {
         const auto grid = gridOf(session.decks().deck(deck).player());
@@ -726,8 +815,11 @@ public:
     void showLoopKeys(int deck)
     {
         const auto& model = loops[(size_t)deck];
-        tempoRows[(size_t)deck]->showLoop(
-            {loopable(deck), model.running(), model.markedIn().has_value(), model.current().has_value()});
+        const auto grid = gridOf(session.decks().deck(deck).player());
+        const auto beats = store.get().loopBeats;
+        tempoRows[(size_t)deck]->showLoop({loopable(deck), model.running(), model.markedIn().has_value(),
+                                           model.current().has_value(), grid.bpm > 0.0, shiftOn(), beats,
+                                           isLoopSize(model.runningBeats(grid), beats)});
     }
 
     void toggleHotCueDelete(int deck)
@@ -821,8 +913,9 @@ public:
             headers[(size_t)d]->show(shown);
             tempoRows[(size_t)d]->showTransport(shown.loaded, shown.playing);
             jumpTiles[(size_t)d]->show({shown.loaded && grid.isValid(), store.get().jumpBeats});
+            showLoopKeys(d);
             auto lamps = deckCommands.lamps(d, DeckSync::nowSeconds());
-            lamps.loadLocked = !loadAllowed(d, shiftKey.state().latched() || juce::ModifierKeys::currentModifiers.isShiftDown());
+            lamps.loadLocked = !loadAllowed(d, shiftOn());
             lamps.end = decktime::warningFor(time, store.get().endLimits);
             overviews[(size_t)d].setEndEdge(lamps.endBlinks() && lamps.beatOn);
             headers[(size_t)d]->showLamps(lamps);
@@ -1859,8 +1952,8 @@ public:
         if (key.getModifiers().isCommandDown())
             return commandKey(key);
         if (key.getModifiers().isAltDown())
-            return beatJumpKey(key) || hotCueKey(key);
-        if (cueKey(key) || bendKey(key) || mixNowKey(key) || headphoneKey(key))
+            return beatJumpKey(key) || loopKey(key) || hotCueKey(key);
+        if (loopKey(key) || cueKey(key) || bendKey(key) || mixNowKey(key) || headphoneKey(key))
             return true;
         if (readOnly())
         {
@@ -1948,6 +2041,31 @@ public:
         return false;
     }
 
+    // L: the beat loop; Alt with - and +: the running loop half and twice as long (on = too, where + needs Shift). The
+    // selected deck's, on every page; not while typing, and the keyboard's repeat does not press again. Not Alt+Up and
+    // Alt+Down: the library's list takes the arrows for its rows, Alt or not.
+    bool loopKey(const juce::KeyPress& key)
+    {
+        if (dynamic_cast<juce::TextEditor*>(juce::Component::getCurrentlyFocusedComponent()) != nullptr)
+            return false;
+        const auto code = key.getKeyCode();
+        const auto alt = key.getModifiers().isAltDown();
+        const auto isL = !alt && !key.getModifiers().isShiftDown() && juce::CharacterFunctions::toUpperCase(key.getTextCharacter()) == 'L';
+        const auto half = alt && (code == '-' || code == juce::KeyPress::numberPadSubtract);
+        const auto twice = alt && (code == '+' || code == '=' || code == juce::KeyPress::numberPadAdd);
+        if (!isL && !half && !twice)
+            return false;
+        if (code == loopKeyHeld && juce::KeyPress::isKeyCurrentlyDown(code))
+            return true;
+        loopKeyHeld = code;
+        const auto deck = session.transport().selected();
+        if (isL)
+            beatLoop(deck);
+        else
+            scaleLoop(deck, half ? 0.5 : 2.0);
+        return true;
+    }
+
     void releaseCueKey()
     {
         if (const auto deck = std::exchange(cueKeyDeck, -1); deck >= 0)
@@ -1964,6 +2082,7 @@ public:
         headphoneKeyHeld.fill(false);
         for (auto& jump : jumpKeys)
             jump.held = false;
+        loopKeyHeld = 0;
     }
 
     bool keyStateChanged(bool) override
@@ -1977,6 +2096,8 @@ public:
             headphoneKeyHeld[d] = headphoneKeyHeld[d] && juce::KeyPress::isKeyCurrentlyDown(headphoneKeyCodes[d]);
         for (auto& jump : jumpKeys)
             jump.held = jump.held && juce::KeyPress::isKeyCurrentlyDown(jump.code);
+        if (loopKeyHeld != 0 && !juce::KeyPress::isKeyCurrentlyDown(loopKeyHeld))
+            loopKeyHeld = 0;
         for (auto* row : deckShots)
             row->keysReleased();
         return false;
@@ -3434,6 +3555,7 @@ public:
     };
     std::array<JumpKey, 2> jumpKeys{{{juce::KeyPress::leftKey, beatjump::Direction::back},
                                      {juce::KeyPress::rightKey, beatjump::Direction::forward}}};
+    int loopKeyHeld = 0; // the key code of the loop key the keyboard holds; 0: none
     // The follow step, on the message thread at StemDeck's rhythm (its updateSync runs at 60 Hz).
     struct SyncTicker : juce::Timer
     {
@@ -3529,9 +3651,10 @@ private:
             tempoRows[(size_t)d]->onPlay = [this, d] { deckCommands.play(d); };
             tempoRows[(size_t)d]->onCue = [this, d](bool down) { deckCommands.cue(d, down); };
             tempoRows[(size_t)d]->onLoad = [this, d] { library.pressLoad(d); };
-            tempoRows[(size_t)d]->onLoop = [this, d] { pressLoop(d); };
-            tempoRows[(size_t)d]->onLoopIn = [this, d] { pressLoopIn(d); };
-            tempoRows[(size_t)d]->onLoopOut = [this, d] { pressLoopOut(d); };
+            tempoRows[(size_t)d]->onLoop = [this, d] { loopKeyPressed(d, &Content::pressLoop, [this, d] { beatLoop(d); }); };
+            tempoRows[(size_t)d]->onLoopIn = [this, d] { loopKeyPressed(d, &Content::pressLoopIn, [this, d] { scaleLoop(d, 0.5); }); };
+            tempoRows[(size_t)d]->onLoopOut = [this, d] { loopKeyPressed(d, &Content::pressLoopOut, [this, d] { scaleLoop(d, 2.0); }); };
+            tempoRows[(size_t)d]->onLoopSize = [this](int beats) { setLoopBeats(beats); };
             // Deck B is deck A mirrored about the page's centre line.
             const auto mirrored = d == 1;
             headers[(size_t)d]->setMirrored(mirrored);
@@ -4313,6 +4436,16 @@ void MainWindow::pressLoopIn(int deck)
 void MainWindow::pressLoopOut(int deck)
 {
     content->pressLoopOut(deck);
+}
+
+void MainWindow::beatLoop(int deck)
+{
+    content->beatLoop(deck);
+}
+
+void MainWindow::scaleLoop(int deck, double factor)
+{
+    content->scaleLoop(deck, factor);
 }
 
 void MainWindow::pressLoop(int deck)

@@ -121,10 +121,11 @@ TEST_F(TempoRow, InTilesPitchAndPlayStandInTwoTilesOfFourRows)
         EXPECT_TRUE(row.readoutArea().isEmpty()) << "the title has it, " << where;
         EXPECT_EQ(row.rangeKey().getBounds(), cell(pitchX, 0, 1)) << where;
         EXPECT_EQ(row.keyLockKey().getBounds(), cell(pitchX, 1, 1)) << where;
-        EXPECT_EQ(row.loopKey().getBounds(), cell(pitchX, 0, 2).getUnion(cell(pitchX, 1, 2))) << "LOOP, double width, " << where;
+        EXPECT_EQ(row.loopKey().getBounds(), cell(pitchX, 0, 2)) << where;
+        EXPECT_EQ(row.loopSizeKey().getBounds(), cell(pitchX, 1, 2)) << "the beat loop's size beside LOOP, " << where;
         EXPECT_EQ(row.loopInKey().getBounds(), cell(pitchX, 0, 3)) << where;
         EXPECT_EQ(row.loopOutKey().getBounds(), cell(pitchX, 1, 3)) << where;
-        for (auto* key : {&row.loopKey(), &row.loopInKey(), &row.loopOutKey()})
+        for (auto* key : {&row.loopKey(), &row.loopSizeKey(), &row.loopInKey(), &row.loopOutKey()})
             EXPECT_TRUE(key->isVisible()) << key->getButtonText();
         EXPECT_TRUE(row.loadKey().isVisible());
         EXPECT_FALSE(row.resetKey().isVisible());
@@ -155,7 +156,11 @@ TEST_F(TempoRow, AtTheRealColumnsTheKeysAreTheLayoutsAndHoldTheirWords)
                 EXPECT_EQ(key->getHeight(), layout.keyHeight) << key->getButtonText() << ", " << where;
                 EXPECT_GE(roomFor(*key), 0) << key->getButtonText() << ", " << where;
             }
-            for (auto* key : {&row.slowerKey(), &row.fasterKey()}) // narrow: the sign is large and may use the whole width
+            row.showLoop({true, true, false, true, true, true, 16, false}); // the words SHIFT brings
+            for (auto* key : {&row.loopKey(), &row.loopInKey(), &row.loopOutKey()})
+                EXPECT_GE(roomFor(*key), 0) << key->getButtonText() << ", " << where;
+            row.showLoop({});
+            for (auto* key : {&row.slowerKey(), &row.fasterKey(), &row.loopSizeKey()}) // the sign is large and may use the whole width
             {
                 parts.push_back(key->getBounds());
                 const auto font = key->getLookAndFeel().getTextButtonFont(*key, key->getHeight());
@@ -453,7 +458,7 @@ TEST_F(TempoRow, ASyncedDeckThatLeadsKeepsItsFader)
 // The loop keys exist on the tiles only; the line (no tiles) has none.
 TEST_F(TempoRow, TheLineHasNoLoopOrBendKeys)
 {
-    for (auto* key : {&row.loopKey(), &row.loopInKey(), &row.loopOutKey(), &row.slowerKey(), &row.fasterKey()})
+    for (auto* key : {&row.loopKey(), &row.loopSizeKey(), &row.loopInKey(), &row.loopOutKey(), &row.slowerKey(), &row.fasterKey()})
         EXPECT_FALSE(key->isVisible()) << key->getButtonText();
 }
 
@@ -489,6 +494,59 @@ TEST_F(TempoRow, TheLoopKeysTellTheWindowAndShowTheLoop)
 }
 
 // The window paints the tiles: between its keys the row is clear, so the raised ground shows.
+// The beat loop's size: a tap steps it, 16 back to 1; grey without a grid, lit while the running loop is that long.
+TEST_F(TempoRow, TheLoopSizeStepsAndShows)
+{
+    std::vector<int> chosen;
+    row.onLoopSize = [&](int beats) { chosen.push_back(beats); };
+    DeckTempoRow::LoopShown shown;
+    shown.loaded = true;
+    row.showLoop(shown);
+    EXPECT_FALSE(row.loopSizeKey().isEnabled()) << "no grid";
+    shown.grid = true;
+    row.showLoop(shown);
+    EXPECT_TRUE(row.loopSizeKey().isEnabled());
+    EXPECT_EQ(row.loopSizeKey().getButtonText(), "4");
+    EXPECT_FALSE(row.loopSizeKey().getToggleState());
+    ASSERT_TRUE(row.loopSizeKey().onClick != nullptr);
+    row.loopSizeKey().onClick();
+    shown.beats = 16;
+    shown.running = shown.hasLoop = shown.sized = true;
+    row.showLoop(shown);
+    EXPECT_EQ(row.loopSizeKey().getButtonText(), "16");
+    EXPECT_TRUE(row.loopSizeKey().getToggleState());
+    row.loopSizeKey().onClick();
+    EXPECT_EQ(chosen, (std::vector<int>{8, 1}));
+}
+
+// SHIFT is the loop keys' second layer: the words change, and a key with nothing to do there is grey.
+TEST_F(TempoRow, WithShiftTheLoopKeysAreTheBeatLoopAndHalfAndDouble)
+{
+    DeckTempoRow::LoopShown shown;
+    shown.loaded = shown.grid = shown.shift = true;
+    row.showLoop(shown);
+    EXPECT_EQ(row.loopKey().getButtonText(), "BEATS");
+    EXPECT_EQ(row.loopInKey().getButtonText(), juce::String::fromUTF8("\xc3\xb7") + "2");
+    EXPECT_EQ(row.loopOutKey().getButtonText(), juce::String::fromUTF8("\xc3\x97") + "2");
+    EXPECT_TRUE(row.loopKey().isEnabled()) << "no loop is needed for a new one";
+    EXPECT_FALSE(row.loopInKey().isEnabled()) << "nothing to halve";
+    EXPECT_FALSE(row.loopOutKey().isEnabled());
+    shown.running = shown.hasLoop = true;
+    row.showLoop(shown);
+    EXPECT_TRUE(row.loopInKey().isEnabled());
+    EXPECT_TRUE(row.loopOutKey().isEnabled());
+    shown.grid = false;
+    row.showLoop(shown);
+    EXPECT_FALSE(row.loopKey().isEnabled()) << "beats need a grid";
+    EXPECT_TRUE(row.loopInKey().isEnabled()) << "half of a loop does not";
+    shown.shift = false;
+    row.showLoop(shown);
+    EXPECT_EQ(row.loopKey().getButtonText(), "LOOP");
+    EXPECT_EQ(row.loopInKey().getButtonText(), "IN");
+    EXPECT_EQ(row.loopOutKey().getButtonText(), "OUT");
+    EXPECT_TRUE(row.loopKey().isEnabled());
+}
+
 TEST_F(TempoRow, InTilesTheRowHasNoGroundOfItsOwn)
 {
     row.setSize(2 * 154 + 6, 182);
