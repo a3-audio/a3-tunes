@@ -21,6 +21,8 @@ public:
     // SYNC on (when both decks have a grid) or off; off, the deck keeps the tempo it plays and loses the
     // nudge. True when it is synced afterwards.
     bool pressSync(int deck);
+    // On or off as asked, for one who does not press (the Auto-DJ); on only as pressSync allows it.
+    void setSynced(int deck, bool on);
     bool synced(int deck) const { return follower.synced(deck); }
     // Why SYNC cannot be pressed on `deck` now; empty when it can.
     juce::String syncWhy(int deck) const;

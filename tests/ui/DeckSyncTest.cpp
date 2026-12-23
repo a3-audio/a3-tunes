@@ -124,6 +124,24 @@ TEST_F(DeckSyncTest, ASyncedDeckTakesTheOthersTempoAndFallsIntoItsBeat)
     }
 }
 
+// The Auto-DJ says on or off, it does not press: saying it twice changes nothing.
+TEST_F(DeckSyncTest, SetSyncedIsNoToggle)
+{
+    load(0, song120);
+    load(1, song126);
+    deckSync.setSynced(1, true);
+    EXPECT_TRUE(deckSync.synced(1));
+    deckSync.setSynced(1, true);
+    EXPECT_TRUE(deckSync.synced(1));
+    deckSync.setSynced(1, false);
+    EXPECT_FALSE(deckSync.synced(1));
+    deckSync.setSynced(1, false);
+    EXPECT_FALSE(deckSync.synced(1));
+    load(0, noGrid);
+    deckSync.setSynced(1, true);
+    EXPECT_FALSE(deckSync.synced(1)) << "no grid to follow";
+}
+
 // A seek on a synced deck: it jumps back into the beat (more than 50 ms off).
 TEST_F(DeckSyncTest, ASeekOnASyncedDeckFallsBackIntoTheBeat)
 {

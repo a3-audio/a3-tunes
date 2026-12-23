@@ -50,6 +50,12 @@ bool DeckSync::pressSync(int deck)
     return follower.engage(deck, stateOf(deck, now), stateOf(1 - deck, now));
 }
 
+void DeckSync::setSynced(int deck, bool on)
+{
+    if (on != synced(deck))
+        pressSync(deck);
+}
+
 void DeckSync::releaseDeck(int deck)
 {
     follower.release(deck);
