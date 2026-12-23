@@ -3,6 +3,7 @@
 #include "TagChip.h"
 
 #include "Palette.h"
+#include "Surface.h"
 
 #include <algorithm>
 #include <limits>
@@ -16,7 +17,6 @@ constexpr float paddingShare = 0.38f;
 constexpr float countGapShare = 0.18f;
 constexpr float cornerShare = 0.13f;
 constexpr float dashShare = 0.1f;
-constexpr float dimAlpha = 0.45f;
 constexpr float countAlpha = 0.75f;
 
 juce::Font nameFont(int height, bool bold)
@@ -72,45 +72,55 @@ int TagChip::idealWidth(int height) const
     return width + 2 * juce::roundToInt((float)height * paddingShare);
 }
 
+// A chip is a key. Two are more than that: a dimmed tag (no row has it) looks disabled but answers the mouse and the
+// finger, since a tap works; an "add" chip and a suggestion are an empty place, a dashed outline, until they are touched.
+keyface::State TagChip::stateFor(bool highlighted, bool down) const
+{
+    keyface::Condition condition;
+    condition.lit = on;
+    condition.over = highlighted;
+    condition.down = down;
+    condition.enabled = isEnabled() && (on || highlighted || down || !dimmed);
+    return keyface::stateOf(condition);
+}
+
 void TagChip::paintButton(juce::Graphics& g, bool highlighted, bool down)
 {
     const auto height = getHeight();
-    const auto box = getLocalBounds().toFloat().reduced(0.5f);
-    const auto corner = (float)height * cornerShare;
-    if (chipKind == Kind::tag)
-    {
-        g.setColour(on ? palette::selected : palette::key.brighter(highlighted || down ? 0.15f : 0.0f));
-        g.fillRoundedRectangle(box, corner);
-        g.setColour(palette::outline);
-        g.drawRoundedRectangle(box, corner, 1.0f);
-    }
+    const auto state = stateFor(highlighted, down);
+    const auto face = keyface::faceOf(state, palette::lit);
+    const auto isPlace = chipKind != Kind::tag && state == keyface::State::idle;
+    if (isPlace)
+        paintDashes(g);
     else
-    {
-        juce::Path outline;
-        outline.addRoundedRectangle(box, corner);
-        const float dash[] = {(float)height * dashShare, (float)height * dashShare * 0.6f};
-        juce::Path dashed;
-        juce::PathStrokeType(1.0f).createDashedStroke(dashed, outline, dash, 2);
-        g.setColour(chipKind == Kind::suggestion ? palette::selected.withAlpha(0.6f) : palette::outline.brighter(0.3f));
-        g.fillPath(dashed);
-    }
+        surface::paintKey(g, getLocalBounds().toFloat(), face);
 
-    auto textColour = on ? palette::background : (chipKind == Kind::tag ? palette::text : palette::textDim);
-    if (dimmed && !on)
-        textColour = textColour.withAlpha(dimAlpha);
+    const auto ink = isPlace ? palette::textDim : face.inkSeen();
     auto area = getLocalBounds().reduced(juce::roundToInt((float)height * paddingShare), 0);
     if (shownCount >= 0)
     {
         const auto countText = juce::String(shownCount);
         g.setFont(countFont(height));
-        g.setColour(textColour.withMultipliedAlpha(countAlpha));
+        g.setColour(ink.withMultipliedAlpha(countAlpha));
         const auto countArea = area.removeFromRight(textWidth(countFont(height), countText));
         g.drawText(countText, countArea, juce::Justification::centredRight, false);
         area.removeFromRight(juce::roundToInt((float)height * countGapShare));
     }
     g.setFont(nameFont(height, on));
-    g.setColour(textColour);
+    g.setColour(ink);
     g.drawFittedText(getButtonText(), area, juce::Justification::centredLeft, 1, 0.9f);
+}
+
+void TagChip::paintDashes(juce::Graphics& g) const
+{
+    const auto height = (float)getHeight();
+    juce::Path outline;
+    outline.addRoundedRectangle(getLocalBounds().toFloat().reduced(0.5f), height * cornerShare);
+    const float dash[] = {height * dashShare, height * dashShare * 0.6f};
+    juce::Path dashed;
+    juce::PathStrokeType(1.0f).createDashedStroke(dashed, outline, dash, 2);
+    g.setColour(chipKind == Kind::suggestion ? palette::selected.withAlpha(0.6f) : palette::mark);
+    g.fillPath(dashed);
 }
 
 namespace tagchips

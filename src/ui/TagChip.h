@@ -2,12 +2,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "KeyFace.h"
+
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include <vector>
 
 // One tag as the TAGS page and the library's tag filter draw it (mockup tunes-tags-2026-12-17): a rounded key in the
-// key colour, lit in the selection's orange when the tag is on; a count after the name (the filter's: the rows a tap
+// key colour, lit when the tag is on (neutral, palette::lit); a count after the name (the filter's: the rows a tap
 // would leave); dimmed (still tappable) when that count is 0. An "add" chip (+ tag, + GROUP) and a suggestion have a
 // dashed outline and no fill. Every size is a share of the chip's height.
 class TagChip : public juce::Button
@@ -37,6 +39,9 @@ public:
     void paintButton(juce::Graphics&, bool highlighted, bool down) override;
 
 private:
+    keyface::State stateFor(bool highlighted, bool down) const;
+    void paintDashes(juce::Graphics&) const;
+
     Kind chipKind;
     bool on = false, dimmed = false;
     int shownCount = -1;

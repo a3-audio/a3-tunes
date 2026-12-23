@@ -3,6 +3,7 @@
 #include "TagEditor.h"
 
 #include "Palette.h"
+#include "Surface.h"
 
 #include <algorithm>
 
@@ -40,6 +41,7 @@ constexpr float outlineLines = 0.08f;  // the selected tile's outline
 constexpr float dotLines = 0.42f;
 constexpr float scrimAlpha = 0.72f;
 constexpr float dashLines = 0.25f;
+constexpr float countAlpha = 0.75f;    // a tile's count beside its name
 constexpr float letterLines = 0.7f;    // the keys' letters
 constexpr int tileColumns = 3, namingTileColumns = 5, pickerColumns = 3;
 constexpr int deleteHoldMs = 1000;
@@ -95,9 +97,17 @@ void style(juce::TextButton& key, juce::Colour face, juce::Colour text)
 class TagEditor::Tile : public juce::Button
 {
 public:
-    using Draw = std::function<void(juce::Graphics&, juce::Rectangle<int>, bool down)>;
+    // The condition: enabled, under the mouse, held. What it stands for (lit, here) is the drawer's.
+    using Draw = std::function<void(juce::Graphics&, juce::Rectangle<int>, keyface::Condition)>;
     explicit Tile(Draw drawIt) : juce::Button({}), draw(std::move(drawIt)) { setWantsKeyboardFocus(false); }
-    void paintButton(juce::Graphics& g, bool, bool down) override { draw(g, getLocalBounds(), down); }
+    void paintButton(juce::Graphics& g, bool over, bool down) override
+    {
+        keyface::Condition condition;
+        condition.enabled = isEnabled();
+        condition.over = over;
+        condition.down = down;
+        draw(g, getLocalBounds(), condition);
+    }
 
 private:
     Draw draw;
@@ -833,12 +843,12 @@ void TagEditor::rebuild()
     };
     // A name over its count ("14 tags", "37 tracks"), as rows and tiles show them.
     const auto twoLines = [this](juce::Graphics& g, juce::Rectangle<int> inner, const juce::String& name, bool bold,
-                                 const juce::String& count) {
+                                 const juce::String& count, juce::Colour ink, juce::Colour countInk) {
         const auto nameBox = inner.removeFromTop(juce::roundToInt((float)inner.getHeight() * 0.6f));
-        g.setColour(palette::text);
+        g.setColour(ink);
         g.setFont(juce::FontOptions((float)line * nameText, bold ? juce::Font::bold : juce::Font::plain));
         g.drawFittedText(name, nameBox, juce::Justification::bottomLeft, 1, 0.8f);
-        g.setColour(palette::textDim);
+        g.setColour(countInk);
         g.setFont(juce::FontOptions((float)line * countText));
         g.drawText(count, inner, juce::Justification::topLeft, true);
     };
@@ -847,12 +857,12 @@ void TagEditor::rebuild()
     {
         const auto index = (int)g;
         groupRows.push_back(makeTile(
-            [this, index, outline, twoLines](juce::Graphics& gr, juce::Rectangle<int> box, bool down) {
+            [this, index, outline, twoLines](juce::Graphics& gr, juce::Rectangle<int> box, keyface::Condition key) {
                 const auto& all = vocabulary().groups();
                 if (index >= (int)all.size())
                     return;
                 const auto selected = index == group;
-                gr.setColour(palette::key.brighter(down ? 0.12f : 0.0f));
+                gr.setColour(key.down || key.over ? palette::keyHoverBottom : palette::key);
                 gr.fillRoundedRectangle(box.toFloat(), (float)line * cornerLines);
                 if (selected)
                     outline(gr, box, palette::text);
@@ -865,7 +875,8 @@ void TagEditor::rebuild()
                     gr.fillEllipse(dotBox.toFloat().withSizeKeepingCentre(dotSize, dotSize).withX((float)dotBox.getX()));
                 }
                 const auto n = all[(size_t)index].tags.size();
-                twoLines(gr, inner, all[(size_t)index].name, selected, juce::String(n) + (n == 1 ? " tag" : " tags"));
+                twoLines(gr, inner, all[(size_t)index].name, selected, juce::String(n) + (n == 1 ? " tag" : " tags"),
+                         palette::text, palette::textDim);
             },
             [this, index] { selectGroup(index); }, groupContent));
         auto up = newKey(unicode("\xe2\x96\xb2"), [this, index] { moveGroup(index, -1); });
@@ -882,11 +893,11 @@ void TagEditor::rebuild()
 
     for (int c = -1; c < swatchCount; ++c)
         swatches.push_back(makeTile(
-            [this, c, outline](juce::Graphics& gr, juce::Rectangle<int> box, bool) {
+            [this, c, outline](juce::Graphics& gr, juce::Rectangle<int> box, keyface::Condition) {
                 const auto corner = (float)line * cornerLines;
                 if (c < 0)
                 {
-                    paintDashed(gr, box.toFloat().reduced(1.0f), corner, (float)line * dashLines, palette::outline.brighter(0.4f));
+                    paintDashed(gr, box.toFloat().reduced(1.0f), corner, (float)line * dashLines, palette::mark);
                     gr.setColour(palette::textDim);
                     gr.setFont(juce::FontOptions((float)line * countText * 0.85f));
                     gr.drawText("none", box, juce::Justification::centred, false);
@@ -903,29 +914,30 @@ void TagEditor::rebuild()
 
     for (const auto& name : shownTags())
         tiles.push_back(makeTile(
-            [this, name, outline, twoLines](juce::Graphics& gr, juce::Rectangle<int> box, bool down) {
+            [this, name, twoLines](juce::Graphics& gr, juce::Rectangle<int> box, keyface::Condition key) {
                 const auto selected = name == tag;
                 const auto renaming = selected && shownMode == Mode::naming && naming == Naming::renameTag;
-                gr.setColour(palette::key.brighter(down ? 0.12f : 0.0f));
-                gr.fillRoundedRectangle(box.toFloat(), (float)line * cornerLines);
-                if (selected)
-                    outline(gr, box, renaming ? palette::selected : palette::text);
+                key.lit = renaming;
+                key.here = selected;
+                const auto face = keyface::faceOf(keyface::stateOf(key), palette::lit);
+                surface::paintKey(gr, box.toFloat(), face);
                 const auto n = usage(name);
                 twoLines(gr, box.reduced(juce::roundToInt((float)line * padLines), juce::roundToInt((float)line * padLines * 0.6f)),
                          renaming ? field.getText() : name, selected,
-                         renaming ? "renaming, " + tracksText(n) + " follow" : tracksText(n));
+                         renaming ? "renaming, " + tracksText(n) + " follow" : tracksText(n), face.inkSeen(),
+                         face.inkSeen().withMultipliedAlpha(countAlpha));
             },
             [this, name] { selectTag(name); }, tileContent));
     if (!groups.empty())
         newTagTile = makeTile(
-            [this](juce::Graphics& gr, juce::Rectangle<int> box, bool down) {
-                const auto corner = (float)line * cornerLines;
-                if (down)
-                {
-                    gr.setColour(palette::key);
-                    gr.fillRoundedRectangle(box.toFloat(), corner);
-                }
-                paintDashed(gr, box.toFloat().reduced(1.0f), corner, (float)line * dashLines, palette::selected.withAlpha(0.7f));
+            [this](juce::Graphics& gr, juce::Rectangle<int> box, keyface::Condition key) {
+                // An empty place, a key only while it is touched (as the "+ tag" chip).
+                const auto state = keyface::stateOf(key);
+                if (state == keyface::State::idle)
+                    paintDashed(gr, box.toFloat().reduced(1.0f), (float)line * cornerLines, (float)line * dashLines,
+                                palette::selected.withAlpha(0.7f));
+                else
+                    surface::paintKey(gr, box.toFloat(), keyface::faceOf(state, {}));
                 gr.setColour(palette::selected);
                 gr.setFont(juce::FontOptions((float)line * nameText, juce::Font::bold));
                 gr.drawText("+ NEW TAG", box, juce::Justification::centred, false);
@@ -1000,7 +1012,7 @@ void TagEditor::showKeys()
         const auto order = key == &manual ? tags::Order::manual : key == &az ? tags::Order::az : tags::Order::mostUsed;
         const auto lit = hasGroup && groups[(size_t)group].order == order;
         key->setEnabled(hasGroup);
-        style(*key, lit ? palette::selected : palette::key, lit ? palette::background : palette::text);
+        key->setToggleState(lit, juce::dontSendNotification);
     }
 
     field.setVisible(shownMode == Mode::naming);
@@ -1294,7 +1306,7 @@ void TagEditor::paint(juce::Graphics& g)
         if (r.isEmpty())
             return;
         const auto circle = r.removeFromLeft(r.getHeight()).toFloat().reduced((float)r.getHeight() * 0.18f);
-        g.setColour(palette::outline.brighter(0.3f));
+        g.setColour(palette::mark);
         g.fillEllipse(circle);
         g.setColour(palette::text);
         g.setFont(captionFont);

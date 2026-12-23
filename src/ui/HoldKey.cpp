@@ -3,15 +3,14 @@
 #include "HoldKey.h"
 
 #include "Palette.h"
+#include "Surface.h"
 
 namespace
 {
 // Shares of the key's height.
-constexpr float cornerShare = 0.1f;
 constexpr float textShare = 0.34f;
 constexpr int frameHz = 30;
-constexpr float groundAlpha = 0.18f; // the danger colour's ground at rest
-constexpr float fillAlpha = 0.45f;   // the held part
+constexpr float fillAlpha = 0.75f; // the held part, over the key
 } // namespace
 
 HoldKey::HoldKey(const juce::String& text) : juce::Button(text)
@@ -71,25 +70,33 @@ void HoldKey::clicked()
         onFire();
 }
 
+// While it is held for its time the key stays as it is and fills with red; only a key that acts at once presses in.
 void HoldKey::paintButton(juce::Graphics& g, bool highlighted, bool down)
 {
-    const auto box = getLocalBounds().toFloat().reduced(0.5f);
-    const auto corner = (float)getHeight() * cornerShare;
-    g.setColour(palette::key.brighter(highlighted || down ? 0.1f : 0.0f));
-    g.fillRoundedRectangle(box, corner);
-    g.setColour(palette::rec.withAlpha(isEnabled() ? groundAlpha : groundAlpha / 2));
-    g.fillRoundedRectangle(box, corner);
+    const auto filling = down && hold > 0;
+    keyface::Condition condition;
+    condition.enabled = isEnabled();
+    condition.over = highlighted && !filling;
+    condition.down = down && !filling;
+    const auto state = keyface::stateOf(condition);
+    const auto face = keyface::faceOf(state, {});
+    const auto bounds = getLocalBounds().toFloat();
+    surface::paintKey(g, bounds, face);
     if (const auto done = progress(); done > 0.0f)
-    {
-        g.saveState();
-        g.reduceClipRegion(box.withWidth(box.getWidth() * done).toNearestInt());
-        g.setColour(palette::rec.withAlpha(fillAlpha));
-        g.fillRoundedRectangle(box, corner);
-        g.restoreState();
-    }
-    g.setColour(palette::rec);
-    g.drawRoundedRectangle(box, corner, 1.0f);
-    g.setColour(isEnabled() ? palette::rec : palette::rec.withAlpha(0.5f));
+        paintHeldPart(g, bounds, done);
+
+    const auto atRest = state == keyface::State::idle || state == keyface::State::hover;
+    g.setColour(filling ? palette::inkBright : atRest ? palette::deleteInk : face.inkSeen());
     g.setFont(juce::FontOptions((float)getHeight() * textShare, juce::Font::bold));
     g.drawFittedText(getButtonText(), getLocalBounds(), juce::Justification::centred, 1, 0.8f);
+}
+
+void HoldKey::paintHeldPart(juce::Graphics& g, juce::Rectangle<float> bounds, float share)
+{
+    auto red = keyface::faceOf(keyface::State::lit, palette::rec);
+    red.seat = juce::Colours::transparentBlack;
+    red.alpha = fillAlpha;
+    const juce::Graphics::ScopedSaveState saved(g);
+    g.reduceClipRegion(bounds.withWidth(bounds.getWidth() * share).toNearestInt());
+    surface::paintKey(g, bounds, red);
 }

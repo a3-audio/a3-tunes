@@ -4,6 +4,7 @@
 
 #include "EditPage.h"
 #include "HoldKey.h"
+#include "KeyFace.h"
 #include "OnScreenKeyboard.h"
 #include "TagEdits.h"
 
@@ -152,7 +153,7 @@ private:
     void showKeys();
     void paintOverlay(juce::Graphics&);
     void paintRows(juce::Graphics&);
-    std::unique_ptr<Tile> makeTile(std::function<void(juce::Graphics&, juce::Rectangle<int>, bool down)> draw,
+    std::unique_ptr<Tile> makeTile(std::function<void(juce::Graphics&, juce::Rectangle<int>, keyface::Condition)> draw,
                                    std::function<void()> action, juce::Component& parent);
     juce::StringArray shownSuggestions() const;
     juce::String nameCaptionText() const;

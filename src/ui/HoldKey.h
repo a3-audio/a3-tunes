@@ -8,8 +8,8 @@
 
 // A key that acts only after it has been held (the tag editor's HOLD TO DELETE, mockup tunes-tag-editor 3): pressed,
 // its face fills from the left over `holdMs`; let go before, nothing happens; held through, onFire runs once, still
-// under the finger. With holdMs 0 it is a plain key (a tap fires), for what costs nothing to redo. Drawn in the
-// danger colour: it is the destructive key of its panel. Every size is a share of its height.
+// under the finger. With holdMs 0 it is a plain key (a tap fires), for what costs nothing to redo. A key
+// like every other with red letters, the held part red: it is the destructive key of its panel. Every size is a share of its height.
 class HoldKey : public juce::Button, private juce::Timer
 {
 public:
@@ -30,6 +30,7 @@ public:
     void paintButton(juce::Graphics&, bool highlighted, bool down) override;
 
 private:
+    static void paintHeldPart(juce::Graphics&, juce::Rectangle<float> bounds, float share);
     void buttonStateChanged() override;
     void clicked() override;
     void timerCallback() override { tick(); }
