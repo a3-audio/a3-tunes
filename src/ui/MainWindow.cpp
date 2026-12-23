@@ -1713,6 +1713,7 @@ public:
             const auto seconds = session.decks().deck(d).player().getPosition();
             dualStrip.setPlayheadSeconds(seconds);
             overviews[(size_t)d].setPlayheadSeconds(seconds);
+            overviews[(size_t)d].setShownPart(dualStrip.shownSeconds());
             const auto* events = eventsOf(d);
             if (events != nullptr && dualStrip.shownEvents() != *events)
                 dualStrip.setEvents(*events);

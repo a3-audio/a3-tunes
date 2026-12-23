@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Raphael Eismann
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/DeckOverview.h"
+#include "ui/HotCues.h"
 #include "ui/LoopBand.h"
 #include "ui/Palette.h"
 #include "TinyA3mkv.h"
@@ -29,6 +30,9 @@ struct Overview : ::testing::Test
     }
 
     juce::Image picture() { return overview.createComponentSnapshot(overview.getLocalBounds(), false, 1.0f); }
+
+    // Clear of the round corners and of the lip under the well.
+    juce::Rectangle<int> wellMiddle() const { return overview.getLocalBounds().reduced(10, 2); }
 
     static int near(const juce::Image& image, juce::Rectangle<int> area, juce::Colour colour)
     {
@@ -84,7 +88,7 @@ TEST_F(Overview, DrawsThePeaksAndThePlayheadOnTheirOwnColours)
     overview.setTrack(track());
     overview.setPlayheadSeconds(4.0);
     const auto image = picture();
-    EXPECT_GT(uitest::pixelsUnlike(image, overview.getLocalBounds(), palette::panel), 100) << "the track's wave";
+    EXPECT_GT(uitest::pixelsUnlike(image, wellMiddle(), palette::well), 100) << "the track's wave";
     EXPECT_GT(near(image, {298, 0, 5, 60}, palette::playhead), 20) << "the playhead line at the middle";
 }
 
@@ -141,7 +145,7 @@ TEST_F(Overview, ASetWhoseOriginalHasNoStoredPeaksShowsTheStemsEnvelope)
     std::fill(copy->waveform->peaks.begin(), copy->waveform->peaks.begin() + (long)(columns * 2), (std::int8_t)0);
     overview.setTrack(copy);
     overview.setPlayheadSeconds(0.0);
-    EXPECT_GT(uitest::pixelsUnlike(picture(), overview.getLocalBounds(), palette::panel), 100);
+    EXPECT_GT(uitest::pixelsUnlike(picture(), wellMiddle(), palette::well), 100);
 }
 
 // Loops (slice 4): a band along the overview's bottom between the loop's edges, in its colour.
@@ -221,6 +225,113 @@ TEST_F(Overview, TheEdgeBlinksByThePhaseGiven)
             ++onTheEdge;
         }
     EXPECT_GT(onTheEdge, 2 * 600);
-    for (const auto at : {juce::Point<int>(0, 0), juce::Point<int>(599, 59), juce::Point<int>(0, 30), juce::Point<int>(300, 59)})
+    for (const auto at : {juce::Point<int>(300, 0), juce::Point<int>(599, 30), juce::Point<int>(0, 30), juce::Point<int>(300, 59)})
         EXPECT_EQ(lit.getPixelAt(at.x, at.y), palette::endWarning) << at.toString();
+}
+
+// ---- The raised look (D8): a well in the deck's raised tile ----
+
+TEST_F(Overview, IsAWellWhoseRoundCornersLeaveTheTileBare)
+{
+    const auto empty = picture();
+    EXPECT_EQ(empty.getPixelAt(300, 30), palette::well) << "sunken with no track too";
+    overview.setTrack(track());
+    a3t::Cue cue;
+    cue.kind = a3t::Cue::Kind::hot;
+    cue.time = 0.0;
+    overview.setCues({cue}); // its flag stands in the corner
+    overview.setLoops({{0.0, 8.0, palette::loop, true}});
+    const auto image = picture();
+    for (const auto at : {juce::Point<int>(0, 0), juce::Point<int>(599, 0), juce::Point<int>(0, 59), juce::Point<int>(599, 59)})
+        EXPECT_EQ(image.getPixelAt(at.x, at.y).getAlpha(), 0) << "no ground and no mark over the corner, " << at.toString();
+}
+
+TEST_F(Overview, ThePlayheadStandsInADarkSeat)
+{
+    auto loud = std::make_shared<LoadedTrack>(*track());
+    std::fill(loud->waveform->peaks.begin(), loud->waveform->peaks.end(), (std::int8_t)127);
+    overview.setTrack(loud);
+    overview.setPlayheadSeconds(4.0);
+    const auto image = picture();
+    EXPECT_EQ(image.getPixelAt(300, 15), palette::playhead);
+    EXPECT_EQ(image.getPixelAt(298, 15), palette::well) << "between the wave and the line, before it";
+    EXPECT_EQ(image.getPixelAt(301, 15), palette::well) << "and after it";
+    EXPECT_EQ(image.getPixelAt(305, 15), palette::original) << "the wave goes on beside the seat";
+}
+
+TEST_F(Overview, TheFrameMarksThePartTheLanesShow)
+{
+    overview.setTrack(track(true, true));
+    EXPECT_TRUE(overview.shownPartArea().isEmpty()) << "none until it is told one";
+    const auto without = picture();
+    overview.setShownPart(juce::Range<double>(4.0, 6.0));
+    const auto area = overview.shownPartArea();
+    EXPECT_NEAR(area.getX(), 300.0f, 0.5f);
+    EXPECT_NEAR(area.getRight(), 450.0f, 0.5f);
+    const auto framed = picture();
+    EXPECT_NE(framed.getPixelAt(375, 15), without.getPixelAt(375, 15)) << "a veil inside";
+    EXPECT_GT(framed.getPixelAt(301, 15).getBrightness(), framed.getPixelAt(375, 15).getBrightness()) << "a light edge";
+    EXPECT_EQ(framed.getPixelAt(500, 15), without.getPixelAt(500, 15)) << "nothing beside it";
+    overview.setLoops({{4.0, 6.0, palette::loop, true}});
+    const auto band = loopband::bandOf(overview.loopAreas()[0]).toNearestInt();
+    EXPECT_GT(near(picture(), band, palette::loop), band.getWidth() * band.getHeight() * 9 / 10)
+        << "a loop as long as the view lies over the frame";
+    overview.setLoops({});
+    overview.setShownPart(std::nullopt);
+    EXPECT_EQ(picture().getPixelAt(375, 15), without.getPixelAt(375, 15));
+}
+
+TEST_F(Overview, TheFrameEndsWhereTheTrackDoes)
+{
+    overview.setShownPart(juce::Range<double>(0.0, 4.0));
+    EXPECT_TRUE(overview.shownPartArea().isEmpty()) << "no track, no frame";
+    overview.setTrack(track());
+    overview.setShownPart(juce::Range<double>(-2.0, 2.0));
+    EXPECT_NEAR(overview.shownPartArea().getX(), 0.0f, 0.5f);
+    EXPECT_NEAR(overview.shownPartArea().getRight(), 150.0f, 0.5f);
+    overview.setShownPart(juce::Range<double>(6.0, 11.0));
+    EXPECT_NEAR(overview.shownPartArea().getRight(), 600.0f, 0.5f);
+    overview.setShownPart(juce::Range<double>(9.0, 11.0));
+    EXPECT_TRUE(overview.shownPartArea().isEmpty()) << "the lanes show nothing of the track";
+}
+
+TEST_F(Overview, TheFrameStandsOutFromALoudWave)
+{
+    auto loud = std::make_shared<LoadedTrack>(*track());
+    std::fill(loud->waveform->peaks.begin(), loud->waveform->peaks.end(), (std::int8_t)127);
+    overview.setTrack(loud);
+    overview.setShownPart(juce::Range<double>(4.0, 6.0));
+    const auto image = picture();
+    EXPECT_LT(image.getPixelAt(299, 15).getBrightness(), palette::original.getBrightness() * 0.5f) << "dark before it";
+    EXPECT_LT(image.getPixelAt(450, 15).getBrightness(), palette::original.getBrightness() * 0.5f) << "and after it";
+}
+
+// One key, one colour: a cue without a colour of its own is marked in the one its pad has.
+TEST_F(Overview, AHotCuesMarkHasItsPadsColour)
+{
+    overview.setTrack(track());
+    for (int pad = 0; pad < HotCues::pads; ++pad)
+    {
+        a3t::Cue cue;
+        cue.kind = a3t::Cue::Kind::hot;
+        cue.slot = pad;
+        cue.time = 4.0;
+        overview.setCues({cue});
+        const auto flags = overview.cueFlags();
+        ASSERT_EQ(flags.size(), 1u);
+        const auto box = flags[0].toNearestInt();
+        EXPECT_GT(near(picture(), box, HotCues::colourOfCue(cue)), box.getWidth() * box.getHeight() / 3) << pad;
+    }
+}
+
+TEST_F(Overview, AShortLoopIsStillABandBetweenTwoEdges)
+{
+    overview.setTrack(track());
+    overview.setPlayheadSeconds(0.5);
+    const auto blue = palette::loop;
+    overview.setLoops({{4.0, 4.0 + 8.0 * 8.0 / 600.0, blue, true}}); // eight pixels wide
+    const auto image = picture();
+    EXPECT_GT(near(image, {300, 40, 3, 10}, blue), 5) << "its in";
+    EXPECT_GT(near(image, {305, 40, 3, 10}, blue), 5) << "its out";
+    EXPECT_EQ(near(image, {302, 40, 4, 10}, blue), 0) << "and the wave between them";
 }

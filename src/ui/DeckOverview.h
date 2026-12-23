@@ -10,12 +10,13 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <vector>
 
-// A deck's whole track in one slim strip under its zoomed strip, as a CDJ shows it: the track's
+// A deck's whole track in one slim well under its zoomed strip, as a CDJ shows it: the track's
 // waveform (the original's, from the stored one: no decoding) across the full width, the part
-// already played dimmed, the playhead as a line, and each cue's marker (CueFlag.h: its line, its flag with the
-// pad letter in the cue's colour). A click
+// already played dimmed, the playhead as a line in a dark seat, a light frame round the part the lanes show, and
+// each cue's marker (CueFlag.h: its line, its flag with the pad letter in the cue's colour). A click
 // seeks there. Everything is a share of its own size.
 class DeckOverview : public juce::Component
 {
@@ -43,6 +44,10 @@ public:
     // The end warning's edge (DeckTime.h), lit or not: whoever makes it blink gives the phase.
     void setEndEdge(bool lit);
     bool endEdgeLit() const { return endEdge; }
+    // The part of the track the deck's lanes show, for the frame round it; none: no frame.
+    void setShownPart(std::optional<juce::Range<double>> seconds);
+    // Where that frame is, held inside the track; empty: not drawn.
+    juce::Rectangle<float> shownPartArea() const;
     // What it says instead of a waveform; empty when it draws one.
     juce::String notice() const;
 
@@ -54,7 +59,10 @@ public:
     void mouseDown(const juce::MouseEvent&) override;
 
 private:
+    void paintTrack(juce::Graphics&) const;
     void paintPeaks(juce::Graphics&) const;
+    void paintShownPart(juce::Graphics&) const;
+    void paintPlayhead(juce::Graphics&) const;
     void paintCues(juce::Graphics&) const;
     std::vector<cueflag::Mark> cueMarks() const;
     std::vector<cueflag::Placed> placedFlags(const std::vector<cueflag::Mark>&) const;
@@ -62,6 +70,7 @@ private:
     std::shared_ptr<const LoadedTrack> track;
     double length = 0.0;
     double playhead = 0.0;
+    std::optional<juce::Range<double>> shownPart;
     bool endEdge = false;
     std::vector<a3t::Cue> cues;
     std::vector<ShownLoop> loops;

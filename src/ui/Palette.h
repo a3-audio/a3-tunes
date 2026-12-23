@@ -46,6 +46,8 @@ inline const juce::Colour edgeLight = text.withAlpha(0.16f);
 inline const juce::Colour well{0xff08090a};
 inline const juce::Colour wellLip = text.withAlpha(0.09f);
 inline const juce::Colour focusLine = original; // round the field that is typed into
+// The part of a whole track that the lanes over it show: a frame, and a veil in it.
+inline const juce::Colour viewFrame = text.withAlpha(0.7f), viewVeil = text.withAlpha(0.1f);
 inline const juce::Colour panelTop{0xff212327}, panelBottom{0xff1a1b1e};
 inline const juce::Colour panelEdge = text.withAlpha(0.07f);
 // Small greys that are drawn, not pressed: the dashes of an empty place, a number's badge, a grip.

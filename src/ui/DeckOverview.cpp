@@ -6,6 +6,7 @@
 
 #include "Palette.h"
 #include "StripModel.h"
+#include "Surface.h"
 
 #include <algorithm>
 #include <cmath>
@@ -15,8 +16,11 @@ namespace
 constexpr float peakHeightShare = 0.9f;  // of the height the biggest peak reaches
 constexpr float playedAlpha = 0.45f;     // the part already played
 constexpr float flagShare = 0.42f;       // a cue's flag, of the height: two rows of flags leave the wave its middle
-constexpr float tickWidthShare = 0.005f; // of the width, at least one pixel either side
-constexpr float lineWidthShare = 0.003f;
+constexpr float loopEdgeShare = 0.0032f; // a loop's in and out, of the width, at least one pixel
+constexpr float lineWidthShare = 0.003f; // the playhead, of the width
+constexpr float seatOfLine = 2.0f;       // the dark round the playhead, of its width
+constexpr float cornerShare = 0.13f;     // the well's, of the height: parallel to its tile's
+constexpr float frameCornerShare = 0.05f, frameWidthShare = 0.024f; // round the part the lanes show, of the height
 constexpr float textHeightShare = 0.4f;
 constexpr float endEdgeShare = 0.07f; // the end warning's edge, of the height
 
@@ -51,6 +55,22 @@ void DeckOverview::setEndEdge(bool lit)
         return;
     endEdge = lit;
     repaint();
+}
+
+void DeckOverview::setShownPart(std::optional<juce::Range<double>> seconds)
+{
+    if (seconds == shownPart)
+        return;
+    shownPart = seconds;
+    repaint();
+}
+
+juce::Rectangle<float> DeckOverview::shownPartArea() const
+{
+    if (!shownPart)
+        return {};
+    const auto left = xForSeconds(shownPart->getStart()), right = xForSeconds(shownPart->getEnd());
+    return right > left ? juce::Rectangle<float>(left, 0.0f, right - left, (float)getHeight()) : juce::Rectangle<float>();
 }
 
 void DeckOverview::setCues(std::vector<a3t::Cue> newCues)
@@ -123,20 +143,58 @@ void DeckOverview::mouseDown(const juce::MouseEvent& e)
 
 void DeckOverview::paint(juce::Graphics& g)
 {
-    g.fillAll(palette::panel);
+    const auto bounds = getLocalBounds().toFloat();
+    const auto corner = bounds.getHeight() * cornerShare;
+    surface::paintWell(g, bounds, corner);
     if (track == nullptr)
         return;
-    paintPeaks(g);
-    paintLoops(g);
-    paintCues(g);
-    const auto x = xForSeconds(playhead);
-    const auto width = std::max(2.0f, (float)getWidth() * lineWidthShare);
-    g.setColour(palette::playhead);
-    g.fillRect(x - width / 2.0f, 0.0f, width, (float)getHeight());
+    {
+        const juce::Graphics::ScopedSaveState saved(g);
+        juce::Path well;
+        well.addRoundedRectangle(bounds, corner);
+        g.reduceClipRegion(well);
+        paintTrack(g);
+    }
     if (!endEdge)
         return;
+    const auto edge = std::max(2.0f, std::round(bounds.getHeight() * endEdgeShare));
     g.setColour(palette::endWarning);
-    g.drawRect(getLocalBounds(), std::max(2, juce::roundToInt((float)getHeight() * endEdgeShare)));
+    g.drawRoundedRectangle(bounds.reduced(edge * 0.5f), corner - edge * 0.5f, edge);
+}
+
+// The marks over the wave, the playhead over all of them.
+void DeckOverview::paintTrack(juce::Graphics& g) const
+{
+    paintPeaks(g);
+    paintShownPart(g); // under the marks: a loop as long as the lanes' view keeps its colour
+    paintLoops(g);
+    paintCues(g);
+    paintPlayhead(g);
+}
+
+void DeckOverview::paintShownPart(juce::Graphics& g) const
+{
+    const auto area = shownPartArea();
+    if (area.isEmpty())
+        return;
+    const auto corner = area.getHeight() * frameCornerShare;
+    const auto width = std::max(1.0f, area.getHeight() * frameWidthShare);
+    g.setColour(palette::viewVeil);
+    g.fillRoundedRectangle(area, corner);
+    g.setColour(palette::well); // round it, or a light frame would be lost on a loud wave
+    g.drawRoundedRectangle(area.expanded(width * 0.5f, 0.0f), corner + width, width);
+    g.setColour(palette::viewFrame);
+    g.drawRoundedRectangle(area.reduced(width * 0.5f), corner, width);
+}
+
+void DeckOverview::paintPlayhead(juce::Graphics& g) const
+{
+    const auto line = juce::Rectangle<float>(xForSeconds(playhead), 0.0f, 0.0f, (float)getHeight());
+    const auto width = std::max(2.0f, (float)getWidth() * lineWidthShare);
+    g.setColour(palette::well);
+    g.fillRect(line.expanded(width * seatOfLine * 0.5f, 0.0f));
+    g.setColour(palette::playhead);
+    g.fillRect(line.expanded(width * 0.5f, 0.0f));
 }
 
 void DeckOverview::paintPeaks(juce::Graphics& g) const
@@ -199,7 +257,7 @@ void DeckOverview::paintLoops(juce::Graphics& g) const
         const auto span = juce::Rectangle<float>(left, 0.0f, right - left, (float)getHeight());
         g.setColour(colour);
         g.fillRect(loopband::bandOf(span));
-        const auto edge = std::max(1.0f, (float)getWidth() * tickWidthShare);
+        const auto edge = std::max(1.0f, (float)getWidth() * loopEdgeShare);
         g.fillRect(span.withWidth(edge));
         g.fillRect(span.withLeft(span.getRight() - edge));
     }

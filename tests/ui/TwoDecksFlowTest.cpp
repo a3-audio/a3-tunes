@@ -686,6 +686,27 @@ TEST_F(TwoDecksFlow, EachDecksStripAndOverviewShowItsOwnTrackAndPlayhead)
     EXPECT_NEAR(window->deckOverview(1).playheadSeconds(), 1.0, 0.05);
 }
 
+TEST_F(TwoDecksFlow, EachOverviewFramesWhatItsLanesShow)
+{
+    ASSERT_TRUE(loads(0, four));
+    ASSERT_TRUE(loads(1, two));
+    window->setSize(1440, 900);
+    window->tabBar().select(tabs::Tab::play);
+    window->dualStrip(0).setSpanSeconds(4.0);
+    player(0).setPosition(3.0);
+    window->refreshTransport();
+    const auto expectFrame = [&](double from, double to) {
+        const auto& overview = window->deckOverview(0);
+        EXPECT_NEAR(overview.shownPartArea().getX(), overview.xForSeconds(from), 2.0f);
+        EXPECT_NEAR(overview.shownPartArea().getRight(), overview.xForSeconds(to), 2.0f);
+    };
+    expectFrame(1.0, 5.0);
+    window->dualStrip(0).scrollBy(1.0);
+    window->refreshTransport();
+    expectFrame(2.0, 6.0);
+    EXPECT_FALSE(window->deckOverview(1).shownPartArea().isEmpty()) << "deck B has its own";
+}
+
 TEST_F(TwoDecksFlow, AnEditShowsInThatDecksStripOnly)
 {
     ASSERT_TRUE(loads(0, four));
