@@ -10,6 +10,8 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <functional>
+#include <utility>
 #include <vector>
 
 namespace
@@ -108,6 +110,14 @@ TEST_F(TempoRow, InTilesPitchAndPlayStandInTwoTilesOfFourRows)
         EXPECT_EQ(row.fader().getWidth(), row.fader().getHeight()) << "a pot, " << where;
         EXPECT_EQ(row.fader().getHeight(), keyH) << "one key row high, " << where;
         EXPECT_NEAR(row.fader().getBounds().getCentreX(), potCell.getCentreX(), 1) << "in the middle, " << where;
+        // The bend keys take what the pot leaves of its row, − at the left on both decks.
+        const auto minus = row.slowerKey().getBounds(), plus = row.fasterKey().getBounds();
+        EXPECT_EQ(minus.getTopLeft(), potCell.getTopLeft()) << where;
+        EXPECT_EQ(plus.getBottomRight(), potCell.getBottomRight()) << where;
+        EXPECT_EQ(minus.getHeight(), keyH) << where;
+        EXPECT_EQ(row.fader().getX() - minus.getRight(), gap) << "the one gap, " << where;
+        EXPECT_NEAR(plus.getX() - row.fader().getRight(), gap, 1) << where;
+        EXPECT_NEAR(minus.getWidth(), plus.getWidth(), 1) << where;
         EXPECT_TRUE(row.readoutArea().isEmpty()) << "the title has it, " << where;
         EXPECT_EQ(row.rangeKey().getBounds(), cell(pitchX, 0, 1)) << where;
         EXPECT_EQ(row.keyLockKey().getBounds(), cell(pitchX, 1, 1)) << where;
@@ -144,6 +154,14 @@ TEST_F(TempoRow, AtTheRealColumnsTheKeysAreTheLayoutsAndHoldTheirWords)
                 parts.push_back(key->getBounds());
                 EXPECT_EQ(key->getHeight(), layout.keyHeight) << key->getButtonText() << ", " << where;
                 EXPECT_GE(roomFor(*key), 0) << key->getButtonText() << ", " << where;
+            }
+            for (auto* key : {&row.slowerKey(), &row.fasterKey()}) // narrow: the sign is large and may use the whole width
+            {
+                parts.push_back(key->getBounds());
+                const auto font = key->getLookAndFeel().getTextButtonFont(*key, key->getHeight());
+                EXPECT_EQ(key->getHeight(), layout.keyHeight) << where;
+                EXPECT_GE(font.getHeight(), 15.0f) << where;
+                EXPECT_LT(juce::GlyphArrangement::getStringWidthInt(font, key->getButtonText()), key->getWidth()) << where;
             }
             for (size_t i = 0; i < parts.size(); ++i)
             {
@@ -433,9 +451,9 @@ TEST_F(TempoRow, ASyncedDeckThatLeadsKeepsItsFader)
 }
 
 // The loop keys exist on the tiles only; the line (no tiles) has none.
-TEST_F(TempoRow, TheLineHasNoLoopKeys)
+TEST_F(TempoRow, TheLineHasNoLoopOrBendKeys)
 {
-    for (auto* key : {&row.loopKey(), &row.loopInKey(), &row.loopOutKey()})
+    for (auto* key : {&row.loopKey(), &row.loopInKey(), &row.loopOutKey(), &row.slowerKey(), &row.fasterKey()})
         EXPECT_FALSE(key->isVisible()) << key->getButtonText();
 }
 
@@ -540,4 +558,94 @@ TEST_F(TempoRow, ALockedLoadIsGreyWithALockAndStillPresses)
     EXPECT_EQ(loads, 1);
     row.showLamps({});
     EXPECT_NEAR(brightest(paint()), brightest(free), 0.01f);
+}
+
+// ---- The bend keys ----
+
+namespace
+{
+using Bend = std::pair<pitchbend::Direction, bool>;
+constexpr auto slower = pitchbend::Direction::slower, faster = pitchbend::Direction::faster;
+} // namespace
+
+// A bend that stays would be worse than none: the release comes whatever ends the press.
+TEST_F(TempoRow, BendSendsDownAndUp)
+{
+    row.setTileGrid(50, 38, 7);
+    row.setVisible(true);
+    row.showTransport(true, true);
+    std::vector<Bend> edges;
+    row.onBend = [&edges](pitchbend::Direction direction, bool down) { edges.emplace_back(direction, down); };
+    using State = juce::Button::ButtonState;
+    DeckTempoRow::SyncShown follows;
+    follows.synced = true;
+    follows.follows = 1;
+    const std::vector<std::pair<const char*, std::function<void(juce::Button&)>>> ends{
+        {"the finger goes up", [](juce::Button& key) { key.setState(State::buttonOver); }},
+        {"the finger leaves the key", [](juce::Button& key) { key.setState(State::buttonNormal); }},
+        {"the track goes", [this](juce::Button&) { row.showTransport(false, false); }},
+        {"SYNC greys it under the finger", [&](juce::Button&) { row.showSync(follows); }},
+        {"the page changes", [this](juce::Button&) { row.setVisible(false); }}};
+    for (const auto direction : {slower, faster})
+    {
+        auto& key = direction == slower ? row.slowerKey() : row.fasterKey();
+        for (const auto& [name, end] : ends)
+        {
+            edges.clear();
+            key.setState(State::buttonOver);
+            EXPECT_TRUE(edges.empty()) << "hovering is no press";
+            key.setState(State::buttonDown);
+            EXPECT_EQ(edges, (std::vector<Bend>{{direction, true}})) << name;
+            end(key);
+            EXPECT_EQ(edges, (std::vector<Bend>{{direction, true}, {direction, false}})) << name;
+            key.setState(State::buttonNormal);
+            row.setVisible(true);
+            row.showTransport(true, true);
+            row.showSync({});
+        }
+    }
+}
+
+// Greyed with the pot, by the one condition; without a track too, as PLAY and CUE. Painted, and seen to be grey.
+TEST_F(TempoRow, BendKeysAreGreyWithThePotAndPaint)
+{
+    row.setSize(4 * 50 + 7 * 7, 4 * 38 + 5 * 7);
+    row.setTileGrid(50, 38, 7);
+    const auto keys = {&row.slowerKey(), &row.fasterKey()};
+    const auto brightest = [](juce::Component& key) {
+        const auto image = key.createComponentSnapshot(key.getLocalBounds(), false, 1.0f);
+        auto most = 0.0f;
+        for (int y = 0; y < image.getHeight(); ++y)
+            for (int x = 0; x < image.getWidth(); ++x)
+                most = std::max(most, image.getPixelAt(x, y).getBrightness() * image.getPixelAt(x, y).getFloatAlpha());
+        return most;
+    };
+    row.showTransport(false, false);
+    for (auto* key : keys)
+        EXPECT_FALSE(key->isEnabled()) << "no track";
+    row.showTransport(true, false);
+    std::vector<float> free;
+    for (auto* key : keys)
+    {
+        ASSERT_TRUE(key->isEnabled());
+        free.push_back(brightest(*key));
+        EXPECT_GT(free.back(), 0.6f) << "its sign is painted";
+    }
+    DeckTempoRow::SyncShown shown;
+    shown.synced = true;
+    row.showSync(shown);
+    for (auto* key : keys)
+        EXPECT_EQ(key->isEnabled(), row.fader().isEnabled()) << "synced, but it leads";
+    EXPECT_TRUE(row.fader().isEnabled());
+    shown.follows = 1;
+    row.showSync(shown);
+    row.showTransport(true, true); // the window's refresh does not bring them back
+    size_t i = 0;
+    for (auto* key : keys)
+    {
+        EXPECT_EQ(key->isEnabled(), row.fader().isEnabled());
+        EXPECT_FALSE(key->isEnabled());
+        EXPECT_LT(brightest(*key), free[i++] * 0.75f);
+        EXPECT_TRUE(key->getTooltip().contains("SYNC")) << "it says why";
+    }
 }

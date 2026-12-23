@@ -3,6 +3,7 @@
 #pragma once
 
 #include "DeckLamps.h"
+#include "PitchBend.h"
 #include "PressEdges.h"
 #include "TempoModel.h"
 
@@ -43,10 +44,13 @@ public:
     juce::TextButton& loopKey() { return loop; }
     juce::TextButton& loopInKey() { return loopIn; }
     juce::TextButton& loopOutKey() { return loopOut; }
+    // The bend keys, a tile's: − and + left and right of the pot, on both decks (2026-12-23). They act while held.
+    juce::TextButton& slowerKey() { return slower; }
+    juce::TextButton& fasterKey() { return faster; }
     // PLAY's two tiles (mockup play-tiles, 2026-12-12) instead of the one line: the component spans both (PITCH
     // and PLAY side by side, a gap between), each tile two key columns and four rows of keyWidth x keyHeight with
-    // a gap between and around them. PLAY: SYNC MASTER / CUE / PLAY / LOAD. PITCH: the pot / the range and KEY / LOOP /
-    // IN and OUT. The readout is the deck's title's (DeckHeader), the tiles' ground the window's. Deck A: PITCH at the
+    // a gap between and around them. PLAY: SYNC MASTER / CUE / PLAY / LOAD. PITCH: −, the pot, + / the range and KEY /
+    // LOOP / IN and OUT. The readout is the deck's title's (DeckHeader), the tiles' ground the window's. Deck A: PITCH at the
     // left, PLAY at the right; deck B (setMirrored) the mirror image. 0: the line.
     void setTileGrid(int keyWidth, int keyHeight, int gap);
     // Deck B: PLAY at the left (next to its mixer), the readout at the right end.
@@ -108,6 +112,8 @@ public:
     std::function<void()> onMaster;
     std::function<void()> onPlay;
     std::function<void(bool down)> onCue; // held it previews: its press and its release
+    // Its press and its release, whatever ends it; greyed under the finger it is let go of.
+    std::function<void(pitchbend::Direction, bool down)> onBend;
     // LOAD (a tile's last key): the library's highlighted track onto this deck.
     std::function<void()> onLoad;
     // LOOP, IN, OUT: what they do to the deck is the window's.
@@ -115,12 +121,18 @@ public:
 
     void paint(juce::Graphics&) override;
     void resized() override;
-    void visibilityChanged() override { cueEdges.check(); }
+    void visibilityChanged() override
+    {
+        for (auto* edges : {&cueEdges, &slowerEdges, &fasterEdges})
+            edges->check();
+    }
 
 private:
     class KeyLook;
     void faderMoved();
     void showModel();
+    bool following() const { return shown.synced && shown.follows.has_value(); }
+    void enableBends();
     float keyWidth(const juce::TextButton&, const juce::String& word, const juce::Font&) const;
     float readoutWidth() const;
     int keyLineHeight() const;
@@ -129,12 +141,14 @@ private:
     TempoModel tempoModel;
     std::optional<double> gridBpm;
     SyncShown shown;
+    bool hasTrack = false;
     bool mirrored = false;
     std::unique_ptr<KeyLook> keyLook; // before the keys that use it: it goes last
     std::unique_ptr<desk::KnobLook> potLook;
     juce::TextButton play{"PLAY"}, cue{"CUE"}, sync{"SYNC"}, master{"MASTER"}, keyLock{"KEY"}, range, reset{"RESET"},
-        load{"LOAD"}, loop{"LOOP"}, loopIn{"IN"}, loopOut{"OUT"};
-    PressEdges cueEdges{cue};
+        load{"LOAD"}, loop{"LOOP"}, loopIn{"IN"}, loopOut{"OUT"},
+        slower{juce::String::fromUTF8("\xe2\x88\x92")}, faster{"+"};
+    PressEdges cueEdges{cue}, slowerEdges{slower}, fasterEdges{faster};
     int tileKeyWidth = 0, tileKeyHeight = 0, tileGap = 0; // 0: the line
     bool tiled() const { return tileKeyWidth > 0; }
     void layoutTiles();

@@ -16,6 +16,8 @@ public:
     static const juce::Identifier blinkDark;
     // Set on a key and true: it looks disabled and wears a small lock, but takes a press, which says why.
     static const juce::Identifier locked;
+    // Set on a key and true: its text is one sign (+), which may take the key's whole width.
+    static const juce::Identifier sign;
     // Set on a text field and true: it stands in a list, whose ground is as dark as a field, so it has a line at rest.
     static const juce::Identifier inList;
 

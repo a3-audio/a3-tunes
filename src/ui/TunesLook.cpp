@@ -9,6 +9,7 @@
 
 const juce::Identifier TunesLook::blinkDark{"blinkDark"};
 const juce::Identifier TunesLook::locked{"locked"};
+const juce::Identifier TunesLook::sign{"sign"};
 const juce::Identifier TunesLook::inList{"inList"};
 
 namespace
@@ -87,7 +88,7 @@ void TunesLook::drawButtonText(juce::Graphics& g, juce::TextButton& key, bool ov
 
     const auto yIndent = std::min(4, key.proportionOfHeight(0.3f));
     const auto corner = std::min(key.getHeight(), key.getWidth()) / 2;
-    const auto letters = juce::roundToInt(font.getHeight() * 0.6f);
+    const auto letters = key.getProperties()[TunesLook::sign] ? 0 : juce::roundToInt(font.getHeight() * 0.6f);
     auto left = std::min(letters, 2 + corner / (key.isConnectedOnLeft() ? 4 : 2));
     const auto right = std::min(letters, 2 + corner / (key.isConnectedOnRight() ? 4 : 2));
     if (key.getProperties()[TunesLook::locked])

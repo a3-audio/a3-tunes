@@ -1818,7 +1818,7 @@ public:
             return commandKey(key);
         if (key.getModifiers().isAltDown())
             return hotCueKey(key);
-        if (cueKey(key) || mixNowKey(key))
+        if (cueKey(key) || bendKey(key) || mixNowKey(key))
             return true;
         if (readOnly())
         {
@@ -1885,12 +1885,15 @@ public:
     {
         releaseCueKey();
         deckCommands.releaseCues();
+        releaseBendKeys(true);
+        deckSync.releaseBends();
     }
 
     bool keyStateChanged(bool) override
     {
         if (!juce::KeyPress::isKeyCurrentlyDown(cueKeyCode))
             releaseCueKey();
+        releaseBendKeys(false);
         if (goodHeld && !juce::KeyPress::isKeyCurrentlyDown('T'))
             goodHeld = false;
         for (auto* row : deckShots)
@@ -2267,6 +2270,7 @@ public:
             if (!deckSync.follows(deck)) // following, the leader sets the tempo (a new track's 0 % too)
                 player.setSpeed(ratio);
         };
+        row.onBend = [this, deck](pitchbend::Direction direction, bool down) { bend(deck, direction, down); };
         row.onSync = [this, deck, &row, &player] {
             if (!deckSync.pressSync(deck))
                 row.takeRatio(player.getSpeed()); // released: it keeps the tempo it plays, the fader takes it
@@ -2281,6 +2285,36 @@ public:
             refreshTempoRows();
         };
         row.onRange = [this](tempo::Range range) { store.update([range](Settings& s) { s.tempoRange = range; }); };
+    }
+
+    void bend(int deck, pitchbend::Direction direction, bool down)
+    {
+        deckSync.bend(deck, direction, down, store.get().bendPercent);
+    }
+
+    // Comma and full stop, held: the bend keys of the deck selected at the press. Not while typing.
+    bool bendKey(const juce::KeyPress& key)
+    {
+        const auto typing = dynamic_cast<juce::TextEditor*>(juce::Component::getCurrentlyFocusedComponent()) != nullptr;
+        for (auto& held : bendKeys)
+        {
+            if (key.getTextCharacter() != (juce::juce_wchar)held.code || typing)
+                continue;
+            if (held.deck < 0) // else the keyboard's repeat
+            {
+                held.deck = session.transport().selected();
+                bend(held.deck, held.direction, true);
+            }
+            return true;
+        }
+        return false;
+    }
+
+    void releaseBendKeys(bool all)
+    {
+        for (auto& key : bendKeys)
+            if (key.deck >= 0 && (all || !juce::KeyPress::isKeyCurrentlyDown(key.code)))
+                bend(std::exchange(key.deck, -1), key.direction, false);
     }
 
     // SYNC on or off without a press; off, the deck keeps the tempo it plays and the fader takes it.
@@ -3294,6 +3328,13 @@ public:
     DeckCommands deckCommands{session.decks()};     // PLAY and CUE, for the keys and the keyboard alike
     static constexpr int cueKeyCode = 'X';
     int cueKeyDeck = -1; // the deck whose CUE the keyboard holds; -1: none
+    struct BendKey
+    {
+        int code;
+        pitchbend::Direction direction;
+        int deck = -1; // the deck the keyboard bends; -1: not held
+    };
+    std::array<BendKey, 2> bendKeys{{{',', pitchbend::Direction::slower}, {'.', pitchbend::Direction::faster}}};
     // The follow step, on the message thread at StemDeck's rhythm (its updateSync runs at 60 Hz).
     struct SyncTicker : juce::Timer
     {

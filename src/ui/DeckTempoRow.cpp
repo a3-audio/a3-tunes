@@ -34,6 +34,8 @@ int widthOf(const juce::Font& font, const juce::String& text)
 }
 
 const juce::String syncTip = "SYNC: follow the other deck's tempo and beat (local, in Tunes only)";
+const juce::String bendTip = " while held, then its tempo as before; for the selected deck the keyboard's ";
+const juce::String bendWhyNot = "The bend keys rest while the deck follows by SYNC; SYNC off bends again";
 const juce::String masterTip = "MASTER: the deck a synced deck follows; pressed on the master: off";
 } // namespace
 
@@ -46,7 +48,7 @@ public:
     juce::Font getTextButtonFont(juce::TextButton& key, int buttonHeight) override
     {
         const auto own = TunesLook::getTextButtonFont(key, buttonHeight);
-        return own.withHeight(own.getHeight() * letterScale);
+        return key.getProperties()[sign] ? own : own.withHeight(own.getHeight() * letterScale);
     }
 };
 
@@ -54,7 +56,7 @@ DeckTempoRow::DeckTempoRow(int deckIndex)
     : deck(deckIndex), keyLook(std::make_unique<KeyLook>()), potLook(std::make_unique<desk::KnobLook>())
 {
     const auto letter = deckLetter(deck);
-    for (auto* key : {&play, &cue, &sync, &master, &keyLock, &range, &reset, &load, &loop, &loopIn, &loopOut})
+    for (auto* key : {&play, &cue, &sync, &master, &keyLock, &range, &reset, &load, &loop, &loopIn, &loopOut, &slower, &faster})
     {
         key->setWantsKeyboardFocus(false);
         key->setLookAndFeel(keyLook.get());
@@ -110,6 +112,22 @@ DeckTempoRow::DeckTempoRow(int deckIndex)
         if (onLoopOut)
             onLoopOut();
     };
+    slower.setName(letter + " slower");
+    faster.setName(letter + " faster");
+    for (auto* key : {&slower, &faster})
+    {
+        key->setVisible(false);
+        key->getProperties().set(TunesLook::sign, true); // read from a distance, on a narrow key
+    }
+    slowerEdges.onEdge = [this](bool down) {
+        if (onBend)
+            onBend(pitchbend::Direction::slower, down);
+    };
+    fasterEdges.onEdge = [this](bool down) {
+        if (onBend)
+            onBend(pitchbend::Direction::faster, down);
+    };
+    enableBends();
     sync.setName(letter + " SYNC");
     master.setName(letter + " MASTER");
     sync.setColour(juce::TextButton::buttonOnColourId, deckColour(deck));
@@ -173,7 +191,7 @@ DeckTempoRow::DeckTempoRow(int deckIndex)
 
 DeckTempoRow::~DeckTempoRow()
 {
-    for (auto* key : {&play, &cue, &sync, &master, &keyLock, &range, &reset, &load, &loop, &loopIn, &loopOut})
+    for (auto* key : {&play, &cue, &sync, &master, &keyLock, &range, &reset, &load, &loop, &loopIn, &loopOut, &slower, &faster})
         key->setLookAndFeel(nullptr);
     tempoFader.setLookAndFeel(nullptr);
 }
@@ -192,7 +210,7 @@ void DeckTempoRow::setTileGrid(int keyWidth, int keyHeight, int gap)
     tileKeyWidth = keyWidth;
     tileKeyHeight = keyHeight;
     tileGap = gap;
-    for (auto* key : {&load, &loop, &loopIn, &loopOut})
+    for (auto* key : {&load, &loop, &loopIn, &loopOut, &slower, &faster})
         key->setVisible(tiled());
     resized();
     repaint();
@@ -203,6 +221,17 @@ void DeckTempoRow::showTransport(bool loaded, bool playing)
     play.setButtonText(playing ? "PAUSE" : "PLAY");
     play.setEnabled(loaded);
     cue.setEnabled(loaded);
+    hasTrack = loaded;
+    enableBends();
+}
+
+// By the pot's condition: SYNC would work against a bend.
+void DeckTempoRow::enableBends()
+{
+    for (auto* key : {&slower, &faster})
+        key->setEnabled(hasTrack && !following());
+    slower.setTooltip(following() ? bendWhyNot : "Slower" + bendTip + "comma");
+    faster.setTooltip(following() ? bendWhyNot : "Faster" + bendTip + "full stop");
 }
 
 void DeckTempoRow::showLamps(const DeckLamps& lamps)
@@ -257,11 +286,11 @@ void DeckTempoRow::showSync(const SyncShown& now)
     master.setEnabled(now.masterWhy.isEmpty());
     master.setTooltip(now.masterWhy.isEmpty() ? masterTip : now.masterWhy);
     master.setToggleState(now.master, juce::dontSendNotification);
-    const auto following = now.synced && now.follows.has_value();
-    if (now.synced && !following && !tempoFader.isMouseButtonDown())
+    if (now.synced && !following() && !tempoFader.isMouseButtonDown())
         tempoModel.setRatio(now.playedRatio); // synced but leading (the master): the fader is its own again
-    tempoFader.setEnabled(!following);
-    tempoFader.setAlpha(following ? syncedFaderAlpha : 1.0f);
+    tempoFader.setEnabled(!following());
+    enableBends();
+    tempoFader.setAlpha(following() ? syncedFaderAlpha : 1.0f);
     showModel();
 }
 
@@ -284,7 +313,7 @@ void DeckTempoRow::showModel()
 
 void DeckTempoRow::faderMoved()
 {
-    if (shown.synced && shown.follows)
+    if (following())
         return;
     tempoModel.setPosition(tempoFader.getValue());
     repaint();
@@ -372,11 +401,13 @@ void DeckTempoRow::layoutTiles()
     cue.setBounds(cell(playTile, 0, 1, 2));
     play.setBounds(cell(playTile, 0, 2, 2));
     load.setBounds(cell(playTile, 0, 3, 2));
-    // PITCH and LOOP are one tile (2026-12-23): the pot in the middle of its row, the range and KEY, LOOP across both
-    // columns, IN and OUT.
+    // PITCH and LOOP are one tile (2026-12-23): the pot in the middle of its row between the bend keys, the range
+    // and KEY, LOOP across both columns, IN and OUT.
     const auto potCell = cell(pitchTile, 0, 0, 2);
     const auto side = std::min(potCell.getWidth(), potCell.getHeight());
     tempoFader.setBounds(potCell.withSizeKeepingCentre(side, side));
+    slower.setBounds(potCell.withRight(tempoFader.getX() - tileGap));
+    faster.setBounds(potCell.withLeft(tempoFader.getRight() + tileGap));
     readout = {};
     range.setBounds(cell(pitchTile, 0, 1));
     keyLock.setBounds(cell(pitchTile, 1, 1));

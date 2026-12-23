@@ -303,7 +303,11 @@ them in one window. Two headers across the top of PLAY show each deck's title, t
 The strip, the event panel, the sphere, the shot keys, Space and the transport work on the selected
 deck; a header's PLAY and CUE only on its own deck. CUE works as on a CDJ: standing, it sets the cue at the
 playhead (on the beat with QUANTIZE); on the cue, it plays for as long as it is held and goes back; playing, it
-goes back there and stands. X is the selected deck's CUE. PLAY is green and blinks while the deck stands; CUE is
+goes back there and stands. X is the selected deck's CUE. The keys − and + beside
+the tempo knob bend the pitch: while one is held its deck plays 4 % slower or faster (2 or 8 % on Settings > PLAY >
+Decks), then exactly its tempo as before; comma and full stop do it for the selected deck. The knob and the BPM do not
+move. A deck that follows by SYNC cannot bend, and SYNC switched on during a bend ends it; a bend of the leading deck
+takes its follower along. PLAY is green and blinks while the deck stands; CUE is
 orange, steady on the cue, blinking away from it, dark while playing. They blink on the beat: the other deck's
 while it plays, else the track's own tempo. Each deck keeps its own events document while the
 other is shown, so selecting a deck changes nothing that plays. Opening a track (double click, Return,
