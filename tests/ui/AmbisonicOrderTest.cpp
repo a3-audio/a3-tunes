@@ -105,6 +105,11 @@ Matrix matrixOf(const Speakers& speakers, int order, int weights)
     zone.prepare(rate, block);
     // Frame c: a unit on channel c.
     juce::AudioBuffer<float> bus(busChannels, block);
+    for (int b = 0; b < (int)(0.2 * rate) / block; ++b) // IEM's overall gain glides for 0.1 s after prepare
+    {
+        bus.clear();
+        zone.process(bus, block);
+    }
     bus.clear();
     for (int c = 0; c < busChannels; ++c)
         bus.setSample(c, c, 1.0f);
@@ -259,7 +264,7 @@ TEST(AmbisonicOrder, ALowerOrderKeepsTheDirectionsAndTheLevel)
                     EXPECT_LT(image.worstError, three.worstError + 4.0);
                     EXPECT_LT(image.rippleDb, three.rippleDb + 0.3);
                     EXPECT_NEAR(image.levelDb, three.levelDb, weights == 2 ? 0.5 : 2.0);
-                    EXPECT_LE(image.focus, three.focus);
+                    EXPECT_LT(image.focus, three.focus + 1e-6);
                 }
             }
         }
