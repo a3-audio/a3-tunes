@@ -261,8 +261,11 @@ TEST(MixerPanel, TiledEachControlStandsInItsTile)
         const auto volume = t.tile(d, &dualview::Deck::volume);
         EXPECT_TRUE(volume.contains(t.panel.slider(Control::volume, d).getBounds())) << d;
         EXPECT_TRUE(volume.contains(t.panel.meterArea(d))) << d;
-        EXPECT_NEAR(t.panel.meterArea(d).getCentreX(), volume.getCentreX(), 1) << "the meter under the cap, " << d;
-        EXPECT_GT(t.panel.meterArea(d).getWidth(), volume.getWidth() / 3) << "one wide meter, " << d;
+        const auto parts = t.panel.volumeParts(d);
+        EXPECT_EQ(parts.meter.toNearestInt(), t.panel.meterArea(d)) << d;
+        EXPECT_EQ(parts.fader.toNearestInt(), t.panel.slider(Control::volume, d).getBounds()) << "drawn where it is grabbed, " << d;
+        const auto outside = d == 0 ? parts.meter.getRight() < parts.cap.getX() : parts.meter.getX() > parts.cap.getRight();
+        EXPECT_TRUE(outside) << "the meter outside, the fader inside, " << d;
         const auto eq = t.tile(d, &dualview::Deck::eq);
         int lastBottom = eq.getY();
         for (auto c : {Control::gain, Control::eqHigh, Control::eqMid, Control::eqLow})
@@ -293,8 +296,7 @@ TEST(MixerPanel, TiledTheMeterIsTheDesksSegments)
     const auto image = t.panel.createComponentSnapshot(t.panel.getLocalBounds(), false, 1.0f);
     const auto bottom = [&](int d) {
         const auto lowest = deskdraw::segmentArea(t.panel.meterArea(d).toFloat(), MixerPanel::meterSegments, 0);
-        return image.getPixelAt(juce::roundToInt(lowest.getX() + lowest.getWidth() / 4),
-                                juce::roundToInt(lowest.getCentreY())); // beside the slot
+        return image.getPixelAt((int)lowest.getCentreX(), (int)lowest.getCentreY());
     };
     const auto green = deskdraw::colourOf(deskdraw::Zone::green);
     const auto near = [](juce::Colour a, juce::Colour b) {
@@ -302,6 +304,70 @@ TEST(MixerPanel, TiledTheMeterIsTheDesksSegments)
     };
     EXPECT_LT(near(bottom(0), green), 40) << "A plays: lit green at the bottom";
     EXPECT_GT(near(bottom(1), green), 200) << "B silent: a trace";
+}
+
+namespace
+{
+struct Meters
+{
+    Tiled t;
+
+    void show(float level, double now)
+    {
+        MixerPanel::Levels levels;
+        levels.channels[0] = {level, level};
+        t.panel.showLevels(levels, now);
+    }
+    juce::Colour at(juce::Point<float> p)
+    {
+        return t.panel.createComponentSnapshot(t.panel.getLocalBounds(), false, 1.0f).getPixelAt((int)p.x, (int)p.y);
+    }
+    juce::Colour lamp(int deck) { return at(t.panel.volumeParts(deck).lamp.getCentre()); }
+    juce::Colour segment(int index)
+    {
+        const auto area = deskdraw::segmentArea(t.panel.volumeParts(0).meter, MixerPanel::meterSegments, index);
+        return at({area.getCentreX(), area.getY() + 0.5f});
+    }
+};
+} // namespace
+
+TEST(MixerPanel, TiledTheClipLampStaysOnForTwoSeconds)
+{
+    Meters m;
+    m.show(0.5f, 10.0);
+    EXPECT_EQ(m.lamp(0), palette::clipDark);
+    m.show(1.0f, 11.0);
+    EXPECT_EQ(m.lamp(0), palette::clipLit);
+    EXPECT_EQ(m.lamp(1), palette::clipDark) << "the other channel's";
+    m.show(0.1f, 12.9);
+    EXPECT_EQ(m.lamp(0), palette::clipLit);
+    m.show(0.1f, 13.1);
+    EXPECT_EQ(m.lamp(0), palette::clipDark);
+}
+
+TEST(MixerPanel, TiledTheHighestPeakIsHeldAsALine)
+{
+    Meters m;
+    const auto top = deskdraw::segmentsLit(0.7f, MixerPanel::meterSegments) - 1;
+    m.show(0.7f, 1.0);
+    m.show(0.01f, 1.5);
+    EXPECT_GT(m.segment(top).getBrightness(), 0.6f) << "the bar fell, the line stays";
+    EXPECT_LT(m.segment(top - 2).getBrightness(), 0.4f) << "and nothing under it";
+    m.show(0.01f, 1.0 + 1.6);
+    EXPECT_LT(m.segment(top).getBrightness(), 0.4f) << "gone after a while";
+}
+
+TEST(MixerPanel, EachChannelsKnobsWearItsDecksColour)
+{
+    Mixer mixer;
+    MixerPanel panel(mixer);
+    for (auto control : {Control::gain, Control::eqHigh, Control::eqMid, Control::eqLow, Control::filter})
+    {
+        EXPECT_EQ(panel.slider(control, 0).findColour(juce::Slider::rotarySliderFillColourId), palette::deckA);
+        EXPECT_EQ(panel.slider(control, 1).findColour(juce::Slider::rotarySliderFillColourId), palette::deckB);
+        EXPECT_EQ((bool)panel.slider(control, 1).getProperties()[desk::bipolar], control == Control::filter)
+            << "off is FILTER's middle";
+    }
 }
 
 // The S|O switch: STEMS or ORIGINAL for its deck; the window decides, the switch shows.
@@ -358,4 +424,52 @@ TEST(MixerPanel, TheFilterPotPaintsLowPassOffAndHighPass)
         const auto written = t.panel.createComponentSnapshot(caption->getBounds(), false, 1.0f);
         EXPECT_GT(uitest::distinctColours(written), 3) << "the caption, " << d;
     }
+}
+
+// Not a check: with A3TUNES_TEST_PICTURES naming a folder, both channels' tiles with a level, a held peak and a clip,
+// four times enlarged; and the cap in its states.
+TEST(MixerPanel, PicturesWhenAsked)
+{
+    const auto folder = juce::SystemStats::getEnvironmentVariable("A3TUNES_TEST_PICTURES", {});
+    if (folder.isEmpty())
+        GTEST_SKIP() << "A3TUNES_TEST_PICTURES is not set";
+    constexpr int zoom = 4;
+    const auto write = [&folder](const juce::Image& image, const juce::String& name) {
+        juce::Image big(juce::Image::ARGB, image.getWidth() * zoom, image.getHeight() * zoom, true);
+        {
+            juce::Graphics g(big);
+            g.setImageResamplingQuality(juce::Graphics::lowResamplingQuality);
+            g.drawImage(image, big.getBounds().toFloat());
+        }
+        const auto out = juce::File(folder).getChildFile(name);
+        out.deleteFile();
+        juce::FileOutputStream stream(out);
+        ASSERT_TRUE(stream.openedOk());
+        EXPECT_TRUE(juce::PNGImageFormat().writeImageToStream(big, stream));
+    };
+    Tiled t;
+    MixerPanel::Levels levels;
+    levels.channels[0] = {0.6f, 0.6f};
+    levels.channels[1] = {1.0f, 1.0f};
+    t.panel.showLevels(levels, 1.0);
+    levels.channels[0] = levels.channels[1] = {0.25f, 0.25f};
+    t.panel.showLevels(levels, 1.5);
+    t.panel.slider(Control::volume, 1).setValue(0.5, juce::dontSendNotification);
+    t.panel.slider(Control::filter, 1).setValue(0.75, juce::dontSendNotification);
+    write(t.panel.createComponentSnapshot(t.panel.getLocalBounds(), false, 1.0f), "mixer-tiles@4x.png");
+
+    using keyface::State;
+    juce::Image caps(juce::Image::ARGB, 5 * 40, 52, true);
+    {
+        juce::Graphics g(caps);
+        g.fillAll(palette::panel);
+        int x = 6;
+        for (const auto& [state, deck] : {std::pair{State::idle, palette::deckA}, {State::idle, palette::deckB},
+                                          {State::hover, palette::deckA}, {State::pressed, palette::deckA}, {State::disabled, palette::deckA}})
+        {
+            deskdraw::paintFaderCap(g, {(float)x, 6.0f, 28.0f, 40.0f}, deck, state);
+            x += 40;
+        }
+    }
+    write(caps, "fader-caps@4x.png");
 }

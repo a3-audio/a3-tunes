@@ -4,6 +4,7 @@
 
 #include "Mixer.h"
 #include "StripModel.h"
+#include "VolumeTile.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
@@ -21,7 +22,7 @@
 // the wire and writes straight into the Mixer; a double click returns it to its start (EQ flat, the
 // rest at unity). The meters show the peaks a timer takes from the Mixer, with a fall.
 // On the PLAY page (setTiles, mockup play-mirrored 2026-12-09) a channel stands in its deck's tiles, inner to
-// outer: VOLUME as the a3-desk draws it (one wide segment meter, the slot and the cap over it); GAIN, HI,
+// outer: VOLUME (the fader, then the dB numbers, the segment meter and its clip lamp: VolumeTile); GAIN, HI,
 // MID, LOW; the S|O switch and FILTER. Between the tiles the frame shows.
 namespace desk
 {
@@ -56,8 +57,12 @@ public:
 
     // The bars as shown now (peaks, linear), painted at once; the timer feeds them from the Mixer.
     void showLevels(const Levels&);
+    // The same at a time given, in seconds: the held peak and the clip lamp go by it.
+    void showLevels(const Levels&, double now);
 
     juce::Rectangle<int> meterArea(int deck) const;
+    // Where a tiled channel's fader, meter, numbers and lamp are painted.
+    VolumeTile volumeParts(int deck) const;
     // The tiled meter's segments (the desk's meter, deskdraw::paintBar).
     static constexpr int meterSegments = 50;
 
@@ -92,6 +97,7 @@ private:
     std::unique_ptr<FaderLook> faderLook;     // the tiled VOLUME's, likewise
     std::vector<std::unique_ptr<Strip>> strips;
     Levels shown;
+    double shownAt = 0.0; // seconds, the clock of the held peaks and the clip lamps
     std::array<std::optional<Tiles>, Mixer::channels> tiles;
 
     JUCE_DECLARE_NON_COPYABLE(MixerPanel)

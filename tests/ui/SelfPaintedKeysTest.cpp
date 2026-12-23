@@ -308,11 +308,10 @@ TEST(SurfaceEdges, ARoundWellHasNoEdgeOutsideIt)
 
 // ---- The palette is the only place for a colour --------------------------------------------------------------------
 
-// The files that still hold colours of their own; this list may only get shorter. DeskMeter: the zones, the slot and the
-// cap (the step that redraws them takes them); HotCues and TrackEdit parse a colour written in a file.
+// The files that still hold colours of their own; this list may only get shorter: HotCues and TrackEdit parse a colour written in a file.
 TEST(PaintRules, NoControlHoldsAColourOfItsOwn)
 {
-    const juce::StringArray allowed{"Palette.h", "DeskMeter.cpp", "HotCues.cpp", "TrackEdit.cpp"};
+    const juce::StringArray allowed{"Palette.h", "HotCues.cpp", "TrackEdit.cpp"};
     const auto folder = juce::File(A3TUNES_FIXTURES_DIR).getParentDirectory().getSiblingFile("src/ui");
     const auto files = folder.findChildFiles(juce::File::findFiles, false, "*.cpp;*.h");
     ASSERT_GT(files.size(), 100) << folder.getFullPathName();
