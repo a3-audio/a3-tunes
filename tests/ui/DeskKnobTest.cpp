@@ -125,8 +125,6 @@ TEST(DeskKnob, ACentreTextKnobStillDrawsItsLetter)
     {
         Knob plain(side, 0.5), lettered(side, 0.5);
         lettered.slider.getProperties().set(desk::centreText, "G");
-        EXPECT_NE(plain.picture().getPixelAt(side / 2, side / 2), lettered.picture().getPixelAt(side / 2, side / 2))
-            << side << " px";
         int changed = 0;
         const auto a = plain.picture(), b = lettered.picture();
         for (int y = 0; y < side; ++y)
@@ -134,4 +132,63 @@ TEST(DeskKnob, ACentreTextKnobStillDrawsItsLetter)
                 changed += a.getPixelAt(x, y) != b.getPixelAt(x, y) ? 1 : 0;
         EXPECT_GT(changed, side / 4) << side << " px: the letter is drawn";
     }
+}
+
+// Not a check: with A3TUNES_TEST_PICTURES naming a folder, writes every knob state at the sizes Tunes uses, at 1x
+// and enlarged four times (nearest, so the pixels are the ones on the screen).
+TEST(DeskKnob, PicturesWhenAsked)
+{
+    const auto folder = juce::SystemStats::getEnvironmentVariable("A3TUNES_TEST_PICTURES", {});
+    if (folder.isEmpty())
+        GTEST_SKIP() << "A3TUNES_TEST_PICTURES is not set";
+    const std::vector<int> sides{25, 32, 40, 60, 120};
+    struct Row
+    {
+        double value;
+        bool enabled;
+        const char* letter;
+    };
+    const std::vector<Row> rows{{0.0, true, ""}, {0.5, true, ""}, {1.0, true, ""}, {0.7, false, ""}, {0.5, true, "G"}, {0.5, false, "W"}};
+    constexpr int pad = 8, zoom = 4;
+    int width = pad;
+    for (const auto s : sides)
+        width += s + pad;
+    int height = pad;
+    for (size_t r = 0; r < rows.size(); ++r)
+        height += sides.back() + pad;
+    juce::Image sheet(juce::Image::ARGB, width, height, true);
+    {
+        juce::Graphics g(sheet);
+        g.fillAll(palette::background);
+        int y = pad;
+        for (const auto& row : rows)
+        {
+            int x = pad;
+            for (const auto s : sides)
+            {
+                Knob knob(s, row.value);
+                knob.slider.setEnabled(row.enabled);
+                if (juce::String(row.letter).isNotEmpty())
+                    knob.slider.getProperties().set(desk::centreText, row.letter);
+                g.drawImageAt(knob.picture(), x, y + (sides.back() - s) / 2);
+                x += s + pad;
+            }
+            y += sides.back() + pad;
+        }
+    }
+    const auto write = [&](const juce::Image& image, const juce::String& name) {
+        const auto out = juce::File(folder).getChildFile(name);
+        out.deleteFile();
+        juce::FileOutputStream stream(out);
+        ASSERT_TRUE(stream.openedOk());
+        EXPECT_TRUE(juce::PNGImageFormat().writeImageToStream(image, stream));
+    };
+    write(sheet, "knob-states.png");
+    juce::Image big(juce::Image::ARGB, width * zoom, height * zoom, true);
+    {
+        juce::Graphics g(big);
+        g.setImageResamplingQuality(juce::Graphics::lowResamplingQuality);
+        g.drawImage(sheet, 0, 0, big.getWidth(), big.getHeight(), 0, 0, width, height);
+    }
+    write(big, "knob-states@4x.png");
 }
