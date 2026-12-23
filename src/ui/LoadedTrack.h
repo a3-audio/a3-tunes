@@ -3,6 +3,7 @@
 #pragma once
 
 #include "../SetWrite.h"
+#include "HandoverLevels.h"
 
 #include <a3t/Attachments.h>
 #include <a3t/Events.h>
@@ -45,6 +46,7 @@ struct LoadedTrack
     TrackSource source = TrackSource::a3mkv;
     bool separable = false;    // originalOnly: prepare would take the file
     juce::String notSeparable; // originalOnly and !separable: why not
+    std::shared_ptr<const HandoverLevels> levels; // its stems' stored levels, for the Auto-DJ; none: not analysed
 
     bool originalOnly() const { return source == TrackSource::originalOnly; }
     // Without stems only the original can play, whatever mode was asked for.

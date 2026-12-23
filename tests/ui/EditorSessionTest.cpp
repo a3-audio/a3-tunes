@@ -1,10 +1,14 @@
 // SPDX-FileCopyrightText: 2026 Raphael Eismann
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "LevelsInFile.h"
+#include "ui/DeckSets.h"
 #include "ui/EditorSession.h"
 #include "DeckPlay.h"
 #include "MessagePump.h"
 #include "TestAudio.h"
 #include "TinyA3mkv.h"
+
+#include <StemLevelsFile.h>
 
 #include <gtest/gtest.h>
 
@@ -590,4 +594,119 @@ TEST(EditorSession, WithoutADeviceAModeSwitchReloads)
     EXPECT_GT(session.decks().deck(0).loadGeneration(), generation) << "reloaded";
     EXPECT_EQ(session.transport().deck().player().switches(), 0);
     EXPECT_EQ(session.transport().positionFrames(), 30000);
+}
+
+// ---- the Auto-DJ's load (openStemsInto) ---------------------------------------------------------------------------
+
+namespace
+{
+// Deck A plays the first file's original, the way a DJ left it; the second waits to be loaded onto deck B.
+struct StemsLoad : ::testing::Test
+{
+    tiny::TempDir temp;
+    juce::File first = tiny::write(temp.dir, "first"), second = tiny::write(temp.dir, "second");
+    EditorSession session;
+    Outcome loaded;
+
+    StemsLoad()
+    {
+        Outcome outcome;
+        session.setMode(StripMode::original);
+        session.openInto(0, first, recordInto(outcome));
+        EXPECT_TRUE(uitest::pumpUntil([&] { return outcome.done; }));
+        EXPECT_EQ(session.playingMode(), StripMode::original);
+    }
+
+    void load(std::function<bool()> stillWanted = {})
+    {
+        session.openStemsInto(1, second, std::move(stillWanted), recordInto(loaded));
+    }
+
+    bool holds(int deck, const juce::File& file) const
+    {
+        const auto track = session.trackOf(deck);
+        return track != nullptr && track->file == file;
+    }
+};
+} // namespace
+
+TEST_F(StemsLoad, TakesTheStemsAndLeavesTheDjsDeckAndModeAlone)
+{
+    load();
+    EXPECT_TRUE(session.loading());
+    EXPECT_TRUE(session.loadingStems());
+    ASSERT_TRUE(uitest::pumpUntil([&] { return loaded.done; }));
+    EXPECT_EQ(loaded.error, juce::String());
+    EXPECT_TRUE(holds(1, second));
+    EXPECT_EQ(session.modeFor(1), StripMode::stems) << "for its stems, although ORIGINAL is chosen";
+    EXPECT_EQ(session.transport().selected(), 0);
+    EXPECT_EQ(session.mode(), StripMode::original);
+    EXPECT_FALSE(session.loading());
+
+    Outcome again; // the user's next load is in the user's mode
+    session.openInto(1, first, recordInto(again));
+    ASSERT_TRUE(uitest::pumpUntil([&] { return again.done; }));
+    EXPECT_EQ(session.modeFor(1), StripMode::original);
+}
+
+TEST_F(StemsLoad, AModeSwitchOnTheShownDeckDoesNotWaitForIt)
+{
+    load();
+    Outcome switched;
+    session.setMode(StripMode::stems, recordInto(switched));
+    EXPECT_TRUE(switched.done) << "at once";
+    EXPECT_EQ(session.playingMode(), StripMode::stems);
+    ASSERT_TRUE(uitest::pumpUntil([&] { return loaded.done; }));
+    session.transport().select(1);
+    session.setMode(StripMode::original);
+    EXPECT_EQ(session.modeFor(1), StripMode::original) << "S|O on the deck itself is the user's";
+}
+
+TEST_F(StemsLoad, NotWantedAnyMoreItLeavesTheDeckAndSaysNothing)
+{
+    load([] { return false; });
+    ASSERT_TRUE(uitest::pumpUntil([&] { return !session.loading(); }));
+    EXPECT_FALSE(loaded.done);
+    EXPECT_EQ(session.trackOf(1), nullptr);
+}
+
+TEST_F(StemsLoad, TheUsersLoadCancelsIt)
+{
+    load();
+    Outcome users;
+    session.openInto(0, second, recordInto(users));
+    EXPECT_FALSE(session.loadingStems());
+    session.cancelStemsLoad(); // the user's is not the Auto-DJ's to cancel
+    ASSERT_TRUE(uitest::pumpUntil([&] { return users.done; }));
+    EXPECT_TRUE(holds(0, second));
+    EXPECT_FALSE(loaded.done);
+    EXPECT_EQ(session.trackOf(1), nullptr);
+
+    load();
+    session.cancelStemsLoad();
+    EXPECT_FALSE(session.loading());
+}
+
+TEST_F(StemsLoad, TheTrackCarriesItsStoredLevels)
+{
+    eventrules::Windows windows;
+    for (auto& stem : windows.level)
+        stem = {-90, -90, -90, -90, -90, -20, -20, -20, -20, -20, -20, -20, -20, -20, -20, -20, -20, -90, -90, -90};
+    windows.bright = windows.level;
+    const auto track = loadTrack(second).track;
+    ASSERT_NE(track, nullptr);
+    const auto error = stemlevels::write(stemSetFor(*track, StripMode::stems), windows,
+                                         [](const juce::File& file, const std::string& document) {
+                                             return levelsinfile::store(file, document, [] { return juce::String(); });
+                                         });
+    ASSERT_EQ(error, juce::String());
+    load();
+    ASSERT_TRUE(uitest::pumpUntil([&] { return loaded.done; }));
+    const auto levels = session.trackOf(1)->levels;
+    ASSERT_NE(levels, nullptr);
+    EXPECT_NEAR(levels->envelopes[0].levelAt(1.0), 0.1f, 1.0e-3f);
+    ASSERT_TRUE(levels->audible);
+    EXPECT_NEAR(levels->audible->start, 0.5, 0.11);
+    EXPECT_NEAR(levels->audible->end, 1.7, 0.11);
+    EXPECT_EQ(session.trackOf(0)->levels, nullptr) << "a track that was never analysed";
 }

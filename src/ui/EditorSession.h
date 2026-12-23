@@ -35,8 +35,14 @@ public:
     // Into the selected deck, or into `deck`.
     void open(const juce::File&, Done);
     void openInto(int deck, const juce::File&, Done);
+    // The Auto-DJ's load: the stems (of a track that has any), whatever mode the user chose, which stays theirs for
+    // the next track. Any other load cancels it. `stillWanted` is asked right before the deck takes the set (it may
+    // have unsaved edits by then): false, and the load counts as cancelled.
+    void openStemsInto(int deck, const juce::File&, std::function<bool()> stillWanted, Done);
     void cancel();
-    bool loading() const { return jobKind == JobKind::load; }
+    void cancelStemsLoad();
+    bool loading() const { return jobKind != JobKind::none; }
+    bool loadingStems() const { return jobKind == JobKind::stemsLoad; }
 
     // The mode the user chose, for the selected deck's track: a track without stems (an
     // original-only one) is always in original mode; the choice is kept for the next track.
@@ -65,19 +71,29 @@ private:
     enum class JobKind
     {
         none,
-        load
+        load,
+        stemsLoad // openStemsInto's
     };
 
     struct Slot
     {
         std::shared_ptr<const LoadedTrack> track;
         StripMode activeMode = StripMode::stems;
+        bool ownMode = false; // openStemsInto's: activeMode is its mode, not the user's choice
+    };
+    struct Request
+    {
+        int deck = 0;
+        juce::File file;
+        std::function<bool()> stillWanted; // openStemsInto's
+        Done done;
     };
 
     struct Job;
     using Post = std::function<void(std::function<void(EditorSession&)>)>;
 
-    void start(std::function<void(const std::atomic<bool>& cancel, const Post& post)> work);
+    void load(JobKind, Request);
+    void start(JobKind, std::function<void(const std::atomic<bool>& cancel, const Post& post)> work);
     void stopJob();
     juce::String loadDeck(int deck, const std::shared_ptr<const LoadedTrack>&, StripMode);
 

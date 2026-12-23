@@ -23,7 +23,10 @@ EditorSession::~EditorSession()
 
 StripMode EditorSession::modeFor(int deck) const
 {
-    const auto& held = slots[(size_t)deck].track;
+    const auto& slot = slots[(size_t)deck];
+    if (slot.ownMode)
+        return slot.activeMode;
+    const auto& held = slot.track;
     return held != nullptr ? playableMode(*held, requestedMode) : requestedMode;
 }
 
@@ -46,10 +49,16 @@ void EditorSession::cancel()
     pendingModeDone = nullptr;
 }
 
-void EditorSession::start(std::function<void(const std::atomic<bool>&, const Post&)> work)
+void EditorSession::cancelStemsLoad()
+{
+    if (jobKind == JobKind::stemsLoad)
+        stopJob();
+}
+
+void EditorSession::start(JobKind kind, std::function<void(const std::atomic<bool>&, const Post&)> work)
 {
     stopJob();
-    jobKind = JobKind::load;
+    jobKind = kind;
     const auto ticket = generation;
     // Made here, on the message thread; the worker only copies it.
     juce::WeakReference<EditorSession> self(this);
@@ -72,7 +81,7 @@ juce::String EditorSession::loadDeck(int deck, const std::shared_ptr<const Loade
         return error;
     engine.deck(deck).player().setPosition(0.0);
     engine.releaseRetired();
-    slots[(size_t)deck] = {track, mode};
+    slots[(size_t)deck] = {track, mode, false};
     return {};
 }
 
@@ -112,7 +121,17 @@ void storeWaveform(LoadedTrack& track, const std::function<void(juce::String)>& 
 
 void EditorSession::openInto(int deck, const juce::File& file, Done done)
 {
-    start([file, deck, done](const std::atomic<bool>& cancelled, const Post& post) {
+    load(JobKind::load, {deck, file, {}, std::move(done)});
+}
+
+void EditorSession::openStemsInto(int deck, const juce::File& file, std::function<bool()> stillWanted, Done done)
+{
+    load(JobKind::stemsLoad, {deck, file, std::move(stillWanted), std::move(done)});
+}
+
+void EditorSession::load(JobKind kind, Request request)
+{
+    start(kind, [kind, request, file = request.file, done = request.done](const std::atomic<bool>& cancelled, const Post& post) {
         const std::function<void(juce::String)> say = [&post](juce::String text) {
             post([text](EditorSession& s) {
                 if (s.onProgress)
@@ -152,13 +171,19 @@ void EditorSession::openInto(int deck, const juce::File& file, Done done)
         }
         if (cancelled.load())
             return;
+        track->levels = handoverLevelsOf(*track);
 
         std::shared_ptr<const LoadedTrack> ready = std::move(track);
-        post([ready, deck, done](EditorSession& s) {
+        post([ready, kind, request, done](EditorSession& s) {
             s.jobKind = JobKind::none;
+            if (request.stillWanted && !request.stillWanted())
+                return;
             // The mode chosen by now (also while loading), as far as the track has it (playableMode).
-            const auto mode = playableMode(*ready, s.requestedMode);
-            const auto error = s.loadDeck(deck, ready, mode);
+            const auto ownMode = kind == JobKind::stemsLoad;
+            const auto mode = playableMode(*ready, ownMode ? StripMode::stems : s.requestedMode);
+            const auto error = s.loadDeck(request.deck, ready, mode);
+            if (error.isEmpty())
+                s.slots[(size_t)request.deck].ownMode = ownMode;
             if (done)
                 done(error);
             if (auto pending = std::exchange(s.pendingModeDone, nullptr))
@@ -200,6 +225,7 @@ void EditorSession::setMode(StripMode mode, Done done)
             done("this track has no original: it was built from its stems, which play");
         return;
     }
+    slot.ownMode = false; // the user chose for this track now
     if (mode == slot.activeMode)
     {
         if (done)
