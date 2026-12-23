@@ -234,7 +234,7 @@ public:
     // Its panel; null until first opened.
     SettingsPanel* settingsPanel();
     // The window every control's tooltip goes through (a test shows a tip with it).
-    juce::TooltipWindow& tooltipWindow();
+    juce::TooltipWindow* tooltipWindow(); // null while the tooltips are switched off in the Settings
 
     // The outputs' JACK clients (ZoneClients in the application): the saved output is applied now.
     void attachOutputs(ZonePorts);

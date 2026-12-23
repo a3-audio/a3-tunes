@@ -269,7 +269,7 @@ SettingsPanel::SettingsPanel(SettingsStore& store, TokenPlace place, ZoneOutputs
         addAndMakeVisible(heading);
     }
     for (auto* caption : {&discogsCaption, &idCaption, &secretCaption, &modelsCaption, &noteLabel, &providerCaption,
-                          &endpointCaption, &separationTokenCaption, &costCaption, &weightCaption, &startCaption,
+                          &endpointCaption, &separationTokenCaption, &costCaption, &weightCaption, &startCaption, &hintsCaption,
                           &phonesEqCaption})
     {
         styleCaption(*caption);
@@ -359,6 +359,10 @@ SettingsPanel::SettingsPanel(SettingsStore& store, TokenPlace place, ZoneOutputs
     previewOnToggle.setColour(juce::ToggleButton::textColourId, palette::text);
     previewOnToggle.onClick = [this] { setPreviewOnAtStart(previewOnToggle.getToggleState()); };
     addAndMakeVisible(previewOnToggle);
+    tooltipsToggle.setColour(juce::ToggleButton::textColourId, palette::text);
+    tooltipsToggle.setTooltip("Hover hints on keys and fields");
+    tooltipsToggle.onClick = [this] { setShowTooltips(tooltipsToggle.getToggleState()); };
+    addAndMakeVisible(tooltipsToggle);
     for (auto* button : {&fullButton, &deckButton})
     {
         button->setClickingTogglesState(true);
@@ -475,6 +479,7 @@ void SettingsPanel::showStore()
     rootList.updateContent();
     rootList.repaint();
     previewOnToggle.setToggleState(settings.previewOn, juce::dontSendNotification);
+    tooltipsToggle.setToggleState(settings.showTooltips, juce::dontSendNotification);
     (settings.previewMode == PreviewMode::deck ? deckButton : fullButton).setToggleState(true, juce::dontSendNotification);
     showSeparation();
 }
@@ -1017,11 +1022,25 @@ juce::StringArray SettingsPanel::phonesEqChoices() const
     return choices;
 }
 
+void SettingsPanel::setShowTooltips(bool on)
+{
+    store.update([on](Settings& s) { s.showTooltips = on; });
+    showStore();
+    if (onTooltipsChanged)
+        onTooltipsChanged();
+    say(on ? "Tooltips are on" : "Tooltips are off");
+}
+
 juce::String SettingsPanel::shownPhonesEq() const
 {
     const auto index = phonesEqBox.getSelectedId() - noCurveId - 1;
     const auto& models = headphoneeq::models();
     return juce::isPositiveAndBelow(index, (int)models.size()) ? models[(size_t)index].iemName : juce::String();
+}
+
+bool SettingsPanel::tooltipsShown() const
+{
+    return tooltipsToggle.getToggleState();
 }
 
 bool SettingsPanel::previewOnShown() const
@@ -1431,6 +1450,7 @@ std::vector<SettingsPanel::Line> SettingsPanel::linesOf(Page page)
                 previewOnToggle.setBounds(r.removeFromLeft(r.getWidth() / 3));
                 modeButtons(r.removeFromLeft(r.getWidth() * 3 / 4));
             }));
+            all.push_back(captioned(hintsCaption, [this](juce::Rectangle<int> r) { tooltipsToggle.setBounds(r.removeFromLeft(r.getWidth() * 2 / 3)); }));
             break;
         }
 

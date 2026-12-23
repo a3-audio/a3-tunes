@@ -197,6 +197,7 @@ public:
         quantizeChanged(); // the panel's SNAP from the start
         outputLevels.setMix(store.get().phonesMix);
         applyTempoDefaults();
+        applyTooltips();
         showPage();
         if (session.decks().spatialProblem().isNotEmpty())
             showProblem("3D preview unavailable, the stems play as a plain sum: " + session.decks().spatialProblem(), true);
@@ -2108,6 +2109,13 @@ public:
 
     // The controls follow the desk (a value set elsewhere) and their strip's rows (a track loaded).
     // The tempo rows as settings.json has them (range, KEY), KEY on both decks' players.
+    void applyTooltips()
+    {
+        if (store.get().showTooltips == (tooltips != nullptr))
+            return;
+        tooltips = store.get().showTooltips ? std::make_unique<juce::TooltipWindow>() : nullptr;
+    }
+
     void applyTempoDefaults()
     {
         const auto& settings = store.get();
@@ -2194,6 +2202,7 @@ public:
             auto& panel = settingsWindow->panel();
             panel.onRootsChanged = [this] { rootsChanged(); };
             panel.onRescan = [this] { startScan(); };
+            panel.onTooltipsChanged = [this] { applyTooltips(); };
             settingsWindow->centreAroundComponent(&owner, settingsWindow->getWidth(), settingsWindow->getHeight());
         }
         settingsWindow->panel().refreshTokenStatus();
@@ -2887,7 +2896,9 @@ public:
     GearKey gear;
     LibraryDivider divider;
     juce::Rectangle<int> dualArea; // what the PLAY page's layout was given, for the divider's share
-    juce::TooltipWindow tooltips; // on the desktop, so it also serves the Settings window; without one, no setTooltip in the GUI shows anything
+    // On the desktop, so it also serves the Settings window; without one, no setTooltip in the GUI shows anything.
+    // JUCE has no off switch for a TooltipWindow, so "tooltips off" is: there is none.
+    std::unique_ptr<juce::TooltipWindow> tooltips;
     juce::File indexFile;
     SettingsStore store;
     TokenPlace tokenPlace;
@@ -3921,9 +3932,9 @@ void MainWindow::attachBlockDevice(BlockDevice device)
     content->attachBlockDevice(std::move(device));
 }
 
-juce::TooltipWindow& MainWindow::tooltipWindow()
+juce::TooltipWindow* MainWindow::tooltipWindow()
 {
-    return content->tooltips;
+    return content->tooltips.get();
 }
 
 SettingsPanel* MainWindow::settingsPanel()

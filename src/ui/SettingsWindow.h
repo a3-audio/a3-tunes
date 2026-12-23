@@ -121,6 +121,7 @@ public:
 
     std::function<void()> onRootsChanged;
     std::function<void()> onRescan;
+    std::function<void()> onTooltipsChanged; // the Hints toggle: the one TooltipWindow follows
     // The height the panel needs changed (the notice went, a problem line came).
     std::function<void()> onNaturalHeightChanged;
 
@@ -134,6 +135,7 @@ public:
     void pressSaveToken();
     void chooseModels(const juce::String& set);
     void setPreviewOnAtStart(bool);
+    void setShowTooltips(bool);
     void choosePreviewMode(PreviewMode);
     void chooseProvider(SeparationProvider);
     void enterEndpoint(const juce::String&);
@@ -218,6 +220,7 @@ public:
     juce::StringArray phonesEqChoices() const;
     juce::String shownPhonesEq() const; // IEM's name; empty: none
     bool previewOnShown() const;
+    bool tooltipsShown() const;
     PreviewMode shownPreviewMode() const;
     // The Processing page, its heading to the status line (for its pictures).
     juce::Rectangle<int> outputArea() const;
@@ -302,6 +305,8 @@ private:
     juce::ComboBox blockBox, weightBox;
     juce::TimedCallback blockTicker{[this] { showBlock(); }};
     juce::ToggleButton previewOnToggle{"3D on"};
+    juce::ToggleButton tooltipsToggle{"Show tooltips"};
+    juce::Label hintsCaption{{}, "Hints"};
     juce::TextButton fullButton{"FULL"}, deckButton{"DECK"};
     juce::Label layoutsHeading{{}, "SPEAKER LAYOUTS"};
     std::vector<SpeakerLayout> shownLayouts;

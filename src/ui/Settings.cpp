@@ -372,6 +372,8 @@ std::optional<Settings> settingsFrom(const juce::var& root, juce::String& why)
         if (const auto mode = modeOfWord(preview.getProperty("mode", "full").toString()))
             settings.previewMode = *mode;
     }
+    if (const auto& tooltips = root["interface"]["tooltips"]; tooltips.isBool())
+        settings.showTooltips = (bool)tooltips;
     readSeparation(root["separation"], settings);
     readOutput(root["output"], settings);
     settings.audioBlock = readBlock(root["audio"]);
@@ -395,10 +397,13 @@ juce::String jsonOf(const Settings& settings)
     auto preview = std::make_unique<juce::DynamicObject>();
     preview->setProperty("on", settings.previewOn);
     preview->setProperty("mode", modeWord(settings.previewMode));
+    auto hints = std::make_unique<juce::DynamicObject>();
+    hints->setProperty("tooltips", settings.showTooltips);
     auto root = std::make_unique<juce::DynamicObject>();
     root->setProperty("version", settingsVersion);
     root->setProperty("library", library.release());
     root->setProperty("preview", preview.release());
+    root->setProperty("interface", hints.release());
     root->setProperty("separation", separationJson(settings));
     root->setProperty("output", outputJson(settings.output));
     auto audio = std::make_unique<juce::DynamicObject>();
@@ -423,7 +428,7 @@ juce::String jsonOf(const Settings& settings)
 
 bool Settings::operator==(const Settings& other) const
 {
-    return libraryRoots == other.libraryRoots && rootsImported == other.rootsImported && previewOn == other.previewOn
+    return libraryRoots == other.libraryRoots && rootsImported == other.rootsImported && previewOn == other.previewOn && showTooltips == other.showTooltips
            && previewMode == other.previewMode && models == other.models && provider == other.provider
            && costMode == other.costMode && usdPerGpuSecond == other.usdPerGpuSecond
            && checkedEndpoint == other.checkedEndpoint && knownSets == other.knownSets
