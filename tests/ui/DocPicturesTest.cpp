@@ -1,21 +1,32 @@
-// Writes the pictures of the A3 Tunes user documentation (a3-doc) from a sandbox: the editor's STEM, GRID, CUE, 3D and
-// TAGS pages, the tag editor and the library with a tag filter.
+// Writes the pictures of the A3 Tunes user documentation (a3-doc) from a sandbox: LIVE as a whole and its parts, the
+// Auto-DJ, the editor's STEM, GRID, CUE, 3D and TAGS pages, the tag editor, NEW a3mkv, the library with a tag filter,
+// and the Settings' Decks and Ambisonic pages. A picture <name>-1440x900.png is the docs' <name>.png.
 // Every set is made here: invented artists and titles, synthetic music (kick, hats, snare, bass,
 // chords, a voice) with a structure (intro, groove, breakdown, build-up, drop) so the waveforms,
 // the analysis and the rules' 3D events look like a real track's. Nothing outside a temp folder.
 #include "ui/DeckEngine.h"
+#include "ui/DeckOverview.h"
+#include "ui/DeckTempoRow.h"
 #include "ui/DeckHeader.h"
 #include "ui/EditorSession.h"
 #include "ui/EventTile.h"
+#include "ui/CuePage.h"
 #include "ui/HotCuePads.h"
+#include "ui/JumpTile.h"
 #include "ui/TrackPages.h"
 #include "ui/LibraryColumns.h"
 #include "ui/LibraryDivider.h"
 #include "ui/LibraryList.h"
 #include "ui/MainWindow.h"
+#include "ui/MixerPanel.h"
+#include "ui/NewA3mkvDialog.h"
 #include "ui/OriginalOnlyBar.h"
 #include "ui/SeparationQueue.h"
 #include "ui/Settings.h"
+#include "ui/ShiftKey.h"
+#include "ui/ShotKeys.h"
+#include "ui/StemLanes.h"
+#include "ui/StemPage.h"
 #include "ui/TabBar.h"
 #include "ui/WaveformStrip.h"
 #include "DeckPlay.h"
@@ -346,6 +357,9 @@ juce::File writeSet(const juce::File& dir, const Song& song)
     EXPECT_TRUE(result.ok) << result.error;
     if (!result.ok)
         return {};
+    a3t::TrackAdditions additions;
+    additions.tags = std::vector<a3t::SourceTag>{{"TITLE", song.title, {}}, {"ARTIST", song.artist, {}}, {"GENRE", song.genre, {}}, {"DATE", "2026", {}}};
+    EXPECT_TRUE(a3t::addToTrack(request.output, additions).ok);
     const auto waveform = addWaveformToFile(request.output, 150, false, [] { return false; });
     EXPECT_EQ((int)waveform.outcome, (int)WaveformOutcome::added) << waveform.detail;
     EXPECT_EQ(analyzestore::store(request.output, analysisOf(song)), juce::String());
@@ -411,6 +425,14 @@ juce::FileDragAndDropTarget* dropTargetAbove(juce::Component& component)
     return nullptr;
 }
 
+void writePng(const juce::Image& image, const juce::File& out)
+{
+    out.deleteFile();
+    juce::FileOutputStream stream(out);
+    ASSERT_TRUE(stream.openedOk());
+    EXPECT_TRUE(juce::PNGImageFormat().writeImageToStream(image, stream));
+}
+
 struct Sandbox
 {
     tiny::TempDir temp;
@@ -425,6 +447,7 @@ struct Sandbox
     std::atomic<bool> polling{false}, release{false};
     std::unique_ptr<MainWindow> window;
     juce::String folder;
+    std::optional<LayoutPlaces> layouts; // else the machine's own
 
     Sandbox()
     {
@@ -465,6 +488,7 @@ struct Sandbox
         uitest::pumpFor(50);
     }
 
+    // Keys are pressed by their onClick: triggerClick leaves a key looking held in a window that is not on the desktop.
     MainWindow& open()
     {
         SettingsPlace place;
@@ -474,6 +498,8 @@ struct Sandbox
             return std::make_unique<separationkit::SimClient>(*sim, endpoint, clock.timing(0));
         };
         place.workRoot = work;
+        if (layouts)
+            place.layouts = *layouts;
         window = std::make_unique<MainWindow>(music, index, place);
         window->askNotice = [](const juce::String&, std::function<void(bool)> reply) { reply(true); };
         window->askToQueue = [](const juce::String&, std::function<void(bool)> reply) { reply(true); };
@@ -516,12 +542,32 @@ struct Sandbox
     void picture(const juce::String& name)
     {
         auto* content = window->getContentComponent();
-        const auto image = content->createComponentSnapshot(content->getLocalBounds());
-        const auto out = juce::File(folder).getChildFile(name);
-        out.deleteFile();
-        juce::FileOutputStream stream(out);
-        ASSERT_TRUE(stream.openedOk());
-        EXPECT_TRUE(juce::PNGImageFormat().writeImageToStream(image, stream));
+        writePng(content->createComponentSnapshot(content->getLocalBounds()), juce::File(folder).getChildFile(name));
+    }
+
+    // As play, at the pace of a clock: the polar views' tails are the last seconds of what was seen.
+    void playLive(double seconds)
+    {
+        juce::AudioBuffer<float> buffer(2, blockSize);
+        const auto started = juce::Time::getMillisecondCounterHiRes();
+        for (double played = 0.0; played < seconds; played += blockSize / rate)
+        {
+            session().decks().getNextAudioBlock(juce::AudioSourceChannelInfo(buffer));
+            while (juce::Time::getMillisecondCounterHiRes() - started < played * 1000.0)
+                uitest::pumpFor(1);
+        }
+        window->refreshTransport();
+    }
+
+    // The part of the window these components stand in and `margin` round it, at twice the size.
+    void detail(const juce::String& name, const std::vector<juce::Component*>& parts, int margin)
+    {
+        auto* content = window->getContentComponent();
+        juce::Rectangle<int> area;
+        for (auto* part : parts)
+            area = area.getUnion(content->getLocalArea(part, part->getLocalBounds()));
+        area = area.expanded(margin).getIntersection(content->getLocalBounds());
+        writePng(content->createComponentSnapshot(area, true, 2.0f), juce::File(folder).getChildFile("a3tunes-" + name + ".png"));
     }
 
     // Each picture at a laptop, a large and a portrait size.
@@ -539,16 +585,57 @@ struct Sandbox
         }
     }
 };
-} // namespace
 
-
-namespace
-{
 Song tagged(Song s, std::initializer_list<const char*> words)
 {
     for (const auto* w : words)
         s.myTags.add(w);
     return s;
+}
+
+struct DocLibrary
+{
+    Song a, b, next; // the two decks' tracks, and the one after A in the artist order
+    juce::File fileA, fileB, fileNext;
+};
+
+// Rooftop and Open air are free text: what the tag editor finds that is not yet a tag.
+DocLibrary makeDocLibrary(const juce::File& music)
+{
+    DocLibrary lib;
+    lib.a = tagged(song("glasshouse-echo", "Ilka Morrow", "Glasshouse Echo", "Tech House", 126.0, 55.0, "8A", "Am", 11, layoutA),
+                   {"Tech House", "Bassline", "Vocal", "Peak"});
+    lib.b = tagged(song("tidal-lanterns", "Selvane Drift", "Tidal Lanterns", "Melodic Techno", 124.0, 49.0, "6A", "Gm", 23, layoutB),
+                   {"Techno", "Melodic", "Pads", "Build"});
+    lib.next = tagged(song("nightline-dub", "Juna Kestrel", "Nightline (Dub)", "Dub Techno", 125.0, 51.91, "1A", "Abm", 53, layoutB),
+                      {"Dub", "Techno", "Chill"});
+    const Song more[] = {
+        tagged(song("low-orbit", "Okto Fennick", "Low Orbit", "Techno", 130.0, 46.25, "5A", "Cm", 31, layoutB), {"Techno", "Percussion", "Peak"}),
+        tagged(song("copper-sky", "Marlo Veyra", "Copper Sky", "Deep House", 122.0, 61.74, "10A", "Bm", 41, layoutA), {"Deep House", "Vocal", "Warm-up", "Rooftop"}),
+        tagged(song("paper-satellites", "Brasko & Lume", "Paper Satellites", "Progressive House", 123.0, 58.27, "11A", "F#m", 67, layoutA), {"House", "Arp", "Build"}),
+        tagged(song("salt-and-static", "Teodor Quill", "Salt and Static", "Minimal", 127.0, 55.0, "8A", "Am", 71, layoutB), {"Minimal", "Bassline", "Peak"}),
+        tagged(song("mirror-ferry", "Anouk Sorrel", "Mirror Ferry", "Melodic House", 121.0, 49.0, "6A", "Gm", 73, layoutA), {"Melodic", "House", "Sunset", "Open air"}),
+        tagged(song("hollow-signal", "Kairo Benn", "Hollow Signal", "Techno", 132.0, 51.91, "1A", "Abm", 83, layoutB), {"Techno", "Acid line", "Peak"}),
+        tagged(song("velvet-index", "Lissy Arkwright", "Velvet Index", "Deep House", 120.0, 58.27, "11A", "F#m", 89, layoutA), {"Deep House", "Strings", "Lounge", "Rooftop"}),
+    };
+    lib.fileA = writeSet(music, lib.a);
+    lib.fileB = writeSet(music, lib.b);
+    lib.fileNext = writeSet(music, lib.next);
+    for (const auto& s : more)
+        writeSet(music, s);
+    return lib;
+}
+
+// The library copied into `music`. It takes minutes to make, so every test of a run copies the one made first.
+DocLibrary writeDocLibrary(const juce::File& music)
+{
+    static const tiny::TempDir made;
+    static const auto original = makeDocLibrary(made.dir);
+    EXPECT_TRUE(made.dir.copyDirectoryTo(music));
+    auto lib = original;
+    for (auto* file : {&lib.fileA, &lib.fileB, &lib.fileNext})
+        *file = music.getChildFile(file->getFileName());
+    return lib;
 }
 } // namespace
 
@@ -562,24 +649,9 @@ TEST(DocPictures, EditorAndTagPages)
     box.folder = folder;
     ASSERT_TRUE(juce::File(box.folder).createDirectory());
 
-    const auto a = tagged(song("glasshouse-echo", "Ilka Morrow", "Glasshouse Echo", "Tech House", 126.0, 55.0, "8A", "Am", 11, layoutA),
-                          {"Tech House", "Bassline", "Vocal", "Peak"});
-    const auto b = tagged(song("tidal-lanterns", "Selvane Drift", "Tidal Lanterns", "Melodic Techno", 124.0, 49.0, "6A", "Gm", 23, layoutB),
-                          {"Techno", "Melodic", "Pads", "Build"});
-    const Song more[] = {
-        tagged(song("low-orbit", "Okto Fennick", "Low Orbit", "Techno", 130.0, 46.25, "5A", "Cm", 31, layoutB), {"Techno", "Percussion", "Peak"}),
-        tagged(song("copper-sky", "Marlo Veyra", "Copper Sky", "Deep House", 122.0, 61.74, "10A", "Bm", 41, layoutA), {"Deep House", "Vocal", "Warm-up"}),
-        tagged(song("nightline-dub", "Juna Kestrel", "Nightline (Dub)", "Dub Techno", 125.0, 51.91, "1A", "Abm", 53, layoutB), {"Dub", "Techno", "Chill"}),
-        tagged(song("paper-satellites", "Brasko & Lume", "Paper Satellites", "Progressive House", 123.0, 58.27, "11A", "F#m", 67, layoutA), {"House", "Arp", "Build"}),
-        tagged(song("salt-and-static", "Teodor Quill", "Salt and Static", "Minimal", 127.0, 55.0, "8A", "Am", 71, layoutB), {"Minimal", "Bassline", "Peak"}),
-        tagged(song("mirror-ferry", "Anouk Sorrel", "Mirror Ferry", "Melodic House", 121.0, 49.0, "6A", "Gm", 73, layoutA), {"Melodic", "House", "Sunset"}),
-        tagged(song("hollow-signal", "Kairo Benn", "Hollow Signal", "Techno", 132.0, 51.91, "1A", "Abm", 83, layoutB), {"Techno", "Acid line", "Peak"}),
-        tagged(song("velvet-index", "Lissy Arkwright", "Velvet Index", "Deep House", 120.0, 58.27, "11A", "F#m", 89, layoutA), {"Deep House", "Strings", "Lounge"}),
-    };
-    const auto fileA = writeSet(box.music, a);
-    const auto fileB = writeSet(box.music, b);
-    for (const auto& s : more)
-        writeSet(box.music, s);
+    const auto lib = writeDocLibrary(box.music);
+    const auto &a = lib.a, &b = lib.b;
+    const auto &fileA = lib.fileA, &fileB = lib.fileB;
 
     auto& window = box.open();
     window.library().sortBy(LibraryList::artist, true);
@@ -599,7 +671,7 @@ TEST(DocPictures, EditorAndTagPages)
     // Hot cues on deck A: three earlier ones and three inside the bars 45-53 the CUE page shows around the playhead (bar 47).
     window.tabBar().select(tabs::Tab::play);
     int pad = 0;
-    for (const double bar : {8.0, 24.0, 40.0, 46.0, 49.0, 52.0})
+    for (const double bar : {8.0, 16.0, 40.0, 46.0, 48.0, 52.0})
     {
         box.player(0).setPosition(barAt(a, bar));
         box.play(0.02);
@@ -625,7 +697,16 @@ TEST(DocPictures, EditorAndTagPages)
 
     // CUE, the second pad selected.
     window.tabBar().select(tabs::Sub::cue);
-    window.trackPages().cuePage().select(4);
+    auto& cuePage = window.trackPages().cuePage();
+    const char* const cueNames[] = {"Bass", "Vocal", "Rise", "Roll", "Drop", "Hook"};
+    for (int p = 0; p < 6; ++p)
+    {
+        cuePage.select(p);
+        cuePage.typeName(p, cueNames[p]);
+        cuePage.pickColour(p);
+    }
+    cuePage.select(4);
+    window.showStatus({});
     shot("cue");
 
     // 3D, as the homepage's step 3.
@@ -662,7 +743,7 @@ TEST(DocPictures, EditorAndTagPages)
             uitest::pumpFor(50);
             if (document->selected() == index)
             {
-                window.eventTile().goodKey().triggerClick();
+                window.eventTile().goodKey().onClick();
                 uitest::pumpFor(80);
                 break;
             }
@@ -680,20 +761,146 @@ TEST(DocPictures, EditorAndTagPages)
     shot("tags");
 
     // The tag editor, opened by its key on the TAGS page.
-    window.trackPages().tagsPage().editTagsKey().triggerClick();
+    window.trackPages().tagsPage().editTagsKey().onClick();
     uitest::pumpFor(100);
     ASSERT_TRUE(window.trackPages().tagEditor().isOpen());
     shot("tag-editor");
     window.trackPages().closeTagEditor();
 
-    // The library with a tag filter: Techno or House, and Peak.
+    // The library with a tag filter: Techno or House, and Peak. Deck A with a track without cues: those set above stand
+    // too close together for the small overview.
     window.tabBar().select(tabs::Tab::play);
+    ASSERT_TRUE(box.loads(0, lib.fileNext));
+    box.player(0).setPosition(barAt(lib.next, 50.0));
     window.showStatus({}); // the tag editor's hint stays on the status line otherwise
     window.library().setView(LibraryList::View::tags);
     for (const auto* tag : {"Techno", "House", "Peak"})
         window.library().toggleTag(tag);
     shot("library-tags", [&] { window.libraryDivider().onDrag(window.getHeight() * 38 / 100); });
     window.library().clearTags();
+
+    // NEW a3mkv, filled in. Its folder is only named: the sandbox's own goes first, so the dialog takes another.
+    window.tabBar().select(tabs::Sub::stem);
+    auto& stemPage = window.trackPages().stemPage();
+    stemPage.newSetKey().onClick();
+    ASSERT_TRUE(uitest::pumpUntil([&] { return stemPage.newSetDialog().isOpen(); }, 1000));
+    auto& dialog = stemPage.newSetDialog();
+    const auto tone = [&](const juce::String& name) {
+        const auto file = box.drops.getChildFile(name);
+        testaudio::Format format;
+        format.flac = file.hasFileExtension("flac");
+        EXPECT_TRUE(testaudio::writeSine(file, 1.0, 0.25f, format));
+        return file;
+    };
+    const char* const names[] = {"Night Drive - low.flac", "Night Drive - beat.flac", "Night Drive - keys.flac", "Night Drive - voice.flac"};
+    for (int stem = 0; stem < 4; ++stem)
+        dialog.setStem(stem, tone(names[stem]));
+    dialog.setOriginal(tone("Night Drive.wav"));
+    dialog.typeInto(trackedit::Field::artist, "Bec");
+    dialog.typeInto(trackedit::Field::genre, "Techno");
+    ASSERT_TRUE(box.music.deleteRecursively());
+    dialog.setLibraryFolders({juce::File("/home/dj/Music")});
+    window.showStatus({});
+    shot("new-a3mkv");
+    box.close();
+}
+
+// LIVE in the middle of a set: the whole window, and its parts at twice the size (the keys, a beat loop with SHIFT,
+// the stems with the overview, the polar views, the desk).
+TEST(DocPictures, Live)
+{
+    const auto folder = juce::SystemStats::getEnvironmentVariable("A3TUNES_TEST_PICTURES", {});
+    if (folder.isEmpty())
+        GTEST_SKIP() << "A3TUNES_TEST_PICTURES is not set";
+    Sandbox box;
+    box.folder = folder;
+    ASSERT_TRUE(juce::File(folder).createDirectory());
+    const auto lib = writeDocLibrary(box.music);
+    auto& window = box.open();
+    window.library().sortBy(LibraryList::artist, true);
+    window.library().setShownColumns({librarycolumns::title, librarycolumns::artist, librarycolumns::bpm, librarycolumns::key,
+                                      librarycolumns::length, librarycolumns::genre, librarycolumns::status});
+    window.setSize(1440, 900);
+    window.tabBar().select(tabs::Tab::play);
+    ASSERT_TRUE(box.loads(0, lib.fileA));
+    ASSERT_TRUE(box.loads(1, lib.fileB));
+    const auto barAt = [](const Song& s, double bar) { return s.firstBeat + bar * 4.0 * s.spb(); };
+
+    // Cues at the parts' starts, a colour each, on both decks; deck A's pad F holds a loop of four bars.
+    const std::array<std::vector<double>, 2> cueBars{std::vector<double>{0.0, 16.0, 32.0, 48.0, 64.0}, {0.0, 16.0, 48.0, 72.0}};
+    for (int d = 0; d < DeckEngine::decks; ++d)
+    {
+        const auto& s = d == 0 ? lib.a : lib.b;
+        window.selectDeck(d);
+        window.tabBar().select(tabs::Tab::play);
+        int pad = 0;
+        for (const auto bar : cueBars[(size_t)d])
+        {
+            box.player(d).setPosition(barAt(s, bar));
+            box.play(0.02);
+            window.hotCuePads(d).pressPad(pad++);
+            uitest::pumpFor(30);
+        }
+        box.player(d).pause();
+        window.tabBar().select(tabs::Sub::cue);
+        for (int p = 0; p < pad; ++p)
+        {
+            window.trackPages().cuePage().select(p);
+            window.trackPages().cuePage().pickColour(p);
+        }
+    }
+    window.selectDeck(0);
+    window.tabBar().select(tabs::Tab::play);
+    box.player(0).setPosition(barAt(lib.a, 72.0));
+    window.pressLoopIn(0);
+    box.player(0).setPosition(barAt(lib.a, 76.0));
+    window.pressLoopOut(0);
+    window.hotCuePads(0).pressPad(5);
+    window.pressLoop(0);
+
+    auto& mixer = window.mixerPanel();
+    mixer.slider(MixerPanel::Control::filter, 1).setValue(0.62);
+    mixer.slider(MixerPanel::Control::eqLow, 1).setValue(0.25);
+    mixer.slider(MixerPanel::Control::volume, 1).setValue(0.7);
+    for (int d = 0; d < DeckEngine::decks; ++d)
+        mixer.slider(MixerPanel::Control::gain, d).setValue(0.7);
+    mixer.toggleCue(1);
+    box.player(0).setPosition(barAt(lib.a, 50.0));
+    box.player(1).setPosition(barAt(lib.b, 17.0));
+    box.player(0).play();
+    box.player(1).play();
+    window.tempoRow(1).syncKey().onClick();
+    uitest::pumpFor(50);
+
+    // Shots as a DJ fires them: B's first stem on its way round, A's fourth rising (its third circles by its event).
+    const auto fire = [&](int deck, int stem, motionlite::Shape shape) {
+        window.selectDeck(deck);
+        window.shotKeys(deck).takeKey(juce::KeyPress('1' + stem, {}, (juce::juce_wchar)('1' + stem)));
+        window.shotKeys(deck).press(shape, true);
+    };
+    fire(1, 0, motionlite::Shape::orbit);
+    fire(0, 3, motionlite::Shape::rise);
+    box.playLive(3.2);
+    window.showStatus({});
+    box.picture("a3-tunes-window.png");
+    const int gap = 7;
+    box.detail("polar", {&window.deckSphere(0), &window.deckSphere(1)}, gap);
+    box.detail("stems-overview", {&window.dualStrip(0), &window.stemLanes(0), &window.deckOverview(0)}, gap);
+    box.detail("keys", {&window.shotKeys(0), &window.hotCuePads(0), &window.jumpTile(0), &window.tempoRow(0)}, 0);
+    std::vector<juce::Component*> desk;
+    for (int d = 0; d < DeckEngine::decks; ++d)
+        for (auto* part : std::initializer_list<juce::Component*>{&mixer.slider(MixerPanel::Control::filter, d),
+                                                                 &mixer.slider(MixerPanel::Control::volume, d), &mixer.phonesKey(d)})
+            desk.push_back(part);
+    box.detail("desk", desk, 2 * gap);
+
+    // A beat loop, and the keys' other words while SHIFT is on.
+    window.beatLoop(0);
+    box.playLive(0.3);
+    window.shiftKey().state().toggle();
+    window.refreshTransport();
+    box.detail("beat-loop", {&window.hotCuePads(0), &window.jumpTile(0), &window.tempoRow(0)}, 0);
+    window.shiftKey().state().toggle();
     box.close();
 }
 
@@ -746,4 +953,93 @@ TEST(DocPictures, AutoDj)
     uitest::pumpFor(200);
     box.pictures("autodj-holds", sizes);
     library.autoDjKey().onClick();
+}
+
+// The Auto-DJ at the docs' size, both decks loaded: the strip with AUTO-DJ off and on (the hint line, the NEXT badge)
+// and in the middle of a mix that MIX NOW began (held stems dimmed).
+TEST(DocPictures, AutoDjAtTheDocsSize)
+{
+    const auto folder = juce::SystemStats::getEnvironmentVariable("A3TUNES_TEST_PICTURES", {});
+    if (folder.isEmpty())
+        GTEST_SKIP() << "A3TUNES_TEST_PICTURES is not set";
+    Sandbox box;
+    box.folder = folder;
+    ASSERT_TRUE(juce::File(folder).createDirectory());
+    const auto lib = writeDocLibrary(box.music);
+    auto& window = box.open();
+    auto& library = window.library();
+    library.sortBy(LibraryList::artist, true);
+    library.setShownColumns({librarycolumns::title, librarycolumns::artist, librarycolumns::bpm, librarycolumns::key,
+                             librarycolumns::length, librarycolumns::genre, librarycolumns::status});
+    window.tabBar().select(tabs::Tab::play);
+    ASSERT_TRUE(box.loads(0, lib.fileA));
+    ASSERT_TRUE(box.loads(1, lib.fileB));
+    const juce::Point<int> size{1440, 900};
+    const auto shot = [&](const juce::String& name) { box.pictures("a3tunes-" + name, {size}); };
+    shot("auto-dj-off");
+
+    juce::AudioBuffer<float> buffer(2, blockSize);
+    const auto playUntil = [&](const std::function<bool()>& done) {
+        return uitest::pumpUntil(
+            [&] {
+                for (int b = 0; b < 4; ++b)
+                    window.session().decks().getNextAudioBlock(juce::AudioSourceChannelInfo(buffer));
+                return done();
+            },
+            120000);
+    };
+    for (int d = 0; d < DeckEngine::decks; ++d)
+        window.mixerPanel().slider(MixerPanel::Control::gain, d).setValue(0.7);
+    window.selectDeck(0);
+    box.player(0).setPosition(lib.a.firstBeat + 49.0 * 4.0 * lib.a.spb()); // all four stems play on for 15 bars
+    box.player(0).play();
+    library.autoDjKey().onClick();
+    ASSERT_TRUE(playUntil([&] {
+        const auto track = box.session().trackOf(1);
+        return track != nullptr && track->file == lib.fileNext && box.player(1).isReady() && !box.session().loading();
+    }));
+    shot("auto-dj");
+    library.mixNowKey().onClick();
+    ASSERT_TRUE(playUntil([&] { return library.autoDjKey().getButtonText() == "MIX 40 %"; }));
+    shot("auto-dj-mix");
+    library.autoDjKey().onClick();
+}
+
+// Settings' Decks, Ambisonic and Processing pages, a booth of its own order and weight.
+TEST(DocPictures, SettingsPages)
+{
+    const auto folder = juce::SystemStats::getEnvironmentVariable("A3TUNES_TEST_PICTURES", {});
+    if (folder.isEmpty())
+        GTEST_SKIP() << "A3TUNES_TEST_PICTURES is not set";
+    Sandbox box;
+    box.folder = folder;
+    ASSERT_TRUE(juce::File(folder).createDirectory());
+    box.layouts = speakerfix::emptyPlaces(box.temp.dir.getChildFile("machine"));
+    speakerfix::copyLayout("default-4.1", box.layouts->coreInstalled);
+    speakerfix::copyLayout("booth-6.1", box.layouts->tunes.getChildFile("booth"));
+    writeSet(box.music, song("glasshouse-echo", "Ilka Morrow", "Glasshouse Echo", "Tech House", 126.0, 55.0, "8A", "Am", 11, layoutA));
+    speakerfix::FakeZonePorts ports;
+    const auto openSettings = [&]() -> SettingsPanel& {
+        auto& window = box.open();
+        window.attachOutputs(ports.hooks());
+        window.openSettings();
+        return *window.settingsPanel();
+    };
+    {
+        auto& panel = openSettings();
+        panel.chooseWeight(OutputZone::booth, DecoderWeight::maxRe);
+        panel.chooseOrder(OutputZone::booth, 2);
+    }
+    box.close(); // the panel says what was chosen last: gone when it opens again
+    auto& panel = openSettings();
+    auto* content = panel.pageTree().getParentComponent();
+    ASSERT_NE(content, nullptr);
+    content->setSize(1000, 620);
+    for (const auto page : {SettingsPanel::Page::decks, SettingsPanel::Page::ambisonic, SettingsPanel::Page::processing})
+    {
+        panel.showPage(page);
+        uitest::pumpFor(150);
+        writePng(content->createComponentSnapshot(content->getLocalBounds(), true, 1.0f),
+                 juce::File(folder).getChildFile(juce::String("a3tunes-settings-") + juce::String(SettingsPanel::pages()[(size_t)page].word).fromLastOccurrenceOf(".", false, false) + ".png"));
+    }
 }
